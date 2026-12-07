@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+dist/
+build/
+.vite/
+*.local
+
+# Flutter
+.dart_tool/
+build/
+.pub-cache/
+.pub/
+flutter-plugins
+flutter-plugins-dependencies
+
+# Databases / local data
+*.db
+*.sqlite3
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Secrets — never commit
+*.pem
+*.key
+*.p12
+credentials.json
+secrets/
