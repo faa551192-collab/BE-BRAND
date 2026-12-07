@@ -8,20 +8,21 @@ anything unimplemented is marked `NOT VERIFIED` / `NOT STARTED` inside the file.
 | PHASE0_AUDIT.md | 0 | Done (2026-12-07) |
 | PRODUCT_REQUIREMENTS.md | 1 | Approved by owner 2026-12-07 |
 | BUSINESS_MODEL.md | 1 | Not started |
-| SYSTEM_ARCHITECTURE.md | 2 | Done — in owner review |
-| DATABASE_SCHEMA.md | 2 | Done — in owner review |
-| API_SPECIFICATION.md | 2 | Done — in owner review |
-| SECURITY_REQUIREMENTS.md | 2 | Done — in owner review |
-| THREAT_MODEL.md | 2 | Done — in owner review |
-| RBAC_MATRIX.md | 2 | Done — in owner review |
-| TEST_STRATEGY.md | 2 | Done — in owner review |
+| SYSTEM_ARCHITECTURE.md | 2 | Approved by owner 2026-12-07 |
+| DATABASE_SCHEMA.md | 2 | Approved by owner 2026-12-07 |
+| API_SPECIFICATION.md | 2 | Approved by owner 2026-12-07 |
+| SECURITY_REQUIREMENTS.md | 2 | Approved by owner 2026-12-07 |
+| THREAT_MODEL.md | 2 | Approved by owner 2026-12-07 |
+| RBAC_MATRIX.md | 2 | Approved by owner 2026-12-07 |
+| TEST_STRATEGY.md | 2 | Approved by owner 2026-12-07 |
+| PHASE3_FOUNDATION.md | 3 | Done (2026-12-07) — real commands, results, test output |
 | TEST_RESULTS.md | 3+ | Not started (filled per phase, real results only) |
 | DEPLOYMENT_GUIDE.md | 16 | Not started |
 | BACKUP_AND_RECOVERY.md | 16 | Not started |
 | USER_GUIDE.md | 10+ | Not started |
 | CHANGELOG.md | 3+ | Not started |
 | KNOWN_ISSUES.md | 3+ | Not started (defects live here + Defect Register) |
-| DECISION_LOG.md | 1+ | Started — 5 decisions recorded (Phase 2) |
+| DECISION_LOG.md | 1+ | Started — 9 decisions recorded (Phases 1–2) |
 | RELEASE_CHECKLIST.md | 15–16 | Not started |
 
 ## Historical decisions (records, not proof of code)
