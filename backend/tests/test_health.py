@@ -1,0 +1,30 @@
+"""Health endpoint tests (Phase 3 foundation).
+
+Uses httpx AsyncClient with ASGI transport so the requests run on the same
+event loop as the rest of the suite (the module-level async engine's pool is
+bound to that loop — TestClient's separate portal loop would break it).
+"""
+
+import httpx
+import pytest
+
+from app.main import app
+
+
+@pytest.fixture
+async def client():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+async def test_health_returns_ok(client):
+    response = await client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "app": "BE BRAND SaaS"}
+
+
+async def test_health_db_returns_connected(client):
+    response = await client.get("/health/db")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "connected"}
