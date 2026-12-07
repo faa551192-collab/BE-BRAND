@@ -6,14 +6,14 @@ anything unimplemented is marked `NOT VERIFIED` / `NOT STARTED` inside the file.
 | Document | Owning phase | Status |
 |---|---|---|
 | PHASE0_AUDIT.md | 0 | Done (2026-12-07) |
-| PRODUCT_REQUIREMENTS.md | 1 | DRAFT — owner review |
+| PRODUCT_REQUIREMENTS.md | 1 | Approved by owner 2026-12-07 |
 | BUSINESS_MODEL.md | 1 | Not started |
-| SYSTEM_ARCHITECTURE.md | 2 | Not started |
-| DATABASE_SCHEMA.md | 2 | Not started |
+| SYSTEM_ARCHITECTURE.md | 2 | Done — in owner review |
+| DATABASE_SCHEMA.md | 2 | Done — in owner review |
 | API_SPECIFICATION.md | 2 | Not started |
 | SECURITY_REQUIREMENTS.md | 2 | Not started |
 | THREAT_MODEL.md | 2 | Not started |
-| RBAC_MATRIX.md | 2 | Not started |
+| RBAC_MATRIX.md | 2 | Done — in owner review |
 | TEST_STRATEGY.md | 2 | Not started |
 | TEST_RESULTS.md | 3+ | Not started (filled per phase, real results only) |
 | DEPLOYMENT_GUIDE.md | 16 | Not started |
@@ -21,7 +21,7 @@ anything unimplemented is marked `NOT VERIFIED` / `NOT STARTED` inside the file.
 | USER_GUIDE.md | 10+ | Not started |
 | CHANGELOG.md | 3+ | Not started |
 | KNOWN_ISSUES.md | 3+ | Not started (defects live here + Defect Register) |
-| DECISION_LOG.md | 1+ | Not started |
+| DECISION_LOG.md | 1+ | Started — 5 decisions recorded (Phase 2) |
 | RELEASE_CHECKLIST.md | 15–16 | Not started |
 
 ## Historical decisions (records, not proof of code)

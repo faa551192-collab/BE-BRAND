@@ -1,6 +1,6 @@
 # PRODUCT_REQUIREMENTS.md — BE BRAND SaaS
 
-**Status: DRAFT — Phase 1, pending owner review (2026-12-07)**
+**Status: APPROVED by owner 2026-12-07 (Phase 1 gate passed)**
 **Source:** owner brief + Master Execution Prompt. Nothing here is implemented yet.
 
 ## 1. Product vision
