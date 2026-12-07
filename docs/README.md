@@ -10,11 +10,11 @@ anything unimplemented is marked `NOT VERIFIED` / `NOT STARTED` inside the file.
 | BUSINESS_MODEL.md | 1 | Not started |
 | SYSTEM_ARCHITECTURE.md | 2 | Done — in owner review |
 | DATABASE_SCHEMA.md | 2 | Done — in owner review |
-| API_SPECIFICATION.md | 2 | Not started |
-| SECURITY_REQUIREMENTS.md | 2 | Not started |
-| THREAT_MODEL.md | 2 | Not started |
+| API_SPECIFICATION.md | 2 | Done — in owner review |
+| SECURITY_REQUIREMENTS.md | 2 | Done — in owner review |
+| THREAT_MODEL.md | 2 | Done — in owner review |
 | RBAC_MATRIX.md | 2 | Done — in owner review |
-| TEST_STRATEGY.md | 2 | Not started |
+| TEST_STRATEGY.md | 2 | Done — in owner review |
 | TEST_RESULTS.md | 3+ | Not started (filled per phase, real results only) |
 | DEPLOYMENT_GUIDE.md | 16 | Not started |
 | BACKUP_AND_RECOVERY.md | 16 | Not started |

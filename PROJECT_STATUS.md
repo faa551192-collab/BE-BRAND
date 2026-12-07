@@ -14,7 +14,7 @@
 |---|---|---|---|
 | 0 | Environment & Capability Audit | **PASSED (audit)** | See `docs/PHASE0_AUDIT.md`. Real commands run 2026-12-07. |
 | 1 | Product Discovery | **APPROVED** | Approved by owner 2026-12-07. `PRODUCT_REQUIREMENTS.md` is the approved scope. |
-| 2 | Architecture & Threat Modeling | **IN PROGRESS** | GitHub-first research, then design docs. |
+| 2 | Architecture & Threat Modeling | **READY FOR REVIEW** | All 8 design docs written (architecture, DB schema, RBAC, threat model, security, API spec, test strategy, decision log). Awaiting owner approval to start Phase 3. |
 | 3 | Foundation | NOT STARTED | Unblocked 2026-12-07: repo exists, App installed, initial skeleton pushed (commit `1961cc86`) and verified by read-back. |
 | 4 | Authentication & Authorization | NOT STARTED | |
 | 5 | Organization & Tenant Isolation | NOT STARTED | |
@@ -63,4 +63,4 @@
 1. ~~Owner creates the private `BE-BRAND` repo + installs the GitHub App on it.~~ Done 2026-12-07.
 2. ~~Push initial skeleton (README, this file, docs, structure) and verify.~~ Done 2026-12-07 (commit `1961cc86`).
 3. ~~Owner reviews `PRODUCT_REQUIREMENTS.md` (Phase 1 draft) → approve or correct.~~ Approved by owner 2026-12-07.
-4. Phase 2: Architecture & Threat Modeling — in progress (research → design docs → owner review).
+4. Phase 2: Architecture & Threat Modeling — all docs written, awaiting owner approval → then Phase 3 (Foundation: code).
