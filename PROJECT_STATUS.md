@@ -15,7 +15,7 @@
 | 0 | Environment & Capability Audit | **PASSED (audit)** | See `docs/PHASE0_AUDIT.md`. Real commands run 2026-12-07. |
 | 1 | Product Discovery | **IN PROGRESS (draft)** | `PRODUCT_REQUIREMENTS.md` is a DRAFT for owner review. |
 | 2 | Architecture & Threat Modeling | NOT STARTED | |
-| 3 | Foundation | NOT STARTED | Blocked on: GitHub repo must exist + App installed (see Blockers). |
+| 3 | Foundation | NOT STARTED | Unblocked 2026-12-07: repo exists, App installed, initial skeleton pushed (commit `1961cc86`) and verified by read-back. |
 | 4 | Authentication & Authorization | NOT STARTED | |
 | 5 | Organization & Tenant Isolation | NOT STARTED | |
 | 6 | Core Management | NOT STARTED | |
@@ -38,6 +38,8 @@
 - No `BE-BRAND` repository exists on the account (public search; account has 0 public repos).
 - No old BE BRAND code exists on disk or on GitHub — rebuild is from documented decisions only.
 - Home directory persists across sessions; 148 GB free.
+- Repo `faa551192-collab/BE-BRAND` exists (private); GitHub App installed and can read/write.
+- Initial skeleton pushed 2026-12-07 (commit `1961cc862f9fdd62b51dd3735818bda0588ffc05`) and verified by read-back (commit list + README content match local files).
 
 ## NOT VERIFIED
 
@@ -47,22 +49,18 @@
 
 ## Blockers
 
-1. **Repo creation failed (2026-12-07, 14:03 EET).** Attempted `create_repository`
-   (name `BE-BRAND`, private) with owner approval. GitHub returned:
-   `403 Resource not accessible by integration` on `POST https://api.github.com/user/repos`.
-   The GitHub App token cannot create a repository in a personal account.
-   The `gh` CLI is also not logged in, and starting a separate login flow is
-   not permitted. **Owner action required:** create the private repo `BE-BRAND`
-   from the phone (github.com → New repository), then install the Muse GitHub
-   App and grant it access to `BE-BRAND`:
-   https://github.com/apps/meta-muse-ai/installations/new
-   After that, the initial files (already prepared locally) will be pushed and
-   access will be verified with a read.
+1. **Repo creation failed (2026-12-07, 14:03 EET) — RESOLVED 14:21 EET.**
+   The App token could not create a repo in a personal account (`403 Resource
+   not accessible by integration`). The owner created the private repo
+   `BE-BRAND` himself from the phone, then installed the Muse GitHub App on it
+   (Chrome, `installations/new`, selected `BE-BRAND`). Access verified: the App
+   now reads the repo (empty-repo `409` → after install, read works), and the
+   initial skeleton was pushed (commit `1961cc86`) and verified by read-back.
 2. **No database yet.** PostgreSQL to be installed in Phase 3 (apt, sudo available).
 
 ## Next steps
 
-1. Owner creates the private `BE-BRAND` repo + installs the GitHub App on it.
-2. Push initial skeleton (README, this file, docs, structure) and verify.
+1. ~~Owner creates the private `BE-BRAND` repo + installs the GitHub App on it.~~ Done 2026-12-07.
+2. ~~Push initial skeleton (README, this file, docs, structure) and verify.~~ Done 2026-12-07 (commit `1961cc86`).
 3. Owner reviews `PRODUCT_REQUIREMENTS.md` (Phase 1 draft) → approve or correct.
 4. Phase 2: Architecture & Threat Modeling.

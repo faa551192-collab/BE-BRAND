@@ -45,6 +45,23 @@
   at `~/workspace/be-brand-platform/repo/` and will be pushed once the repo
   exists and App access is verified with a read.
 
+### Update 14:21 EET — repo created by owner, App installed, initial push VERIFIED
+
+- Owner created the private repo `BE-BRAND` from the phone and installed the
+  Muse GitHub App on it (Chrome, selected `BE-BRAND`).
+- Access verified: `list_commits` changed from `404 Not Found` to
+  `409 Git Repository is empty` (explicit empty-repo result), proving the App
+  can now see the repo.
+- Initial snapshot pushed (9 files) to branch `main`, commit
+  `1961cc862f9fdd62b51dd3735818bda0588ffc05`, message "Initial skeleton: README,
+  PROJECT_STATUS, Phase 0 audit, Phase 1 requirements draft, repo structure".
+- Verified by read-back: commit list shows the snapshot commit (+ GitHub's own
+  "Initial commit" `de7213e6` made 2 seconds earlier, whose generated README
+  was replaced by the pushed README), and `get_file_contents` README.md returns
+  the exact pushed content.
+- Sync record saved at `~/workspace/be-brand-platform/repo.muse-github-snapshot-sync.json`.
+- Repo URL: https://github.com/faa551192-collab/BE-BRAND
+
 ## 3. Environment evidence (real command output, 2026-12-07)
 
 - Python 3.12.3, pip 24.0 — FastAPI/SQLAlchemy/pytest not installed
