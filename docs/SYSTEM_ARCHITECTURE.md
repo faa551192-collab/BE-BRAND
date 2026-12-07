@@ -53,23 +53,28 @@ None of them changes this shape.
   authenticated user's membership (JWT → user → membership → organization).
   An `organization_id` sent by the client in a URL or body is ignored for
   authorization; it is only used as a lookup key after the membership check.
-- **Every query is scoped.** Every service function receives the caller's
+- **Layer 1 — application:** every service function receives the caller's
   organization and filters by it. Every single-resource read verifies
   ownership (resource.organization_id == caller's organization) before
   returning it — this stops IDOR/BOLA (changing an ID in a URL).
+- **Layer 2 — database constraints:** composite foreign keys include
+  `organization_id`, so a row can never reference another organization's row.
+- **Layer 3 — Row-Level Security (defense in depth, Phase 15):** RLS policies
+  are planned as an additional layer on top of layers 1–2. RLS is never the
+  only isolation layer and is not required for the MVP if the app-level tests
+  pass.
 - **Cross-tenant tests are mandatory** (Phase 5): a user in organization A
   must fail to read, update, or delete organization B's data, including via
   search, export, and reports. Any failure blocks release.
-- **Defense in depth (later):** PostgreSQL Row-Level Security is evaluated in
-  Phase 15 hardening. It is NOT required for the MVP if the app-level tests
-  pass; it must never be the only isolation layer.
 
 ## 4. Authentication & authorization
 
 - **Passwords:** Argon2id only. Never stored in plain text, never logged.
 - **Tokens:** short-lived JWT access tokens + rotating refresh tokens.
   Refresh tokens are stored hashed server-side and can be revoked (logout,
-  password change, admin action).
+  password change, admin action). Reuse detection: presenting an
+  already-rotated refresh token revokes the whole token family for that user
+  and logs a security event.
 - **Login protection:** rate limiting on login, no message that reveals
   whether an email/phone is registered (no account enumeration).
 - **Authorization:** enforced in the backend on every endpoint via

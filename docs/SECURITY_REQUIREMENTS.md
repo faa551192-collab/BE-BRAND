@@ -21,6 +21,9 @@
   hashed token sent to the registered contact only.
 - **SEC-AUTH-07** A minimum password policy is enforced (length ≥ 10) and
   commonly breached passwords are rejected (checked against a denylist).
+- **SEC-AUTH-08** Refresh-token reuse detection: presenting an already-rotated
+  refresh token revokes the whole token family for that user and logs a
+  security event.
 
 ## Authorization (AUTHZ)
 
@@ -35,7 +38,7 @@
 - **SEC-AUTHZ-05** Financial data is visible only to ORGANIZATION_OWNER and
   ADMIN (see RBAC_MATRIX.md).
 - **SEC-AUTHZ-06** Students see only their own data; parents see only their
-  own children's data (via `parent_user_id`).
+  own children's data (via `guardian_links`).
 
 ## Input validation & API (API)
 
@@ -65,6 +68,12 @@
 - **SEC-DATA-04** Backups are encrypted and restore is tested (Phase 16).
 - **SEC-DATA-05** Audit log is append-only; the application has no code path
   that updates or deletes audit rows.
+- **SEC-DATA-06** Money is stored as integer minor units (piasters for EGP);
+  never floats, never NUMERIC for money.
+- **SEC-DATA-07** Payments are append-only: no UPDATE or DELETE on payment
+  rows; a correction is a new row with a negative amount and `reversal_of`.
+- **SEC-DATA-08** Composite foreign keys include `organization_id`, so a row
+  cannot reference another organization's row.
 
 ## Logging & monitoring (LOG)
 

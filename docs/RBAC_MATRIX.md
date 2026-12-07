@@ -58,15 +58,16 @@ person can be a TEACHER in one organization and a PARENT in another.
 
 1. **A TEACHER can never read another teacher's groups, students, grades, or
    payments** — ownership is checked per resource in the backend.
-2. **A PARENT sees only their own children** — enforced by `parent_user_id`
-   on the student row, never by a client-supplied student ID.
+2. **A PARENT sees only their own children** — enforced by `guardian_links`
+   (parent_user_id, student_id), never by a client-supplied student ID.
 3. **A STUDENT sees only their own record, grades, homework, and attendance.**
 4. **Financial data (fees, payments, arrears) is visible only to
    ORGANIZATION_OWNER and ADMIN** — never to teachers, assistants, students,
    or parents.
-5. **SUPER_ADMIN has no access to an organization's teaching data by default;**
-   platform administration (organizations, subscriptions, platform stats) is a
-   separate scope. Any support-access flow is defined in Phase 14+, with
-   audit logging.
+5. **SUPER_ADMIN has no access to an organization's teaching data by default.**
+   Platform administration (organizations, subscriptions, platform stats) is a
+   separate scope. Support access is a separate, time-limited, explicitly
+   granted mode, recorded in `audit_logs` with a start and end time, expiring
+   automatically; it is never open-ended.
 6. **Role escalation is impossible via the API:** only ORGANIZATION_OWNER and
    ADMIN can change roles, and nobody can raise their own role.

@@ -15,7 +15,7 @@
 | 0 | Environment & Capability Audit | **PASSED (audit)** | See `docs/PHASE0_AUDIT.md`. Real commands run 2026-12-07. |
 | 1 | Product Discovery | **APPROVED** | Approved by owner 2026-12-07. `PRODUCT_REQUIREMENTS.md` is the approved scope. |
 | 2 | Architecture & Threat Modeling | **READY FOR REVIEW** | All 8 design docs written (architecture, DB schema, RBAC, threat model, security, API spec, test strategy, decision log). Awaiting owner approval to start Phase 3. |
-| 3 | Foundation | NOT STARTED | Unblocked 2026-12-07: repo exists, App installed, initial skeleton pushed (commit `1961cc86`) and verified by read-back. |
+| 3 | Foundation | NOT STARTED | NOT BLOCKED — environment verified in this session (internet, GitHub, persistence all work); repo + App ready; PostgreSQL to be installed when Phase 3 starts. |
 | 4 | Authentication & Authorization | NOT STARTED | |
 | 5 | Organization & Tenant Isolation | NOT STARTED | |
 | 6 | Core Management | NOT STARTED | |
@@ -40,6 +40,7 @@
 - Home directory persists across sessions; 148 GB free.
 - Repo `faa551192-collab/BE-BRAND` exists (private); GitHub App installed and can read/write.
 - Initial skeleton pushed 2026-12-07 (commit `1961cc862f9fdd62b51dd3735818bda0588ffc05`) and verified by read-back (commit list + README content match local files).
+- External design review (owner-supplied, 2026-12-07) evaluated and merged into Phase 2 docs: integer money (piasters), append-only payments with reversals, composite FKs with organization_id, guardian_links, refresh-token reuse detection, RLS as defense-in-depth, time-limited support mode. The review's claim that Phase 3 is blocked was rejected — it described a different environment without internet/GitHub; this environment is verified working.
 
 ## NOT VERIFIED
 

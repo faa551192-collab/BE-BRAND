@@ -43,8 +43,8 @@ data export (CSV/Excel download), audit log reads.
 |---|---|---|
 | T1 | Credential stuffing / brute force on login | Rate limiting, Argon2id (slow by design), generic error, optional lockout after repeated failures |
 | T2 | Stolen access token | Short-lived JWT (minutes), refresh rotation, revocation list |
-| T3 | Stolen refresh token | Stored hashed, single-use rotation, revoke all on password change |
-| T4 | Cross-tenant access (IDOR/BOLA) | Ownership check per resource + org scoping on every query + explicit cross-tenant tests (Phase 5) |
+| T3 | Stolen refresh token | Stored hashed, single-use rotation, reuse detection revokes the whole token family, revoke all on password change |
+| T4 | Cross-tenant access (IDOR/BOLA) | Ownership check per resource + org scoping on every query + composite FKs (organization_id) + RLS as defense-in-depth (Phase 15) + explicit cross-tenant tests (Phase 5) |
 | T5 | Privilege escalation (role tampering) | Roles assigned server-side only; role changes require ORG_OWNER/ADMIN; nobody can raise their own role |
 | T6 | SQL injection | SQLAlchemy ORM, parameterized queries only; no string-built SQL in handlers |
 | T7 | XSS (stored/reflected) | React auto-escaping, Content-Security-Policy, no raw HTML from user data |
@@ -57,12 +57,14 @@ data export (CSV/Excel download), audit log reads.
 | T14 | Sensitive data in logs / errors | No passwords/tokens in logs; generic error messages; structured logging with redaction |
 | T15 | Session fixation / CSRF | JWT in Authorization header (not cookies) for the MVP, so CSRF does not apply; re-evaluate if cookies are ever introduced |
 | T16 | Insecure direct file access | Files (later phase) always served through an authorized endpoint with an ownership check, never a public path |
+| T17 | Duplicate payment / concurrent modification | Idempotency key + transaction + `SELECT ... FOR UPDATE` on the fee row; payments append-only |
+| T18 | Support-mode abuse (SUPER_ADMIN) | Support access is time-limited, explicitly granted, recorded in audit_log with start/end, and expires automatically |
 
 ## 6. Residual risks (accepted for the MVP, tracked)
 
-- **R1 — No PostgreSQL Row-Level Security in the MVP.** Isolation relies on
-  app-level checks + tests. Accepted because the test suite proves isolation;
-  RLS is evaluated as defense-in-depth in Phase 15.
+- **R1 — Row-Level Security is not yet enabled in the MVP.** Isolation relies on
+  app-level checks + composite FKs + tests. RLS is planned as an additional
+  layer in Phase 15; it is never the only layer.
 - **R2 — Single-server deployment.** No WAF, no separate DB host in the first
   deployment. Accepted for the MVP; hardened in Phase 16.
 - **R3 — No automated secret-scanning in CI yet.** Added in Phase 3 (CI) with

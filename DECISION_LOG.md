@@ -74,3 +74,26 @@ changed silently — a correction adds a new entry that supersedes the old one.
   token dies in minutes. **Performance:** one DB lookup per refresh only.
   **Scale:** good.
 - **Reversible:** yes — the token layer is isolated in the auth module.
+
+## D-006 — Isolation hardened: composite FKs + RLS as defense-in-depth
+
+- **Decision (2026-12-07, Phase 2, merged from external review):** in addition to app-level scoping (D-002), composite foreign keys include `organization_id`, and PostgreSQL Row-Level Security is planned as an additional layer in Phase 15 hardening.
+- **Why:** a cross-org reference becomes impossible at the database level, not just in application code; RLS adds a second net if application code ever misses a filter.
+- **Cost:** small (unique constraints + policies). **Security:** higher. **Reversible:** RLS can be added/removed per policy; composite FKs are a schema change.
+
+## D-007 — Money as integer minor units; payments append-only
+
+- **Decision (2026-12-07, Phase 2, merged from external review):** money is stored as integer minor units (piasters for EGP); payments are append-only (no UPDATE/DELETE), corrections via a new row with a negative amount and `reversal_of`.
+- **Why:** integers cannot suffer rounding errors; append-only payments give a trustworthy financial trail and make double-charging provably impossible with idempotency keys.
+- **Cost:** the UI formats piasters to pounds. **Security/integrity:** higher. **Reversible:** a migration, but not before launch.
+
+## D-008 — guardian_links; refresh-token reuse detection; time-limited support mode
+
+- **Decision (2026-12-07, Phase 2, merged from external review):** parent–child links live in a `guardian_links` table (not a column on students); presenting an already-rotated refresh token revokes the whole token family; SUPER_ADMIN support access is a separate, time-limited, explicitly granted mode recorded in `audit_logs`.
+- **Why:** a link table supports several parents per student and several students per parent; reuse detection turns a stolen refresh token into an alarm; a bounded support mode prevents silent snooping.
+- **Cost:** small. **Security:** higher. **Reversible:** yes.
+
+## D-009 — Teacher Studio / Secret Door deferral NOT adopted
+
+- **Decision (2026-12-07, Phase 2):** the external review proposed deferring Teacher Studio and Secret Door to after the first launch. **Not adopted.** Both remain in scope per the earlier approved decisions (Phase 3A-5 Teacher Studio Blueprint; Vertical Slice 1 Secret Door). Deferring them is the owner's call, not an architect's silent change.
+- **Why:** changing approved scope silently would break the phase record. The owner may still choose to defer either one, with the time impact documented.

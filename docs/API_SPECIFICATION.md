@@ -92,7 +92,7 @@
 |---|---|---|
 | POST | `/fees` | ORG_OWNER, ADMIN |
 | GET | `/fees?student_id=&status=` | ORG_OWNER, ADMIN |
-| POST | `/fees/{id}/payments` (idempotency-key header) | ORG_OWNER, ADMIN |
+| POST | `/fees/{id}/payments` (idempotency-key header; append-only — corrections are a new payment with `reversal_of`) | ORG_OWNER, ADMIN |
 | GET | `/fees/{id}/payments` | ORG_OWNER, ADMIN |
 | GET | `/finance/arrears` | ORG_OWNER, ADMIN |
 | GET | `/finance/collection-history` | ORG_OWNER, ADMIN |
@@ -113,3 +113,5 @@
 4. Writes run inside a transaction; a failure rolls everything back.
 5. Sensitive operations (grades, payments, attendance) lock the affected rows
    (`SELECT ... FOR UPDATE`) before changing them.
+6. Payments are append-only: no PATCH or DELETE endpoint exists for a payment;
+   a correction is a new payment row with `reversal_of` pointing at the original.

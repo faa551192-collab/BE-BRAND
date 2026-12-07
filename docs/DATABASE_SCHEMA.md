@@ -9,9 +9,14 @@
   `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
 - Every tenant-owned table: `organization_id UUID NOT NULL REFERENCES organizations(id)`,
   with an index on `organization_id`. No tenant row exists without an organization.
+- Composite foreign keys include `organization_id`: a child row references its
+  parent by `(parent_id, organization_id)`, so a row can never point at another
+  organization's row. Each tenant table therefore also carries
+  `UNIQUE (id, organization_id)` (in addition to its PK) so the composite
+  reference is legal.
 - Soft delete (`deleted_at TIMESTAMPTZ NULL`) only for `students` and `groups`.
   Everything else: foreign keys with `ON DELETE RESTRICT` unless stated.
-- Money: `NUMERIC(12,2)`, currency stored as `currency CHAR(3)` (default `EGP`).
+- Money: integer minor units (piasters for EGP; e.g. `15000` = 150.00 EGP). Never floats, never NUMERIC for money. Currency stored as `currency CHAR(3)` (default `EGP`). Marks/grades keep `NUMERIC(8,2)` (e.g. 7.5/10) — marks are not money.
 - All timestamps are UTC in the database; display converts to Africa/Cairo.
 
 ## Tables
@@ -56,10 +61,18 @@ One row = one user's role inside one organization. A user may belong to several 
 | full_name | TEXT NOT NULL | |
 | phone | TEXT | student phone (nullable for minors) |
 | parent_phone | TEXT | |
-| parent_user_id | UUID NULL FK → users | linked parent account (Phase 12) |
 | grade_level | TEXT NOT NULL | `prep1` / `prep2` / `prep3` (+ later stages) |
 | notes | TEXT | |
 | deleted_at | TIMESTAMPTZ NULL | soft delete |
+
+### guardian_links
+| column | type | notes |
+|---|---|---|
+| id | UUID PK | |
+| organization_id | UUID NOT NULL FK, index | |
+| parent_user_id | UUID NOT NULL FK → users, index | |
+| student_id | UUID NOT NULL FK → students, index | |
+| UNIQUE (parent_user_id, student_id) | | one parent linked once per student |
 
 ### groups
 | column | type | notes |
@@ -141,7 +154,7 @@ One row = one user's role inside one organization. A user may belong to several 
 | id | UUID PK | |
 | organization_id | UUID NOT NULL FK, index | |
 | student_id | UUID NOT NULL FK → students, index | |
-| amount | NUMERIC(12,2) NOT NULL CHECK (amount > 0) | |
+| amount | INTEGER NOT NULL CHECK (amount > 0) | piasters (minor units) |
 | currency | CHAR(3) NOT NULL DEFAULT 'EGP' | |
 | due_date | DATE | |
 | status | TEXT NOT NULL DEFAULT 'unpaid' | `unpaid` / `partial` / `paid` |
@@ -154,12 +167,15 @@ One row = one user's role inside one organization. A user may belong to several 
 | organization_id | UUID NOT NULL FK, index | |
 | fee_id | UUID NOT NULL FK → fees, index | |
 | student_id | UUID NOT NULL FK → students, index | |
-| amount | NUMERIC(12,2) NOT NULL CHECK (amount > 0) | |
+| amount | INTEGER NOT NULL CHECK (amount <> 0) | piasters; positive = received, negative = reversal/refund |
 | currency | CHAR(3) NOT NULL DEFAULT 'EGP' | |
 | method | TEXT NOT NULL | `cash` / `transfer` / `other` (MVP: manual) |
 | received_by | UUID NOT NULL FK → users | |
 | idempotency_key | TEXT UNIQUE | prevents double-charging on retry |
 | received_at | TIMESTAMPTZ NOT NULL DEFAULT now() | |
+| reversal_of | UUID NULL FK → payments | set when this row reverses another payment |
+
+**Append-only:** the app never UPDATEs or DELETEs a payment row; a correction is a new row with a negative amount and `reversal_of` set. A fee's status is derived from the sum of its payments.
 
 ### audit_logs (append-only)
 | column | type | notes |
@@ -181,7 +197,11 @@ One row = one user's role inside one organization. A user may belong to several 
 | token_hash | TEXT NOT NULL UNIQUE | SHA-256 of the token; the raw token is never stored |
 | expires_at | TIMESTAMPTZ NOT NULL | |
 | revoked_at | TIMESTAMPTZ NULL | |
+| replaced_by | UUID NULL FK → refresh_tokens | set when this token is rotated |
+| rotated_at | TIMESTAMPTZ NULL | when it was rotated |
 | created_at | TIMESTAMPTZ NOT NULL DEFAULT now() | |
+
+**Reuse detection:** presenting a token whose row already has `rotated_at` set (already used) revokes the whole token family for that user and logs a security event.
 
 ### password_resets
 | column | type | notes |
