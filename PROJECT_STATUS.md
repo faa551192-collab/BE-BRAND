@@ -1,7 +1,7 @@
 # PROJECT_STATUS.md — BE BRAND SaaS
 
 **Last updated:** Mon 2026-12-07 (EET)
-**Current phase:** PHASE 2 — Architecture & Threat Modeling (in progress)
+**Current phase:** PHASE 3 — Foundation (complete, awaiting owner approval for Phase 4)
 **Owner:** Mostafa Raafat (Be Brand)
 
 > This file records what was **verified** and what was **not verified**.
@@ -14,8 +14,8 @@
 |---|---|---|---|
 | 0 | Environment & Capability Audit | **PASSED (audit)** | See `docs/PHASE0_AUDIT.md`. Real commands run 2026-12-07. |
 | 1 | Product Discovery | **APPROVED** | Approved by owner 2026-12-07. `PRODUCT_REQUIREMENTS.md` is the approved scope. |
-| 2 | Architecture & Threat Modeling | **READY FOR REVIEW** | All 8 design docs written (architecture, DB schema, RBAC, threat model, security, API spec, test strategy, decision log). Awaiting owner approval to start Phase 3. |
-| 3 | Foundation | NOT STARTED | NOT BLOCKED — environment verified in this session (internet, GitHub, persistence all work); repo + App ready; PostgreSQL to be installed when Phase 3 starts. |
+| 2 | Architecture & Threat Modeling | **APPROVED** | Approved by owner 2026-12-07 (merged external-review improvements included). All 8 design docs + decision log are the approved Phase 2 baseline. |
+| 3 | Foundation | **COMPLETE** | Done 2026-12-07: PostgreSQL 16.15 installed; backend structure (FastAPI/SQLAlchemy 2.0/Alembic); first migration `de01f7c135e7` applied and verified (18 tables); 10/10 pytest pass on real Postgres; uvicorn smoke test OK; CI workflow added. See `docs/PHASE3_FOUNDATION.md`. Awaiting owner approval for Phase 4. |
 | 4 | Authentication & Authorization | NOT STARTED | |
 | 5 | Organization & Tenant Isolation | NOT STARTED | |
 | 6 | Core Management | NOT STARTED | |
@@ -41,11 +41,18 @@
 - Repo `faa551192-collab/BE-BRAND` exists (private); GitHub App installed and can read/write.
 - Initial skeleton pushed 2026-12-07 (commit `1961cc862f9fdd62b51dd3735818bda0588ffc05`) and verified by read-back (commit list + README content match local files).
 - External design review (owner-supplied, 2026-12-07) evaluated and merged into Phase 2 docs: integer money (piasters), append-only payments with reversals, composite FKs with organization_id, guardian_links, refresh-token reuse detection, RLS as defense-in-depth, time-limited support mode. The review's claim that Phase 3 is blocked was rejected — it described a different environment without internet/GitHub; this environment is verified working.
+- PostgreSQL 16.15 installed 2026-12-07 (apt); cluster `16/main` online on port 5432.
+- Dev DB `bebrand` + test DB `bebrand_test` created (user `bebrand`, `citext` extension in both); real `psql` connection verified for both.
+- Backend structure created: `backend/app` (config/db/main/models), Alembic, pytest suite. Pinned: fastapi 0.165.2, SQLAlchemy 2.1.10, alembic 1.20.1, asyncpg 0.32.0, pytest 9.2.0.
+- First migration `de01f7c135e7` applied (`alembic upgrade head`, `alembic current` → head); 18 tables verified with psql `\dt` (17 app tables + `alembic_version`); `payments.amount` is `integer`; composite FKs present on `group_enrollments`.
+- pytest: **10 passed, 0 failed** (1.18s) on real PostgreSQL — health, DB connection, migration up/down, money-integer, payment-reversal, tenant-isolation (query scoping + composite-FK rejection). See `docs/PHASE3_FOUNDATION.md` §4 (includes the 2 failures found and fixed during development).
+- Uvicorn smoke test: `GET /health` → `{"status":"ok","app":"BE BRAND SaaS"}`, `GET /health/db` → `{"status":"ok","database":"connected"}` (real HTTP).
+- CI workflow `.github/workflows/ci.yml` added (pytest + postgres:16 service on push/PR). First run happens on push; result to be checked on GitHub.
 
 ## NOT VERIFIED
 
-- GitHub App write access to a `BE-BRAND` repository (no repo exists yet to test against).
-- PostgreSQL, Docker, Flutter — not installed (installable; planned in later phases).
+- The CI run result on GitHub (workflow added in Phase 3; first run happens on push — check it on GitHub after the push).
+- Docker, Flutter — not installed (installable; planned in later phases).
 - Every phase decision listed in the original brief (Foundation, Phase 2A, 3A-2/4/5/6, 3B, Vertical Slice 1) — these are **historical records**, not proof of existing code. Each must be re-verified when re-implemented.
 
 ## Blockers
@@ -57,11 +64,12 @@
    (Chrome, `installations/new`, selected `BE-BRAND`). Access verified: the App
    now reads the repo (empty-repo `409` → after install, read works), and the
    initial skeleton was pushed (commit `1961cc86`) and verified by read-back.
-2. **No database yet.** PostgreSQL to be installed in Phase 3 (apt, sudo available).
+2. **No database yet.** PostgreSQL to be installed in Phase 3 (apt, sudo available). — RESOLVED 2026-12-07: PostgreSQL 16.15 installed, cluster online, dev + test DBs created, migration applied.
 
 ## Next steps
 
 1. ~~Owner creates the private `BE-BRAND` repo + installs the GitHub App on it.~~ Done 2026-12-07.
 2. ~~Push initial skeleton (README, this file, docs, structure) and verify.~~ Done 2026-12-07 (commit `1961cc86`).
 3. ~~Owner reviews `PRODUCT_REQUIREMENTS.md` (Phase 1 draft) → approve or correct.~~ Approved by owner 2026-12-07.
-4. Phase 2: Architecture & Threat Modeling — all docs written, awaiting owner approval → then Phase 3 (Foundation: code).
+4. ~~Phase 2: Architecture & Threat Modeling — all docs written, awaiting owner approval → then Phase 3 (Foundation: code).~~ Approved by owner 2026-12-07; Phase 3 in progress.
+5. ~~Phase 3: Foundation — PostgreSQL, backend structure, first migration, base tests + CI.~~ Complete 2026-12-07 (10/10 tests pass, migration `de01f7c135e7` verified). Awaiting owner approval to start Phase 4 (Authentication & Authorization).
