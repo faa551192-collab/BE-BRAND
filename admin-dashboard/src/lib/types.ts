@@ -272,3 +272,69 @@ export function resolveWatchUrl(watchUrl: string, apiBase: string): string {
     return watchUrl
   }
 }
+
+/** Phase 13: in-app notifications (server-created by domain events). */
+export interface NotificationItem {
+  id: string
+  organization_id: string
+  user_id: string
+  type: string
+  title: string
+  body: string
+  entity_type: string | null
+  entity_id: string | null
+  is_read: boolean
+  read_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** Phase 13: student report (GET /reports/students/{id}). */
+export interface StudentReportFinance {
+  total_fees: number
+  total_paid: number
+  total_outstanding: number
+  fees: Fee[]
+}
+
+export interface StudentReport {
+  student: Student
+  groups: { id: string; name: string; grade_level: string }[]
+  attendance: AttendanceSummaryRow
+  grades: GradeSummaryRow
+  recent_attendance: AttendanceRecord[]
+  finance: StudentReportFinance | null
+}
+
+/** Phase 13: group report (GET /reports/groups/{id}). */
+export interface GroupRosterRow {
+  student_id: string
+  full_name: string
+  grade_level: string
+  attendance_rate: number | null
+  attendance_total: number
+  present: number
+  absent: number
+  late: number
+  exams_taken: number
+  average_percentage: number | null
+}
+
+export interface GroupReport {
+  group: Group
+  roster: GroupRosterRow[]
+  exams: Exam[]
+  finance: { total_fees: number; total_paid: number; total_outstanding: number } | null
+}
+
+/** Phase 13: audit log row (GET /audit-logs). */
+export interface AuditLogEntry {
+  id: string
+  organization_id: string | null
+  actor_user_id: string | null
+  action: string
+  target_type: string | null
+  target_id: string | null
+  details: Record<string, unknown>
+  created_at: string
+}
