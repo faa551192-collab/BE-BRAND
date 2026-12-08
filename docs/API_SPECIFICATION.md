@@ -116,6 +116,29 @@
 | GET | `/reports/groups/{id}` | owner-scope read (student/parent: own/linked rows only; finance totals OWNER/ADMIN only) |
 | GET | `/audit-logs` | ORG_OWNER, ADMIN (own org); SUPER_ADMIN (platform) |
 
+### Subscriptions & platform (Phase 14)
+| Method | Path | Who |
+|---|---|---|
+| GET | `/platform/plans` | SUPER_ADMIN |
+| POST | `/platform/plans` | SUPER_ADMIN |
+| PATCH | `/platform/plans/{id}` | SUPER_ADMIN |
+| GET | `/platform/stats` | SUPER_ADMIN |
+| GET | `/platform/organizations?status=&q=&page=&per_page=` | SUPER_ADMIN |
+| GET | `/platform/organizations/{id}/subscription` | SUPER_ADMIN |
+| PATCH | `/platform/organizations/{id}/subscription` | SUPER_ADMIN |
+| GET | `/organizations/{id}/subscription` | ORG_OWNER, ADMIN (own org) |
+
+> **Phase 14 notes:** plans are configurable data (SUPER_ADMIN
+> manages them); the seeded plans are configurable defaults, not
+> owner-approved prices. Billing is `manual` by default; Stripe ids
+> are stored for a future test-mode wiring — no live Stripe call is
+> made. Status gates are backend-enforced (RBAC rule 7): trial/active
+> full writes within limits; past_due freezes growth (422) but
+> operate + pay still work; suspended/cancelled block every write
+> (403) while reads work. An expired trial is effectively past_due
+> (computed live). Every new org starts on a trial subscription
+> (default plan); pre-Phase-14 orgs get one lazily on first read.
+
 ### Reports & audit
 | Method | Path | Who |
 |---|---|---|
