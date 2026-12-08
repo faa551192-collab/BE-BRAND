@@ -73,6 +73,17 @@ class LinkGuardianRequest(BaseModel):
     parent_user_id: uuid.UUID
 
 
+class LinkStudentUserRequest(BaseModel):
+    user_id: uuid.UUID
+
+
+class StudentLinkOut(BaseModel):
+    student_id: uuid.UUID
+    user_id: uuid.UUID
+    user_email: str | None = None
+    user_full_name: str | None = None
+
+
 class GuardianOut(BaseModel):
     student_id: uuid.UUID
     parent_user_id: uuid.UUID
@@ -275,5 +286,63 @@ async def unlink_guardian(
         organization_id=organization_id,
         student_id=student_id,
         parent_user_id=parent_user_id,
+    )
+    return {"status": "ok"}
+
+
+# --- student link (Phase 12: the login user <-> student record link) -------
+
+@router.post(
+    "/{student_id}/student-link", response_model=StudentLinkOut,
+    status_code=201,
+)
+async def link_student_user(
+    student_id: uuid.UUID,
+    payload: LinkStudentUserRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    link = await core_service.link_student_user(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+        student_user_id=payload.user_id,
+    )
+    return StudentLinkOut(**link)
+
+
+@router.get("/{student_id}/student-link", response_model=StudentLinkOut)
+async def get_student_link(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    link = await core_service.get_student_link(
+        session, user=user, organization_id=organization_id, student_id=student_id
+    )
+    if link is None:
+        from app.errors import ApiError
+
+        raise ApiError(404, "not_found", "No student link for this student.")
+    return StudentLinkOut(**link)
+
+
+@router.delete("/{student_id}/student-link/{linked_user_id}")
+async def unlink_student_user(
+    student_id: uuid.UUID,
+    linked_user_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await core_service.unlink_student_user(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+        student_user_id=linked_user_id,
     )
     return {"status": "ok"}
