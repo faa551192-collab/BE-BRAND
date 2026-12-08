@@ -28,6 +28,7 @@ flutter-plugins-dependencies
 *.db
 *.sqlite3
 *.log
+storage/
 
 # IDE / OS
 .idea/
