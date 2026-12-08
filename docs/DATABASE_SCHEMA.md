@@ -29,8 +29,44 @@
 | slug | TEXT NOT NULL UNIQUE | URL-safe identifier |
 | phone | TEXT | |
 | address | TEXT | |
-| subscription_status | TEXT NOT NULL DEFAULT 'trial' | `trial` / `active` / `past_due` / `suspended` (billing in Phase 14) |
+| subscription_status | TEXT NOT NULL DEFAULT 'trial' | `trial` / `active` / `past_due` / `suspended` (billing, Phase 14; cached copy of the subscription's effective status — `cancelled` maps to `suspended` here) |
 | settings | JSONB NOT NULL DEFAULT '{}' | org settings (Phase 6+) |
+
+### subscription_plans (Phase 14)
+
+| column | type | notes |
+|---|---|---|
+| id | UUID PK | |
+| name | TEXT NOT NULL | display name |
+| slug | TEXT NOT NULL UNIQUE | URL-safe identifier |
+| description | TEXT | |
+| price_monthly_piasters | INTEGER NOT NULL DEFAULT 0 | integer piasters (D-007); 29900 = 299.00 EGP |
+| currency | TEXT NOT NULL DEFAULT 'EGP' | |
+| trial_days | INTEGER NOT NULL DEFAULT 14 | |
+| max_students | INTEGER | NULL = unlimited |
+| max_groups | INTEGER | NULL = unlimited |
+| max_teachers | INTEGER | NULL = unlimited |
+| max_video_lessons | INTEGER | NULL = unlimited |
+| is_active | BOOLEAN NOT NULL DEFAULT true | an inactive plan cannot be assigned; a plan in use cannot be deactivated |
+| is_default | BOOLEAN NOT NULL DEFAULT false | exactly one default plan (the trial entry point) |
+
+Seeded defaults (configurable, NOT owner-approved prices — see DECISION_LOG D-010): Starter (0, 14d, 50/5/2/10, default), Growth (29900, 14d, 300/20/10/100), Pro (59900, 14d, unlimited).
+
+### subscriptions (Phase 14)
+
+| column | type | notes |
+|---|---|---|
+| id | UUID PK | |
+| organization_id | UUID NOT NULL UNIQUE, FK organizations.id | one current subscription per org |
+| plan_id | UUID NOT NULL, FK subscription_plans.id | |
+| status | TEXT NOT NULL DEFAULT 'trial' | `trial` / `active` / `past_due` / `cancelled` / `suspended` (CHECK) |
+| provider | TEXT NOT NULL DEFAULT 'manual' | `manual` / `stripe` (no live Stripe call in Phase 14) |
+| provider_customer_id | TEXT | Stripe customer id (future test-mode wiring) |
+| provider_subscription_id | TEXT | Stripe subscription id (future test-mode wiring) |
+| trial_ends_at | TIMESTAMPTZ | trial expiry; effective status is computed live |
+| current_period_start | TIMESTAMPTZ | |
+| current_period_end | TIMESTAMPTZ | |
+| cancelled_at | TIMESTAMPTZ | set when status becomes `cancelled` |
 
 ### users
 | column | type | notes |
@@ -223,8 +259,11 @@ One row = one user's role inside one organization. A user may belong to several 
 
 ## What this schema deliberately does NOT include yet
 
-- Subscriptions/billing tables (Phase 14).
 - File attachments (Phase 13) — added with their own tables, always with
   `organization_id` and an owner check.
 - Notifications (Phase 13).
-- Branches (Phase 14, Phase 3 scope).
+- Branches (Phase 14, Phase 3 scope) — deferred; no branch endpoints
+  exist in the API spec, needs an owner decision + spec.
+
+Subscriptions/billing tables were added in Phase 14 (`subscription_plans`,
+`subscriptions` — see above).
