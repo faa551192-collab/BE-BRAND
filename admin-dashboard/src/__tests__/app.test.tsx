@@ -1,0 +1,253 @@
+/**
+ * Admin dashboard tests (Vitest + React Testing Library, jsdom).
+ * The backend is mocked at the fetch level: these tests prove the UI renders
+ * real API shapes, handles loading/empty/error states, and gates by role.
+ * The real backend is exercised by the smoke check in docs/PHASE10_ADMIN_WEB.md.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import App from '../App'
+
+const ORG_ID = '11111111-1111-1111-1111-111111111111'
+
+const ME_OWNER = {
+  id: 'user-1',
+  email: 'owner@example.com',
+  full_name: 'مالك المنظمة',
+  is_super_admin: false,
+  memberships: [{ organization_id: ORG_ID, role: 'ORGANIZATION_OWNER' }],
+}
+
+const ME_TEACHER = {
+  id: 'user-2',
+  email: 'teacher@example.com',
+  full_name: 'معلم',
+  is_super_admin: false,
+  memberships: [{ organization_id: ORG_ID, role: 'TEACHER' }],
+}
+
+const TOKENS = {
+  access_token: 'access-token',
+  refresh_token: 'refresh-token',
+  token_type: 'bearer',
+  expires_in: 900,
+}
+
+const STUDENTS_PAGE = {
+  items: [
+    {
+      id: 's1',
+      organization_id: ORG_ID,
+      full_name: 'أحمد محمد',
+      phone: '01000000001',
+      parent_phone: '01000000002',
+      grade_level: 'prep1',
+      notes: null,
+      created_at: '2026-12-08T10:00:00Z',
+      updated_at: '2026-12-08T10:00:00Z',
+    },
+    {
+      id: 's2',
+      organization_id: ORG_ID,
+      full_name: 'سارة علي',
+      phone: null,
+      parent_phone: null,
+      grade_level: 'prep2',
+      notes: null,
+      created_at: '2026-12-08T10:00:00Z',
+      updated_at: '2026-12-08T10:00:00Z',
+    },
+  ],
+  total: 2,
+  page: 1,
+  per_page: 20,
+}
+
+const ORG = {
+  id: ORG_ID,
+  name: 'مركز النور',
+  slug: 'al-nour',
+  phone: '01000000000',
+  address: 'منطي',
+  subscription_status: 'active',
+  settings: {},
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function installFetch(me: typeof ME_OWNER | typeof ME_TEACHER, opts: { loginOk?: boolean } = {}) {
+  const calls: string[] = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    calls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/auth/login')) {
+      if (opts.loginOk === false) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'بيانات الدخول غير صحيحة' } },
+          401,
+        )
+      }
+      return jsonResponse(TOKENS)
+    }
+    if (url.endsWith('/auth/me')) return jsonResponse(me)
+    if (url.includes(`/organizations/${ORG_ID}`) && !url.includes('/members')) {
+      return jsonResponse(ORG)
+    }
+    if (url.includes('/members')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/students')) return jsonResponse(STUDENTS_PAGE)
+    if (url.includes('/finance/arrears')) {
+      return jsonResponse({ items: [], total: 0, total_outstanding: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/fees')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/groups')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/exams')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/attendance')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { fetchMock, calls }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.stubGlobal('scrollTo', vi.fn())
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('login', () => {
+  it('renders the login form', async () => {
+    installFetch(ME_OWNER)
+    render(<App />)
+    expect(await screen.findByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(screen.getByLabelText('كلمة المرور')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /دخول/ })).toBeInTheDocument()
+    expect(screen.getByText('لوحة تحكم Be Brand — إدارة المنظمة')).toBeInTheDocument()
+  })
+
+  it('shows the backend error on wrong credentials', async () => {
+    installFetch(ME_OWNER, { loginOk: false })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'bad@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'wrong')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    expect(await screen.findByText('بيانات الدخول غير صحيحة')).toBeInTheDocument()
+  })
+
+  it('logs in and lands on the dashboard with real student data', async () => {
+    installFetch(ME_OWNER)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    // Dashboard shows the org stats and the two mocked students.
+    expect(await screen.findByText('أحمد محمد')).toBeInTheDocument()
+    expect(screen.getByText('سارة علي')).toBeInTheDocument()
+  })
+})
+
+describe('role gating', () => {
+  it('hides the Finance nav item for a TEACHER (finance is OWNER/ADMIN only)', async () => {
+    installFetch(ME_TEACHER)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'teacher@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    await screen.findByText('أحمد محمد')
+    const nav = screen.getByRole('navigation')
+    expect(within(nav).queryByText('المالية')).toBeNull()
+    expect(within(nav).getByText('الطلاب')).toBeInTheDocument()
+  })
+
+  it('shows the Finance nav item for an ORGANIZATION_OWNER', async () => {
+    installFetch(ME_OWNER)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    await screen.findByText('أحمد محمد')
+    const nav = screen.getByRole('navigation')
+    expect(within(nav).getByText('المالية')).toBeInTheDocument()
+  })
+})
+
+describe('students page', () => {
+  it('renders the student list from the API and opens the detail view', async () => {
+    installFetch(ME_OWNER)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    await screen.findByText('أحمد محمد')
+    await user.click(screen.getByRole('link', { name: 'الطلاب' }))
+    await waitFor(() => {
+      expect(screen.getByText('بحث وإضافة وتعديل الطلاب')).toBeInTheDocument()
+    })
+    // Open the detail modal for the first student.
+    await user.click(screen.getByText('أحمد محمد'))
+    expect(await screen.findByText('أولياء الأمور المرتبطون')).toBeInTheDocument()
+  })
+
+  it('shows the empty state when the API returns no students', async () => {
+    const { fetchMock } = installFetch(ME_OWNER)
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
+      if (url.endsWith('/auth/me')) return jsonResponse(ME_OWNER)
+      if (url.includes(`/organizations/${ORG_ID}`)) return jsonResponse(ORG)
+      if (url.includes('/students')) {
+        return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+      }
+      if (url.includes('/finance/arrears')) {
+        return jsonResponse({ items: [], total: 0, total_outstanding: 0, page: 1, per_page: 20 })
+      }
+      if (url.includes('/fees')) {
+        return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+      }
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    await user.click(await screen.findByRole('link', { name: 'الطلاب' }))
+    expect(await screen.findByText('لا توجد بيانات بعد')).toBeInTheDocument()
+  })
+})
+
+describe('api client', () => {
+  it('sends the organization_id selector on list calls', async () => {
+    const { calls } = installFetch(ME_OWNER)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.click(screen.getByRole('button', { name: /دخول/ }))
+    await screen.findByText('أحمد محمد')
+    expect(calls.some((c) => c.includes(`/students?`) && c.includes(`organization_id=${ORG_ID}`))).toBe(true)
+  })
+})
