@@ -30,7 +30,7 @@ const NAV = [
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
-  const { org, canSeeFinance, canManageOrg, isTeacher } = useAuth()
+  const { org, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent } = useAuth()
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
@@ -51,10 +51,24 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           // assistants never see the Organizations page (its members list
           // is OWNER/ADMIN-only in the API).
           if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg) return null
+          // Phase 12: students and parents see ONLY their home page — the
+          // admin pages are hidden from them (the backend forbids them
+          // there anyway; the nav just doesn't offer what they can't do).
+          if ((isStudent || isParent) && item.labelKey !== 'dashboard') return null
           const Icon = item.icon
-          // Phase 11: the home item is the teacher workspace for teachers.
+          // Phase 11–12: the home item is the workspace for teachers, the
+          // student's own page for students, and the children page for
+          // parents.
           const label =
-            item.labelKey === 'dashboard' && isTeacher ? t.teacherHome : t[item.labelKey]
+            item.labelKey === 'dashboard'
+              ? isStudent
+                ? t.studentHome
+                : isParent
+                  ? t.parentHome
+                  : isTeacher
+                    ? t.teacherHome
+                    : t[item.labelKey]
+              : t[item.labelKey]
           return (
             <NavLink
               key={item.to}
