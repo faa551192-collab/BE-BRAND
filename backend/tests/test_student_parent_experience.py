@@ -220,7 +220,9 @@ async def test_student_self_service_journey(session, client):
     )
     assert r.status_code == 403, r.text
 
-    # A student may NOT write, export, or see finance (RBAC rule 4).
+    # A student may NOT write or export — but (Phase 13 rule 4 change)
+    # they CAN read their own finance: no fees exist for this student
+    # yet, so the scoped lists come back empty (200 + total 0).
     r = await client.patch(
         f"/api/v1/students/{ctx['student']['id']}?organization_id={org.id}",
         json={"phone": "01099999999"},
@@ -234,11 +236,13 @@ async def test_student_self_service_journey(session, client):
     r = await client.get(
         f"/api/v1/fees?organization_id={org.id}", headers=st
     )
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] == 0, r.text
     r = await client.get(
         f"/api/v1/finance/arrears?organization_id={org.id}", headers=st
     )
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] == 0, r.text
     r = await client.get(
         f"/api/v1/learning-materials?organization_id={org.id}", headers=st
     )
@@ -303,11 +307,14 @@ async def test_parent_sees_only_linked_children(session, client):
     )
     assert r.status_code == 403, r.text
 
-    # A parent never sees finance (RBAC rule 4) and cannot use /me/student.
+    # A parent CAN read their linked children's finance (Phase 13
+    # rule 4 change) — no fees exist for the child yet, so the scoped
+    # list comes back empty — but still cannot use /me/student.
     r = await client.get(
         f"/api/v1/fees?organization_id={org.id}", headers=pt
     )
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] == 0, r.text
     r = await client.get(
         f"/api/v1/me/student?organization_id={org.id}", headers=pt
     )
