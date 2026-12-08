@@ -14,6 +14,7 @@ dist/
 build/
 .vite/
 *.local
+*.tsbuildinfo
 
 # Flutter
 .dart_tool/
