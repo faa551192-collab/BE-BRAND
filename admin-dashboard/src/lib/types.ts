@@ -338,3 +338,71 @@ export interface AuditLogEntry {
   details: Record<string, unknown>
   created_at: string
 }
+
+/** Phase 14: subscription plans + subscriptions. Money is integer
+ * piasters; a NULL limit means unlimited. */
+export interface SubscriptionPlan {
+  id: string
+  name: string
+  slug: string
+  description: string | null
+  price_monthly_piasters: number
+  currency: string
+  trial_days: number
+  max_students: number | null
+  max_groups: number | null
+  max_teachers: number | null
+  max_video_lessons: number | null
+  is_active: boolean
+  is_default: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface UsageEntry {
+  used: number
+  limit: number | null
+}
+
+export interface Subscription {
+  id: string
+  organization_id: string
+  plan_id: string
+  plan_name: string
+  plan_slug: string
+  status: string
+  effective_status: string
+  provider: string
+  trial_ends_at: string | null
+  current_period_start: string | null
+  current_period_end: string | null
+  cancelled_at: string | null
+  trial_days_left: number | null
+  usage: Record<string, UsageEntry>
+  created_at: string
+  updated_at: string
+}
+
+export interface PlatformOrgRow {
+  organization_id: string
+  name: string
+  slug: string
+  subscription_status: string
+  stored_status: string
+  plan_name: string
+  plan_slug: string
+  trial_ends_at: string | null
+  students_count: number
+  created_at: string
+}
+
+export interface PlatformStats {
+  total_organizations: number
+  organizations_by_status: Record<string, number>
+  total_users: number
+  total_students: number
+  total_groups: number
+  total_teachers: number
+  total_payments_received_piasters: number
+  total_plans: number
+}
