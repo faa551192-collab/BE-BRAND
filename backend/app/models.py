@@ -553,6 +553,53 @@ class AuditLog(Base, CreatedOnlyMixin):
     )
 
 
+class Notification(Base, BaseMixin):
+    """In-app notification for one recipient user in one organization
+    (Phase 13). Rows are created server-side only by domain events
+    (grade posted, exam created, absence, fee created, payment
+    received/reversed) — there is no public POST endpoint, so a client
+    can never spoof a notification for someone else. A recipient reads
+    only their own rows; marking another user's notification read is a
+    404, never a leak. Types: grade_posted, exam_created, absence,
+    fee_due, payment_received, payment_reversed."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_notifications_id_organization_id"
+        ),
+        Index(
+            "ix_notifications_org_user_created",
+            "organization_id",
+            "user_id",
+            "created_at",
+        ),
+        Index("ix_notifications_user_unread", "user_id", "is_read"),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    # The recipient user (a student account via student_links, or a
+    # parent account via guardian_links).
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    type: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    entity_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class RefreshToken(Base, CreatedOnlyMixin):
     """Rotating refresh tokens, stored hashed (SHA-256). Reuse detection:
     presenting a token whose row already has `rotated_at` set revokes the
