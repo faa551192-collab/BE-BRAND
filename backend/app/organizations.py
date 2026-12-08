@@ -34,6 +34,12 @@ from app.auth import (
 )
 from app.errors import ApiError
 from app.models import Organization, OrganizationMembership, User
+from app.subscriptions import (
+    check_limit,
+    create_trial_subscription,
+    require_growth_allowed,
+    require_writes_allowed,
+)
 from app.tenancy import require_org_member
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -153,6 +159,9 @@ async def create_organization(
         )
         session.add(org)
         await session.flush()
+        # Phase 14: every new org starts on a trial subscription (default
+        # plan). The org row's subscription_status is 'trial' either way.
+        await create_trial_subscription(session, org)
         await register_user(
             session,
             email=owner_email,
@@ -204,6 +213,8 @@ async def update_organization(
     """ORG_OWNER / ADMIN only. Only name/phone/address/settings change;
     slug and subscription_status are immutable here."""
     await _require_manage_access(session, user, organization_id)
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     org = await _org_or_404(session, organization_id)
     if name is not None:
         if not name.strip():
@@ -291,6 +302,12 @@ async def add_member(
     caller_membership = await _require_manage_access(session, user, organization_id)
     if role not in ORG_ROLES:
         raise ApiError(422, "validation_error", "Invalid role.")
+    # Phase 14: adding a member is growth (past_due freezes it,
+    # suspended/cancelled blocks it); a new TEACHER also counts
+    # against the plan's teacher limit.
+    await require_growth_allowed(session, organization_id)
+    if role == "TEACHER":
+        await check_limit(session, organization_id, "teachers")
     if role == "ORGANIZATION_OWNER" and caller_membership.role != "ORGANIZATION_OWNER":
         raise ApiError(
             403,
@@ -374,6 +391,8 @@ async def change_member_role(
     caller_membership = await _require_manage_access(session, user, organization_id)
     if new_role not in ORG_ROLES:
         raise ApiError(422, "validation_error", "Invalid role.")
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     if target_user_id == user.id:
         raise ApiError(
             403, "forbidden", "You cannot change your own role."
@@ -430,6 +449,8 @@ async def remove_member(
     the last owner cannot be removed (409). Only the membership row is
     deleted — the user account survives (it may belong to other orgs)."""
     await _require_manage_access(session, user, organization_id)
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     if target_user_id == user.id:
         raise ApiError(
             403, "forbidden", "You cannot remove yourself."
