@@ -14,6 +14,8 @@ import Groups from './pages/Groups'
 import Attendance from './pages/Attendance'
 import Exams from './pages/Exams'
 import Finance from './pages/Finance'
+import Notifications from './pages/Notifications'
+import Reports from './pages/Reports'
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -50,6 +52,8 @@ export default function App() {
               <Route path="attendance" element={<Attendance />} />
               <Route path="exams" element={<Exams />} />
               <Route path="finance" element={<Finance />} />
+              <Route path="notifications" element={<Notifications />} />
+              <Route path="reports" element={<Reports />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
