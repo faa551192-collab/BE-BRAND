@@ -78,3 +78,14 @@ person can be a TEACHER in one organization and a PARENT in another.
    automatically; it is never open-ended.
 6. **Role escalation is impossible via the API:** only ORGANIZATION_OWNER and
    ADMIN can change roles, and nobody can raise their own role.
+7. **Subscription state gates writes (Phase 14, backend-enforced):**
+   trial / active = full writes within the plan's limits; past_due =
+   growth frozen (no new students, groups, teachers, lessons, members
+   — 422 `subscription_past_due`) but the org can still operate and
+   pay; suspended / cancelled = every write 403
+   (`subscription_suspended`), reads still work. Plan limits are
+   checked on creation (students, groups, teachers, video lessons,
+   import) with 422 `plan_limit_reached`. An expired trial is
+   effectively past_due (computed live from `trial_ends_at`). A
+   SUPER_ADMIN with an active support grant is still blocked by the
+   org's subscription — support never bypasses billing state.
