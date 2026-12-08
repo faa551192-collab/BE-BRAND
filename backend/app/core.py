@@ -39,7 +39,7 @@ evaluated for assistants):
 import csv
 import io
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +48,7 @@ from app.audit import log_audit
 from app.auth import super_admin_has_support
 from app.errors import ApiError
 from app.models import (
+    AttendanceRecord,
     Group,
     GroupEnrollment,
     GuardianLink,
@@ -1295,3 +1296,633 @@ async def export_students_csv(
              s.notes or ""]
         )
     return buf.getvalue()
+
+
+# --- attendance (Phase 7) --------------------------------------------------
+
+ATTENDANCE_STATUSES = {"present", "absent", "late"}
+
+_RECORD_ATTENDANCE_ROLES = {"ORGANIZATION_OWNER", "ADMIN", "TEACHER", "ASSISTANT"}
+_PATCH_ATTENDANCE_ROLES = {"ORGANIZATION_OWNER", "ADMIN", "TEACHER"}
+
+
+def _validate_attendance_status(status: str) -> str:
+    value = status.strip().lower()
+    if value not in ATTENDANCE_STATUSES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "status must be one of: present, absent, late.",
+        )
+    return value
+
+
+def _validate_session_date(session_date: date) -> date:
+    if session_date > date.today():
+        raise ApiError(
+            422,
+            "validation_error",
+            "session_date must not be in the future.",
+        )
+    return session_date
+
+
+def _validate_date_range(
+    date_from: date | None, date_to: date | None
+) -> None:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ApiError(
+            422,
+            "validation_error",
+            "date_from must not be after date_to.",
+        )
+
+
+async def _check_record_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> None:
+    """Who may record attendance for a group: OWNER/ADMIN, the group's
+    own teacher, or an assistant (org-scoped, documented scope
+    clarification from Phase 6)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER":
+        if group.teacher_user_id == user.id:
+            return
+    elif role == "ASSISTANT":
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to record attendance for this group.",
+    )
+
+
+async def _attendance_read_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group | None = None,
+    student: Student | None = None,
+) -> None:
+    """Role check for reading attendance rows. OWNER/ADMIN read all;
+    TEACHER reads only their own groups; ASSISTANT reads org-wide
+    (Phase 6 scope clarification); PARENT reads only linked children;
+    STUDENT has no user<->student link, so no read scope (Phase 12)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return
+    if role == "TEACHER":
+        if group is not None:
+            # A pinned group must be the teacher's own.
+            if group.teacher_user_id == user.id:
+                return
+        elif student is not None:
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        else:
+            # No filter pinned: the list/summary query restricts to
+            # the teacher's own groups itself.
+            return
+    elif role == "PARENT":
+        if student is not None:
+            # A pinned student must be one of the parent's children.
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        else:
+            # Group pinned or nothing pinned: the list/summary query
+            # restricts to the parent's linked children itself.
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to read attendance.",
+    )
+
+
+def _attendance_out(
+    record: AttendanceRecord,
+    student_name: str | None = None,
+    group_name: str | None = None,
+) -> dict:
+    return {
+        "id": record.id,
+        "organization_id": record.organization_id,
+        "group_id": record.group_id,
+        "student_id": record.student_id,
+        "student_name": student_name,
+        "group_name": group_name,
+        "session_date": record.session_date,
+        "status": record.status,
+        "recorded_by": record.recorded_by,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+    }
+
+
+async def _attendance_names(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    records: list[AttendanceRecord],
+) -> tuple[dict, dict]:
+    """Batch-load student/group display names for a page of records."""
+    student_ids = {r.student_id for r in records}
+    group_ids = {r.group_id for r in records}
+    student_names: dict = {}
+    group_names: dict = {}
+    if student_ids:
+        rows = (
+            await session.execute(
+                select(Student.id, Student.full_name).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                )
+            )
+        ).all()
+        student_names = {row[0]: row[1] for row in rows}
+    if group_ids:
+        rows = (
+            await session.execute(
+                select(Group.id, Group.name).where(
+                    Group.organization_id == organization_id,
+                    Group.id.in_(group_ids),
+                )
+            )
+        ).all()
+        group_names = {row[0]: row[1] for row in rows}
+    return student_names, group_names
+
+
+async def _enrolled_student_ids(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    """Non-deleted students enrolled in one group."""
+    rows = (
+        await session.execute(
+            select(GroupEnrollment.student_id)
+            .join(Student, Student.id == GroupEnrollment.student_id)
+            .where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.group_id == group_id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    return set(rows)
+
+
+async def record_attendance(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    session_date: date,
+    records: list[dict],
+) -> list[dict]:
+    """Record (or re-mark) one session for a whole group, in one
+    transaction (API_SPECIFICATION.md §2 Attendance, §3 rules 4-5).
+
+    OWNER/ADMIN, the group's own teacher, or an assistant. Every
+    student must be enrolled (non-deleted) in the group; one bad row
+    rejects the whole session (422, nothing written). Re-marking a
+    student already recorded for this session updates the row instead
+    of duplicating it (UNIQUE group_id/student_id/session_date), so
+    the endpoint is idempotent per session.
+    """
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _check_record_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    _validate_session_date(session_date)
+    if not records:
+        raise ApiError(
+            422,
+            "validation_error",
+            "records must contain at least one student.",
+        )
+    seen: set[uuid.UUID] = set()
+    payload: list[tuple[uuid.UUID, str]] = []
+    for item in records:
+        student_id = item["student_id"]
+        if student_id in seen:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Duplicate student in records.",
+            )
+        seen.add(student_id)
+        payload.append(
+            (student_id, _validate_attendance_status(item["status"]))
+        )
+    enrolled = await _enrolled_student_ids(session, organization_id, group.id)
+    for student_id, _status in payload:
+        if student_id not in enrolled:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Every student must be enrolled in this group.",
+            )
+    # Lock this session's rows before changing them (spec §3 rule 5).
+    existing_rows = (
+        await session.execute(
+            select(AttendanceRecord)
+            .where(
+                AttendanceRecord.organization_id == organization_id,
+                AttendanceRecord.group_id == group.id,
+                AttendanceRecord.session_date == session_date,
+            )
+            .with_for_update()
+        )
+    ).scalars().all()
+    by_student = {row.student_id: row for row in existing_rows}
+    created = 0
+    updated = 0
+    out_records: list[AttendanceRecord] = []
+    for student_id, status in payload:
+        row = by_student.get(student_id)
+        if row is None:
+            row = AttendanceRecord(
+                organization_id=organization_id,
+                group_id=group.id,
+                student_id=student_id,
+                session_date=session_date,
+                status=status,
+                recorded_by=user.id,
+            )
+            session.add(row)
+            created += 1
+        else:
+            row.status = status
+            row.recorded_by = user.id
+            updated += 1
+        out_records.append(row)
+    await session.flush()
+    await log_audit(
+        session,
+        action="attendance.recorded",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="group",
+        target_id=group.id,
+        details={
+            "session_date": session_date.isoformat(),
+            "created": created,
+            "updated": updated,
+        },
+    )
+    await session.commit()
+    for row in out_records:
+        await session.refresh(row)
+    student_names, group_names = await _attendance_names(
+        session, organization_id, out_records
+    )
+    return [
+        _attendance_out(
+            row,
+            student_names.get(row.student_id),
+            group_names.get(row.group_id),
+        )
+        for row in out_records
+    ]
+
+
+async def list_attendance(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    student_id: uuid.UUID | None = None,
+    session_date: date | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read (API_SPECIFICATION.md §2 Attendance).
+    TEACHER sees only their own groups; ASSISTANT reads org-wide;
+    PARENT sees only linked children; STUDENT has no read scope."""
+    _validate_date_range(date_from, date_to)
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    student = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    if student_id is not None:
+        student = await load_org_row(
+            session, Student, student_id, organization_id
+        )
+        _check_not_deleted(student, "Student")
+    await _attendance_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        student=student,
+    )
+    stmt = scoped_select(AttendanceRecord, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(AttendanceRecord.group_id == group_id)
+    if student_id is not None:
+        stmt = stmt.where(AttendanceRecord.student_id == student_id)
+    if session_date is not None:
+        stmt = stmt.where(AttendanceRecord.session_date == session_date)
+    if date_from is not None:
+        stmt = stmt.where(AttendanceRecord.session_date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(AttendanceRecord.session_date <= date_to)
+    if role == "TEACHER":
+        own_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        if not own_groups:
+            return [], 0
+        stmt = stmt.where(AttendanceRecord.group_id.in_(own_groups))
+    elif role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(AttendanceRecord.student_id.in_(allowed))
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(
+                AttendanceRecord.session_date.desc(),
+                AttendanceRecord.created_at.desc(),
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    records = list(rows)
+    student_names, group_names = await _attendance_names(
+        session, organization_id, records
+    )
+    return [
+        _attendance_out(
+            row,
+            student_names.get(row.student_id),
+            group_names.get(row.group_id),
+        )
+        for row in records
+    ], total
+
+
+async def get_attendance(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    record_id: uuid.UUID,
+) -> dict:
+    record = await load_org_row(
+        session, AttendanceRecord, record_id, organization_id
+    )
+    group = await load_org_row(
+        session, Group, record.group_id, organization_id
+    )
+    student = await load_org_row(
+        session, Student, record.student_id, organization_id
+    )
+    await _attendance_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        student=student,
+    )
+    student_names, group_names = await _attendance_names(
+        session, organization_id, [record]
+    )
+    return _attendance_out(
+        record,
+        student_names.get(record.student_id),
+        group_names.get(record.group_id),
+    )
+
+
+async def update_attendance(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    record_id: uuid.UUID,
+    status: str,
+) -> dict:
+    """PATCH one record (API_SPECIFICATION.md §2 Attendance).
+    OWNER/ADMIN or the group's own teacher — assistants may record a
+    session but may not correct single rows (spec)."""
+    status = _validate_attendance_status(status)
+    record = await load_org_row(
+        session, AttendanceRecord, record_id, organization_id
+    )
+    group = await load_org_row(
+        session, Group, record.group_id, organization_id
+    )
+    _check_not_deleted(group, "Group")
+    role = await _resolve_role(session, user, organization_id)
+    if role == "TEACHER":
+        if group.teacher_user_id != user.id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission for this resource.",
+            )
+    elif role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to update attendance.",
+        )
+    # Lock the row before changing it (spec §3 rule 5).
+    locked = (
+        await session.execute(
+            select(AttendanceRecord)
+            .where(AttendanceRecord.id == record.id)
+            .with_for_update()
+        )
+    ).scalar_one()
+    locked.status = status
+    locked.recorded_by = user.id
+    await log_audit(
+        session,
+        action="attendance.updated",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="attendance_record",
+        target_id=record.id,
+        details={
+            "group_id": str(group.id),
+            "session_date": record.session_date.isoformat(),
+            "status": status,
+        },
+    )
+    await session.commit()
+    await session.refresh(locked)
+    student_names, group_names = await _attendance_names(
+        session, organization_id, [locked]
+    )
+    return _attendance_out(
+        locked,
+        student_names.get(locked.student_id),
+        group_names.get(locked.group_id),
+    )
+
+
+async def attendance_summary(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    student_id: uuid.UUID | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Per-student attendance statistics: present / absent / late /
+    total / rate (rate = (present + late) / total, null when nothing
+    is recorded yet). Students with no records still appear, with
+    total 0 — a student who never attended must be visible.
+
+    Scope follows the list endpoint: OWNER/ADMIN/ASSISTANT org-wide,
+    TEACHER their own groups, PARENT their linked children."""
+    _validate_date_range(date_from, date_to)
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    student = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    if student_id is not None:
+        student = await load_org_row(
+            session, Student, student_id, organization_id
+        )
+        _check_not_deleted(student, "Student")
+    await _attendance_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        student=student,
+    )
+    if student is not None:
+        students = [student]
+    elif group is not None:
+        enrolled = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+        if role == "PARENT":
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            enrolled &= allowed
+        if not enrolled:
+            return [], 0
+        students = (
+            await session.execute(
+                select(Student).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(enrolled),
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+    else:
+        stmt = scoped_select(Student, organization_id)
+        if role == "TEACHER":
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if not allowed:
+                return [], 0
+            stmt = stmt.where(Student.id.in_(allowed))
+        elif role == "PARENT":
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if not allowed:
+                return [], 0
+            stmt = stmt.where(Student.id.in_(allowed))
+        students = (
+            await session.execute(stmt.order_by(Student.created_at.desc()))
+        ).scalars().all()
+    total = len(students)
+    page_students = students[(page - 1) * per_page : page * per_page]
+    if not page_students:
+        return [], total
+    counts_stmt = (
+        select(
+            AttendanceRecord.student_id,
+            AttendanceRecord.status,
+            func.count(),
+        )
+        .where(
+            AttendanceRecord.organization_id == organization_id,
+            AttendanceRecord.student_id.in_([s.id for s in page_students]),
+        )
+        .group_by(AttendanceRecord.student_id, AttendanceRecord.status)
+    )
+    if group_id is not None:
+        counts_stmt = counts_stmt.where(
+            AttendanceRecord.group_id == group_id
+        )
+    if date_from is not None:
+        counts_stmt = counts_stmt.where(
+            AttendanceRecord.session_date >= date_from
+        )
+    if date_to is not None:
+        counts_stmt = counts_stmt.where(
+            AttendanceRecord.session_date <= date_to
+        )
+    count_rows = (await session.execute(counts_stmt)).all()
+    counts: dict[uuid.UUID, dict[str, int]] = {}
+    for sid, status, count in count_rows:
+        counts.setdefault(sid, {"present": 0, "absent": 0, "late": 0})
+        counts[sid][status] = count
+    items = []
+    for s in page_students:
+        c = counts.get(s.id, {"present": 0, "absent": 0, "late": 0})
+        total_marked = c["present"] + c["absent"] + c["late"]
+        rate = (
+            round((c["present"] + c["late"]) / total_marked, 2)
+            if total_marked
+            else None
+        )
+        items.append(
+            {
+                "student_id": s.id,
+                "full_name": s.full_name,
+                "grade_level": s.grade_level,
+                "present": c["present"],
+                "absent": c["absent"],
+                "late": c["late"],
+                "total": total_marked,
+                "rate": rate,
+            }
+        )
+    return items, total
