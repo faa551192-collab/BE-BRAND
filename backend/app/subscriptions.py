@@ -1,0 +1,799 @@
+"""Subscription service (Phase 14) — plans, subscriptions, limits,
+enforcement.
+
+Implements the Phase 2 design fragments that point at Phase 14:
+- docs/DATABASE_SCHEMA.md — organizations.subscription_status
+  (trial / active / past_due / suspended) and "Subscriptions/billing
+  tables (Phase 14)".
+- docs/RBAC_MATRIX.md rule 5 — platform administration (organizations,
+  subscriptions, platform stats) is SUPER_ADMIN scope; support access
+  never bypasses billing state.
+- docs/PHASE0_AUDIT.md — "PHASE 14 — Subscription & Commercial
+  Readiness — plans, billing, limits".
+
+Design decisions (see DECISION_LOG D-010):
+- Plans are configurable data (SUPER_ADMIN manages them). The three
+  seeded plans are CONFIGURABLE DEFAULTS, not owner-approved prices.
+- One current subscription per organization (UNIQUE organization_id).
+  The `status` on the subscription row is the source of truth; the
+  `subscription_status` column on organizations is a cached copy kept
+  in sync on explicit changes (create / change). Trial expiry is
+  computed LIVE as an effective status — no background job is needed
+  to expire a trial.
+- Enforcement (all in the backend; the UI only hides what the backend
+  already forbids):
+  - trial / active: full writes, within the plan's limits.
+  - past_due: growth is frozen (no new students, groups, teachers,
+    lessons, members) but the org can still operate and pay, so it can
+    get current again.
+  - suspended / cancelled: no writes at all (403); reads still work.
+  - Plan limits are checked on creation (students, groups, teachers,
+    video lessons). NULL limit = unlimited.
+- Billing provider: 'manual' by default. Stripe customer/subscription
+  ids are nullable columns ready for a future test-mode wiring — this
+  phase makes NO live Stripe call and stores no live secret.
+"""
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit import log_audit
+from app.errors import ApiError
+from app.models import (
+    Group,
+    LearningMaterial,
+    Organization,
+    OrganizationMembership,
+    Payment,
+    Student,
+    Subscription,
+    SubscriptionPlan,
+    User,
+)
+
+SUBSCRIPTION_STATUSES = {"trial", "active", "past_due", "cancelled", "suspended"}
+# Statuses that block every write (reads still work).
+_WRITE_BLOCKED_STATUSES = {"suspended", "cancelled"}
+# Dimensions a plan can limit. NULL limit = unlimited.
+_LIMIT_DIMENSIONS = ("students", "groups", "teachers", "video_lessons")
+
+
+def effective_status(subscription: Subscription, now: datetime | None = None) -> str:
+    """The status that actually applies right now. A trial whose
+    trial_ends_at has passed is effectively past_due — computed live,
+    so no background job is needed to expire trials."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if (
+        subscription.status == "trial"
+        and subscription.trial_ends_at is not None
+        and now > subscription.trial_ends_at
+    ):
+        return "past_due"
+    return subscription.status
+
+
+def _org_status_for(subscription_status: str) -> str:
+    """Map a subscription status onto the organizations column, which
+    has no 'cancelled' value — a cancelled org is blocked like a
+    suspended one."""
+    return "suspended" if subscription_status == "cancelled" else subscription_status
+
+
+async def get_default_plan(session: AsyncSession) -> SubscriptionPlan | None:
+    """The default (trial entry-point) plan, if one is configured."""
+    result = await session.execute(
+        select(SubscriptionPlan).where(
+            SubscriptionPlan.is_default.is_(True),
+            SubscriptionPlan.is_active.is_(True),
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_subscription(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> Subscription | None:
+    result = await session.execute(
+        select(Subscription).where(
+            Subscription.organization_id == organization_id
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_or_create_subscription(
+    session: AsyncSession, organization_id: uuid.UUID, *, commit: bool = False
+) -> Subscription:
+    """Return the org's subscription, creating a trial one on the
+    default plan when the org has none (every org created before
+    Phase 14, and every org created through a path that did not go
+    through create_organization). Flushes only; the caller commits —
+    except read endpoints, which pass commit=True so the lazy row
+    persists."""
+    sub = await get_subscription(session, organization_id)
+    if sub is not None:
+        return sub
+    plan = await get_default_plan(session)
+    if plan is None:
+        raise ApiError(
+            500,
+            "subscription_not_configured",
+            "No default subscription plan is configured.",
+        )
+    now = datetime.now(timezone.utc)
+    trial_end = now + timedelta(days=plan.trial_days)
+    sub = Subscription(
+        organization_id=organization_id,
+        plan_id=plan.id,
+        status="trial",
+        provider="manual",
+        trial_ends_at=trial_end,
+        current_period_start=now,
+        current_period_end=trial_end,
+    )
+    session.add(sub)
+    await session.flush()
+    org = await session.get(Organization, organization_id)
+    if org is not None:
+        org.subscription_status = "trial"
+    if commit:
+        await session.commit()
+        await session.refresh(sub)
+    return sub
+
+
+async def create_trial_subscription(
+    session: AsyncSession, organization: Organization
+) -> Subscription:
+    """Create the trial subscription for a freshly created org (called
+    from organizations.create_organization, inside its transaction)."""
+    plan = await get_default_plan(session)
+    if plan is None:
+        raise ApiError(
+            500,
+            "subscription_not_configured",
+            "No default subscription plan is configured.",
+        )
+    now = datetime.now(timezone.utc)
+    trial_end = now + timedelta(days=plan.trial_days)
+    sub = Subscription(
+        organization_id=organization.id,
+        plan_id=plan.id,
+        status="trial",
+        provider="manual",
+        trial_ends_at=trial_end,
+        current_period_start=now,
+        current_period_end=trial_end,
+    )
+    session.add(sub)
+    await session.flush()
+    organization.subscription_status = "trial"
+    return sub
+
+
+# --- usage + limits ---------------------------------------------------------
+
+async def _count_dimension(
+    session: AsyncSession, organization_id: uuid.UUID, dimension: str
+) -> int:
+    if dimension == "students":
+        result = await session.execute(
+            select(func.count())
+            .select_from(Student)
+            .where(
+                Student.organization_id == organization_id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    elif dimension == "groups":
+        result = await session.execute(
+            select(func.count())
+            .select_from(Group)
+            .where(
+                Group.organization_id == organization_id,
+                Group.deleted_at.is_(None),
+            )
+        )
+    elif dimension == "teachers":
+        result = await session.execute(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.role == "TEACHER",
+            )
+        )
+    elif dimension == "video_lessons":
+        result = await session.execute(
+            select(func.count())
+            .select_from(LearningMaterial)
+            .where(LearningMaterial.organization_id == organization_id)
+        )
+    else:
+        raise ValueError(f"Unknown limit dimension: {dimension}")
+    return result.scalar_one()
+
+
+async def plan_usage(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> dict:
+    """Usage per limit dimension: {dimension: {"used": n, "limit": n|None}}.
+    The plan is resolved from the org's (possibly lazily created)
+    subscription."""
+    sub = await get_or_create_subscription(session, organization_id)
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    usage = {}
+    for dimension in _LIMIT_DIMENSIONS:
+        used = await _count_dimension(session, organization_id, dimension)
+        limit = getattr(plan, f"max_{dimension}")
+        usage[dimension] = {"used": used, "limit": limit}
+    return usage
+
+
+async def check_limit(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    dimension: str,
+    additional: int = 1,
+) -> None:
+    """Raise 422 plan_limit_reached when creating `additional` more
+    items in `dimension` would exceed the plan's limit. NULL = unlimited.
+    `additional` defaults to 1 — the one item being created; a bulk
+    import passes the whole file's row count."""
+    sub = await get_or_create_subscription(session, organization_id)
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    limit = getattr(plan, f"max_{dimension}")
+    if limit is None:
+        return
+    used = await _count_dimension(session, organization_id, dimension)
+    if used + additional > limit:
+        raise ApiError(
+            422,
+            "plan_limit_reached",
+            f"The {plan.name} plan allows at most {limit} {dimension} "
+            f"({used} already used). Upgrade the plan to add more.",
+            details={"dimension": dimension, "limit": limit, "used": used},
+        )
+
+
+# --- enforcement gates ------------------------------------------------------
+
+async def require_writes_allowed(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> None:
+    """Raise 403 when the org's subscription blocks every write
+    (suspended / cancelled). Reads are never blocked by this gate."""
+    sub = await get_or_create_subscription(session, organization_id)
+    if effective_status(sub) in _WRITE_BLOCKED_STATUSES:
+        raise ApiError(
+            403,
+            "subscription_suspended",
+            "This organization's subscription is suspended. Contact the "
+            "platform administrator to restore access.",
+        )
+
+
+async def require_growth_allowed(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> None:
+    """Growth gate for creating students, groups, teachers, lessons and
+    members: suspended/cancelled is a 403 (via require_writes_allowed);
+    past_due freezes growth with a 422 but still lets the org operate
+    and pay, so it can get current again."""
+    await require_writes_allowed(session, organization_id)
+    sub = await get_or_create_subscription(session, organization_id)
+    if effective_status(sub) == "past_due":
+        raise ApiError(
+            422,
+            "subscription_past_due",
+            "The subscription is past due. New students, groups, "
+            "teachers and lessons are frozen until the subscription "
+            "is renewed.",
+        )
+
+
+# --- plans (SUPER_ADMIN) ----------------------------------------------------
+
+async def list_plans(
+    session: AsyncSession, *, include_inactive: bool = True
+) -> list[SubscriptionPlan]:
+    stmt = select(SubscriptionPlan).order_by(
+        SubscriptionPlan.price_monthly_piasters,
+        SubscriptionPlan.created_at,
+    )
+    if not include_inactive:
+        stmt = stmt.where(SubscriptionPlan.is_active.is_(True))
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def create_plan(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    name: str,
+    slug: str,
+    description: str | None,
+    price_monthly_piasters: int,
+    currency: str,
+    trial_days: int,
+    max_students: int | None,
+    max_groups: int | None,
+    max_teachers: int | None,
+    max_video_lessons: int | None,
+    is_default: bool = False,
+) -> SubscriptionPlan:
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "Only a platform admin can manage plans."
+        )
+    slug = slug.strip().lower()
+    if not slug:
+        raise ApiError(422, "validation_error", "Slug must not be empty.")
+    existing = (
+        await session.execute(
+            select(SubscriptionPlan.id).where(
+                SubscriptionPlan.slug == slug
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ApiError(
+            409, "conflict", "A plan with this slug already exists."
+        )
+    if price_monthly_piasters < 0 or trial_days < 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Price and trial days must not be negative.",
+        )
+    for label, value in [
+        ("max_students", max_students),
+        ("max_groups", max_groups),
+        ("max_teachers", max_teachers),
+        ("max_video_lessons", max_video_lessons),
+    ]:
+        if value is not None and value < 0:
+            raise ApiError(
+                422, "validation_error", f"{label} must not be negative."
+            )
+    if is_default:
+        # Clear the old default (single default plan).
+        old_defaults = (
+            await session.execute(
+                select(SubscriptionPlan).where(
+                    SubscriptionPlan.is_default.is_(True)
+                )
+            )
+        ).scalars().all()
+        for old in old_defaults:
+            old.is_default = False
+    plan = SubscriptionPlan(
+        name=name.strip(),
+        slug=slug,
+        description=description.strip() if description else None,
+        price_monthly_piasters=price_monthly_piasters,
+        currency=currency.strip().upper() or "EGP",
+        trial_days=trial_days,
+        max_students=max_students,
+        max_groups=max_groups,
+        max_teachers=max_teachers,
+        max_video_lessons=max_video_lessons,
+        is_default=is_default,
+    )
+    session.add(plan)
+    await session.flush()
+    await log_audit(
+        session,
+        action="plan.created",
+        actor_user_id=super_admin.id,
+        organization_id=None,
+        target_type="subscription_plan",
+        target_id=plan.id,
+        details={"slug": slug, "name": plan.name},
+    )
+    await session.commit()
+    await session.refresh(plan)
+    return plan
+
+
+async def update_plan(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    plan_id: uuid.UUID,
+    name: str | None = None,
+    description: str | None = None,
+    price_monthly_piasters: int | None = None,
+    currency: str | None = None,
+    trial_days: int | None = None,
+    max_students: int | None = None,
+    max_groups: int | None = None,
+    max_teachers: int | None = None,
+    max_video_lessons: int | None = None,
+    is_active: bool | None = None,
+    is_default: bool | None = None,
+) -> SubscriptionPlan:
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "Only a platform admin can manage plans."
+        )
+    plan = await session.get(SubscriptionPlan, plan_id)
+    if plan is None:
+        raise ApiError(404, "not_found", "Plan not found.")
+    if is_active is False:
+        in_use = (
+            await session.execute(
+                select(func.count())
+                .select_from(Subscription)
+                .where(Subscription.plan_id == plan.id)
+            )
+        ).scalar_one()
+        if in_use > 0:
+            raise ApiError(
+                409,
+                "conflict",
+                "Cannot deactivate a plan that organizations are "
+                "subscribed to. Move them to another plan first.",
+            )
+    if is_default is True:
+        old_defaults = (
+            await session.execute(
+                select(SubscriptionPlan).where(
+                    SubscriptionPlan.is_default.is_(True),
+                    SubscriptionPlan.id != plan.id,
+                )
+            )
+        ).scalars().all()
+        for old in old_defaults:
+            old.is_default = False
+        plan.is_default = True
+    elif is_default is False and plan.is_default:
+        raise ApiError(
+            409,
+            "conflict",
+            "There must always be one default plan. Set another plan "
+            "as default first.",
+        )
+    if name is not None:
+        if not name.strip():
+            raise ApiError(422, "validation_error", "Name must not be empty.")
+        plan.name = name.strip()
+    if description is not None:
+        plan.description = description.strip() or None
+    if price_monthly_piasters is not None:
+        if price_monthly_piasters < 0:
+            raise ApiError(
+                422, "validation_error", "Price must not be negative."
+            )
+        plan.price_monthly_piasters = price_monthly_piasters
+    if currency is not None:
+        plan.currency = currency.strip().upper() or "EGP"
+    if trial_days is not None:
+        if trial_days < 0:
+            raise ApiError(
+                422, "validation_error", "Trial days must not be negative."
+            )
+        plan.trial_days = trial_days
+    for field, value in [
+        ("max_students", max_students),
+        ("max_groups", max_groups),
+        ("max_teachers", max_teachers),
+        ("max_video_lessons", max_video_lessons),
+    ]:
+        if value is not None:
+            if value < 0:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    f"{field} must not be negative.",
+                )
+            setattr(plan, field, value)
+    if is_active is not None:
+        plan.is_active = is_active
+    await log_audit(
+        session,
+        action="plan.updated",
+        actor_user_id=super_admin.id,
+        organization_id=None,
+        target_type="subscription_plan",
+        target_id=plan.id,
+        details={"slug": plan.slug},
+    )
+    await session.commit()
+    await session.refresh(plan)
+    return plan
+
+
+# --- subscriptions (SUPER_ADMIN + org self-service) --------------------------
+
+def subscription_out(
+    subscription: Subscription,
+    plan: SubscriptionPlan,
+    usage: dict,
+    now: datetime | None = None,
+) -> dict:
+    """Serialize a subscription with its plan, effective status and
+    usage. trial_days_left is None unless the (effective) status is
+    trial."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    eff = effective_status(subscription, now)
+    trial_days_left = None
+    if eff == "trial" and subscription.trial_ends_at is not None:
+        delta = subscription.trial_ends_at - now
+        trial_days_left = max(0, delta.days)
+    return {
+        "id": subscription.id,
+        "organization_id": subscription.organization_id,
+        "plan_id": subscription.plan_id,
+        "plan_name": plan.name,
+        "plan_slug": plan.slug,
+        "status": subscription.status,
+        "effective_status": eff,
+        "provider": subscription.provider,
+        "trial_ends_at": subscription.trial_ends_at,
+        "current_period_start": subscription.current_period_start,
+        "current_period_end": subscription.current_period_end,
+        "cancelled_at": subscription.cancelled_at,
+        "trial_days_left": trial_days_left,
+        "usage": usage,
+        "created_at": subscription.created_at,
+        "updated_at": subscription.updated_at,
+    }
+
+
+def plan_out(plan: SubscriptionPlan) -> dict:
+    return {
+        "id": plan.id,
+        "name": plan.name,
+        "slug": plan.slug,
+        "description": plan.description,
+        "price_monthly_piasters": plan.price_monthly_piasters,
+        "currency": plan.currency,
+        "trial_days": plan.trial_days,
+        "max_students": plan.max_students,
+        "max_groups": plan.max_groups,
+        "max_teachers": plan.max_teachers,
+        "max_video_lessons": plan.max_video_lessons,
+        "is_active": plan.is_active,
+        "is_default": plan.is_default,
+        "created_at": plan.created_at,
+        "updated_at": plan.updated_at,
+    }
+
+
+async def org_subscription_detail(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> dict:
+    """Full subscription view for one org (used by the org's own
+    subscription page and by the platform admin). Lazily creates the
+    trial subscription for pre-Phase-14 orgs."""
+    sub = await get_or_create_subscription(
+        session, organization_id, commit=True
+    )
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    usage = await plan_usage(session, organization_id)
+    return subscription_out(sub, plan, usage)
+
+
+async def change_subscription(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    plan_id: uuid.UUID | None = None,
+    status: str | None = None,
+    provider: str | None = None,
+    provider_customer_id: str | None = None,
+    provider_subscription_id: str | None = None,
+) -> dict:
+    """SUPER_ADMIN changes an org's plan and/or subscription status.
+    Syncs organizations.subscription_status and writes an audit event.
+    Activating sets a fresh 30-day period; cancelling stamps
+    cancelled_at (cleared when the status leaves 'cancelled')."""
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only a platform admin can manage subscriptions.",
+        )
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    sub = await get_or_create_subscription(session, organization_id)
+    old_status = sub.status
+    old_plan_id = sub.plan_id
+    if plan_id is not None:
+        plan = await session.get(SubscriptionPlan, plan_id)
+        if plan is None:
+            raise ApiError(404, "not_found", "Plan not found.")
+        if not plan.is_active:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Cannot assign an inactive plan.",
+            )
+        sub.plan_id = plan.id
+    if status is not None:
+        if status not in SUBSCRIPTION_STATUSES:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Status must be one of {sorted(SUBSCRIPTION_STATUSES)}.",
+            )
+        sub.status = status
+        now = datetime.now(timezone.utc)
+        if status == "cancelled":
+            sub.cancelled_at = now
+        elif old_status == "cancelled":
+            sub.cancelled_at = None
+        if status == "active":
+            sub.current_period_start = now
+            sub.current_period_end = now + timedelta(days=30)
+            sub.trial_ends_at = None
+    if provider is not None:
+        if provider not in ("manual", "stripe"):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Provider must be 'manual' or 'stripe'.",
+            )
+        sub.provider = provider
+    if provider_customer_id is not None:
+        sub.provider_customer_id = provider_customer_id or None
+    if provider_subscription_id is not None:
+        sub.provider_subscription_id = provider_subscription_id or None
+    org.subscription_status = _org_status_for(
+        effective_status(sub, datetime.now(timezone.utc))
+    )
+    await log_audit(
+        session,
+        action="subscription.changed",
+        actor_user_id=super_admin.id,
+        organization_id=organization_id,
+        target_type="subscription",
+        target_id=sub.id,
+        details={
+            "old_status": old_status,
+            "new_status": sub.status,
+            "old_plan_id": str(old_plan_id),
+            "new_plan_id": str(sub.plan_id),
+            "provider": sub.provider,
+        },
+    )
+    await session.commit()
+    await session.refresh(sub)
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    usage = await plan_usage(session, organization_id)
+    return subscription_out(sub, plan, usage)
+
+
+async def list_org_subscriptions(
+    session: AsyncSession,
+    *,
+    status: str | None = None,
+    q: str | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """SUPER_ADMIN platform view: every organization with its
+    subscription (effective status), plan and student count. Filter by
+    effective status and/or name/slug search."""
+    stmt = select(Organization).order_by(Organization.created_at.desc())
+    if q:
+        stmt = stmt.where(
+            Organization.name.ilike(f"%{q.strip()}%")
+            | Organization.slug.ilike(f"%{q.strip()}%")
+        )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    orgs = (
+        await session.execute(stmt.offset((page - 1) * per_page).limit(per_page))
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    rows = []
+    for org in orgs:
+        sub = await get_or_create_subscription(session, org.id)
+        plan = await session.get(SubscriptionPlan, sub.plan_id)
+        eff = effective_status(sub, now)
+        if status is not None and eff != status:
+            continue
+        students = await _count_dimension(session, org.id, "students")
+        rows.append(
+            {
+                "organization_id": org.id,
+                "name": org.name,
+                "slug": org.slug,
+                "subscription_status": eff,
+                "stored_status": sub.status,
+                "plan_name": plan.name,
+                "plan_slug": plan.slug,
+                "trial_ends_at": sub.trial_ends_at,
+                "students_count": students,
+                "created_at": org.created_at,
+            }
+        )
+    # The status filter above is applied after pagination (effective
+    # status is computed live); re-count the filtered total the same way.
+    if status is not None:
+        all_orgs = (await session.execute(select(Organization))).scalars().all()
+        filtered_total = 0
+        for org in all_orgs:
+            sub = await get_or_create_subscription(session, org.id)
+            if effective_status(sub, now) != status:
+                continue
+            if q and q.strip().lower() not in org.name.lower() and q.strip().lower() not in org.slug.lower():
+                continue
+            filtered_total += 1
+        total = filtered_total
+    await session.commit()
+    return rows, total
+
+
+async def platform_stats(session: AsyncSession) -> dict:
+    """Aggregate platform numbers for the SUPER_ADMIN dashboard.
+    Money is the platform-wide sum of received (positive) payments in
+    piasters — an aggregate total, never a single organization's
+    breakdown."""
+    orgs = (await session.execute(select(Organization))).scalars().all()
+    now = datetime.now(timezone.utc)
+    by_status: dict[str, int] = {}
+    for org in orgs:
+        sub = await get_or_create_subscription(session, org.id)
+        eff = effective_status(sub, now)
+        by_status[eff] = by_status.get(eff, 0) + 1
+    total_users = (
+        await session.execute(select(func.count()).select_from(User))
+    ).scalar_one()
+    total_students = (
+        await session.execute(
+            select(func.count())
+            .select_from(Student)
+            .where(Student.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    total_groups = (
+        await session.execute(
+            select(func.count())
+            .select_from(Group)
+            .where(Group.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    total_teachers = (
+        await session.execute(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(OrganizationMembership.role == "TEACHER")
+        )
+    ).scalar_one()
+    total_received = (
+        await session.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                Payment.amount > 0
+            )
+        )
+    ).scalar_one()
+    total_plans = (
+        await session.execute(
+            select(func.count()).select_from(SubscriptionPlan)
+        )
+    ).scalar_one()
+    await session.commit()
+    return {
+        "total_organizations": len(orgs),
+        "organizations_by_status": by_status,
+        "total_users": total_users,
+        "total_students": total_students,
+        "total_groups": total_groups,
+        "total_teachers": total_teachers,
+        "total_payments_received_piasters": int(total_received),
+        "total_plans": total_plans,
+    }
