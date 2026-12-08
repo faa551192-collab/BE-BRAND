@@ -16,12 +16,15 @@ import Exams from './pages/Exams'
 import Finance from './pages/Finance'
 import Notifications from './pages/Notifications'
 import Reports from './pages/Reports'
+import Platform from './pages/Platform'
+import Subscription from './pages/Subscription'
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
- * dashboard. */
+ * dashboard. Phase 14: a SUPER_ADMIN lands on the platform page. */
 function HomeRoute() {
-  const { isTeacher, isStudent, isParent } = useAuth()
+  const { isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  if (isSuperAdmin) return <Platform />
   if (isStudent) return <StudentHome />
   if (isParent) return <ParentHome />
   return isTeacher ? <TeacherHome /> : <Dashboard />
@@ -54,6 +57,8 @@ export default function App() {
               <Route path="finance" element={<Finance />} />
               <Route path="notifications" element={<Notifications />} />
               <Route path="reports" element={<Reports />} />
+              <Route path="platform" element={<Platform />} />
+              <Route path="subscription" element={<Subscription />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
