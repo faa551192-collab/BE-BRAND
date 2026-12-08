@@ -1,5 +1,8 @@
 """Core management service (Phase 6): students, groups, enrollments,
-guardian links, Excel/CSV import and export.
+guardian links, Excel/CSV import and export. Phase 7 added attendance
+(recording, list/get, correction, summary). Phase 8 adds exams & grades
+(exam CRUD per the API spec, bulk grade entry, single-result correction,
+result lists, per-student grade summary).
 
 Implements the Phase 2 design:
 - docs/DATABASE_SCHEMA.md — students / groups / group_enrollments /
@@ -40,6 +43,7 @@ import csv
 import io
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +53,8 @@ from app.auth import super_admin_has_support
 from app.errors import ApiError
 from app.models import (
     AttendanceRecord,
+    Exam,
+    ExamResult,
     Group,
     GroupEnrollment,
     GuardianLink,
@@ -1926,3 +1932,883 @@ async def attendance_summary(
             }
         )
     return items, total
+
+
+# --- exams & grades (Phase 8) -----------------------------------------------
+
+# NUMERIC(8,2): at most 999999.99, at most 2 decimal places.
+_MAX_MARKS = Decimal("999999.99")
+
+
+def _to_decimal(value) -> Decimal:
+    """Coerce an incoming marks value to Decimal, rejecting anything
+    that is not a plain number (bool, text, NaN, infinity)."""
+    if isinstance(value, bool) or value is None:
+        raise ApiError(422, "validation_error", "Marks must be a number.")
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise ApiError(422, "validation_error", "Marks must be a number.")
+    if not number.is_finite():
+        raise ApiError(422, "validation_error", "Marks must be a number.")
+    return number
+
+
+def _validate_total_marks(value) -> Decimal:
+    """total_marks: NUMERIC(8,2), CHECK (total_marks > 0) in the schema.
+    The database would reject a bad value too, but the API must answer
+    422 with a readable message, not a 500."""
+    total = _to_decimal(value)
+    if total <= 0:
+        raise ApiError(
+            422, "validation_error", "total_marks must be greater than 0."
+        )
+    if total > _MAX_MARKS or -total.as_tuple().exponent > 2:
+        raise ApiError(
+            422,
+            "validation_error",
+            "total_marks must have at most 2 decimal places and be at most 999999.99.",
+        )
+    return total
+
+
+def _validate_marks(value, total_marks: Decimal) -> Decimal:
+    """A result's marks: 0 <= marks <= exam.total_marks (the schema has
+    CHECK (marks >= 0); the upper bound is enforced by the app, per
+    DATABASE_SCHEMA.md). Money is integer piasters; MARKS stay
+    NUMERIC(8,2) — the merged design decision, not changed here."""
+    marks = _to_decimal(value)
+    if marks < 0:
+        raise ApiError(
+            422, "validation_error", "marks must not be negative."
+        )
+    if marks > total_marks:
+        raise ApiError(
+            422,
+            "validation_error",
+            "marks must not exceed the exam total_marks.",
+        )
+    if marks > _MAX_MARKS or -marks.as_tuple().exponent > 2:
+        raise ApiError(
+            422,
+            "validation_error",
+            "marks must have at most 2 decimal places and be at most 999999.99.",
+        )
+    return marks
+
+
+async def _parent_group_ids(
+    session: AsyncSession, organization_id: uuid.UUID, parent_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """Groups that contain at least one of the parent's linked children."""
+    children = await _parent_student_ids(session, organization_id, parent_id)
+    if not children:
+        return set()
+    rows = (
+        await session.execute(
+            select(GroupEnrollment.group_id)
+            .join(Student, Student.id == GroupEnrollment.student_id)
+            .where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.student_id.in_(children),
+                Student.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    return set(rows)
+
+
+async def _exam_write_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group | None,
+) -> None:
+    """Who may create exams and enter/edit grades (API_SPECIFICATION.md
+    §2 Exams & grades; RBAC_MATRIX.md): OWNER/ADMIN, or the group's own
+    teacher. ASSISTANT may record attendance but may NOT enter grades
+    (matrix row 'Enter / edit grades' has no assistant tick).
+    An organization-wide exam (group None) belongs to no teacher, so
+    only OWNER/ADMIN may create or grade it."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER" and group is not None:
+        if group.teacher_user_id == user.id:
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to manage exams or grades for this group.",
+    )
+
+
+async def _exam_read_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group | None = None,
+    student: Student | None = None,
+    strict_group: bool = False,
+) -> None:
+    """Role check for reading exams and grades. OWNER/ADMIN/ASSISTANT
+    read org-wide (assistant: Phase 6 scope clarification — no
+    assistant↔group link exists). TEACHER reads their own groups' exams
+    plus organization-wide exams (group NULL applies to all students,
+    including theirs); a pinned group must be their own. PARENT reads
+    exams of groups containing a linked child, plus organization-wide
+    exams. STUDENT has no user↔student link, so no read scope
+    (Phase 12).
+
+    The parent's pinned-group check follows the attendance pattern: on
+    list endpoints the query itself restricts to the parent's children
+    (a parent with no child in the group sees an empty list, not a
+    403); on single-resource reads (get_exam, strict_group=True) the
+    group must contain a linked child."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return
+    if role == "TEACHER":
+        if group is not None:
+            if group.teacher_user_id == user.id:
+                return
+        elif student is not None:
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        else:
+            # No filter pinned: the list/summary query restricts to the
+            # teacher's own groups (plus org-wide exams) itself.
+            return
+    elif role == "PARENT":
+        if student is not None:
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        elif group is not None:
+            if strict_group:
+                allowed = await _parent_group_ids(
+                    session, organization_id, user.id
+                )
+                if group.id in allowed:
+                    return
+            else:
+                # List endpoints: the query restricts to the parent's
+                # linked children itself (empty list, not 403).
+                return
+        else:
+            # No filter pinned: the list/summary query restricts to the
+            # parent's linked children itself.
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to read exams or grades.",
+    )
+
+
+def _exam_out(exam: Exam, group_name: str | None = None) -> dict:
+    return {
+        "id": exam.id,
+        "organization_id": exam.organization_id,
+        "group_id": exam.group_id,
+        "group_name": group_name,
+        "title": exam.title,
+        "total_marks": exam.total_marks,
+        "exam_date": exam.exam_date,
+        "created_at": exam.created_at,
+        "updated_at": exam.updated_at,
+    }
+
+
+def _result_out(
+    result: ExamResult,
+    student_name: str | None = None,
+    total_marks: Decimal | None = None,
+    exam_date: date | None = None,
+) -> dict:
+    total = total_marks if total_marks is not None else Decimal("0")
+    percentage = (
+        float(round((result.marks / total) * 100, 2)) if total > 0 else None
+    )
+    return {
+        "id": result.id,
+        "organization_id": result.organization_id,
+        "exam_id": result.exam_id,
+        "student_id": result.student_id,
+        "student_name": student_name,
+        "marks": result.marks,
+        "total_marks": total,
+        "percentage": percentage,
+        "exam_date": exam_date,
+        "created_at": result.created_at,
+        "updated_at": result.updated_at,
+    }
+
+
+async def _exam_names(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    exams: list[Exam],
+) -> dict:
+    """Batch-load group display names for a page of exams."""
+    group_ids = {e.group_id for e in exams if e.group_id is not None}
+    if not group_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Group.id, Group.name).where(
+                Group.organization_id == organization_id,
+                Group.id.in_(group_ids),
+            )
+        )
+    ).all()
+    return {row[0]: row[1] for row in rows}
+
+
+async def create_exam(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    title: str,
+    total_marks,
+    exam_date: date | None,
+) -> dict:
+    """Create an exam (API_SPECIFICATION.md §2 Exams & grades).
+    group_id NULL = organization-wide exam. OWNER/ADMIN or the group's
+    own teacher; an org-wide exam may only be created by OWNER/ADMIN."""
+    title = _validate_name(title, "title")
+    total = _validate_total_marks(total_marks)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    exam = Exam(
+        organization_id=organization_id,
+        group_id=group.id if group is not None else None,
+        title=title,
+        total_marks=total,
+        exam_date=exam_date,
+    )
+    session.add(exam)
+    await session.flush()
+    await log_audit(
+        session,
+        action="exams.created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="exam",
+        target_id=exam.id,
+        details={
+            "group_id": str(group.id) if group is not None else None,
+            "title": title,
+            "total_marks": str(total),
+        },
+    )
+    await session.commit()
+    await session.refresh(exam)
+    group_names = await _exam_names(session, organization_id, [exam])
+    return _exam_out(exam, group_names.get(exam.group_id))
+
+
+async def record_results(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    results: list[dict],
+) -> list[dict]:
+    """Bulk grade entry (POST /exams/{id}/results, API_SPECIFICATION.md
+    §2 Exams & grades, §3 rules 4-5).
+
+    OWNER/ADMIN or the exam group's own teacher (assistants may NOT
+    enter grades — RBAC matrix). One transaction: one bad row rejects
+    the whole submission (422, nothing written). Every student must be
+    enrolled (non-deleted) in the exam's group — or, for an
+    organization-wide exam, a non-deleted student of the organization.
+    Re-entering results for the same exam+student updates the row
+    instead of duplicating it (UNIQUE exam_id/student_id), so bulk
+    entry is idempotent per exam. Existing rows are locked
+    (SELECT ... FOR UPDATE) before changing them.
+    """
+    exam = await load_org_row(session, Exam, exam_id, organization_id)
+    group = None
+    if exam.group_id is not None:
+        group = await load_org_row(
+            session, Group, exam.group_id, organization_id
+        )
+        _check_not_deleted(group, "Group")
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if not results:
+        raise ApiError(
+            422,
+            "validation_error",
+            "results must contain at least one student.",
+        )
+    seen: set[uuid.UUID] = set()
+    payload: list[tuple[uuid.UUID, Decimal]] = []
+    for item in results:
+        student_id = item["student_id"]
+        if student_id in seen:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Duplicate student in results.",
+            )
+        seen.add(student_id)
+        payload.append(
+            (student_id, _validate_marks(item["marks"], exam.total_marks))
+        )
+    if exam.group_id is not None:
+        eligible = await _enrolled_student_ids(
+            session, organization_id, exam.group_id
+        )
+        for student_id, _marks in payload:
+            if student_id not in eligible:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "Every student must be enrolled in this exam's group.",
+                )
+    else:
+        rows = (
+            await session.execute(
+                select(Student.id).where(
+                    Student.organization_id == organization_id,
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        eligible = set(rows)
+        for student_id, _marks in payload:
+            if student_id not in eligible:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "Every student must belong to this organization.",
+                )
+    # Lock this exam's rows before changing them (spec §3 rule 5).
+    existing_rows = (
+        await session.execute(
+            select(ExamResult)
+            .where(
+                ExamResult.organization_id == organization_id,
+                ExamResult.exam_id == exam.id,
+            )
+            .with_for_update()
+        )
+    ).scalars().all()
+    by_student = {row.student_id: row for row in existing_rows}
+    created = 0
+    updated = 0
+    out_rows: list[ExamResult] = []
+    for student_id, marks in payload:
+        row = by_student.get(student_id)
+        if row is None:
+            row = ExamResult(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                student_id=student_id,
+                marks=marks,
+            )
+            session.add(row)
+            created += 1
+        else:
+            row.marks = marks
+            updated += 1
+        out_rows.append(row)
+    await session.flush()
+    await log_audit(
+        session,
+        action="exams.results_recorded",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="exam",
+        target_id=exam.id,
+        details={"created": created, "updated": updated},
+    )
+    await session.commit()
+    for row in out_rows:
+        await session.refresh(row)
+    student_names: dict = {}
+    student_ids = {r.student_id for r in out_rows}
+    if student_ids:
+        name_rows = (
+            await session.execute(
+                select(Student.id, Student.full_name).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                )
+            )
+        ).all()
+        student_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _result_out(
+            row,
+            student_names.get(row.student_id),
+            exam.total_marks,
+            exam.exam_date,
+        )
+        for row in out_rows
+    ]
+
+
+async def update_result(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    student_id: uuid.UUID,
+    marks,
+) -> dict:
+    """Correct one result (PATCH /exams/{id}/results/{student_id}).
+    OWNER/ADMIN or the exam group's own teacher — assistants may not
+    correct grades (RBAC matrix). The result must already exist (bulk
+    entry creates it); a missing result is 404, not an upsert."""
+    exam = await load_org_row(session, Exam, exam_id, organization_id)
+    marks_value = _validate_marks(marks, exam.total_marks)
+    group = None
+    if exam.group_id is not None:
+        group = await load_org_row(
+            session, Group, exam.group_id, organization_id
+        )
+        _check_not_deleted(group, "Group")
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    row = (
+        await session.execute(
+            select(ExamResult).where(
+                ExamResult.organization_id == organization_id,
+                ExamResult.exam_id == exam.id,
+                ExamResult.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "Result not found.")
+    # Lock the row before changing it (spec §3 rule 5).
+    locked = (
+        await session.execute(
+            select(ExamResult)
+            .where(ExamResult.id == row.id)
+            .with_for_update()
+        )
+    ).scalar_one()
+    locked.marks = marks_value
+    await log_audit(
+        session,
+        action="exams.result_updated",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="exam_result",
+        target_id=row.id,
+        details={
+            "exam_id": str(exam.id),
+            "student_id": str(student_id),
+            "marks": str(marks_value),
+        },
+    )
+    await session.commit()
+    await session.refresh(locked)
+    student = await load_org_row(
+        session, Student, student_id, organization_id
+    )
+    return _result_out(
+        locked, student.full_name, exam.total_marks, exam.exam_date
+    )
+
+
+
+async def list_exams(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read (API_SPECIFICATION.md §2 Exams & grades).
+    TEACHER sees their own groups' exams plus organization-wide exams;
+    ASSISTANT reads org-wide; PARENT sees exams of groups containing a
+    linked child, plus organization-wide exams; STUDENT has no scope."""
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    await _exam_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+    )
+    stmt = scoped_select(Exam, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(Exam.group_id == group_id)
+    elif role == "TEACHER":
+        own_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        stmt = stmt.where(
+            (Exam.group_id.is_(None))
+            | (Exam.group_id.in_(own_groups))
+            if own_groups
+            else (Exam.group_id.is_(None))
+        )
+    elif role == "PARENT":
+        allowed_groups = await _parent_group_ids(
+            session, organization_id, user.id
+        )
+        stmt = stmt.where(
+            (Exam.group_id.is_(None))
+            | (Exam.group_id.in_(allowed_groups))
+            if allowed_groups
+            else (Exam.group_id.is_(None))
+        )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(
+                Exam.exam_date.desc().nulls_last(),
+                Exam.created_at.desc(),
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    exams = list(rows)
+    group_names = await _exam_names(session, organization_id, exams)
+    return [
+        _exam_out(exam, group_names.get(exam.group_id)) for exam in exams
+    ], total
+
+
+async def get_exam(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+) -> dict:
+    exam = await load_org_row(session, Exam, exam_id, organization_id)
+    group = None
+    if exam.group_id is not None:
+        group = await load_org_row(
+            session, Group, exam.group_id, organization_id
+        )
+    await _exam_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    group_names = await _exam_names(session, organization_id, [exam])
+    return _exam_out(exam, group_names.get(exam.group_id))
+
+
+async def list_results(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read of one exam's results (GET /exams/{id}/results).
+    TEACHER sees only their own groups' students (for an org-wide exam,
+    only students enrolled in their groups); PARENT only linked
+    children; ASSISTANT org-wide; STUDENT has no scope."""
+    exam = await load_org_row(session, Exam, exam_id, organization_id)
+    group = None
+    if exam.group_id is not None:
+        group = await load_org_row(
+            session, Group, exam.group_id, organization_id
+        )
+    await _exam_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+    )
+    role = await _resolve_role(session, user, organization_id)
+    stmt = scoped_select(ExamResult, organization_id).where(
+        ExamResult.exam_id == exam.id
+    )
+    if role == "TEACHER" and exam.group_id is None:
+        allowed = await _teacher_student_ids(
+            session, organization_id, user.id
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(ExamResult.student_id.in_(allowed))
+    elif role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(ExamResult.student_id.in_(allowed))
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(ExamResult.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    results = list(rows)
+    student_names: dict = {}
+    student_ids = {r.student_id for r in results}
+    if student_ids:
+        name_rows = (
+            await session.execute(
+                select(Student.id, Student.full_name).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                )
+            )
+        ).all()
+        student_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _result_out(
+            row,
+            student_names.get(row.student_id),
+            exam.total_marks,
+            exam.exam_date,
+        )
+        for row in results
+    ], total
+
+
+async def list_student_results(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """One student's results across all exams (GET /students/{id}/results).
+    TEACHER only for students in their groups; PARENT only linked
+    children; ASSISTANT org-wide; STUDENT has no scope (Phase 12)."""
+    student = await load_org_row(
+        session, Student, student_id, organization_id
+    )
+    _check_not_deleted(student, "Student")
+    await _exam_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student=student,
+    )
+    stmt = (
+        select(ExamResult, Exam)
+        .join(Exam, Exam.id == ExamResult.exam_id)
+        .where(
+            ExamResult.organization_id == organization_id,
+            ExamResult.student_id == student.id,
+        )
+    )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(
+                Exam.exam_date.desc().nulls_last(),
+                Exam.created_at.desc(),
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).all()
+    return [
+        {
+            **_result_out(
+                result, student.full_name, exam.total_marks, exam.exam_date
+            ),
+            "exam_title": exam.title,
+        }
+        for result, exam in rows
+    ], total
+
+
+async def grades_summary(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    student_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Per-student grade summary: per-exam marks/percentage plus the
+    overall total and average percentage (average = total obtained /
+    total marks across the student's exams, rounded to 2 decimals,
+    null when the student has no results yet). Students with no results
+    still appear (exams_taken 0) — a student who never sat an exam must
+    be visible. Scope follows the list endpoints; when a group is
+    pinned, results are restricted to that group's exams plus
+    organization-wide exams, so one teacher's group report never leaks
+    another group's grades."""
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    student = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    if student_id is not None:
+        student = await load_org_row(
+            session, Student, student_id, organization_id
+        )
+        _check_not_deleted(student, "Student")
+    await _exam_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        student=student,
+    )
+    if student is not None:
+        students = [student]
+    elif group is not None:
+        enrolled = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+        if role == "PARENT":
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            enrolled &= allowed
+        if not enrolled:
+            return [], 0
+        students = (
+            await session.execute(
+                select(Student).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(enrolled),
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+    else:
+        stmt = scoped_select(Student, organization_id)
+        if role == "TEACHER":
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if not allowed:
+                return [], 0
+            stmt = stmt.where(Student.id.in_(allowed))
+        elif role == "PARENT":
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if not allowed:
+                return [], 0
+            stmt = stmt.where(Student.id.in_(allowed))
+        students = (
+            await session.execute(stmt.order_by(Student.created_at.desc()))
+        ).scalars().all()
+    total = len(students)
+    page_students = students[(page - 1) * per_page : page * per_page]
+    if not page_students:
+        return [], total
+    results_stmt = (
+        select(ExamResult, Exam)
+        .join(Exam, Exam.id == ExamResult.exam_id)
+        .where(
+            ExamResult.organization_id == organization_id,
+            ExamResult.student_id.in_([s.id for s in page_students]),
+        )
+        .order_by(
+            Exam.exam_date.desc().nulls_last(),
+            Exam.created_at.desc(),
+        )
+    )
+    if group_id is not None:
+        results_stmt = results_stmt.where(
+            (Exam.group_id == group_id) | (Exam.group_id.is_(None))
+        )
+    result_rows = (await session.execute(results_stmt)).all()
+    by_student: dict[uuid.UUID, list] = {}
+    for result, exam in result_rows:
+        by_student.setdefault(result.student_id, []).append((result, exam))
+    items = []
+    for s in page_students:
+        entries = by_student.get(s.id, [])
+        total_marks = sum(
+            (exam.total_marks for _r, exam in entries), Decimal("0")
+        )
+        total_obtained = sum(
+            (r.marks for r, _e in entries), Decimal("0")
+        )
+        average_percentage = (
+            float(round((total_obtained / total_marks) * 100, 2))
+            if entries and total_marks > 0
+            else None
+        )
+        items.append(
+            {
+                "student_id": s.id,
+                "full_name": s.full_name,
+                "grade_level": s.grade_level,
+                "exams_taken": len(entries),
+                "total_marks": total_marks,
+                "total_obtained": total_obtained,
+                "average_percentage": average_percentage,
+                "exams": [
+                    {
+                        "exam_id": exam.id,
+                        "title": exam.title,
+                        "exam_date": exam.exam_date,
+                        "total_marks": exam.total_marks,
+                        "marks": result.marks,
+                        "percentage": (
+                            float(
+                                round(
+                                    (result.marks / exam.total_marks) * 100, 2
+                                )
+                            )
+                            if exam.total_marks > 0
+                            else None
+                        ),
+                    }
+                    for result, exam in entries
+                ],
+            }
+        )
+    return items, total
+
+
