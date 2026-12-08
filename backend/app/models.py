@@ -16,6 +16,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -169,6 +170,37 @@ class GuardianLink(Base, BaseMixin):
         ForeignKey("organizations.id"), nullable=False, index=True
     )
     parent_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+
+
+class StudentLink(Base, BaseMixin):
+    """Student login <-> student record link (Phase 12). Mirrors
+    guardian_links (D-008): a STUDENT-role user account is linked to
+    exactly one student record, which is what makes student
+    self-service resolvable. One user linked once per student."""
+
+    __tablename__ = "student_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_student_links_id_organization_id"
+        ),
+        UniqueConstraint(
+            "user_id",
+            "student_id",
+            name="uq_student_links_user_student",
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False, index=True
     )
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
@@ -375,6 +407,42 @@ class HomeworkSubmission(Base, BaseMixin):
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     # pending / submitted / graded
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+
+
+class LearningMaterial(Base, BaseMixin):
+    """A video/lesson file for a group (Phase 12, PRD Phase 2 scope:
+    "Homework files / learning materials"). The file itself lives on
+    local storage under backend/storage/<organization_id>/ and is
+    addressed by `storage_key` — never exposed directly. Delivery is
+    only through a signed, expiring watch URL (see app/signed_urls.py),
+    so a shared link dies on its own and the file cannot be hot-linked.
+    `group_id` NULL means organization-wide (every student in the org)."""
+
+    __tablename__ = "learning_materials"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_learning_materials_id_organization_id",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
 
 
 class Fee(Base, BaseMixin):
