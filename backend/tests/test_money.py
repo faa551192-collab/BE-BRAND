@@ -58,7 +58,12 @@ async def test_money_columns_are_integer(session):
 async def test_fractional_amount_rejected_by_database(session):
     # Raw SQL on purpose: the ORM's Integer type coerces 150.5 -> 150
     # client-side, so only a direct statement proves the COLUMN rejects it.
-    _, _, student, _ = await _make_fee_setup(session, "money-frac")
+    org, _, student, _ = await _make_fee_setup(session, "money-frac")
+    # Capture plain UUIDs NOW: session.rollback() below expires all ORM
+    # attributes, and touching org.id / student.id afterwards would
+    # trigger a sync lazy load outside the greenlet (MissingGreenlet).
+    org_id = org.id
+    student_id = student.id
     await session.commit()  # commit the setup, so the rollback below only
     # discards the rejected statement, not the setup fee.
     with pytest.raises(DBAPIError):
@@ -67,11 +72,20 @@ async def test_fractional_amount_rejected_by_database(session):
                 "INSERT INTO fees (organization_id, student_id, amount, currency) "
                 "VALUES (:org, :stu, :amt, 'EGP')"
             ),
-            {"org": student.organization_id, "stu": student.id, "amt": 150.5},
+            {"org": org_id, "stu": student_id, "amt": 150.5},
         )
     await session.rollback()
+    # Scope the count to this test's own organization: conftest does not
+    # truncate tables between tests, so other tests' fees may exist in
+    # the same test database (Phase 9's finance tests run first
+    # alphabetically). The point is that the fractional row was
+    # rejected, not that the table is globally empty.
     count = (
-        await session.execute(select(func.count()).select_from(Fee))
+        await session.execute(
+            select(func.count())
+            .select_from(Fee)
+            .where(Fee.organization_id == org_id)
+        )
     ).scalar_one()
     assert count == 1  # only the setup fee; the fractional row was rejected
 
