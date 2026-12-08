@@ -49,7 +49,7 @@ person can be a TEACHER in one organization and a PARENT in another.
 | Submit / view homework | — | ✓ | ✓ | ✓ own groups | ✓ own groups | own | own children |
 | Record fees | — | ✓ | ✓ | — | — | — | — |
 | Record payments | — | ✓ | ✓ | — | — | — | — |
-| Read financial data | — | ✓ | ✓ | — | — | — | — |
+| Read financial data | — | ✓ | ✓ | — | — | — | ✓ own only | ✓ own children only |
 | Export (students/grades/payments) | — | ✓ | ✓ | ✓ own scope | ✓ own scope | — | — |
 | View reports | — | ✓ | ✓ | ✓ own groups | ✓ own groups | own | own children |
 | View audit log (own org) | — | ✓ | ✓ | — | — | — | — |
@@ -61,9 +61,16 @@ person can be a TEACHER in one organization and a PARENT in another.
 2. **A PARENT sees only their own children** — enforced by `guardian_links`
    (parent_user_id, student_id), never by a client-supplied student ID.
 3. **A STUDENT sees only their own record, grades, homework, and attendance.**
-4. **Financial data (fees, payments, arrears) is visible only to
-   ORGANIZATION_OWNER and ADMIN** — never to teachers, assistants, students,
-   or parents.
+4. **Financial data — read vs write (changed Phase 13, owner-approved
+   Dec 8, 2026):** finance **writes** (create fee, record payment) stay
+   ORGANIZATION_OWNER and ADMIN only. Finance **reads** are now open to
+   the person the money belongs to: a STUDENT reads ONLY their own fees
+   (amount, due date, balance, payment history) and a PARENT reads ONLY
+   their linked children's fees. Teachers and assistants still see no
+   finance at all. The scope is enforced in the backend (`_finance_read_scope`
+   in `core.py`); an explicit `student_id` outside the caller's scope is
+   403, and an unlinked student gets empty lists (200 + total 0), never
+   another student's money.
 5. **SUPER_ADMIN has no access to an organization's teaching data by default.**
    Platform administration (organizations, subscriptions, platform stats) is a
    separate scope. Support access is a separate, time-limited, explicitly
