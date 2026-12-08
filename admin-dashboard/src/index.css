@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Alexandria", "Outfit", ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  font-family: var(--font-sans);
+}
+
+body {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Numbers and Latin text stay LTR-shaped even inside RTL layout. */
+[dir="rtl"] .ltr {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+/* Thin, unobtrusive scrollbars for the sidebar. */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 8px;
+}
