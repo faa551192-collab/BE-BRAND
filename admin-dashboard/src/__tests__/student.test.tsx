@@ -248,6 +248,17 @@ function installFetch(
     if (url.includes('/exams/summary')) return jsonResponse(MY_GRADE_SUMMARY)
     if (url.includes('/results')) return jsonResponse(MY_RESULTS)
     if (url.includes('/groups')) return jsonResponse(MY_GROUPS)
+    // Phase 13: the student home now shows my own fees + payment
+    // history, and the layout bell asks for the unread count.
+    if (url.includes('/finance/collection-history')) {
+      return jsonResponse({ items: [], total: 0, total_collected: 0, page: 1, per_page: 10 })
+    }
+    if (url.includes('/fees')) {
+      return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
+    }
+    if (url.includes('/notifications')) {
+      return jsonResponse({ unread_count: 0, items: [], total: 0, page: 1, per_page: 20 })
+    }
     if (url.includes('/students')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
@@ -355,7 +366,7 @@ describe('parent home', () => {
 })
 
 describe('student/parent navigation', () => {
-  it('shows only the home item for a STUDENT', async () => {
+  it('shows only the home item and Reports for a STUDENT', async () => {
     installFetch(ME_STUDENT)
     const user = userEvent.setup()
     render(<App />)
@@ -363,6 +374,8 @@ describe('student/parent navigation', () => {
     await screen.findByText(/أهلاً يا أحمد/)
     const nav = screen.getByRole('navigation')
     expect(within(nav).getByText('صفحتي')).toBeInTheDocument()
+    // Phase 13: students see their own report, but nothing else.
+    expect(within(nav).getByText('التقارير')).toBeInTheDocument()
     expect(within(nav).queryByText('الطلاب')).toBeNull()
     expect(within(nav).queryByText('المجموعات')).toBeNull()
     expect(within(nav).queryByText('الحضور')).toBeNull()
@@ -371,7 +384,7 @@ describe('student/parent navigation', () => {
     expect(within(nav).queryByText('المنظمات')).toBeNull()
   })
 
-  it('shows only the home item for a PARENT', async () => {
+  it('shows only the home item and Reports for a PARENT', async () => {
     installFetch(ME_PARENT)
     const user = userEvent.setup()
     render(<App />)
@@ -379,6 +392,8 @@ describe('student/parent navigation', () => {
     await screen.findByRole('heading', { name: 'أولادي' })
     const nav = screen.getByRole('navigation')
     expect(within(nav).getByText('أولادي')).toBeInTheDocument()
+    // Phase 13: parents see their children's report, but nothing else.
+    expect(within(nav).getByText('التقارير')).toBeInTheDocument()
     expect(within(nav).queryByText('الطلاب')).toBeNull()
     expect(within(nav).queryByText('المالية')).toBeNull()
     expect(within(nav).queryByText('المنظمات')).toBeNull()
