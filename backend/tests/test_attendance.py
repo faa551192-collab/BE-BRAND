@@ -334,11 +334,13 @@ async def test_list_attendance_scoping_and_filters(client, session):
     body = response.json()
     assert body["total"] == 2
     assert all(r["student_id"] == ctx["s1"]["id"] for r in body["items"])
-    # STUDENT role has no attendance read scope.
+    # Phase 12: an unlinked STUDENT gets an empty list (200, total 0),
+    # not a 403 — the empty-state contract the student home depends on.
     response = await client.get(
         _url(org.id), headers=auth_headers(tokens["STUDENT"])
     )
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
     # Bad date range.
     response = await client.get(
         _url(org.id) + "&date_from=2026-12-02&date_to=2026-12-01", headers=owner_h
