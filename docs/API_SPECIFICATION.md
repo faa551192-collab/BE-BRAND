@@ -91,11 +91,30 @@
 | Method | Path | Who |
 |---|---|---|
 | POST | `/fees` | ORG_OWNER, ADMIN |
-| GET | `/fees?student_id=&status=` | ORG_OWNER, ADMIN |
+| GET | `/fees?student_id=&status=` | ORG_OWNER, ADMIN; STUDENT (own only); PARENT (own children only) |
 | POST | `/fees/{id}/payments` (idempotency-key header; append-only — corrections are a new payment with `reversal_of`) | ORG_OWNER, ADMIN |
-| GET | `/fees/{id}/payments` | ORG_OWNER, ADMIN |
-| GET | `/finance/arrears` | ORG_OWNER, ADMIN |
-| GET | `/finance/collection-history` | ORG_OWNER, ADMIN |
+| GET | `/fees/{id}/payments` | ORG_OWNER, ADMIN; STUDENT (own fee only); PARENT (own children's fees only) |
+| GET | `/finance/arrears` | ORG_OWNER, ADMIN; STUDENT (own only); PARENT (own children only) |
+| GET | `/finance/collection-history` | ORG_OWNER, ADMIN; STUDENT (own only); PARENT (own children only) |
+
+> **Phase 13 change (owner-approved Dec 8, 2026):** finance *reads* are
+> open to the person the money belongs to — a student reads only their
+> own fees/balance/payment history, a parent only their linked
+> children's. Finance *writes* stay OWNER/ADMIN only; teachers and
+> assistants still see no finance. An explicit `student_id` outside the
+> caller's scope returns 403; an unlinked student gets empty lists
+> (200 + total 0).
+
+### Notifications & reports (Phase 13)
+| Method | Path | Who |
+|---|---|---|
+| GET | `/notifications?unread_only=&page=&per_page=` | the caller's own notifications only |
+| GET | `/notifications/unread-count` | the caller (own count) |
+| PATCH | `/notifications/{id}/read` | the notification's recipient only (other users get 404) |
+| POST | `/notifications/read-all` | the caller (their own notifications) |
+| GET | `/reports/students/{id}` | owner-scope read (student: own; parent: own children) |
+| GET | `/reports/groups/{id}` | owner-scope read (student/parent: own/linked rows only; finance totals OWNER/ADMIN only) |
+| GET | `/audit-logs` | ORG_OWNER, ADMIN (own org); SUPER_ADMIN (platform) |
 
 ### Reports & audit
 | Method | Path | Who |
