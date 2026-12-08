@@ -20,7 +20,7 @@ import { useEffect } from 'react'
 
 const NAV = [
   { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
-  { to: '/organizations', labelKey: 'organizations' as const, icon: Building2 },
+  { to: '/organizations', labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
   { to: '/students', labelKey: 'students' as const, icon: Users },
   { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
   { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
@@ -30,7 +30,7 @@ const NAV = [
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
-  const { org, canSeeFinance } = useAuth()
+  const { org, canSeeFinance, canManageOrg, isTeacher } = useAuth()
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
@@ -47,7 +47,14 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <nav className="flex-1 space-y-1 px-3">
         {NAV.map((item) => {
           if (item.labelKey === 'finance' && !canSeeFinance) return null
+          // Phase 11: member management is owner/admin only — teachers and
+          // assistants never see the Organizations page (its members list
+          // is OWNER/ADMIN-only in the API).
+          if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg) return null
           const Icon = item.icon
+          // Phase 11: the home item is the teacher workspace for teachers.
+          const label =
+            item.labelKey === 'dashboard' && isTeacher ? t.teacherHome : t[item.labelKey]
           return (
             <NavLink
               key={item.to}
@@ -63,7 +70,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               }
             >
               <Icon className="h-5 w-5 shrink-0" />
-              {t[item.labelKey]}
+              {label}
             </NavLink>
           )
         })}
