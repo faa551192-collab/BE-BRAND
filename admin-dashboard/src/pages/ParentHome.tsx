@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarCheck, ChevronDown, GraduationCap, Users } from 'lucide-react'
+import { CalendarCheck, ChevronDown, GraduationCap, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type {
   AttendanceRecord,
   ExamResult,
+  Fee,
   GradeSummaryRow,
   Page,
   Student,
 } from '../lib/types'
+import { formatEgp } from '../lib/types'
 import { Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
 interface ChildData {
@@ -20,6 +22,8 @@ interface ChildData {
   examsTaken: number
   results: ExamResult[]
   records: AttendanceRecord[]
+  fees: Fee[]
+  feesBalance: number
 }
 
 function pct(rate: number | null): string {
@@ -36,9 +40,9 @@ function gradeLabel(grade: string): string {
  * attendance rate, grade average, and recent results. Everything comes
  * from the real API, scoped by the backend to the parent's linked
  * children (guardian_links) — a parent never sees another family's
- * children, and never sees fees (RBAC rule 4: finance is
- * OWNER/ADMIN-only). Clicking a child expands their recent results
- * and attendance.
+ * children. Phase 13 adds each child's fees (what was paid and what
+ * remains) — the owner-approved RBAC rule 4 change. Clicking a child
+ * expands their recent results, attendance, and fees.
  */
 export default function ParentHome() {
   const { org, user } = useAuth()
@@ -57,7 +61,7 @@ export default function ParentHome() {
       const kids = await api<Student[]>(`/me/children${qs({ organization_id: orgId })}`)
       const data: ChildData[] = await Promise.all(
         kids.map(async (kid) => {
-          const [att, sum, res, rec] = await Promise.all([
+          const [att, sum, res, rec, feePage] = await Promise.all([
             api<Page<{ rate: number | null; present: number; total: number }>>(
               `/attendance/summary${qs({ organization_id: orgId, student_id: kid.id, per_page: 1 })}`,
             ),
@@ -69,6 +73,10 @@ export default function ParentHome() {
             ),
             api<Page<AttendanceRecord>>(
               `/attendance${qs({ organization_id: orgId, student_id: kid.id, per_page: 5 })}`,
+            ),
+            // Phase 13: this child's own fees + balance (rule 4 change).
+            api<Page<Fee>>(
+              `/fees${qs({ organization_id: orgId, student_id: kid.id, per_page: 20 })}`,
             ),
           ])
           const attRow = att.items[0]
@@ -82,6 +90,8 @@ export default function ParentHome() {
             examsTaken: sumRow?.exams_taken ?? 0,
             results: res.items,
             records: rec.items,
+            fees: feePage.items,
+            feesBalance: feePage.items.reduce((s, f) => s + f.balance, 0),
           }
         }),
       )
@@ -149,6 +159,10 @@ export default function ParentHome() {
                   <span className="flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700">
                     <GraduationCap className="h-4 w-4" />
                     المتوسط {child.average === null ? '—' : `${child.average}%`}
+                  </span>
+                  <span className="flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">
+                    <Wallet className="h-4 w-4" />
+                    المتبقي {formatEgp(child.feesBalance)}
                   </span>
                   <ChevronDown
                     className={`h-5 w-5 text-slate-400 transition ${open ? 'rotate-180' : ''}`}
@@ -219,6 +233,32 @@ export default function ParentHome() {
                           </ul>
                         )}
                       </div>
+                    </div>
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                      <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-800">
+                        <Wallet className="h-4 w-4 text-indigo-600" />
+                        رسوم {child.student.full_name} — المتبقي {formatEgp(child.feesBalance)}
+                      </h3>
+                      {child.fees.length === 0 ? (
+                        <p className="text-sm text-slate-400">لسه مفيش رسوم مسجلة.</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {child.fees.map((f) => (
+                            <li
+                              key={f.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                            >
+                              <span className="text-slate-700">
+                                {f.description ?? 'رسوم'}
+                                {f.due_date ? ` · تستحق ${f.due_date}` : ''}
+                              </span>
+                              <span className="font-bold text-slate-900 ltr" dir="ltr">
+                                {formatEgp(f.amount)} · مدفوع {formatEgp(f.paid)} · متبقي {formatEgp(f.balance)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   </div>
                 )}
