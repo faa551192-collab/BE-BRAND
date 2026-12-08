@@ -319,11 +319,13 @@ async def test_list_exams_scoping_and_filters(client, session):
         _url(org.id), headers=auth_headers(tokens["PARENT"])
     )
     assert response.json()["total"] == 2
-    # STUDENT role has no exam read scope.
+    # Phase 12: an unlinked STUDENT gets an empty list (200, total 0),
+    # not a 403 — the empty-state contract the student home depends on.
     response = await client.get(
         _url(org.id), headers=auth_headers(tokens["STUDENT"])
     )
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
     # Pagination.
     response = await client.get(
         _url(org.id) + "&page=1&per_page=1", headers=owner_h
@@ -564,12 +566,13 @@ async def test_list_results_scoping(client, session):
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["student_id"] == ctx["s1"]["id"]
-    # STUDENT role has no read scope.
+    # Phase 12: an unlinked STUDENT gets an empty list (200, total 0).
     response = await client.get(
         _results_url(org.id, ctx["exam"]["id"]),
         headers=auth_headers(tokens["STUDENT"]),
     )
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
     # Pagination.
     response = await client.get(
         _results_url(org.id, ctx["exam_wide"]["id"]) + "&page=1&per_page=2",
@@ -788,11 +791,12 @@ async def test_grades_summary(client, session):
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["student_id"] == ctx["s2"]["id"]
-    # STUDENT role has no scope.
+    # Phase 12: an unlinked STUDENT gets an empty summary (200, total 0).
     response = await client.get(
         _summary_url(org.id), headers=auth_headers(tokens["STUDENT"])
     )
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
 
 
 # --- isolation -------------------------------------------------------------
