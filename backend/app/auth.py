@@ -1,0 +1,639 @@
+"""Authentication & authorization service (Phase 4).
+
+Implements the Phase 2 design:
+- docs/RBAC_MATRIX.md — roles, hard rules (incl. rule 5: time-limited
+  SUPER_ADMIN support mode; rule 6: no self role escalation).
+- docs/SECURITY_REQUIREMENTS.md — SEC-AUTH-01..08, SEC-AUTHZ-01..06.
+- docs/API_SPECIFICATION.md §2 (auth endpoints) and §3 (auth first, then
+  authorize; org from the caller's membership, never from the request).
+
+Support mode is recorded in `audit_logs` (D-008): a grant row
+(`support_access_granted`, details with starts_at/ends_at) and a revoke row
+(`support_access_revoked`). It expires automatically — no open-ended access.
+"""
+
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit import log_audit
+from app.db import get_session
+from app.errors import ApiError
+from app.models import (
+    AuditLog,
+    Organization,
+    OrganizationMembership,
+    PasswordReset,
+    RefreshToken,
+    User,
+)
+from app.security import (
+    create_access_token,
+    hash_password,
+    hash_token,
+    new_refresh_token,
+    validate_password,
+    verify_password,
+)
+from app.config import settings
+
+ORG_ROLES = {
+    "ORGANIZATION_OWNER",
+    "ADMIN",
+    "TEACHER",
+    "ASSISTANT",
+    "STUDENT",
+    "PARENT",
+}
+
+# Argon2id hash of a dummy password, used only so that a login for a
+# non-existent email takes the same time as a real verification (no timing
+# oracle for account enumeration, SEC-AUTH-05). Not a secret.
+_DUMMY_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$97oLiu+DP+GcNLu1EIOfBw$"
+    "hXNJNfpNUDQp8v1BsRn8A/nvBxgDqTCAGcupP3Fv9Dg"
+)
+
+
+# --- lookups ---------------------------------------------------------------
+
+async def _user_by_email(session: AsyncSession, email: str) -> User | None:
+    result = await session.execute(
+        select(User).where(User.email == email.strip())
+    )
+    return result.scalar_one_or_none()
+
+
+async def _membership(
+    session: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID
+) -> OrganizationMembership | None:
+    result = await session.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.organization_id == organization_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def super_admin_exists(session: AsyncSession) -> bool:
+    result = await session.execute(
+        select(User.id).where(User.is_super_admin.is_(True)).limit(1)
+    )
+    return result.scalar_one_or_none() is not None
+
+
+# --- registration (RBAC matrix: who may create which roles) --------------
+
+async def register_user(
+    session: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    full_name: str,
+    caller: User | None = None,
+    organization_id: uuid.UUID | None = None,
+    role: str | None = None,
+    is_super_admin: bool = False,
+) -> User:
+    """Create a user, optionally as a member of an organization.
+
+    - Unauthenticated: only the FIRST super admin, when none exists yet
+      (bootstrap). Anything else is 401.
+    - SUPER_ADMIN: may create any user, and members of any organization.
+    - ORG_OWNER / ADMIN: may create users inside their OWN organization only,
+      with an organization role (never SUPER_ADMIN). Anyone else is 403.
+    """
+    error = validate_password(password)
+    if error is not None:
+        raise ApiError(422, "validation_error", error)
+
+    if caller is None:
+        if (
+            not is_super_admin
+            or organization_id is not None
+            or role is not None
+        ):
+            raise ApiError(401, "unauthorized", "Authentication required.")
+        if await super_admin_exists(session):
+            raise ApiError(401, "unauthorized", "Authentication required.")
+    elif caller.is_super_admin:
+        if organization_id is not None and (
+            role is None or role not in ORG_ROLES
+        ):
+            raise ApiError(
+                422, "validation_error", "A valid organization role is required."
+            )
+    else:
+        if is_super_admin:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Only a platform admin can create a platform admin.",
+            )
+        if organization_id is None or role is None or role not in ORG_ROLES:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Organization members can only create users inside "
+                "their own organization.",
+            )
+        membership = await _membership(session, caller.id, organization_id)
+        if membership is None or membership.role not in (
+            "ORGANIZATION_OWNER",
+            "ADMIN",
+        ):
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to create users in this "
+                "organization.",
+            )
+
+    if organization_id is not None:
+        org = await session.get(Organization, organization_id)
+        if org is None:
+            raise ApiError(404, "not_found", "Organization not found.")
+
+    if await _user_by_email(session, email) is not None:
+        raise ApiError(
+            409, "conflict", "An account with this email already exists."
+        )
+
+    user = User(
+        email=email.strip(),
+        full_name=full_name,
+        password_hash=hash_password(password),
+        is_super_admin=is_super_admin,
+    )
+    session.add(user)
+    await session.flush()
+    if organization_id is not None:
+        session.add(
+            OrganizationMembership(
+                organization_id=organization_id,
+                user_id=user.id,
+                role=role,  # type: ignore[arg-type]
+            )
+        )
+    await log_audit(
+        session,
+        action="auth.user_registered",
+        actor_user_id=caller.id if caller else None,
+        organization_id=organization_id,
+        target_type="user",
+        target_id=user.id,
+        details={
+            "email": user.email,
+            "role": role,
+            "is_super_admin": is_super_admin,
+        },
+    )
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+# --- login / tokens --------------------------------------------------------
+
+async def authenticate(
+    session: AsyncSession, *, email: str, password: str
+) -> User | None:
+    """Return the user on success; None on any failure (no enumeration,
+    SEC-AUTH-05). A dummy verification keeps the timing uniform."""
+    user = await _user_by_email(session, email)
+    if user is None:
+        verify_password(password, _DUMMY_HASH)
+        return None
+    if not user.is_active:
+        return None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user
+
+
+async def issue_tokens(session: AsyncSession, *, user: User) -> dict:
+    """Create an access token + a fresh refresh-token row (SEC-AUTH-03)."""
+    raw, token_hash = new_refresh_token()
+    row = RefreshToken(
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(days=settings.refresh_token_expire_days),
+    )
+    session.add(row)
+    await session.commit()
+    return {
+        "access_token": create_access_token(user_id=str(user.id)),
+        "refresh_token": raw,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+    }
+
+
+async def _revoke_token_family(
+    session: AsyncSession, start_row: RefreshToken
+) -> None:
+    """Revoke every token in a rotation chain (SEC-AUTH-08). The family is
+    the chain linked by `replaced_by`, walked both ways from the given row."""
+    ids: set[uuid.UUID] = set()
+    current: RefreshToken | None = start_row
+    while current is not None and current.id not in ids:
+        ids.add(current.id)
+        if current.replaced_by is None:
+            break
+        current = await session.get(RefreshToken, current.replaced_by)
+    current = start_row
+    while True:
+        prev = (
+            await session.execute(
+                select(RefreshToken).where(
+                    RefreshToken.replaced_by == current.id
+                )
+            )
+        ).scalar_one_or_none()
+        if prev is None or prev.id in ids:
+            break
+        ids.add(prev.id)
+        current = prev
+    now = datetime.now(timezone.utc)
+    for token_id in ids:
+        token = await session.get(RefreshToken, token_id)
+        if token is not None and token.revoked_at is None:
+            token.revoked_at = now
+
+
+async def refresh_tokens(
+    session: AsyncSession, *, raw_refresh_token: str
+) -> dict | None:
+    """Rotate a refresh token. Returns new tokens, or None on any failure.
+
+    Presenting an already-rotated token is reuse (SEC-AUTH-08): the whole
+    token family is revoked and a security event is logged.
+    """
+    token_hash = hash_token(raw_refresh_token)
+    result = await session.execute(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+    row = result.scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    if row is None or row.revoked_at is not None or row.expires_at < now:
+        return None
+    if row.rotated_at is not None:
+        await _revoke_token_family(session, row)
+        await log_audit(
+            session,
+            action="auth.refresh_token_reuse",
+            actor_user_id=row.user_id,
+            target_type="refresh_token",
+            target_id=row.id,
+            details={"token_id": str(row.id)},
+        )
+        await session.commit()
+        return None
+    new_raw, new_hash = new_refresh_token()
+    new_row = RefreshToken(
+        user_id=row.user_id,
+        token_hash=new_hash,
+        expires_at=now
+        + timedelta(days=settings.refresh_token_expire_days),
+    )
+    session.add(new_row)
+    await session.flush()
+    row.rotated_at = now
+    row.replaced_by = new_row.id
+    await session.commit()
+    return {
+        "access_token": create_access_token(user_id=str(row.user_id)),
+        "refresh_token": new_raw,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+    }
+
+
+async def revoke_refresh_token(
+    session: AsyncSession, *, raw_refresh_token: str
+) -> bool:
+    """Logout: revoke one refresh token (SEC-AUTH-03)."""
+    row = (
+        await session.execute(
+            select(RefreshToken).where(
+                RefreshToken.token_hash == hash_token(raw_refresh_token)
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or row.revoked_at is not None:
+        return False
+    row.revoked_at = datetime.now(timezone.utc)
+    await session.commit()
+    return True
+
+
+async def revoke_all_sessions(session: AsyncSession, *, user_id: uuid.UUID) -> None:
+    """Revoke every refresh token of a user (password change, SEC-AUTH-03)."""
+    rows = (
+        await session.execute(
+            select(RefreshToken).where(
+                RefreshToken.user_id == user_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        row.revoked_at = now
+    await session.commit()
+
+
+# --- password reset (SEC-AUTH-05, SEC-AUTH-06) ---------------------------
+
+async def request_password_reset(
+    session: AsyncSession, *, email: str
+) -> str | None:
+    """Create a single-use, short-lived reset token. Returns the raw token
+    (to be sent to the registered contact only) or None when no active
+    account exists — the endpoint always answers the same way."""
+    user = await _user_by_email(session, email)
+    if user is None or not user.is_active:
+        return None
+    raw = secrets.token_urlsafe(32)
+    row = PasswordReset(
+        user_id=user.id,
+        token_hash=hash_token(raw),
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(minutes=settings.password_reset_expire_minutes),
+    )
+    session.add(row)
+    await session.commit()
+    return raw
+
+
+async def confirm_password_reset(
+    session: AsyncSession, *, raw_token: str, new_password: str
+) -> bool:
+    """Consume a reset token and set the new password. Single-use; also
+    revokes all sessions (SEC-AUTH-03)."""
+    error = validate_password(new_password)
+    if error is not None:
+        raise ApiError(422, "validation_error", error)
+    row = (
+        await session.execute(
+            select(PasswordReset).where(
+                PasswordReset.token_hash == hash_token(raw_token)
+            )
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    if row is None or row.used_at is not None or row.expires_at < now:
+        return False
+    user = await session.get(User, row.user_id)
+    if user is None or not user.is_active:
+        return False
+    row.used_at = now
+    user.password_hash = hash_password(new_password)
+    await log_audit(
+        session,
+        action="auth.password_reset_confirmed",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={},
+    )
+    await session.commit()
+    await revoke_all_sessions(session, user_id=user.id)
+    return True
+
+
+# --- SUPER_ADMIN support mode (RBAC rule 5, D-008) -----------------------
+
+async def grant_support(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    duration_minutes: int,
+    reason: str,
+) -> dict:
+    """Grant time-limited support access to one organization. Recorded in
+    audit_logs with start/end; never open-ended."""
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "Only a platform admin can grant support access."
+        )
+    if (
+        duration_minutes < 1
+        or duration_minutes > settings.support_max_duration_minutes
+    ):
+        raise ApiError(
+            422,
+            "validation_error",
+            "Support duration must be between 1 and "
+            f"{settings.support_max_duration_minutes} minutes.",
+        )
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    now = datetime.now(timezone.utc)
+    ends_at = now + timedelta(minutes=duration_minutes)
+    await log_audit(
+        session,
+        action="support_access_granted",
+        actor_user_id=super_admin.id,
+        organization_id=organization_id,
+        target_type="organization",
+        target_id=organization_id,
+        details={
+            "starts_at": now.isoformat(),
+            "ends_at": ends_at.isoformat(),
+            "reason": reason,
+        },
+    )
+    await session.commit()
+    return {
+        "organization_id": organization_id,
+        "granted_by": super_admin.id,
+        "starts_at": now,
+        "ends_at": ends_at,
+    }
+
+
+async def revoke_support(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    reason: str | None = None,
+) -> None:
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "Only a platform admin can revoke support access."
+        )
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    await log_audit(
+        session,
+        action="support_access_revoked",
+        actor_user_id=super_admin.id,
+        organization_id=organization_id,
+        target_type="organization",
+        target_id=organization_id,
+        details={"reason": reason or ""},
+    )
+    await session.commit()
+
+
+async def is_support_active(
+    session: AsyncSession,
+    *,
+    super_admin_id: uuid.UUID,
+    organization_id: uuid.UUID,
+) -> bool:
+    """True only when the latest support event for this admin+org is a grant
+    whose end time has not passed (auto-expiring)."""
+    row = (
+        await session.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.organization_id == organization_id,
+                AuditLog.actor_user_id == super_admin_id,
+                AuditLog.action.in_(
+                    ["support_access_granted", "support_access_revoked"]
+                ),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None or row.action != "support_access_granted":
+        return False
+    ends_at = (row.details or {}).get("ends_at")
+    if not ends_at:
+        return False
+    end = datetime.fromisoformat(ends_at)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) < end
+
+
+async def support_status(
+    session: AsyncSession,
+    *,
+    super_admin_id: uuid.UUID,
+    organization_id: uuid.UUID,
+) -> dict:
+    row = (
+        await session.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.organization_id == organization_id,
+                AuditLog.actor_user_id == super_admin_id,
+                AuditLog.action.in_(
+                    ["support_access_granted", "support_access_revoked"]
+                ),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    active = False
+    ends_at = None
+    granted_by = None
+    if row is not None and row.action == "support_access_granted":
+        details = row.details or {}
+        ends_at = details.get("ends_at")
+        if ends_at:
+            end = datetime.fromisoformat(ends_at)
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            active = datetime.now(timezone.utc) < end
+            granted_by = row.actor_user_id
+    return {
+        "organization_id": organization_id,
+        "support_active": active,
+        "granted_by": granted_by,
+        "ends_at": ends_at,
+    }
+
+
+async def super_admin_has_support(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> bool:
+    """Can this SUPER_ADMIN touch this org's teaching data right now?
+    Only with an active, time-limited support grant (RBAC rule 5)."""
+    if not user.is_super_admin:
+        return False
+    return await is_support_active(
+        session, super_admin_id=user.id, organization_id=organization_id
+    )
+
+
+# --- FastAPI dependencies (SEC-AUTHZ-01: enforced in the backend) --------
+
+async def get_current_user(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> User:
+    auth = request.headers.get("Authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise ApiError(401, "unauthorized", "Authentication required.")
+    payload = None
+    from app.security import decode_access_token
+
+    payload = decode_access_token(auth[7:].strip())
+    if payload is None:
+        raise ApiError(401, "unauthorized", "Invalid or expired token.")
+    try:
+        user_id = uuid.UUID(payload["sub"])
+    except (KeyError, ValueError):
+        raise ApiError(401, "unauthorized", "Invalid or expired token.")
+    user = await session.get(User, user_id)
+    if user is None or not user.is_active:
+        raise ApiError(401, "unauthorized", "Invalid or expired token.")
+    return user
+
+
+async def require_super_admin(
+    user: User = Depends(get_current_user),
+) -> User:
+    if not user.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "This action requires a platform admin."
+        )
+    return user
+
+
+async def require_org_access(
+    session: AsyncSession,
+    user: User,
+    organization_id: uuid.UUID,
+    allowed_roles: set[str],
+) -> OrganizationMembership:
+    """The organization comes from the caller's membership, never from the
+    request (SEC-AUTHZ-03). Raises a generic 403 whether the org exists or
+    not (API spec §3 rule 3)."""
+    membership = await _membership(session, user.id, organization_id)
+    if membership is None or membership.role not in allowed_roles:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    return membership
+
+
+def require_org_role(*roles: str):
+    """Dependency factory for path-based org endpoints (Phase 5+):
+    `Depends(require_org_role("ORGANIZATION_OWNER", "ADMIN"))`."""
+
+    async def _dep(
+        organization_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> OrganizationMembership:
+        return await require_org_access(session, user, organization_id, set(roles))
+
+    return _dep
