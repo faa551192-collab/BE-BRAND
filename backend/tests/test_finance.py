@@ -1,9 +1,13 @@
 """Fees & payments endpoints (Phase 9) — API_SPECIFICATION.md §2
 (Finance), RBAC_MATRIX.md rule 4, DATABASE_SCHEMA.md (fees/payments).
 
-- Fees: OWNER/ADMIN only (TEACHER/ASSISTANT/PARENT/STUDENT 403,
-  anonymous 401). Money is integer piasters; amount 0 / negative /
-  fractional all 422; unknown student 404; other-org student 403.
+- Fees: writes are OWNER/ADMIN only; reads are OWNER/ADMIN plus
+  (Phase 13) STUDENT (own only) and PARENT (own children only);
+  TEACHER/ASSISTANT still get 403 on every finance endpoint, and an
+  unlinked student/parent gets the empty-state contract (lists
+  200 + total 0; a single fee outside their scope is 403). Money is
+  integer piasters; amount 0 / negative / fractional all 422;
+  unknown student 404; other-org student 403.
 - Fee status is derived from payment sums (unpaid / partial / paid)
   and filterable; a fully paid fee leaves arrears, a partial one
   stays with its balance.
@@ -383,6 +387,14 @@ async def test_payment_validation(client, session):
 
 
 async def test_payment_roles_forbidden(client, session):
+    """Phase 13 rule 4 change: finance WRITES stay OWNER/ADMIN only,
+    and TEACHER/ASSISTANT still see no finance at all — but an
+    unlinked STUDENT/PARENT gets the empty-state contract on lists
+    (200 + empty) and a 403 on a single fee outside their scope.
+    The positive read cases (student sees OWN fee,
+    parent sees a LINKED child's fee) are proved in
+    test_notifications_reports.py::test_finance_visibility_for_students_and_parents.
+    """
     setup, s1, _s2 = await _setup(client, session)
     org_id = setup["org"].id
     tokens = setup["tokens"]
@@ -392,6 +404,7 @@ async def test_payment_roles_forbidden(client, session):
             client, tokens, org_id, fee["id"], 1000, role=role
         )
         assert response.status_code == 403, (role, response.text)
+    for role in ("TEACHER", "ASSISTANT"):
         response = await client.get(
             _fee_url(org_id, fee["id"]),
             headers=auth_headers(tokens[role]),
@@ -401,6 +414,21 @@ async def test_payment_roles_forbidden(client, session):
             _arrears_url(org_id), headers=auth_headers(tokens[role])
         )
         assert response.status_code == 403, (role, response.text)
+    # Unlinked STUDENT/PARENT (this fixture links nobody): a fee they
+    # cannot see is a 403 (same as any other student's fee — no
+    # existence leak either way), while the arrears list is an empty
+    # scoped list (200 + total 0).
+    for role in ("PARENT", "STUDENT"):
+        response = await client.get(
+            _fee_url(org_id, fee["id"]),
+            headers=auth_headers(tokens[role]),
+        )
+        assert response.status_code == 403, (role, response.text)
+        response = await client.get(
+            _arrears_url(org_id), headers=auth_headers(tokens[role])
+        )
+        assert response.status_code == 200, (role, response.text)
+        assert response.json()["total"] == 0, (role, response.text)
 
 
 async def test_arrears(client, session):
