@@ -7,18 +7,22 @@ import {
   PlayCircle,
   Star,
   Trophy,
+  Wallet,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
+import { api, ApiError, qs } from '../lib/api'
 import type {
   AttendanceRecord,
+  CollectionHistory,
   ExamResult,
+  Fee,
   GradeSummaryRow,
   Group,
   LearningMaterial,
   Page,
   Student,
 } from '../lib/types'
+import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
 /** Attendance rate is a 0..1 fraction from the API; display as %. */
@@ -96,9 +100,12 @@ function scoreColor(percentage: number | null): string {
  * Student home (Phase 12): the student's own world, not an admin table.
  * Everything comes from the real API, scoped by the backend to the
  * student's own linked record (student_links): my groups, my
- * attendance + streak, my exam results, my video lessons. A student
- * with no linked record yet sees a "not linked yet" empty state (the
- * backend returns 404 on /me/student) instead of an error page.
+ * attendance + streak, my exam results, my video lessons. Phase 13
+ * adds my fees: the student sees their own fees (amount, paid,
+ * balance) and payment history — the owner-approved RBAC rule 4
+ * change. A student with no linked record yet sees a "not linked yet"
+ * empty state (the backend returns 404 on /me/student) instead of an
+ * error page.
  */
 export default function StudentHome() {
   const { org, user } = useAuth()
@@ -110,6 +117,8 @@ export default function StudentHome() {
   const [average, setAverage] = useState<number | null>(null)
   const [attendanceRate, setAttendanceRate] = useState<number | null>(null)
   const [lessons, setLessons] = useState<LearningMaterial[]>([])
+  const [fees, setFees] = useState<Fee[]>([])
+  const [payments, setPayments] = useState<CollectionHistory['items']>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -120,10 +129,25 @@ export default function StudentHome() {
     setLoading(true)
     setError(null)
     setNotLinked(false)
+    // Only a 404 from /me/student means "not linked yet" — a 404 from
+    // any later call (groups, fees, …) is a real error, not an unlinked
+    // account, so the link check runs on its own first.
+    let student: Student
     try {
-      const student = await api<Student>(`/me/student${qs({ organization_id: orgId })}`)
-      setMe(student)
-      const [g, att, res, sum, mat] = await Promise.all([
+      student = await api<Student>(`/me/student${qs({ organization_id: orgId })}`)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setNotLinked(true)
+        setLoading(false)
+        return
+      }
+      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setLoading(false)
+      return
+    }
+    setMe(student)
+    try {
+      const [g, att, res, sum, mat, feePage, payPage] = await Promise.all([
         api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
         api<Page<AttendanceRecord>>(
           `/attendance${qs({ organization_id: orgId, per_page: 100 })}`,
@@ -137,11 +161,21 @@ export default function StudentHome() {
         api<Page<LearningMaterial>>(
           `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
         ),
+        // Phase 13: my own fees + payment history (owner-approved
+        // rule 4 change — the backend scopes these to my record).
+        api<Page<Fee>>(
+          `/fees${qs({ organization_id: orgId, student_id: student.id, per_page: 20 })}`,
+        ),
+        api<CollectionHistory>(
+          `/finance/collection-history${qs({ organization_id: orgId, student_id: student.id, per_page: 10 })}`,
+        ),
       ])
       setGroups(g.items)
       setRecords(att.items)
       setResults(res.items)
       setLessons(mat.items)
+      setFees(feePage.items)
+      setPayments(payPage.items)
       const mySummary = sum.items.find((s) => s.student_id === student.id)
       setAverage(mySummary?.average_percentage ?? null)
       // Attendance summary for my own row (rate is a 0..1 fraction).
@@ -150,11 +184,7 @@ export default function StudentHome() {
       )
       setAttendanceRate(attSummary.items[0]?.rate ?? null)
     } catch (err) {
-      if (err instanceof Error && 'status' in err && (err as { status?: number }).status === 404) {
-        setNotLinked(true)
-      } else {
-        setError(err instanceof Error ? err.message : 'خطأ غير معروف')
-      }
+      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
     } finally {
       setLoading(false)
     }
@@ -335,6 +365,53 @@ export default function StudentHome() {
               </li>
             ))}
           </ul>
+        )}
+      </Card>
+
+      {/* My fees (Phase 13): what I paid and what I still owe. */}
+      <Card className="mt-6 p-5">
+        <div className="mb-3 flex items-center gap-2">
+          <Wallet className="h-5 w-5 text-indigo-600" />
+          <h2 className="font-bold text-slate-900">رسومي</h2>
+          <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
+            المتبقي عليّ: {formatEgp(fees.reduce((s, f) => s + f.balance, 0))}
+          </span>
+        </div>
+        {fees.length === 0 ? (
+          <EmptyState message="لا توجد رسوم مسجلة عليك بعد." />
+        ) : (
+          <div>
+            <ul className="divide-y divide-slate-100">
+              {fees.map((f) => (
+                <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="text-slate-700">
+                    {f.description ?? 'رسوم'}
+                    {f.due_date ? ` · تستحق ${f.due_date}` : ''}
+                  </span>
+                  <span className="font-bold text-slate-900 ltr" dir="ltr">
+                    {formatEgp(f.amount)} · مدفوع {formatEgp(f.paid)} · متبقي {formatEgp(f.balance)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {payments.length > 0 && (
+              <div className="mt-3 border-t border-slate-100 pt-3">
+                <h3 className="mb-2 text-sm font-bold text-slate-800">سجل مدفوعاتي</h3>
+                <ul className="divide-y divide-slate-100">
+                  {payments.map((p) => (
+                    <li key={p.id} className="flex items-center justify-between py-1.5 text-sm">
+                      <span className="text-slate-600">
+                        {p.method} · {p.received_at.slice(0, 10)}
+                      </span>
+                      <span className="font-bold text-emerald-700 ltr" dir="ltr">
+                        {formatEgp(p.amount)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         )}
       </Card>
 
