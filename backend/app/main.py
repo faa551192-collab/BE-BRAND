@@ -16,6 +16,7 @@ from app.config import settings
 from app.db import engine
 from app.errors import ApiError
 from app.routers import auth as auth_router
+from app.routers import organizations as organizations_router
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
 
@@ -77,6 +78,7 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 
 app.include_router(auth_router.router, prefix="/api/v1")
+app.include_router(organizations_router.router, prefix="/api/v1")
 
 
 @app.get("/health")
