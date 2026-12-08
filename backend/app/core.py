@@ -2,7 +2,9 @@
 guardian links, Excel/CSV import and export. Phase 7 added attendance
 (recording, list/get, correction, summary). Phase 8 adds exams & grades
 (exam CRUD per the API spec, bulk grade entry, single-result correction,
-result lists, per-student grade summary).
+result lists, per-student grade summary). Phase 9 adds finance (fees,
+append-only payments with idempotency keys and reversal rows, arrears,
+collection history).
 
 Implements the Phase 2 design:
 - docs/DATABASE_SCHEMA.md — students / groups / group_enrollments /
@@ -42,10 +44,11 @@ evaluated for assistants):
 import csv
 import io
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
@@ -55,10 +58,12 @@ from app.models import (
     AttendanceRecord,
     Exam,
     ExamResult,
+    Fee,
     Group,
     GroupEnrollment,
     GuardianLink,
     OrganizationMembership,
+    Payment,
     Student,
     User,
 )
@@ -2812,3 +2817,630 @@ async def grades_summary(
     return items, total
 
 
+
+# --- fees & payments (Phase 9) ----------------------------------------------
+
+_FINANCE_METHODS = {"cash", "transfer", "other"}
+_FEE_STATUSES = {"unpaid", "partial", "paid"}
+
+
+async def _finance_scope(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> None:
+    """Financial data is visible only to ORGANIZATION_OWNER and ADMIN
+    (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance). Teachers,
+    assistants, students and parents get no fee or payment access at
+    all — the matrix has no finance row for them, and there is no
+    'own fee status' exception for students or parents in the spec."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
+
+
+def _derive_fee_status(amount: int, paid: int) -> str:
+    """A fee's status is derived from the sum of its payments, never
+    stored as a mutable field (DATABASE_SCHEMA.md, fees/payments)."""
+    if paid <= 0:
+        return "unpaid"
+    if paid < amount:
+        return "partial"
+    return "paid"
+
+
+def _validate_fee_amount(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(
+            422,
+            "validation_error",
+            "amount must be an integer number of piasters.",
+        )
+    if value <= 0:
+        raise ApiError(
+            422, "validation_error", "amount must be greater than 0."
+        )
+    return value
+
+
+def _validate_payment_amount(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(
+            422,
+            "validation_error",
+            "amount must be an integer number of piasters.",
+        )
+    if value == 0:
+        raise ApiError(
+            422, "validation_error", "amount must not be 0."
+        )
+    return value
+
+
+def _validate_method(value: str) -> str:
+    method = value.strip().lower()
+    if method not in _FINANCE_METHODS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "method must be one of: cash, transfer, other.",
+        )
+    return method
+
+
+def _validate_currency(value: str | None) -> str:
+    if value is None:
+        return "EGP"
+    currency = value.strip().upper()
+    if len(currency) != 3 or not currency.isalpha():
+        raise ApiError(
+            422,
+            "validation_error",
+            "currency must be a 3-letter code (e.g. EGP).",
+        )
+    return currency
+
+
+async def _student_names(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    student_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, str]:
+    """Batch-load student display names for a page of rows."""
+    if not student_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Student.id, Student.full_name).where(
+                Student.organization_id == organization_id,
+                Student.id.in_(student_ids),
+            )
+        )
+    ).all()
+    return {row[0]: row[1] for row in rows}
+
+
+async def _fee_paid_map(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    fee_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    """Sum of payment amounts per fee — one query for a page."""
+    if not fee_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                Payment.fee_id,
+                func.coalesce(func.sum(Payment.amount), 0),
+            )
+            .where(
+                Payment.organization_id == organization_id,
+                Payment.fee_id.in_(fee_ids),
+            )
+            .group_by(Payment.fee_id)
+        )
+    ).all()
+    return {fee_id: int(paid) for fee_id, paid in rows}
+
+
+def _fees_paid_query(organization_id: uuid.UUID):
+    """Base select of fees joined with their payment sums.
+
+    Returns (query, paid_col) where paid_col is the per-fee paid sum
+    (0 when a fee has no payments). Shared by list_fees (status
+    filter) and arrears (balance > 0)."""
+    paid_sub = (
+        select(
+            Payment.fee_id,
+            func.coalesce(func.sum(Payment.amount), 0).label("paid"),
+        )
+        .where(Payment.organization_id == organization_id)
+        .group_by(Payment.fee_id)
+        .subquery()
+    )
+    paid_col = func.coalesce(paid_sub.c.paid, 0)
+    base = (
+        select(Fee, paid_col.label("paid"))
+        .outerjoin(paid_sub, paid_sub.c.fee_id == Fee.id)
+        .where(Fee.organization_id == organization_id)
+    )
+    return base, paid_col
+
+
+def _fee_out(
+    fee: Fee, paid: int, student_name: str | None = None
+) -> dict:
+    return {
+        "id": fee.id,
+        "organization_id": fee.organization_id,
+        "student_id": fee.student_id,
+        "student_name": student_name,
+        "amount": fee.amount,
+        "currency": fee.currency,
+        "due_date": fee.due_date,
+        "description": fee.description,
+        "status": _derive_fee_status(fee.amount, paid),
+        "paid": paid,
+        "balance": fee.amount - paid,
+        "created_at": fee.created_at,
+        "updated_at": fee.updated_at,
+    }
+
+
+def _payment_out(
+    payment: Payment, student_name: str | None = None
+) -> dict:
+    return {
+        "id": payment.id,
+        "organization_id": payment.organization_id,
+        "fee_id": payment.fee_id,
+        "student_id": payment.student_id,
+        "student_name": student_name,
+        "amount": payment.amount,
+        "currency": payment.currency,
+        "method": payment.method,
+        "received_by": payment.received_by,
+        "received_at": payment.received_at,
+        "idempotency_key": payment.idempotency_key,
+        "reversal_of": payment.reversal_of,
+        "created_at": payment.created_at,
+        "updated_at": payment.updated_at,
+    }
+
+
+async def create_fee(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    amount: int,
+    currency: str | None = None,
+    due_date: date | None = None,
+    description: str | None = None,
+) -> dict:
+    """Record a fee for a student (POST /fees). OWNER/ADMIN only.
+
+    Money is integer piasters (15000 = 150.00 EGP), never floats or
+    NUMERIC (Phase 2 merged decision D-007). The stored `status`
+    column is not written — status is derived from payments on read.
+    """
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    amount = _validate_fee_amount(amount)
+    currency = _validate_currency(currency)
+    description = description.strip() if description else None
+    fee = Fee(
+        organization_id=organization_id,
+        student_id=student.id,
+        amount=amount,
+        currency=currency,
+        due_date=due_date,
+        description=description,
+    )
+    session.add(fee)
+    await session.flush()
+    await log_audit(
+        session,
+        action="fees.created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="fee",
+        target_id=fee.id,
+        details={
+            "student_id": str(student.id),
+            "amount": amount,
+            "currency": currency,
+        },
+    )
+    await session.commit()
+    await session.refresh(fee)
+    return _fee_out(fee, 0, student.full_name)
+
+
+async def list_fees(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID | None = None,
+    status: str | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """List fees with derived status (GET /fees). OWNER/ADMIN only.
+
+    The `status` filter is applied in SQL against the derived status
+    (paid >= amount -> paid, paid > 0 -> partial, else unpaid), so
+    pagination stays in the database."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    if status is not None and status not in _FEE_STATUSES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "status must be one of: unpaid, partial, paid.",
+        )
+    if student_id is not None:
+        student = await load_org_row(
+            session, Student, student_id, organization_id
+        )
+        _check_not_deleted(student, "Student")
+    base, paid_col = _fees_paid_query(organization_id)
+    if student_id is not None:
+        base = base.where(Fee.student_id == student_id)
+    if status is not None:
+        status_expr = case(
+            (paid_col >= Fee.amount, "paid"),
+            (paid_col > 0, "partial"),
+            else_="unpaid",
+        )
+        base = base.where(status_expr == status)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(Fee.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).all()
+    fees = [row[0] for row in rows]
+    names = await _student_names(
+        session, organization_id, {f.student_id for f in fees}
+    )
+    return (
+        [
+            _fee_out(fee, int(paid), names.get(fee.student_id))
+            for fee, paid in rows
+        ],
+        total,
+    )
+
+
+async def get_fee(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+) -> dict:
+    """One fee with derived status, paid and balance (GET /fees/{id}).
+    OWNER/ADMIN only."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    paid_map = await _fee_paid_map(session, organization_id, [fee.id])
+    names = await _student_names(session, organization_id, {fee.student_id})
+    return _fee_out(
+        fee, paid_map.get(fee.id, 0), names.get(fee.student_id)
+    )
+
+
+async def record_payment(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+    amount: int,
+    method: str,
+    currency: str | None = None,
+    idempotency_key: str | None = None,
+    reversal_of: uuid.UUID | None = None,
+) -> tuple[dict, bool]:
+    """Record a payment (POST /fees/{id}/payments). OWNER/ADMIN only.
+
+    APPEND-ONLY (Phase 2 merged decision D-007; API_SPECIFICATION.md
+    §3 rule 6): the app never UPDATEs or DELETEs a payment row. A
+    correction is a new row with a negative amount and `reversal_of`
+    pointing at the original payment of the same fee. A negative
+    amount without `reversal_of` is rejected, and a reversal must
+    carry a negative amount. The fee row is locked (SELECT ... FOR
+    UPDATE) before writing (spec §3 rule 5).
+
+    Returns (payment_dict, created). An idempotency-key replay returns
+    the original payment with created=False and writes nothing.
+    """
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    if idempotency_key is not None:
+        existing = (
+            await session.execute(
+                select(Payment).where(
+                    Payment.organization_id == organization_id,
+                    Payment.idempotency_key == idempotency_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            names = await _student_names(
+                session, organization_id, {existing.student_id}
+            )
+            return (
+                _payment_out(existing, names.get(existing.student_id)),
+                False,
+            )
+    amount = _validate_payment_amount(amount)
+    method = _validate_method(method)
+    currency = _validate_currency(currency)
+    original = None
+    if reversal_of is not None:
+        if amount >= 0:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A reversal payment must have a negative amount.",
+            )
+        original = await load_org_row(
+            session, Payment, reversal_of, organization_id
+        )
+        if original.fee_id != fee.id:
+            raise ApiError(
+                422,
+                "validation_error",
+                "reversal_of must reference a payment of the same fee.",
+            )
+    elif amount < 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "A negative payment must reverse an existing payment "
+            "(reversal_of).",
+        )
+    # Lock the fee row (and the reversed row) before writing.
+    await session.execute(
+        select(Fee)
+        .where(
+            Fee.id == fee.id, Fee.organization_id == organization_id
+        )
+        .with_for_update()
+    )
+    if original is not None:
+        await session.execute(
+            select(Payment).where(Payment.id == original.id).with_for_update()
+        )
+    payment = Payment(
+        organization_id=organization_id,
+        fee_id=fee.id,
+        student_id=fee.student_id,
+        amount=amount,
+        currency=currency,
+        method=method,
+        received_by=user.id,
+        idempotency_key=idempotency_key,
+        reversal_of=reversal_of,
+    )
+    session.add(payment)
+    try:
+        await session.flush()
+    except IntegrityError:
+        # The idempotency key is globally UNIQUE in the schema; a
+        # collision from another organization is a client error, not
+        # a server error.
+        await session.rollback()
+        raise ApiError(
+            409,
+            "conflict",
+            "idempotency_key is already in use.",
+        )
+    await log_audit(
+        session,
+        action="payments.reversed" if reversal_of else "payments.recorded",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="payment",
+        target_id=payment.id,
+        details={
+            "fee_id": str(fee.id),
+            "amount": amount,
+            "method": method,
+            "reversal_of": str(reversal_of) if reversal_of else None,
+        },
+    )
+    await session.commit()
+    await session.refresh(payment)
+    names = await _student_names(
+        session, organization_id, {payment.student_id}
+    )
+    return _payment_out(payment, names.get(payment.student_id)), True
+
+
+async def list_payments(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Collection history for one fee (GET /fees/{id}/payments),
+    newest first. OWNER/ADMIN only."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    base = scoped_select(Payment, organization_id).where(
+        Payment.fee_id == fee.id
+    )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(
+                Payment.received_at.desc(), Payment.created_at.desc()
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    names = await _student_names(
+        session, organization_id, {p.student_id for p in rows}
+    )
+    return (
+        [_payment_out(p, names.get(p.student_id)) for p in rows],
+        total,
+    )
+
+
+async def arrears(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int, int]:
+    """Fees with an outstanding balance (GET /finance/arrears).
+    OWNER/ADMIN only. Returns (items, total, total_outstanding) where
+    total_outstanding is the sum of all outstanding balances in
+    piasters. A fee is in arrears while paid < amount; an overpaid fee
+    (paid >= amount) is not."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    base, paid_col = _fees_paid_query(organization_id)
+    balance_col = Fee.amount - paid_col
+    base = base.where(balance_col > 0)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    sub = base.subquery()
+    total_outstanding = (
+        await session.execute(
+            select(func.coalesce(func.sum(sub.c.amount - sub.c.paid), 0))
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(
+                Fee.due_date.asc().nulls_last(), Fee.created_at.desc()
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).all()
+    fees = [row[0] for row in rows]
+    names = await _student_names(
+        session, organization_id, {f.student_id for f in fees}
+    )
+    today = date.today()
+    items = []
+    for fee, paid in rows:
+        paid = int(paid)
+        days_overdue = None
+        if fee.due_date is not None:
+            days_overdue = max(0, (today - fee.due_date).days)
+        items.append(
+            {
+                "fee_id": fee.id,
+                "student_id": fee.student_id,
+                "student_name": names.get(fee.student_id),
+                "amount": fee.amount,
+                "paid": paid,
+                "balance": fee.amount - paid,
+                "due_date": fee.due_date,
+                "days_overdue": days_overdue,
+                "status": _derive_fee_status(fee.amount, paid),
+            }
+        )
+    return items, total, int(total_outstanding)
+
+
+async def collection_history(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID | None = None,
+    method: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int, int]:
+    """All payments in the organization, newest first
+    (GET /finance/collection-history). OWNER/ADMIN only. Returns
+    (items, total, total_collected) where total_collected is the sum
+    of payment amounts (piasters) in the filtered set — reversals
+    count negative, so it is the net collected amount."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    if student_id is not None:
+        student = await load_org_row(
+            session, Student, student_id, organization_id
+        )
+        _check_not_deleted(student, "Student")
+    if method is not None:
+        method = _validate_method(method)
+    base = scoped_select(Payment, organization_id)
+    if student_id is not None:
+        base = base.where(Payment.student_id == student_id)
+    if method is not None:
+        base = base.where(Payment.method == method)
+    if date_from is not None:
+        base = base.where(
+            Payment.received_at
+            >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+        )
+    if date_to is not None:
+        base = base.where(
+            Payment.received_at
+            < datetime.combine(
+                date_to + timedelta(days=1), time.min, tzinfo=timezone.utc
+            )
+        )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    sub = base.subquery()
+    total_collected = (
+        await session.execute(
+            select(func.coalesce(func.sum(sub.c.amount), 0))
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(
+                Payment.received_at.desc(), Payment.created_at.desc()
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    names = await _student_names(
+        session, organization_id, {p.student_id for p in rows}
+    )
+    return (
+        [_payment_out(p, names.get(p.student_id)) for p in rows],
+        total,
+        int(total_collected),
+    )
