@@ -1,7 +1,7 @@
 # PROJECT_STATUS.md — BE BRAND SaaS
 
-**Last updated:** Mon 2026-12-07 (EET)
-**Current phase:** PHASE 3 — Foundation (complete, awaiting owner approval for Phase 4)
+**Last updated:** Tue 2026-12-08 (EET)
+**Current phase:** PHASE 4 — Authentication & Authorization (complete, awaiting owner approval for Phase 5)
 **Owner:** Mostafa Raafat (Be Brand)
 
 > This file records what was **verified** and what was **not verified**.
@@ -16,7 +16,7 @@
 | 1 | Product Discovery | **APPROVED** | Approved by owner 2026-12-07. `PRODUCT_REQUIREMENTS.md` is the approved scope. |
 | 2 | Architecture & Threat Modeling | **APPROVED** | Approved by owner 2026-12-07 (merged external-review improvements included). All 8 design docs + decision log are the approved Phase 2 baseline. |
 | 3 | Foundation | **COMPLETE** | Done 2026-12-07: PostgreSQL 16.15 installed; backend structure (FastAPI/SQLAlchemy 2.0/Alembic); first migration `de01f7c135e7` applied and verified (18 tables); 10/10 pytest pass on real Postgres; uvicorn smoke test OK; CI workflow added. See `docs/PHASE3_FOUNDATION.md`. Awaiting owner approval for Phase 4. |
-| 4 | Authentication & Authorization | NOT STARTED | |
+| 4 | Authentication & Authorization | **COMPLETE** | Done 2026-12-08: Argon2id passwords; JWT access (15 min) + rotating hashed refresh tokens with reuse detection (family revoked + audit event); auth endpoints (register/login/refresh/logout/password-reset/me/support grant-revoke-status); RBAC dependency (role + org membership, generic 403); time-limited SUPER_ADMIN support mode in audit_logs (max 480 min); no schema migration needed (tables existed from Phase 3). 40/40 pytest pass on real Postgres (10 Phase 3 + 30 new Phase 4); uvicorn smoke test OK. See `docs/PHASE4_AUTH.md`. Awaiting owner approval for Phase 5. |
 | 5 | Organization & Tenant Isolation | NOT STARTED | |
 | 6 | Core Management | NOT STARTED | |
 | 7 | Attendance | NOT STARTED | |
@@ -48,10 +48,12 @@
 - pytest: **10 passed, 0 failed** (1.18s) on real PostgreSQL — health, DB connection, migration up/down, money-integer, payment-reversal, tenant-isolation (query scoping + composite-FK rejection). See `docs/PHASE3_FOUNDATION.md` §4 (includes the 2 failures found and fixed during development).
 - Uvicorn smoke test: `GET /health` → `{"status":"ok","app":"BE BRAND SaaS"}`, `GET /health/db` → `{"status":"ok","database":"connected"}` (real HTTP).
 - CI workflow `.github/workflows/ci.yml` added (pytest + postgres:16 service on push/PR). First run happens on push; result to be checked on GitHub.
+- Phase 3 fully verified: first CI run Dec 7, 23:57-23:59 SUCCESS (run 47928699179, backend tests + real PostgreSQL, 41s, all steps green; 1 non-blocking Node 20 deprecation warning). Local 10/10 + CI pass.
+- Phase 4 complete 2026-12-08: Argon2id (argon2-cffi 25.1.0), PyJWT 2.10.1; JWT access 15 min + rotating SHA-256 refresh tokens; reuse detection revokes the whole family and logs `auth.refresh_token_reuse`; auth endpoints under `/api/v1/auth` (register/login/refresh/logout/password-reset/me/support); RBAC enforced in the backend (role + org membership, generic 403); support mode time-limited (max 480 min) recorded in audit_logs; error envelope `{"error": {"code", "message"}}` on all errors. **40/40 pytest pass** on real PostgreSQL (10 Phase 3 + 30 new Phase 4); uvicorn smoke test OK (real HTTP: login 401 envelope, bootstrap register 201). No Alembic migration needed (all auth tables existed from Phase 3). See `docs/PHASE4_AUTH.md`.
 
 ## NOT VERIFIED
 
-- The CI run result on GitHub (workflow added in Phase 3; first run happens on push — check it on GitHub after the push).
+- The CI run result on GitHub (workflow added in Phase 3; first run happens on push — check it on GitHub after the push). — VERIFIED Dec 7, 23:57: first run SUCCESS (run 47928699179, 41s, all steps green).
 - Docker, Flutter — not installed (installable; planned in later phases).
 - Every phase decision listed in the original brief (Foundation, Phase 2A, 3A-2/4/5/6, 3B, Vertical Slice 1) — these are **historical records**, not proof of existing code. Each must be re-verified when re-implemented.
 
@@ -72,4 +74,5 @@
 2. ~~Push initial skeleton (README, this file, docs, structure) and verify.~~ Done 2026-12-07 (commit `1961cc86`).
 3. ~~Owner reviews `PRODUCT_REQUIREMENTS.md` (Phase 1 draft) → approve or correct.~~ Approved by owner 2026-12-07.
 4. ~~Phase 2: Architecture & Threat Modeling — all docs written, awaiting owner approval → then Phase 3 (Foundation: code).~~ Approved by owner 2026-12-07; Phase 3 in progress.
-5. ~~Phase 3: Foundation — PostgreSQL, backend structure, first migration, base tests + CI.~~ Complete 2026-12-07 (10/10 tests pass, migration `de01f7c135e7` verified). Awaiting owner approval to start Phase 4 (Authentication & Authorization).
+5. ~~Phase 3: Foundation — PostgreSQL, backend structure, first migration, base tests + CI.~~ Complete 2026-12-07 (10/10 tests pass, migration `de01f7c135e7` verified). Owner approved Phase 4 on 2026-12-07 23:59.
+6. ~~Phase 4: Authentication & Authorization — Argon2id, JWT + refresh rotation + reuse detection, auth endpoints, RBAC dependency, support mode, tests.~~ Complete 2026-12-08 (40/40 tests pass, CI green). Awaiting owner approval to start Phase 5 (Organization & Tenant Isolation).
