@@ -1,7 +1,7 @@
 # PROJECT_STATUS.md — BE BRAND SaaS
 
 **Last updated:** Tue 2026-12-08 (EET)
-**Current phase:** PHASE 4 — Authentication & Authorization (complete, awaiting owner approval for Phase 5)
+**Current phase:** PHASE 5 — Organization & Tenant Isolation (complete, awaiting owner approval for Phase 6)
 **Owner:** Mostafa Raafat (Be Brand)
 
 > This file records what was **verified** and what was **not verified**.
@@ -17,7 +17,7 @@
 | 2 | Architecture & Threat Modeling | **APPROVED** | Approved by owner 2026-12-07 (merged external-review improvements included). All 8 design docs + decision log are the approved Phase 2 baseline. |
 | 3 | Foundation | **COMPLETE** | Done 2026-12-07: PostgreSQL 16.15 installed; backend structure (FastAPI/SQLAlchemy 2.0/Alembic); first migration `de01f7c135e7` applied and verified (18 tables); 10/10 pytest pass on real Postgres; uvicorn smoke test OK; CI workflow added. See `docs/PHASE3_FOUNDATION.md`. Awaiting owner approval for Phase 4. |
 | 4 | Authentication & Authorization | **COMPLETE** | Done 2026-12-08: Argon2id passwords; JWT access (15 min) + rotating hashed refresh tokens with reuse detection (family revoked + audit event); auth endpoints (register/login/refresh/logout/password-reset/me/support grant-revoke-status); RBAC dependency (role + org membership, generic 403); time-limited SUPER_ADMIN support mode in audit_logs (max 480 min); no schema migration needed (tables existed from Phase 3). 40/40 pytest pass on real Postgres (10 Phase 3 + 30 new Phase 4); uvicorn smoke test OK. See `docs/PHASE4_AUTH.md`. Awaiting owner approval for Phase 5. |
-| 5 | Organization & Tenant Isolation | NOT STARTED | |
+| 5 | Organization & Tenant Isolation | **COMPLETE** | Done 2026-12-08: reusable tenancy layer (`app/tenancy.py`: `require_org_member`, `scoped_select`, `load_org_row`); org service (`app/organizations.py`: create/get/update/list-members/add-member/change-role/remove-member, transactional org+owner creation, slug validation+normalization, last-owner protection, self-change/self-removal blocked, ADMIN cannot grant OWNER); org endpoints `/api/v1/organizations` (7 endpoints per API spec); audit events for all mutations. **80/80 pytest pass** on real PostgreSQL (40 Phase 3+4 + 40 new Phase 5, incl. explicit cross-org proofs: org A reads/updates/deletes against org B all 403 with org B data unchanged); uvicorn smoke test OK (real HTTP). No migration needed (tables existed from Phase 3). Bug fixed: `tests/conftest.py` ran tests against the dev DB and its teardown wiped it — DATABASE_URL is now overridden to the test DB before `app.config` is imported (verified: dev DB keeps its 18 tables after pytest). See `docs/PHASE5_ORG_TENANCY.md`. Awaiting owner approval for Phase 6. |
 | 6 | Core Management | NOT STARTED | |
 | 7 | Attendance | NOT STARTED | |
 | 8 | Exams & Grades | NOT STARTED | |
@@ -50,6 +50,7 @@
 - CI workflow `.github/workflows/ci.yml` added (pytest + postgres:16 service on push/PR). First run happens on push; result to be checked on GitHub.
 - Phase 3 fully verified: first CI run Dec 7, 23:57-23:59 SUCCESS (run 47928699179, backend tests + real PostgreSQL, 41s, all steps green; 1 non-blocking Node 20 deprecation warning). Local 10/10 + CI pass.
 - Phase 4 complete 2026-12-08: Argon2id (argon2-cffi 25.1.0), PyJWT 2.10.1; JWT access 15 min + rotating SHA-256 refresh tokens; reuse detection revokes the whole family and logs `auth.refresh_token_reuse`; auth endpoints under `/api/v1/auth` (register/login/refresh/logout/password-reset/me/support); RBAC enforced in the backend (role + org membership, generic 403); support mode time-limited (max 480 min) recorded in audit_logs; error envelope `{"error": {"code", "message"}}` on all errors. **40/40 pytest pass** on real PostgreSQL (10 Phase 3 + 30 new Phase 4); uvicorn smoke test OK (real HTTP: login 401 envelope, bootstrap register 201). No Alembic migration needed (all auth tables existed from Phase 3). See `docs/PHASE4_AUTH.md`.
+- Phase 5 complete 2026-12-08: reusable tenancy layer + org service + 7 org endpoints; last-owner protection; SUPER_ADMIN member management only with active support grant; explicit cross-org isolation proofs (API + service level, org B snapshot unchanged). **80/80 pytest pass** on real PostgreSQL (40 Phase 3+4 + 40 new Phase 5); uvicorn smoke test OK (real HTTP: create org 201, duplicate slug 409, SA list members without support 403). No Alembic migration needed. conftest test-DB ordering bug fixed (see `docs/PHASE5_ORG_TENANCY.md` §4). See `docs/PHASE5_ORG_TENANCY.md`.
 
 ## NOT VERIFIED
 
@@ -75,4 +76,5 @@
 3. ~~Owner reviews `PRODUCT_REQUIREMENTS.md` (Phase 1 draft) → approve or correct.~~ Approved by owner 2026-12-07.
 4. ~~Phase 2: Architecture & Threat Modeling — all docs written, awaiting owner approval → then Phase 3 (Foundation: code).~~ Approved by owner 2026-12-07; Phase 3 in progress.
 5. ~~Phase 3: Foundation — PostgreSQL, backend structure, first migration, base tests + CI.~~ Complete 2026-12-07 (10/10 tests pass, migration `de01f7c135e7` verified). Owner approved Phase 4 on 2026-12-07 23:59.
-6. ~~Phase 4: Authentication & Authorization — Argon2id, JWT + refresh rotation + reuse detection, auth endpoints, RBAC dependency, support mode, tests.~~ Complete 2026-12-08 (40/40 tests pass, CI green). Awaiting owner approval to start Phase 5 (Organization & Tenant Isolation).
+6. ~~Phase 4: Authentication & Authorization — Argon2id, JWT + refresh rotation + reuse detection, auth endpoints, RBAC dependency, support mode, tests.~~ Complete 2026-12-08 (40/40 tests pass, CI green). Owner approved Phase 5 on 2026-12-08 ~04:58.
+7. ~~Phase 5: Organization & Tenant Isolation — org CRUD + settings, membership management, reusable tenancy layer, cross-org isolation proofs, tests.~~ Complete 2026-12-08 (80/80 tests pass). Awaiting owner approval to start Phase 6 (Core Management).
