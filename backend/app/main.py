@@ -27,8 +27,28 @@ from app.routers import organizations as organizations_router
 from app.routers import reports as reports_router
 from app.routers import stream as stream_router
 from app.routers import students as students_router
+from app.routers import subscriptions as subscriptions_router
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
+
+# CORS (deployment): the hosted frontend lives on a different origin than
+# the API, so browsers need explicit permission. Allowed origins come from
+# the CORS_ALLOW_ORIGINS env var (see app/config.py). Empty = no
+# cross-origin access (same-origin / dev-proxy only).
+if settings.cors_allow_origins.strip():
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            origin.strip()
+            for origin in settings.cors_allow_origins.split(",")
+            if origin.strip()
+        ],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 @app.exception_handler(ApiError)
@@ -105,6 +125,8 @@ app.include_router(stream_router.router, prefix="/api/v1")
 app.include_router(notifications_router.router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(reports_router.audit_router, prefix="/api/v1")
+app.include_router(subscriptions_router.router, prefix="/api/v1")
+app.include_router(subscriptions_router.org_router, prefix="/api/v1")
 
 
 @app.get("/health")
