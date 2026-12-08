@@ -174,7 +174,9 @@ describe('role gating', () => {
     await user.type(screen.getByPlaceholderText('name@example.com'), 'teacher@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    await screen.findByText('أحمد محمد')
+    // Phase 11: a teacher lands on the teacher workspace (mocked groups are
+    // empty, so the empty state shows) — not on the admin dashboard.
+    await screen.findByText(/لا توجد مجموعات مرتبطة بك بعد/)
     const nav = screen.getByRole('navigation')
     expect(within(nav).queryByText('المالية')).toBeNull()
     expect(within(nav).getByText('الطلاب')).toBeInTheDocument()
