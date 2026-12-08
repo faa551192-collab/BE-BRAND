@@ -41,6 +41,8 @@ interface AuthState {
   isStudent: boolean
   /** True when the signed-in role is PARENT (the parent home). */
   isParent: boolean
+  /** True when the signed-in user is a platform SUPER_ADMIN. */
+  isSuperAdmin: boolean
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -140,6 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role === 'ASSISTANT',
       isStudent: role === 'STUDENT',
       isParent: role === 'PARENT',
+      isSuperAdmin: user?.is_super_admin === true,
     }
   }, [user, loading, org, setOrg, login, logout])
 
