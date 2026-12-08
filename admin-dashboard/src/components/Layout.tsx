@@ -5,6 +5,8 @@ import {
   BookOpen,
   Building2,
   CalendarCheck,
+  CreditCard,
+  Crown,
   FileText,
   GraduationCap,
   LayoutDashboard,
@@ -22,6 +24,8 @@ import { useCallback, useEffect } from 'react'
 
 const NAV = [
   { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+  { to: '/platform', labelKey: 'platform' as const, icon: Crown, requiresSuperAdmin: true },
+  { to: '/subscription', labelKey: 'mySubscription' as const, icon: CreditCard, requiresManageOrg: true },
   { to: '/organizations', labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
   { to: '/students', labelKey: 'students' as const, icon: Users },
   { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
@@ -170,7 +174,7 @@ function NotificationBell() {
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
-  const { org, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent } = useAuth()
+  const { org, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
@@ -187,6 +191,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <nav className="flex-1 space-y-1 px-3">
         {NAV.map((item) => {
           if (item.labelKey === 'finance' && !canSeeFinance) return null
+          // Phase 14: the platform page is SUPER_ADMIN only.
+          if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin) return null
           // Phase 11: member management is owner/admin only — teachers and
           // assistants never see the Organizations page (its members list
           // is OWNER/ADMIN-only in the API).
