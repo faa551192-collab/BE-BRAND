@@ -20,7 +20,10 @@ from app.routers import auth as auth_router
 from app.routers import exams as exams_router
 from app.routers import finance as finance_router
 from app.routers import groups as groups_router
+from app.routers import learning as learning_router
+from app.routers import me as me_router
 from app.routers import organizations as organizations_router
+from app.routers import stream as stream_router
 from app.routers import students as students_router
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
@@ -94,6 +97,9 @@ app.include_router(exams_router.router, prefix="/api/v1")
 app.include_router(exams_router.student_router, prefix="/api/v1")
 app.include_router(finance_router.router, prefix="/api/v1")
 app.include_router(finance_router.finance_router, prefix="/api/v1")
+app.include_router(me_router.router, prefix="/api/v1")
+app.include_router(learning_router.router, prefix="/api/v1")
+app.include_router(stream_router.router, prefix="/api/v1")
 
 
 @app.get("/health")
