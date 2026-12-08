@@ -1,15 +1,22 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthProvider, ProtectedRoute } from './lib/auth'
+import { AuthProvider, ProtectedRoute, useAuth } from './lib/auth'
 import { LanguageProvider } from './lib/i18n'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import TeacherHome from './pages/TeacherHome'
 import Organizations from './pages/Organizations'
 import Students from './pages/Students'
 import Groups from './pages/Groups'
 import Attendance from './pages/Attendance'
 import Exams from './pages/Exams'
 import Finance from './pages/Finance'
+
+/** Phase 11: teachers/assistants land on their workspace; owners/admins on the admin dashboard. */
+function HomeRoute() {
+  const { isTeacher } = useAuth()
+  return isTeacher ? <TeacherHome /> : <Dashboard />
+}
 
 export default function App() {
   return (
@@ -25,7 +32,7 @@ export default function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Dashboard />} />
+              <Route index element={<HomeRoute />} />
               <Route path="organizations" element={<Organizations />} />
               <Route path="students" element={<Students />} />
               <Route path="groups" element={<Groups />} />
