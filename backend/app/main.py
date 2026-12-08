@@ -17,6 +17,7 @@ from app.db import engine
 from app.errors import ApiError
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
+from app.routers import exams as exams_router
 from app.routers import groups as groups_router
 from app.routers import organizations as organizations_router
 from app.routers import students as students_router
@@ -88,6 +89,8 @@ app.include_router(organizations_router.router, prefix="/api/v1")
 app.include_router(students_router.router, prefix="/api/v1")
 app.include_router(groups_router.router, prefix="/api/v1")
 app.include_router(attendance_router.router, prefix="/api/v1")
+app.include_router(exams_router.router, prefix="/api/v1")
+app.include_router(exams_router.student_router, prefix="/api/v1")
 
 
 @app.get("/health")
