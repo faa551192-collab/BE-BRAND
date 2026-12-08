@@ -43,6 +43,13 @@ evaluated for assistants):
   linked children. Financial data stays OWNER/ADMIN-only (RBAC rule 4)
   — students and parents never see fees. Phase 12 also adds learning
   materials (videos) with signed, expiring watch URLs.
+- Phase 13 changes the finance rule (owner-approved Dec 8, 2026):
+  a STUDENT may read ONLY their own fees (amount, due date, balance,
+  payment history) and a PARENT only their linked children's fees.
+  Teachers and assistants still see no finance data, and all finance
+  WRITES stay OWNER/ADMIN only. The read scope is enforced by
+  `_finance_read_scope` in the five finance read functions; the write
+  functions keep the strict `_finance_scope`.
 - A TEACHER may create students (matrix allows it); the created student
   is readable by that teacher only once enrolled in one of their groups.
 """
@@ -55,7 +62,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,6 +72,7 @@ from app.config import settings
 from app.errors import ApiError
 from app.models import (
     AttendanceRecord,
+    AuditLog,
     Exam,
     ExamResult,
     Fee,
@@ -72,6 +80,7 @@ from app.models import (
     GroupEnrollment,
     GuardianLink,
     LearningMaterial,
+    Notification,
     OrganizationMembership,
     Payment,
     Student,
@@ -1695,6 +1704,10 @@ async def record_attendance(
     created = 0
     updated = 0
     out_records: list[AttendanceRecord] = []
+    # Phase 13: only students who BECAME absent in this session get a
+    # notification — re-marking an already-absent student does not
+    # re-notify their parents.
+    newly_absent: list[uuid.UUID] = []
     for student_id, status in payload:
         row = by_student.get(student_id)
         if row is None:
@@ -1708,7 +1721,11 @@ async def record_attendance(
             )
             session.add(row)
             created += 1
+            if status == "absent":
+                newly_absent.append(student_id)
         else:
+            if row.status != "absent" and status == "absent":
+                newly_absent.append(student_id)
             row.status = status
             row.recorded_by = user.id
             updated += 1
@@ -1727,6 +1744,25 @@ async def record_attendance(
             "updated": updated,
         },
     )
+    if newly_absent:
+        absent_names = await _student_names(
+            session, organization_id, set(newly_absent)
+        )
+        for sid in newly_absent:
+            await _notify_student_and_parents(
+                session,
+                organization_id=organization_id,
+                student_id=sid,
+                type="absence",
+                title=f"غياب — {session_date.isoformat()}",
+                body=(
+                    f"تم تسجيل غياب {absent_names.get(sid, 'الطالب')} "
+                    f"في مجموعة {group.name} بتاريخ "
+                    f"{session_date.isoformat()}."
+                ),
+                entity_type="group",
+                entity_id=group.id,
+            )
     await session.commit()
     for row in out_records:
         await session.refresh(row)
@@ -2394,6 +2430,41 @@ async def create_exam(
             "total_marks": str(total),
         },
     )
+    # Phase 13: notify the students who will sit this exam (the
+    # group's enrolled students, or every student in the org for an
+    # organization-wide exam).
+    if group is not None:
+        exam_student_ids = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+    else:
+        exam_rows = (
+            await session.execute(
+                select(Student.id).where(
+                    Student.organization_id == organization_id,
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        exam_student_ids = set(exam_rows)
+    for sid in exam_student_ids:
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=sid,
+            type="exam_created",
+            title=f"امتحان جديد — {title}",
+            body=(
+                f"تم تحديد امتحان {title} (الدرجة الكلية {total})"
+                + (
+                    f" لمجموعة {group.name}."
+                    if group is not None
+                    else " لكل طلاب المنظمة."
+                )
+            ),
+            entity_type="exam",
+            entity_id=exam.id,
+        )
     await session.commit()
     await session.refresh(exam)
     group_names = await _exam_names(session, organization_id, [exam])
@@ -2494,6 +2565,9 @@ async def record_results(
     created = 0
     updated = 0
     out_rows: list[ExamResult] = []
+    # Phase 13: only NEW results or CHANGED marks notify — re-entering
+    # the same marks does not re-notify the student and their parents.
+    changed: list[tuple[uuid.UUID, Decimal]] = []
     for student_id, marks in payload:
         row = by_student.get(student_id)
         if row is None:
@@ -2505,7 +2579,10 @@ async def record_results(
             )
             session.add(row)
             created += 1
+            changed.append((student_id, marks))
         else:
+            if row.marks != marks:
+                changed.append((student_id, marks))
             row.marks = marks
             updated += 1
         out_rows.append(row)
@@ -2519,6 +2596,30 @@ async def record_results(
         target_id=exam.id,
         details={"created": created, "updated": updated},
     )
+    if changed:
+        grade_names = await _student_names(
+            session, organization_id, {sid for sid, _ in changed}
+        )
+        for sid, marks in changed:
+            pct = (
+                float(marks) / float(exam.total_marks) * 100
+                if exam.total_marks
+                else None
+            )
+            await _notify_student_and_parents(
+                session,
+                organization_id=organization_id,
+                student_id=sid,
+                type="grade_posted",
+                title=f"نتيجة جديدة — {exam.title}",
+                body=(
+                    f"درجة {grade_names.get(sid, 'الطالب')} في "
+                    f"{exam.title}: {marks} من {exam.total_marks}"
+                    + (f" ({pct:.1f}%)." if pct is not None else ".")
+                ),
+                entity_type="exam",
+                entity_id=exam.id,
+            )
     await session.commit()
     for row in out_rows:
         await session.refresh(row)
@@ -3034,11 +3135,9 @@ _FEE_STATUSES = {"unpaid", "partial", "paid"}
 async def _finance_scope(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
 ) -> None:
-    """Financial data is visible only to ORGANIZATION_OWNER and ADMIN
-    (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance). Teachers,
-    assistants, students and parents get no fee or payment access at
-    all — the matrix has no finance row for them, and there is no
-    'own fee status' exception for students or parents in the spec."""
+    """Finance WRITES (create fee / record payment) are OWNER/ADMIN
+    only (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance).
+    Reads use `_finance_read_scope` (Phase 13)."""
     role = await _resolve_role(session, user, organization_id)
     if role not in _MANAGE_ROLES:
         raise ApiError(
@@ -3046,6 +3145,32 @@ async def _finance_scope(
             "forbidden",
             "You do not have permission to access financial data.",
         )
+
+
+async def _finance_read_scope(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> set[uuid.UUID] | None:
+    """Read scope for financial data (Phase 13 — owner-approved change
+    to RBAC_MATRIX.md rule 4, Dec 8, 2026). OWNER/ADMIN see everything
+    (returns None = unrestricted). A STUDENT sees only their own linked
+    record's fees; a PARENT sees only their linked children's fees
+    (returns the allowed student-id set; an empty set means 'sees
+    nothing' — lists come back empty, single reads of other students'
+    fees are 403). Teachers and assistants still get no finance access
+    at all. Writes still use `_finance_scope` (OWNER/ADMIN only)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return None
+    if role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        return {linked} if linked is not None else set()
+    if role == "PARENT":
+        return await _parent_student_ids(session, organization_id, user.id)
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to access financial data.",
+    )
 
 
 def _derive_fee_status(amount: int, paid: int) -> str:
@@ -3264,6 +3389,25 @@ async def create_fee(
             "currency": currency,
         },
     )
+    # Phase 13: the student and their parents learn a fee is due.
+    await _notify_student_and_parents(
+        session,
+        organization_id=organization_id,
+        student_id=student.id,
+        type="fee_due",
+        title=f"رسوم جديدة — {_format_egp(amount)}",
+        body=(
+            f"تم تسجيل رسوم {_format_egp(amount)} على "
+            f"{student.full_name}"
+            + (
+                f" — تستحق بتاريخ {due_date.isoformat()}."
+                if due_date
+                else "."
+            )
+        ),
+        entity_type="fee",
+        entity_id=fee.id,
+    )
     await session.commit()
     await session.refresh(fee)
     return _fee_out(fee, 0, student.full_name)
@@ -3279,12 +3423,19 @@ async def list_fees(
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
-    """List fees with derived status (GET /fees). OWNER/ADMIN only.
+    """List fees with derived status (GET /fees). OWNER/ADMIN see all;
+    STUDENT sees only their own fees, PARENT only their linked
+    children's fees (Phase 13 — owner-approved rule 4 change). Teachers
+    and assistants still get 403. An explicit `student_id` outside the
+    caller's allowed set is a 403; an unlinked student/parent gets an
+    empty list (200 + total 0), same as the Phase 12 list contract.
 
     The `status` filter is applied in SQL against the derived status
     (paid >= amount -> paid, paid > 0 -> partial, else unpaid), so
     pagination stays in the database."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
     if status is not None and status not in _FEE_STATUSES:
         raise ApiError(
             422,
@@ -3296,7 +3447,17 @@ async def list_fees(
             session, Student, student_id, organization_id
         )
         _check_not_deleted(student, "Student")
+        if allowed is not None and student_id not in allowed:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to access financial data.",
+            )
+    if allowed is not None and not allowed:
+        return [], 0
     base, paid_col = _fees_paid_query(organization_id)
+    if allowed is not None:
+        base = base.where(Fee.student_id.in_(allowed))
     if student_id is not None:
         base = base.where(Fee.student_id == student_id)
     if status is not None:
@@ -3339,9 +3500,18 @@ async def get_fee(
     fee_id: uuid.UUID,
 ) -> dict:
     """One fee with derived status, paid and balance (GET /fees/{id}).
-    OWNER/ADMIN only."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    OWNER/ADMIN, or STUDENT (own fee) / PARENT (linked child's fee)
+    — any other student's fee is a 403 (Phase 13 rule 4 change)."""
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
     fee = await load_org_row(session, Fee, fee_id, organization_id)
+    if allowed is not None and fee.student_id not in allowed:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
     paid_map = await _fee_paid_map(session, organization_id, [fee.id])
     names = await _student_names(session, organization_id, {fee.student_id})
     return _fee_out(
@@ -3470,6 +3640,39 @@ async def record_payment(
             "reversal_of": str(reversal_of) if reversal_of else None,
         },
     )
+    # Phase 13: the student and their parents learn a payment landed
+    # (or was reversed as a correction).
+    pay_names = await _student_names(
+        session, organization_id, {payment.student_id}
+    )
+    pay_student = pay_names.get(payment.student_id, "الطالب")
+    if amount < 0:
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=payment.student_id,
+            type="payment_reversed",
+            title="تم تصحيح دفعة",
+            body=(
+                f"تم تصحيح دفعة {_format_egp(-amount)} لـ {pay_student}."
+            ),
+            entity_type="payment",
+            entity_id=payment.id,
+        )
+    else:
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=payment.student_id,
+            type="payment_received",
+            title=f"تم استلام دفعة — {_format_egp(amount)}",
+            body=(
+                f"تم استلام {_format_egp(amount)} ({method}) "
+                f"من {pay_student}."
+            ),
+            entity_type="payment",
+            entity_id=payment.id,
+        )
     await session.commit()
     await session.refresh(payment)
     names = await _student_names(
@@ -3488,9 +3691,18 @@ async def list_payments(
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
     """Collection history for one fee (GET /fees/{id}/payments),
-    newest first. OWNER/ADMIN only."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    newest first. OWNER/ADMIN, or STUDENT (own fee) / PARENT (linked
+    child's fee) — any other student's fee is a 403."""
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
     fee = await load_org_row(session, Fee, fee_id, organization_id)
+    if allowed is not None and fee.student_id not in allowed:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
     base = scoped_select(Payment, organization_id).where(
         Payment.fee_id == fee.id
     )
@@ -3526,12 +3738,20 @@ async def arrears(
     per_page: int = 20,
 ) -> tuple[list[dict], int, int]:
     """Fees with an outstanding balance (GET /finance/arrears).
-    OWNER/ADMIN only. Returns (items, total, total_outstanding) where
-    total_outstanding is the sum of all outstanding balances in
-    piasters. A fee is in arrears while paid < amount; an overpaid fee
+    OWNER/ADMIN see all; STUDENT sees only their own arrears, PARENT
+    only their linked children's (Phase 13 rule 4 change).
+    Returns (items, total, total_outstanding) where total_outstanding
+    is the sum of all outstanding balances in piasters, scoped to the
+    caller. A fee is in arrears while paid < amount; an overpaid fee
     (paid >= amount) is not."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
+    if allowed is not None and not allowed:
+        return [], 0, 0
     base, paid_col = _fees_paid_query(organization_id)
+    if allowed is not None:
+        base = base.where(Fee.student_id.in_(allowed))
     balance_col = Fee.amount - paid_col
     base = base.where(balance_col > 0)
     total = (
@@ -3594,19 +3814,33 @@ async def collection_history(
     per_page: int = 20,
 ) -> tuple[list[dict], int, int]:
     """All payments in the organization, newest first
-    (GET /finance/collection-history). OWNER/ADMIN only. Returns
-    (items, total, total_collected) where total_collected is the sum
-    of payment amounts (piasters) in the filtered set — reversals
-    count negative, so it is the net collected amount."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    (GET /finance/collection-history). OWNER/ADMIN see all; STUDENT
+    sees only their own payments, PARENT only their linked children's
+    (Phase 13 rule 4 change). Returns (items, total, total_collected)
+    where total_collected is the sum of payment amounts (piasters) in
+    the filtered set — reversals count negative, so it is the net
+    collected amount, scoped to the caller."""
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
     if student_id is not None:
         student = await load_org_row(
             session, Student, student_id, organization_id
         )
         _check_not_deleted(student, "Student")
+        if allowed is not None and student_id not in allowed:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to access financial data.",
+            )
+    if allowed is not None and not allowed:
+        return [], 0, 0
     if method is not None:
         method = _validate_method(method)
     base = scoped_select(Payment, organization_id)
+    if allowed is not None:
+        base = base.where(Payment.student_id.in_(allowed))
     if student_id is not None:
         base = base.where(Payment.student_id == student_id)
     if method is not None:
@@ -4263,3 +4497,506 @@ async def stream_material_file(
     if not path.is_file():
         raise ApiError(404, "not_found", "Video not found.")
     return material, path
+
+# --- notifications & reports (Phase 13) -------------------------------------
+
+_NOTIFICATION_TYPES = {
+    "grade_posted",
+    "exam_created",
+    "absence",
+    "fee_due",
+    "payment_received",
+    "payment_reversed",
+}
+
+
+def _format_egp(piasters: int) -> str:
+    """Integer piasters → '150.00 ج.م' for notification bodies."""
+    return f"{piasters / 100:,.2f} ج.م"
+
+
+def _notification_out(row: Notification) -> dict:
+    return {
+        "id": row.id,
+        "organization_id": row.organization_id,
+        "user_id": row.user_id,
+        "type": row.type,
+        "title": row.title,
+        "body": row.body,
+        "entity_type": row.entity_type,
+        "entity_id": row.entity_id,
+        "is_read": row.is_read,
+        "read_at": row.read_at,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+async def _student_user_id(
+    session: AsyncSession, organization_id: uuid.UUID, student_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The login user linked to a student record (Phase 12 student_links)."""
+    return (
+        await session.execute(
+            select(StudentLink.user_id).where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _notify_student_and_parents(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    type: str,
+    title: str,
+    body: str,
+    entity_type: str | None = None,
+    entity_id: uuid.UUID | None = None,
+) -> None:
+    """Create one notification row per recipient for a student event:
+    the student's own login account (if linked) plus every linked
+    parent account, deduplicated. Called inside the domain transaction
+    (after flush, before commit), so a rolled-back write never
+    notifies. Rows are server-side only — there is no public POST
+    endpoint for notifications, so a client can never spoof one."""
+    if type not in _NOTIFICATION_TYPES:
+        raise ValueError(f"unknown notification type: {type}")
+    recipient_ids: set[uuid.UUID] = set()
+    student_user = await _student_user_id(session, organization_id, student_id)
+    if student_user is not None:
+        recipient_ids.add(student_user)
+    parent_rows = (
+        await session.execute(
+            select(GuardianLink.parent_user_id).where(
+                GuardianLink.organization_id == organization_id,
+                GuardianLink.student_id == student_id,
+            )
+        )
+    ).scalars().all()
+    recipient_ids.update(parent_rows)
+    for uid in recipient_ids:
+        session.add(
+            Notification(
+                organization_id=organization_id,
+                user_id=uid,
+                type=type,
+                title=title,
+                body=body,
+                entity_type=entity_type,
+                entity_id=entity_id,
+            )
+        )
+
+
+async def list_notifications(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    unread_only: bool = False,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """The caller's own notifications in this org, newest first. Any
+    org member may read their own; nobody sees anyone else's."""
+    await _resolve_role(session, user, organization_id)
+    base = select(Notification).where(
+        Notification.organization_id == organization_id,
+        Notification.user_id == user.id,
+    )
+    if unread_only:
+        base = base.where(Notification.is_read.is_(False))
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(Notification.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    return [_notification_out(r) for r in rows], total
+
+
+async def unread_notifications_count(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> int:
+    """How many of the caller's notifications in this org are unread."""
+    await _resolve_role(session, user, organization_id)
+    return (
+        await session.execute(
+            select(func.count())
+            .select_from(Notification)
+            .where(
+                Notification.organization_id == organization_id,
+                Notification.user_id == user.id,
+                Notification.is_read.is_(False),
+            )
+        )
+    ).scalar_one()
+
+
+async def mark_notification_read(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    notification_id: uuid.UUID,
+) -> dict:
+    """Mark one of the caller's own notifications read. A notification
+    belonging to someone else (or another org) is a 404, never a leak."""
+    await _resolve_role(session, user, organization_id)
+    row = (
+        await session.execute(
+            select(Notification).where(
+                Notification.id == notification_id,
+                Notification.organization_id == organization_id,
+                Notification.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "Notification not found.")
+    if not row.is_read:
+        row.is_read = True
+        row.read_at = datetime.now(timezone.utc)
+        await session.commit()
+        await session.refresh(row)
+    return _notification_out(row)
+
+
+async def mark_all_notifications_read(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> int:
+    """Mark all of the caller's unread notifications read. Returns how
+    many were marked."""
+    await _resolve_role(session, user, organization_id)
+    result = await session.execute(
+        update(Notification)
+        .where(
+            Notification.organization_id == organization_id,
+            Notification.user_id == user.id,
+            Notification.is_read.is_(False),
+        )
+        .values(is_read=True, read_at=datetime.now(timezone.utc))
+    )
+    await session.commit()
+    return result.rowcount or 0
+
+
+async def _finance_visible_for_student(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> bool:
+    """May this caller see this student's money? OWNER/ADMIN yes;
+    STUDENT only their own record; PARENT only a linked child;
+    teachers/assistants no (Phase 13 rule 4 change). Never raises —
+    reports use it to decide whether to include the finance section."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return True
+    if role == "STUDENT":
+        return (
+            await _linked_student_id(session, organization_id, user.id)
+            == student_id
+        )
+    if role == "PARENT":
+        return student_id in await _parent_student_ids(
+            session, organization_id, user.id
+        )
+    return False
+
+
+async def _student_finance_totals(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    student_ids: set[uuid.UUID],
+) -> dict:
+    """Fee totals for a set of students: total fees, total paid,
+    total outstanding balance — integer piasters."""
+    if not student_ids:
+        return {"total_fees": 0, "total_paid": 0, "total_outstanding": 0}
+    base, paid_col = _fees_paid_query(organization_id)
+    base = base.where(Fee.student_id.in_(student_ids))
+    sub = base.subquery()
+    row = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(sub.c.amount), 0),
+                func.coalesce(func.sum(sub.c.paid), 0),
+            )
+        )
+    ).one()
+    total_fees = int(row[0])
+    total_paid = int(row[1])
+    return {
+        "total_fees": total_fees,
+        "total_paid": total_paid,
+        "total_outstanding": total_fees - total_paid,
+    }
+
+
+async def student_report(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> dict:
+    """Full report for one student (GET /reports/students/{id},
+    API_SPECIFICATION.md §2 Reports & audit). Sections: the student,
+    their groups, attendance summary, grade summary, recent attendance
+    (last 10), and — only for callers who may see this student's money
+    (OWNER/ADMIN, the student themself, or their parent, per the
+    Phase 13 rule 4 change) — the finance section (totals + recent
+    fees). Scope follows `_student_access` (owner-scope read)."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    await _student_access(
+        session, user=user, organization_id=organization_id, student=student
+    )
+    att_rows, _ = await attendance_summary(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student.id,
+    )
+    attendance = att_rows[0] if att_rows else {
+        "student_id": student.id,
+        "full_name": student.full_name,
+        "grade_level": student.grade_level,
+        "present": 0,
+        "absent": 0,
+        "late": 0,
+        "total": 0,
+        "rate": None,
+    }
+    grade_rows, _ = await grades_summary(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student.id,
+    )
+    grades = grade_rows[0] if grade_rows else {
+        "student_id": student.id,
+        "full_name": student.full_name,
+        "grade_level": student.grade_level,
+        "exams_taken": 0,
+        "total_marks": 0,
+        "total_obtained": 0,
+        "average_percentage": None,
+        "exams": [],
+    }
+    recent_att, _ = await list_attendance(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student.id,
+        page=1,
+        per_page=10,
+    )
+    group_ids = await _student_group_ids(
+        session, organization_id, student.id
+    )
+    groups: list[dict] = []
+    if group_ids:
+        group_rows = (
+            await session.execute(
+                select(Group).where(
+                    Group.organization_id == organization_id,
+                    Group.id.in_(group_ids),
+                    Group.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        groups = [
+            {
+                "id": g.id,
+                "name": g.name,
+                "grade_level": g.grade_level,
+            }
+            for g in group_rows
+        ]
+    finance = None
+    if await _finance_visible_for_student(
+        session, user=user, organization_id=organization_id,
+        student_id=student.id,
+    ):
+        totals = await _student_finance_totals(
+            session, organization_id=organization_id,
+            student_ids={student.id},
+        )
+        fee_items, _ = await list_fees(
+            session, user=user, organization_id=organization_id,
+            student_id=student.id, page=1, per_page=20,
+        )
+        finance = {**totals, "fees": fee_items}
+    return {
+        "student": _student_out(student),
+        "groups": groups,
+        "attendance": attendance,
+        "grades": grades,
+        "recent_attendance": recent_att,
+        "finance": finance,
+    }
+
+
+async def group_report(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> dict:
+    """Full report for one group (GET /reports/groups/{id},
+    API_SPECIFICATION.md §2 Reports & audit). Sections: the group,
+    the roster (per-student attendance rate + grade average), the
+    group's exams, and — OWNER/ADMIN only — the finance section
+    (totals for the group's students). A STUDENT/PARENT caller sees
+    only their own / linked children's roster rows, and no finance
+    section. Scope follows `_group_access` (owner-scope read)."""
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _group_access(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    role = await _resolve_role(session, user, organization_id)
+    enrolled = await _enrolled_student_ids(
+        session, organization_id, group.id
+    )
+    if role == "PARENT":
+        enrolled &= await _parent_student_ids(
+            session, organization_id, user.id
+        )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        enrolled &= {linked} if linked is not None else set()
+    roster: list[dict] = []
+    if enrolled:
+        att_rows, _ = await attendance_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id,
+        )
+        grade_rows, _ = await grades_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id,
+        )
+        att_by_student = {r["student_id"]: r for r in att_rows}
+        grade_by_student = {r["student_id"]: r for r in grade_rows}
+        student_rows = (
+            await session.execute(
+                select(Student).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(enrolled),
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        for s in student_rows:
+            att = att_by_student.get(s.id, {})
+            grd = grade_by_student.get(s.id, {})
+            roster.append(
+                {
+                    "student_id": s.id,
+                    "full_name": s.full_name,
+                    "grade_level": s.grade_level,
+                    "attendance_rate": att.get("rate"),
+                    "attendance_total": att.get("total", 0),
+                    "present": att.get("present", 0),
+                    "absent": att.get("absent", 0),
+                    "late": att.get("late", 0),
+                    "exams_taken": grd.get("exams_taken", 0),
+                    "average_percentage": grd.get("average_percentage"),
+                }
+            )
+    exam_items, _ = await list_exams(
+        session, user=user, organization_id=organization_id,
+        group_id=group.id, page=1, per_page=100,
+    )
+    counts = await _group_student_counts(session, organization_id, [group.id])
+    finance = None
+    if role in _MANAGE_ROLES:
+        all_enrolled = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+        finance = await _student_finance_totals(
+            session, organization_id=organization_id,
+            student_ids=all_enrolled,
+        )
+    return {
+        "group": _group_out(group, counts.get(group.id, 0)),
+        "roster": roster,
+        "exams": exam_items,
+        "finance": finance,
+    }
+
+
+async def list_audit_logs(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    action: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Audit trail for one organization (GET /audit-logs, API spec §2
+    Reports & audit). OWNER/ADMIN of the org, or a SUPER_ADMIN with an
+    active time-limited support grant (RBAC rule 5 — `_resolve_role`
+    maps that to OWNER). Platform-wide audit (all orgs) is NOT here:
+    the spec's SUPER_ADMIN-platform scope needs a separate platform
+    endpoint and is a later addition."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to view the audit log.",
+        )
+    base = select(AuditLog).where(
+        AuditLog.organization_id == organization_id
+    )
+    if action is not None:
+        base = base.where(AuditLog.action == action)
+    if actor_user_id is not None:
+        base = base.where(AuditLog.actor_user_id == actor_user_id)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(base.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            base.order_by(AuditLog.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    return (
+        [
+            {
+                "id": r.id,
+                "organization_id": r.organization_id,
+                "actor_user_id": r.actor_user_id,
+                "action": r.action,
+                "target_type": r.target_type,
+                "target_id": r.target_id,
+                "details": r.details,
+                "created_at": r.created_at,
+            }
+            for r in rows
+        ],
+        total,
+    )
