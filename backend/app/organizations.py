@@ -1,0 +1,457 @@
+"""Organization service (Phase 5).
+
+Implements the Phase 2 design:
+- docs/DATABASE_SCHEMA.md — organizations + organization_memberships.
+- docs/RBAC_MATRIX.md — who may manage orgs/members; hard rules 5 and 6.
+- docs/API_SPECIFICATION.md §2 (Organizations & users) and §3.
+
+Hardening decisions (documented, consistent with RBAC rule 6's spirit —
+no one may grant a privilege above their own level):
+- Only ORGANIZATION_OWNER can grant the ORGANIZATION_OWNER role; an ADMIN
+  granting it is a 403.
+- Nobody may change their own role (403), and nobody may remove
+  themselves (403) — there is no "leave organization" endpoint.
+- The last ORGANIZATION_OWNER cannot be demoted or removed (409) — an
+  organization must never be left ownerless.
+- `slug` and `subscription_status` are not updatable here: slug is the
+  stable URL identifier, subscription_status is billing (Phase 14).
+- SUPER_ADMIN reads any organization's metadata (platform scope) but
+  manages members only with an active, time-limited support grant
+  (RBAC rule 5).
+"""
+
+import re
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit import log_audit
+from app.auth import (
+    ORG_ROLES,
+    register_user,
+    super_admin_has_support,
+)
+from app.errors import ApiError
+from app.models import Organization, OrganizationMembership, User
+from app.tenancy import require_org_member
+
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_MANAGE_ROLES = {"ORGANIZATION_OWNER", "ADMIN"}
+
+
+def validate_slug(slug: str) -> str:
+    slug = slug.strip().lower()
+    if not slug or len(slug) > 100 or not _SLUG_RE.match(slug):
+        raise ApiError(
+            422,
+            "validation_error",
+            "Slug must be lowercase letters, digits and hyphens, "
+            "not starting or ending with a hyphen.",
+        )
+    return slug
+
+
+async def _org_or_404(session: AsyncSession, organization_id: uuid.UUID) -> Organization:
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    return org
+
+
+async def _count_owners(session: AsyncSession, organization_id: uuid.UUID) -> int:
+    result = await session.execute(
+        select(func.count())
+        .select_from(OrganizationMembership)
+        .where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.role == "ORGANIZATION_OWNER",
+        )
+    )
+    return result.scalar_one()
+
+
+async def _membership_or_404(
+    session: AsyncSession, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> OrganizationMembership:
+    result = await session.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+        )
+    )
+    membership = result.scalar_one_or_none()
+    if membership is None:
+        raise ApiError(404, "not_found", "Member not found.")
+    return membership
+
+
+async def _require_manage_access(
+    session: AsyncSession, user: User, organization_id: uuid.UUID
+) -> OrganizationMembership:
+    """ORG_OWNER/ADMIN membership, or an active SUPER_ADMIN support grant.
+    Anything else is a generic 403."""
+    if user.is_super_admin:
+        if await super_admin_has_support(
+            session, user=user, organization_id=organization_id
+        ):
+            # Support grants act with owner-level access for the grant's
+            # duration; the membership returned is synthetic (no row).
+            return OrganizationMembership(
+                organization_id=organization_id,
+                user_id=user.id,
+                role="ORGANIZATION_OWNER",
+            )
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    membership = await require_org_member(session, user.id, organization_id)
+    if membership.role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    return membership
+
+
+# --- create / read / update ------------------------------------------------
+
+async def create_organization(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    name: str,
+    slug: str,
+    phone: str | None,
+    address: str | None,
+    owner_email: str,
+    owner_password: str,
+    owner_full_name: str,
+) -> Organization:
+    """SUPER_ADMIN creates an organization plus its owner, in one
+    transaction. Any failure rolls the whole thing back (no orphan org)."""
+    if not super_admin.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only a platform admin can create organizations.",
+        )
+    slug = validate_slug(slug)
+    existing = (
+        await session.execute(
+            select(Organization.id).where(Organization.slug == slug)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ApiError(409, "conflict", "An organization with this slug exists.")
+    try:
+        org = Organization(
+            name=name.strip(), slug=slug, phone=phone, address=address
+        )
+        session.add(org)
+        await session.flush()
+        await register_user(
+            session,
+            email=owner_email,
+            password=owner_password,
+            full_name=owner_full_name,
+            caller=super_admin,
+            organization_id=org.id,
+            role="ORGANIZATION_OWNER",
+        )
+        await log_audit(
+            session,
+            action="org.created",
+            actor_user_id=super_admin.id,
+            organization_id=org.id,
+            target_type="organization",
+            target_id=org.id,
+            details={"slug": slug, "name": org.name},
+        )
+        await session.commit()
+    except ApiError:
+        await session.rollback()
+        raise
+    await session.refresh(org)
+    return org
+
+
+async def get_organization(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> Organization:
+    """Any member (any role) may read their org; SUPER_ADMIN reads any org
+    (platform scope). A non-member gets a generic 403 whether the org
+    exists or not; a SUPER_ADMIN asking for a missing org gets 404."""
+    if user.is_super_admin:
+        return await _org_or_404(session, organization_id)
+    await require_org_member(session, user.id, organization_id)
+    return await _org_or_404(session, organization_id)
+
+
+async def update_organization(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    name: str | None = None,
+    phone: str | None = None,
+    address: str | None = None,
+    settings: dict | None = None,
+) -> Organization:
+    """ORG_OWNER / ADMIN only. Only name/phone/address/settings change;
+    slug and subscription_status are immutable here."""
+    await _require_manage_access(session, user, organization_id)
+    org = await _org_or_404(session, organization_id)
+    if name is not None:
+        if not name.strip():
+            raise ApiError(422, "validation_error", "Name must not be empty.")
+        org.name = name.strip()
+    if phone is not None:
+        org.phone = phone
+    if address is not None:
+        org.address = address
+    if settings is not None:
+        org.settings = settings
+    await log_audit(
+        session,
+        action="org.updated",
+        actor_user_id=user.id,
+        organization_id=org.id,
+        target_type="organization",
+        target_id=org.id,
+        details={},
+    )
+    await session.commit()
+    await session.refresh(org)
+    return org
+
+
+# --- members ---------------------------------------------------------------
+
+async def list_members(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """ORG_OWNER / ADMIN (or active SUPER_ADMIN support). Returns member
+    rows joined with the user record — never a password hash."""
+    await _require_manage_access(session, user, organization_id)
+    await _org_or_404(session, organization_id)
+    total = (
+        await session.execute(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id
+            )
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            select(OrganizationMembership, User)
+            .join(User, User.id == OrganizationMembership.user_id)
+            .where(OrganizationMembership.organization_id == organization_id)
+            .order_by(OrganizationMembership.created_at)
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).all()
+    items = [
+        {
+            "user_id": membership.user_id,
+            "email": member.email,
+            "full_name": member.full_name,
+            "role": membership.role,
+            "joined_at": membership.created_at,
+        }
+        for membership, member in rows
+    ]
+    return items, total
+
+
+async def add_member(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    email: str,
+    role: str,
+    password: str | None = None,
+    full_name: str | None = None,
+) -> dict:
+    """ORG_OWNER / ADMIN adds a member. Either an existing user (by email)
+    or a brand-new user (email + password + full_name). 409 if the user is
+    already a member. Only ORGANIZATION_OWNER may grant ORGANIZATION_OWNER."""
+    caller_membership = await _require_manage_access(session, user, organization_id)
+    if role not in ORG_ROLES:
+        raise ApiError(422, "validation_error", "Invalid role.")
+    if role == "ORGANIZATION_OWNER" and caller_membership.role != "ORGANIZATION_OWNER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can grant the owner role.",
+        )
+    await _org_or_404(session, organization_id)
+    existing_user = (
+        await session.execute(select(User).where(User.email == email.strip()))
+    ).scalar_one_or_none()
+    if existing_user is not None:
+        already = (
+            await session.execute(
+                select(OrganizationMembership).where(
+                    OrganizationMembership.organization_id == organization_id,
+                    OrganizationMembership.user_id == existing_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if already is not None:
+            raise ApiError(
+                409, "conflict", "This user is already a member."
+            )
+        membership = OrganizationMembership(
+            organization_id=organization_id,
+            user_id=existing_user.id,
+            role=role,
+        )
+        session.add(membership)
+        await log_audit(
+            session,
+            action="org.member_added",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="user",
+            target_id=existing_user.id,
+            details={"role": role},
+        )
+        await session.commit()
+        return {
+            "user_id": existing_user.id,
+            "email": existing_user.email,
+            "full_name": existing_user.full_name,
+            "role": role,
+        }
+    if password is None or full_name is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No account exists for this email; provide password and "
+            "full_name to create one.",
+        )
+    new_user = await register_user(
+        session,
+        email=email,
+        password=password,
+        full_name=full_name,
+        caller=user,
+        organization_id=organization_id,
+        role=role,
+    )
+    return {
+        "user_id": new_user.id,
+        "email": new_user.email,
+        "full_name": new_user.full_name,
+        "role": role,
+    }
+
+
+async def change_member_role(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    new_role: str,
+) -> dict:
+    """ORG_OWNER / ADMIN changes a member's role. Nobody may change their
+    own role (rule 6); only ORGANIZATION_OWNER may grant ORGANIZATION_OWNER;
+    the last owner cannot be demoted (409)."""
+    caller_membership = await _require_manage_access(session, user, organization_id)
+    if new_role not in ORG_ROLES:
+        raise ApiError(422, "validation_error", "Invalid role.")
+    if target_user_id == user.id:
+        raise ApiError(
+            403, "forbidden", "You cannot change your own role."
+        )
+    if (
+        new_role == "ORGANIZATION_OWNER"
+        and caller_membership.role != "ORGANIZATION_OWNER"
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can grant the owner role.",
+        )
+    membership = await _membership_or_404(session, organization_id, target_user_id)
+    if (
+        membership.role == "ORGANIZATION_OWNER"
+        and new_role != "ORGANIZATION_OWNER"
+        and await _count_owners(session, organization_id) <= 1
+    ):
+        raise ApiError(
+            409,
+            "conflict",
+            "Cannot demote the last organization owner.",
+        )
+    old_role = membership.role
+    membership.role = new_role
+    await log_audit(
+        session,
+        action="org.member_role_changed",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="user",
+        target_id=target_user_id,
+        details={"old_role": old_role, "new_role": new_role},
+    )
+    await session.commit()
+    target = await session.get(User, target_user_id)
+    return {
+        "user_id": target_user_id,
+        "email": target.email if target else None,
+        "full_name": target.full_name if target else None,
+        "role": new_role,
+    }
+
+
+async def remove_member(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+) -> None:
+    """ORG_OWNER / ADMIN removes a member. Nobody may remove themselves;
+    the last owner cannot be removed (409). Only the membership row is
+    deleted — the user account survives (it may belong to other orgs)."""
+    await _require_manage_access(session, user, organization_id)
+    if target_user_id == user.id:
+        raise ApiError(
+            403, "forbidden", "You cannot remove yourself."
+        )
+    membership = await _membership_or_404(session, organization_id, target_user_id)
+    if (
+        membership.role == "ORGANIZATION_OWNER"
+        and await _count_owners(session, organization_id) <= 1
+    ):
+        raise ApiError(
+            409,
+            "conflict",
+            "Cannot remove the last organization owner.",
+        )
+    await session.delete(membership)
+    await log_audit(
+        session,
+        action="org.member_removed",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="user",
+        target_id=target_user_id,
+        details={"role": membership.role},
+    )
+    await session.commit()
