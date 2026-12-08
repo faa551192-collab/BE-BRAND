@@ -25,9 +25,11 @@ Money is integer piasters (15000 = 150.00 EGP); the API never
 accepts or returns floats for money. Fee status is derived from
 the sum of payments (unpaid / partial / paid) — there is no
 PATCH/DELETE for fees or payments (API spec §3 rule 6); a wrong
-payment is corrected with a reversal row. Financial data is visible
-only to ORGANIZATION_OWNER and ADMIN — never to teachers,
-assistants, students or parents (RBAC rule 4).
+payment is corrected with a reversal row. Finance WRITES are
+OWNER/ADMIN only; finance READS are OWNER/ADMIN, plus STUDENT (own
+fees only) and PARENT (linked children's fees only) since Phase 13
+(owner-approved change to RBAC rule 4) — teachers and assistants
+still see no financial data at all.
 """
 
 import uuid
