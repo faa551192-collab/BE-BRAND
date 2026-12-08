@@ -82,6 +82,106 @@ class Organization(Base, BaseMixin):
     )
 
 
+class SubscriptionPlan(Base, BaseMixin):
+    """Platform-level plan catalogue (Phase 14). Money is INTEGER
+    piasters (D-007). A NULL limit means unlimited. The seeded rows are
+    configurable defaults — the owner has NOT approved final prices
+    (see DECISION_LOG D-010). SUPER_ADMIN manages plans; organizations
+    never write this table."""
+
+    __tablename__ = "subscription_plans"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_subscription_plans_slug"),
+        CheckConstraint(
+            "price_monthly_piasters >= 0",
+            name="ck_plans_price_non_negative",
+        ),
+        CheckConstraint(
+            "trial_days >= 0", name="ck_plans_trial_days_non_negative"
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    slug: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # INTEGER piasters per month. 29900 = 299.00 EGP.
+    price_monthly_piasters: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    currency: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="EGP"
+    )
+    trial_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="14"
+    )
+    max_students: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_groups: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_teachers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_video_lessons: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
+
+
+class Subscription(Base, BaseMixin):
+    """One current subscription per organization (Phase 14). The
+    `status` mirrors organizations.subscription_status (trial / active
+    / past_due / suspended) plus 'cancelled'; the service keeps the two
+    in sync. `provider` is 'manual' by default; Stripe ids are nullable
+    columns ready for a future test-mode wiring — no live Stripe call
+    is made in this phase."""
+
+    __tablename__ = "subscriptions"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", name="uq_subscriptions_organization_id"
+        ),
+        CheckConstraint(
+            "status IN ('trial', 'active', 'past_due', 'cancelled', "
+            "'suspended')",
+            name="ck_subscriptions_status_allowed",
+        ),
+        Index("ix_subscriptions_plan_id", "plan_id"),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("subscription_plans.id"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="trial"
+    )
+    # manual / stripe (future)
+    provider: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="manual"
+    )
+    provider_customer_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    provider_subscription_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    trial_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_period_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class User(Base, BaseMixin):
     __tablename__ = "users"
 
