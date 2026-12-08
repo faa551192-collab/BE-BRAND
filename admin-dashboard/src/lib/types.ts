@@ -241,3 +241,34 @@ export function formatEgp(piasters: number): string {
     maximumFractionDigits: 2,
   })} ج.م`
 }
+
+/** Phase 12: learning materials (videos) + signed watch URLs. */
+export interface LearningMaterial {
+  id: string
+  organization_id: string
+  group_id: string | null
+  group_name: string | null
+  title: string
+  mime_type: string
+  file_size_bytes: number
+  duration_seconds: number | null
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface WatchUrl {
+  watch_url: string
+  expires_in_seconds: number
+  mime_type: string
+  title: string
+}
+
+/** Resolve a backend-issued relative watch URL against the API origin. */
+export function resolveWatchUrl(watchUrl: string, apiBase: string): string {
+  try {
+    return new URL(watchUrl, apiBase).toString()
+  } catch {
+    return watchUrl
+  }
+}
