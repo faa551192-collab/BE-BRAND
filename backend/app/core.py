@@ -88,6 +88,11 @@ from app.models import (
     User,
 )
 from app.signed_urls import sign_watch_token
+from app.subscriptions import (
+    check_limit,
+    require_growth_allowed,
+    require_writes_allowed,
+)
 from app.tenancy import load_org_row, require_org_member, scoped_select
 
 GRADE_LEVELS = {"prep1", "prep2", "prep3"}
@@ -399,6 +404,9 @@ async def create_student(
             "forbidden",
             "You do not have permission to create students.",
         )
+    # Phase 14: growth gate + student limit for the plan.
+    await require_growth_allowed(session, organization_id)
+    await check_limit(session, organization_id, "students")
     student = Student(
         organization_id=organization_id,
         full_name=_validate_name(full_name),
@@ -527,6 +535,8 @@ async def update_student(
         student=student,
         write=True,
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     if full_name is not None:
         student.full_name = _validate_name(full_name)
     if phone is not None:
@@ -567,6 +577,8 @@ async def delete_student(
             "forbidden",
             "You do not have permission to delete students.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     student.deleted_at = datetime.now(timezone.utc)
@@ -602,6 +614,8 @@ async def link_guardian(
             "forbidden",
             "You do not have permission to manage guardian links.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     parent = await session.get(User, parent_user_id)
@@ -666,6 +680,8 @@ async def unlink_guardian(
             "forbidden",
             "You do not have permission to manage guardian links.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     link = (
@@ -779,6 +795,9 @@ async def create_group(
                 "validation_error",
                 "The teacher must be a TEACHER member of this organization.",
             )
+    # Phase 14: growth gate + group limit for the plan.
+    await require_growth_allowed(session, organization_id)
+    await check_limit(session, organization_id, "groups")
     group = Group(
         organization_id=organization_id,
         teacher_user_id=teacher_user_id,
@@ -920,6 +939,8 @@ async def update_group(
             "forbidden",
             "You do not have permission to update groups.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     if name is not None:
         group.name = _validate_name(name, "name")
     if grade_level is not None:
@@ -977,6 +998,8 @@ async def delete_group(
             "forbidden",
             "You do not have permission to delete groups.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     group = await load_org_row(session, Group, group_id, organization_id)
     _check_not_deleted(group, "Group")
     enrolled = (
@@ -1094,6 +1117,8 @@ async def add_enrollment(
     await _check_enrollment_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     existing = (
@@ -1148,6 +1173,8 @@ async def remove_enrollment(
     await _check_enrollment_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     # The student must be in this org (403 otherwise); a missing student
     # is a 404 on the enrollment, not on the student.
     student = await session.get(Student, student_id)
@@ -1337,6 +1364,9 @@ async def import_students(
             "Unsupported file type; upload a .csv or .xlsx file.",
         )
     cleaned = _validate_import_rows(rows)
+    # Phase 14: growth gate + student limit for the whole file.
+    await require_growth_allowed(session, organization_id)
+    await check_limit(session, organization_id, "students", additional=len(cleaned))
     created: list[Student] = []
     for item in cleaned:
         student = Student(
@@ -1659,6 +1689,8 @@ async def record_attendance(
     await _check_record_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     _validate_session_date(session_date)
     if not records:
         raise ApiError(
@@ -1940,6 +1972,8 @@ async def update_attendance(
             "forbidden",
             "You do not have permission to update attendance.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     # Lock the row before changing it (spec §3 rule 5).
     locked = (
         await session.execute(
@@ -2408,6 +2442,8 @@ async def create_exam(
     await _exam_write_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     exam = Exam(
         organization_id=organization_id,
         group_id=group.id if group is not None else None,
@@ -2502,6 +2538,8 @@ async def record_results(
     await _exam_write_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     if not results:
         raise ApiError(
             422,
@@ -2670,6 +2708,8 @@ async def update_result(
     await _exam_write_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     row = (
         await session.execute(
             select(ExamResult).where(
@@ -3361,6 +3401,8 @@ async def create_fee(
     column is not written — status is derived from payments on read.
     """
     await _finance_scope(session, user=user, organization_id=organization_id)
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     amount = _validate_fee_amount(amount)
@@ -3545,6 +3587,8 @@ async def record_payment(
     the original payment with created=False and writes nothing.
     """
     await _finance_scope(session, user=user, organization_id=organization_id)
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     fee = await load_org_row(session, Fee, fee_id, organization_id)
     if idempotency_key is not None:
         existing = (
@@ -3910,6 +3954,8 @@ async def link_student_user(
             "forbidden",
             "You do not have permission to manage student links.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     linked_user = await session.get(User, student_user_id)
@@ -3982,6 +4028,8 @@ async def unlink_student_user(
             "forbidden",
             "You do not have permission to manage student links.",
         )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     link = (
@@ -4237,6 +4285,9 @@ async def upload_material(
                 "forbidden",
                 "Teachers can only upload to their own groups.",
             )
+    # Phase 14: growth gate + video-lesson limit for the plan.
+    await require_growth_allowed(session, organization_id)
+    await check_limit(session, organization_id, "video_lessons")
     clean_title = title.strip()
     if not clean_title:
         raise ApiError(422, "validation_error", "title must not be empty.")
@@ -4403,6 +4454,8 @@ async def delete_material(
         material=material,
         write=True,
     )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
     path = _storage_root() / material.storage_key
     await session.delete(material)
     await log_audit(
