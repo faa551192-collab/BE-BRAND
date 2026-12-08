@@ -33,6 +33,10 @@ interface AuthState {
   canSeeFinance: boolean
   /** True when the user can manage students/groups (owner/admin/teacher). */
   canManageStudents: boolean
+  /** True when the signed-in role is TEACHER or ASSISTANT (the teacher workspace). */
+  isTeacher: boolean
+  /** True when the user can record an attendance session (owner/admin/teacher/assistant). */
+  canRecordAttendance: boolean
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -124,6 +128,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canSeeFinance: role === 'ORGANIZATION_OWNER' || role === 'ADMIN',
       canManageStudents:
         role === 'ORGANIZATION_OWNER' || role === 'ADMIN' || role === 'TEACHER',
+      isTeacher: role === 'TEACHER' || role === 'ASSISTANT',
+      canRecordAttendance:
+        role === 'ORGANIZATION_OWNER' ||
+        role === 'ADMIN' ||
+        role === 'TEACHER' ||
+        role === 'ASSISTANT',
     }
   }, [user, loading, org, setOrg, login, logout])
 
