@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { formatEgp, type Arrears, type Fee, type Page, type Student } from '../lib/types'
+import { formatEgp, type Arrears, type Fee, type Page, type Student, type Subscription } from '../lib/types'
 import { Card, EmptyState, ErrorBox, PageHeader, Spinner, Stat } from '../components/ui'
 
 export default function Dashboard() {
@@ -10,6 +10,7 @@ export default function Dashboard() {
   const [students, setStudents] = useState<Page<Student> | null>(null)
   const [arrears, setArrears] = useState<Arrears | null>(null)
   const [fees, setFees] = useState<Page<Fee> | null>(null)
+  const [subscription, setSubscription] = useState<Subscription | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -22,18 +23,22 @@ export default function Dashboard() {
     setError(null)
     ;(async () => {
       try {
-        const [s, a, f] = await Promise.all([
+        const [s, a, f, sub] = await Promise.all([
           api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 5 })}`),
           // Finance is OWNER/ADMIN only; a teacher sees 403 — treat as empty.
           api<Arrears>(`/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`).catch(
             () => null,
           ),
           api<Page<Fee>>(`/fees${qs({ organization_id: orgId, per_page: 5 })}`).catch(() => null),
+          // Phase 14: the subscription banner (OWNER/ADMIN only; a
+          // teacher sees 403 — treat as absent, not an error).
+          api<Subscription>(`/organizations/${orgId}/subscription`).catch(() => null),
         ])
         if (cancelled) return
         setStudents(s)
         setArrears(a)
         setFees(f)
+        setSubscription(sub)
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'خطأ غير معروف')
       } finally {
@@ -60,6 +65,33 @@ export default function Dashboard() {
   return (
     <div>
       <PageHeader title="لوحة التحكم" subtitle="نظرة سريعة على منظمتك اليوم" />
+
+      {/* Phase 14: subscription banner — past-due freezes growth,
+          suspended/cancelled blocks writes; the backend enforces it. */}
+      {subscription && subscription.effective_status === 'past_due' && (
+        <Link
+          to="/subscription"
+          className="mb-4 block rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
+        >
+          اشتراكك متأخر الدفع — إضافة طلاب أو مجموعات جديدة متوقفة حتى تجدد الاشتراك. اضغط لعرض التفاصيل.
+        </Link>
+      )}
+      {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
+        <Link
+          to="/subscription"
+          className="mb-4 block rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700 hover:bg-red-100"
+        >
+          اشتراكك موقوف — لا يمكنك إجراء أي تعديل؛ القراءة فقط متاحة. تواصل مع إدارة المنصة.
+        </Link>
+      )}
+      {subscription && subscription.effective_status === 'trial' && subscription.trial_days_left !== null && subscription.trial_days_left <= 3 && (
+        <Link
+          to="/subscription"
+          className="mb-4 block rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm font-medium text-indigo-800 hover:bg-indigo-100"
+        >
+          باقتك التجريبية تنتهي خلال {subscription.trial_days_left} {subscription.trial_days_left === 1 ? 'يوم' : 'أيام'} — تواصل مع إدارة المنصة لتفعيل اشتراكك.
+        </Link>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="الطلاب" value={String(students?.total ?? 0)} />
