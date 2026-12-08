@@ -1,0 +1,223 @@
+"""Group endpoints (Phase 6) — API_SPECIFICATION.md §2 (Groups) and §3.
+
+Base path /api/v1/groups. The organization is selected with a required
+`?organization_id=` query parameter; it is a selector, never an
+authority — membership in that organization is verified on every call
+(SEC-AUTHZ-03) and a non-member gets a generic 403.
+
+Group deletion is soft and blocked (409) while students are enrolled —
+remove the enrollments first (API spec §2).
+"""
+
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import core as core_service
+from app.auth import get_current_user
+from app.db import get_session
+from app.models import User
+
+router = APIRouter(prefix="/groups", tags=["groups"])
+
+
+# --- schemas ---------------------------------------------------------------
+
+class GroupCreateRequest(BaseModel):
+    name: str
+    grade_level: str
+    teacher_user_id: uuid.UUID | None = None
+    schedule_note: str | None = None
+
+
+class GroupUpdateRequest(BaseModel):
+    name: str | None = None
+    grade_level: str | None = None
+    teacher_user_id: uuid.UUID | None = None
+    schedule_note: str | None = None
+
+
+class GroupOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    teacher_user_id: uuid.UUID | None
+    name: str
+    grade_level: str
+    schedule_note: str | None
+    student_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class GroupsPage(BaseModel):
+    items: list[GroupOut]
+    total: int
+    page: int
+    per_page: int
+
+
+class EnrollmentCreateRequest(BaseModel):
+    student_id: uuid.UUID
+
+
+class EnrollmentOut(BaseModel):
+    group_id: uuid.UUID
+    student_id: uuid.UUID
+    full_name: str
+    grade_level: str
+    enrolled_at: datetime
+
+
+# --- endpoints -------------------------------------------------------------
+
+@router.post("", response_model=GroupOut, status_code=201)
+async def create_group(
+    payload: GroupCreateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    group = await core_service.create_group(
+        session,
+        user=user,
+        organization_id=organization_id,
+        name=payload.name,
+        grade_level=payload.grade_level,
+        teacher_user_id=payload.teacher_user_id,
+        schedule_note=payload.schedule_note,
+    )
+    return GroupOut(**group)
+
+
+@router.get("", response_model=GroupsPage)
+async def list_groups(
+    organization_id: uuid.UUID = Query(...),
+    q: str | None = Query(None),
+    grade_level: str | None = Query(None),
+    teacher_user_id: uuid.UUID | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await core_service.list_groups(
+        session,
+        user=user,
+        organization_id=organization_id,
+        q=q,
+        grade_level=grade_level,
+        teacher_user_id=teacher_user_id,
+        page=page,
+        per_page=per_page,
+    )
+    return GroupsPage(
+        items=[GroupOut(**item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.get("/{group_id}", response_model=GroupOut)
+async def get_group(
+    group_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    group = await core_service.get_group(
+        session, user=user, organization_id=organization_id, group_id=group_id
+    )
+    return GroupOut(**group)
+
+
+@router.patch("/{group_id}", response_model=GroupOut)
+async def update_group(
+    group_id: uuid.UUID,
+    payload: GroupUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    group = await core_service.update_group(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        name=payload.name,
+        grade_level=payload.grade_level,
+        teacher_user_id=payload.teacher_user_id,
+        schedule_note=payload.schedule_note,
+    )
+    return GroupOut(**group)
+
+
+@router.delete("/{group_id}")
+async def delete_group(
+    group_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await core_service.delete_group(
+        session, user=user, organization_id=organization_id, group_id=group_id
+    )
+    return {"status": "ok"}
+
+
+# --- enrollments -----------------------------------------------------------
+
+@router.get("/{group_id}/enrollments", response_model=list[EnrollmentOut])
+async def list_enrollments(
+    group_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    rows = await core_service.list_enrollments(
+        session, user=user, organization_id=organization_id, group_id=group_id
+    )
+    return [EnrollmentOut(**row) for row in rows]
+
+
+@router.post(
+    "/{group_id}/enrollments", response_model=EnrollmentOut, status_code=201
+)
+async def add_enrollment(
+    group_id: uuid.UUID,
+    payload: EnrollmentCreateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    row = await core_service.add_enrollment(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        student_id=payload.student_id,
+    )
+    return EnrollmentOut(**row)
+
+
+@router.delete("/{group_id}/enrollments/{student_id}")
+async def remove_enrollment(
+    group_id: uuid.UUID,
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await core_service.remove_enrollment(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        student_id=student_id,
+    )
+    return {"status": "ok"}
