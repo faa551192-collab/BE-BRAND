@@ -39,5 +39,20 @@ class Settings(BaseSettings):
     # SUPER_ADMIN support mode: maximum grant length (RBAC rule 5).
     support_max_duration_minutes: int = 480  # 8 hours
 
+    # --- Video protection (Phase 12) ---
+    # HMAC secret for signed watch URLs. If unset, it is derived from the
+    # JWT secret with a domain separator, so a video token can never be
+    # mistaken for (or forged into) a JWT. Set VIDEO_SIGNING_SECRET in
+    # production for a dedicated secret.
+    video_signing_secret: str | None = None
+    # How long a signed watch URL stays valid (SEC: short-lived, like access
+    # tokens). 15 minutes.
+    video_watch_ttl_seconds: int = 900
+    # Where uploaded learning-material files live, relative to backend/.
+    # Never served directly — only through the signed /stream endpoint.
+    storage_dir: str = "storage"
+    # Largest single video upload (500 MB).
+    video_max_upload_bytes: int = 500 * 1024 * 1024
+
 
 settings = Settings()
