@@ -4,6 +4,7 @@ No secret is ever hard-coded here. Local dev values live in backend/.env
 (git-ignored); backend/.env.example shows placeholders only.
 """
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +18,19 @@ class Settings(BaseSettings):
     test_database_url: str = (
         "postgresql+asyncpg://bebrand@localhost:5432/bebrand_test"
     )
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        # Render/Heroku-style DATABASE_URLs arrive as postgres://... —
+        # SQLAlchemy needs an explicit async driver (asyncpg is installed;
+        # psycopg2 is not), so normalize to postgresql+asyncpg://.
+        if isinstance(value, str):
+            if value.startswith("postgres://"):
+                return "postgresql+asyncpg://" + value[len("postgres://") :]
+            if value.startswith("postgresql://"):
+                return "postgresql+asyncpg://" + value[len("postgresql://") :]
+        return value
 
     # --- Auth (Phase 4) ---
     # JWT secret MUST come from the environment in production (JWT_SECRET_KEY).
@@ -53,6 +67,15 @@ class Settings(BaseSettings):
     storage_dir: str = "storage"
     # Largest single video upload (500 MB).
     video_max_upload_bytes: int = 500 * 1024 * 1024
+
+    # --- Deployment / CORS ---
+    # The hosted frontend lives on a different origin than the API, so
+    # browsers need explicit permission to call it. Comma-separated list
+    # of allowed origins, e.g.
+    # "https://be-brand.onrender.com,https://be-brand.vercel.app".
+    # Empty = no cross-origin access (same-origin / dev-proxy only).
+    # Set CORS_ALLOW_ORIGINS in production; never "*".
+    cors_allow_origins: str = ""
 
 
 settings = Settings()
