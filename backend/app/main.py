@@ -16,16 +16,21 @@ from app.config import settings
 from app.db import engine
 from app.errors import ApiError
 from app.routers import auth as auth_router
+from app.routers import groups as groups_router
 from app.routers import organizations as organizations_router
+from app.routers import students as students_router
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
 
 
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+    error: dict = {"code": exc.code, "message": exc.message}
+    if exc.details is not None:
+        error["details"] = exc.details
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": {"code": exc.code, "message": exc.message}},
+        content={"error": error},
     )
 
 
@@ -79,6 +84,8 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 app.include_router(auth_router.router, prefix="/api/v1")
 app.include_router(organizations_router.router, prefix="/api/v1")
+app.include_router(students_router.router, prefix="/api/v1")
+app.include_router(groups_router.router, prefix="/api/v1")
 
 
 @app.get("/health")
