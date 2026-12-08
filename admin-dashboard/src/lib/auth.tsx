@@ -37,6 +37,10 @@ interface AuthState {
   isTeacher: boolean
   /** True when the user can record an attendance session (owner/admin/teacher/assistant). */
   canRecordAttendance: boolean
+  /** True when the signed-in role is STUDENT (the student home). */
+  isStudent: boolean
+  /** True when the signed-in role is PARENT (the parent home). */
+  isParent: boolean
 }
 
 const AuthContext = createContext<AuthState | null>(null)
@@ -134,6 +138,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role === 'ADMIN' ||
         role === 'TEACHER' ||
         role === 'ASSISTANT',
+      isStudent: role === 'STUDENT',
+      isParent: role === 'PARENT',
     }
   }, [user, loading, org, setOrg, login, logout])
 
