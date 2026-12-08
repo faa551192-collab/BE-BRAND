@@ -37,15 +37,23 @@ evaluated for assistants):
 - STUDENT-role users cannot read student records in Phase 6: the schema
   has no user↔student link, so "own record" cannot be resolved. Student
   self-service is Phase 12. (PARENT reads work through guardian_links.)
+- Phase 12 adds the user↔student link (`student_links`, mirroring
+  guardian_links) and opens self-service: a STUDENT reads only their
+  own record, groups, attendance and grades; a PARENT reads only their
+  linked children. Financial data stays OWNER/ADMIN-only (RBAC rule 4)
+  — students and parents never see fees. Phase 12 also adds learning
+  materials (videos) with signed, expiring watch URLs.
 - A TEACHER may create students (matrix allows it); the created student
   is readable by that teacher only once enrolled in one of their groups.
 """
 
 import csv
 import io
+import os
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
@@ -53,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
 from app.auth import super_admin_has_support
+from app.config import settings
 from app.errors import ApiError
 from app.models import (
     AttendanceRecord,
@@ -62,11 +71,14 @@ from app.models import (
     Group,
     GroupEnrollment,
     GuardianLink,
+    LearningMaterial,
     OrganizationMembership,
     Payment,
     Student,
+    StudentLink,
     User,
 )
+from app.signed_urls import sign_watch_token
 from app.tenancy import load_org_row, require_org_member, scoped_select
 
 GRADE_LEVELS = {"prep1", "prep2", "prep3"}
@@ -156,6 +168,42 @@ async def _parent_student_ids(
     return set(rows)
 
 
+async def _linked_student_id(
+    session: AsyncSession, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The student record a STUDENT-role user is linked to (Phase 12,
+    `student_links`), or None when the user has no link. A user is
+    linked to at most one student per organization (UNIQUE
+    user_id+student_id), so this is a single id, not a set."""
+    row = (
+        await session.execute(
+            select(StudentLink.student_id).where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    return row
+
+
+async def _student_group_ids(
+    session: AsyncSession, organization_id: uuid.UUID, student_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """Groups a student is enrolled in (non-deleted student)."""
+    rows = (
+        await session.execute(
+            select(GroupEnrollment.group_id)
+            .join(Student, Student.id == GroupEnrollment.student_id)
+            .where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.student_id == student_id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    return set(rows)
+
+
 def _validate_grade(grade_level: str) -> str:
     grade = grade_level.strip()
     if grade not in GRADE_LEVELS:
@@ -207,6 +255,15 @@ async def _student_access(
             )
             if student.id in allowed:
                 return
+    elif role == "STUDENT":
+        # Phase 12: a student reads only their own linked record, never
+        # writes. An unlinked student user has no resolvable identity.
+        if not write:
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is not None and student.id == linked:
+                return
     raise ApiError(
         403,
         "forbidden",
@@ -223,7 +280,9 @@ async def _group_access(
     write: bool = False,
 ) -> None:
     """Role check for one group row. Teachers only touch their own groups;
-    assistants may read any group in the org but never write one."""
+    assistants may read any group in the org but never write one.
+    Phase 12: a student reads only groups they are enrolled in; a parent
+    reads only groups containing a linked child; neither ever writes."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
         return
@@ -233,6 +292,24 @@ async def _group_access(
     elif role == "ASSISTANT":
         if not write:
             return
+    elif role == "STUDENT":
+        if not write:
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is not None:
+                enrolled = await _student_group_ids(
+                    session, organization_id, linked
+                )
+                if group.id in enrolled:
+                    return
+    elif role == "PARENT":
+        if not write:
+            allowed = await _parent_group_ids(
+                session, organization_id, user.id
+            )
+            if group.id in allowed:
+                return
     raise ApiError(
         403,
         "forbidden",
@@ -351,7 +428,8 @@ async def list_students(
     """Search / filter / paginate. The result set is scoped by role:
     OWNER/ADMIN see all; TEACHER sees own-group students; ASSISTANT sees
     the org (documented scope clarification); PARENT sees only their
-    linked children; STUDENT role has no resolvable scope (403)."""
+    linked children; STUDENT sees only their own linked record
+    (Phase 12 — a student with no link has no resolvable scope)."""
     role = await _resolve_role(session, user, organization_id)
     stmt = scoped_select(Student, organization_id)
     if grade_level is not None:
@@ -377,7 +455,12 @@ async def list_students(
         if not allowed:
             return [], 0
         stmt = stmt.where(Student.id.in_(allowed))
-    else:  # STUDENT role: no user<->student link exists in the schema
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        stmt = stmt.where(Student.id == linked)
+    else:
         raise ApiError(
             403,
             "forbidden",
@@ -722,8 +805,9 @@ async def list_groups(
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
     """OWNER/ADMIN see all; TEACHER sees only their own groups; ASSISTANT
-    sees the org read-only (documented scope clarification); PARENT and
-    STUDENT roles have no group scope (403)."""
+    sees the org read-only (documented scope clarification); PARENT sees
+    groups containing a linked child; STUDENT sees groups they are
+    enrolled in (Phase 12)."""
     role = await _resolve_role(session, user, organization_id)
     stmt = scoped_select(Group, organization_id)
     if grade_level is not None:
@@ -736,6 +820,21 @@ async def list_groups(
         pass  # org-wide
     elif role == "TEACHER":
         stmt = stmt.where(Group.teacher_user_id == user.id)
+    elif role == "PARENT":
+        allowed = await _parent_group_ids(session, organization_id, user.id)
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(Group.id.in_(allowed))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        allowed = await _student_group_ids(
+            session, organization_id, linked
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(Group.id.in_(allowed))
     else:
         raise ApiError(
             403,
@@ -931,24 +1030,36 @@ async def list_enrollments(
     group_id: uuid.UUID,
 ) -> list[dict]:
     """The group's roster: enrolled, non-deleted students with their
-    enrollment date. OWNER/ADMIN, the group's teacher, or an assistant."""
+    enrollment date. OWNER/ADMIN, the group's teacher, or an assistant.
+    Phase 12: a student sees only their own enrollment row in a group
+    they belong to; a parent sees only their linked children's rows
+    (RBAC rule 3 — a student never sees other students' records)."""
     group = await load_org_row(session, Group, group_id, organization_id)
     _check_not_deleted(group, "Group")
     await _group_access(
         session, user=user, organization_id=organization_id, group=group
     )
-    rows = (
-        await session.execute(
-            select(GroupEnrollment, Student)
-            .join(Student, Student.id == GroupEnrollment.student_id)
-            .where(
-                GroupEnrollment.organization_id == organization_id,
-                GroupEnrollment.group_id == group_id,
-                Student.deleted_at.is_(None),
-            )
-            .order_by(GroupEnrollment.enrolled_at)
+    role = await _resolve_role(session, user, organization_id)
+    stmt = (
+        select(GroupEnrollment, Student)
+        .join(Student, Student.id == GroupEnrollment.student_id)
+        .where(
+            GroupEnrollment.organization_id == organization_id,
+            GroupEnrollment.group_id == group_id,
+            Student.deleted_at.is_(None),
         )
-    ).all()
+    )
+    if role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return []
+        stmt = stmt.where(GroupEnrollment.student_id == linked)
+    elif role == "PARENT":
+        allowed = await _parent_student_ids(session, organization_id, user.id)
+        if not allowed:
+            return []
+        stmt = stmt.where(GroupEnrollment.student_id.in_(allowed))
+    rows = (await session.execute(stmt.order_by(GroupEnrollment.enrolled_at))).all()
     return [
         {
             "group_id": group_id,
@@ -1385,7 +1496,7 @@ async def _attendance_read_scope(
     """Role check for reading attendance rows. OWNER/ADMIN read all;
     TEACHER reads only their own groups; ASSISTANT reads org-wide
     (Phase 6 scope clarification); PARENT reads only linked children;
-    STUDENT has no user<->student link, so no read scope (Phase 12)."""
+    STUDENT reads only their own linked record (Phase 12)."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES or role == "ASSISTANT":
         return
@@ -1415,6 +1526,25 @@ async def _attendance_read_scope(
         else:
             # Group pinned or nothing pinned: the list/summary query
             # restricts to the parent's linked children itself.
+            return
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if student is not None:
+            # A pinned student must be the student's own record.
+            if linked is not None and student.id == linked:
+                return
+        elif group is not None:
+            # A pinned group must be one the student is enrolled in.
+            if linked is not None:
+                enrolled = await _student_group_ids(
+                    session, organization_id, linked
+                )
+                if group.id in enrolled:
+                    return
+        else:
+            # No filter pinned: the list/summary query restricts to
+            # the student's own record itself — an unlinked student
+            # gets an empty list, not a 403 (empty-state contract).
             return
     raise ApiError(
         403,
@@ -1628,7 +1758,8 @@ async def list_attendance(
 ) -> tuple[list[dict], int]:
     """Owner-scope read (API_SPECIFICATION.md §2 Attendance).
     TEACHER sees only their own groups; ASSISTANT reads org-wide;
-    PARENT sees only linked children; STUDENT has no read scope."""
+    PARENT sees only linked children; STUDENT sees only their own
+    linked record (Phase 12)."""
     _validate_date_range(date_from, date_to)
     role = await _resolve_role(session, user, organization_id)
     group = None
@@ -1673,6 +1804,11 @@ async def list_attendance(
         if not allowed:
             return [], 0
         stmt = stmt.where(AttendanceRecord.student_id.in_(allowed))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        stmt = stmt.where(AttendanceRecord.student_id == linked)
     total = (
         await session.execute(
             select(func.count()).select_from(stmt.subquery())
@@ -1852,6 +1988,11 @@ async def attendance_summary(
                 session, organization_id, user.id
             )
             enrolled &= allowed
+        elif role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            enrolled &= {linked} if linked is not None else set()
         if not enrolled:
             return [], 0
         students = (
@@ -1879,6 +2020,13 @@ async def attendance_summary(
             if not allowed:
                 return [], 0
             stmt = stmt.where(Student.id.in_(allowed))
+        elif role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is None:
+                return [], 0
+            stmt = stmt.where(Student.id == linked)
         students = (
             await session.execute(stmt.order_by(Student.created_at.desc()))
         ).scalars().all()
@@ -2064,14 +2212,16 @@ async def _exam_read_scope(
     plus organization-wide exams (group NULL applies to all students,
     including theirs); a pinned group must be their own. PARENT reads
     exams of groups containing a linked child, plus organization-wide
-    exams. STUDENT has no user↔student link, so no read scope
+    exams. STUDENT reads exams of groups they are enrolled in, plus
+    organization-wide exams, and only their own result rows
     (Phase 12).
 
     The parent's pinned-group check follows the attendance pattern: on
     list endpoints the query itself restricts to the parent's children
     (a parent with no child in the group sees an empty list, not a
     403); on single-resource reads (get_exam, strict_group=True) the
-    group must contain a linked child."""
+    group must contain a linked child. The student follows the same
+    pattern with their own enrollment."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES or role == "ASSISTANT":
         return
@@ -2110,6 +2260,29 @@ async def _exam_read_scope(
         else:
             # No filter pinned: the list/summary query restricts to the
             # parent's linked children itself.
+            return
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if student is not None:
+            # A pinned student must be the student's own record.
+            if linked is not None and student.id == linked:
+                return
+        elif group is not None:
+            if strict_group:
+                if linked is not None:
+                    enrolled = await _student_group_ids(
+                        session, organization_id, linked
+                    )
+                    if group.id in enrolled:
+                        return
+            else:
+                # List endpoints: the query restricts to the student's
+                # own groups itself (empty list, not 403).
+                return
+        else:
+            # No filter pinned: the list/summary query restricts to the
+            # student's own groups itself — an unlinked student gets
+            # an empty list, not a 403 (empty-state contract).
             return
     raise ApiError(
         403,
@@ -2452,7 +2625,9 @@ async def list_exams(
     """Owner-scope read (API_SPECIFICATION.md §2 Exams & grades).
     TEACHER sees their own groups' exams plus organization-wide exams;
     ASSISTANT reads org-wide; PARENT sees exams of groups containing a
-    linked child, plus organization-wide exams; STUDENT has no scope."""
+    linked child, plus organization-wide exams; STUDENT sees exams of
+    groups they are enrolled in, plus organization-wide exams
+    (Phase 12)."""
     role = await _resolve_role(session, user, organization_id)
     group = None
     if group_id is not None:
@@ -2485,6 +2660,19 @@ async def list_exams(
             (Exam.group_id.is_(None))
             | (Exam.group_id.in_(allowed_groups))
             if allowed_groups
+            else (Exam.group_id.is_(None))
+        )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        own_groups = await _student_group_ids(
+            session, organization_id, linked
+        )
+        stmt = stmt.where(
+            (Exam.group_id.is_(None))
+            | (Exam.group_id.in_(own_groups))
+            if own_groups
             else (Exam.group_id.is_(None))
         )
     total = (
@@ -2545,7 +2733,8 @@ async def list_results(
     """Owner-scope read of one exam's results (GET /exams/{id}/results).
     TEACHER sees only their own groups' students (for an org-wide exam,
     only students enrolled in their groups); PARENT only linked
-    children; ASSISTANT org-wide; STUDENT has no scope."""
+    children; ASSISTANT org-wide; STUDENT only their own result row
+    (Phase 12)."""
     exam = await load_org_row(session, Exam, exam_id, organization_id)
     group = None
     if exam.group_id is not None:
@@ -2576,6 +2765,11 @@ async def list_results(
         if not allowed:
             return [], 0
         stmt = stmt.where(ExamResult.student_id.in_(allowed))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        stmt = stmt.where(ExamResult.student_id == linked)
     total = (
         await session.execute(
             select(func.count()).select_from(stmt.subquery())
@@ -2623,7 +2817,8 @@ async def list_student_results(
 ) -> tuple[list[dict], int]:
     """One student's results across all exams (GET /students/{id}/results).
     TEACHER only for students in their groups; PARENT only linked
-    children; ASSISTANT org-wide; STUDENT has no scope (Phase 12)."""
+    children; ASSISTANT org-wide; STUDENT only their own linked
+    record (Phase 12)."""
     student = await load_org_row(
         session, Student, student_id, organization_id
     )
@@ -2716,6 +2911,11 @@ async def grades_summary(
                 session, organization_id, user.id
             )
             enrolled &= allowed
+        elif role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            enrolled &= {linked} if linked is not None else set()
         if not enrolled:
             return [], 0
         students = (
@@ -2743,6 +2943,13 @@ async def grades_summary(
             if not allowed:
                 return [], 0
             stmt = stmt.where(Student.id.in_(allowed))
+        elif role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is None:
+                return [], 0
+            stmt = stmt.where(Student.id == linked)
         students = (
             await session.execute(stmt.order_by(Student.created_at.desc()))
         ).scalars().all()
@@ -3444,3 +3651,615 @@ async def collection_history(
         total,
         int(total_collected),
     )
+
+
+# --- student links & self-service (Phase 12) --------------------------------
+
+async def link_student_user(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    student_user_id: uuid.UUID,
+) -> dict:
+    """ORG_OWNER / ADMIN only. Links a login user to a student record so
+    that user can sign in as a STUDENT and see their own data. 409 when
+    already linked; the linked user must be a member of this org (422
+    otherwise) and must hold the STUDENT role in this org (422
+    otherwise — linking an owner/teacher account as a "student" would
+    blur the role boundary)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to manage student links.",
+        )
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    linked_user = await session.get(User, student_user_id)
+    if linked_user is None:
+        raise ApiError(404, "not_found", "Student user not found.")
+    membership = (
+        await session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.user_id == student_user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if membership is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "The student user must be a member of this organization.",
+        )
+    if membership.role != "STUDENT":
+        raise ApiError(
+            422,
+            "validation_error",
+            "The linked user must hold the STUDENT role in this organization.",
+        )
+    existing = (
+        await session.execute(
+            select(StudentLink).where(
+                StudentLink.user_id == student_user_id,
+                StudentLink.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ApiError(409, "conflict", "This user is already linked.")
+    link = StudentLink(
+        organization_id=organization_id,
+        user_id=student_user_id,
+        student_id=student_id,
+    )
+    session.add(link)
+    await log_audit(
+        session,
+        action="student.linked",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="student",
+        target_id=student.id,
+        details={"student_user_id": str(student_user_id)},
+    )
+    await session.commit()
+    return {
+        "student_id": student_id,
+        "user_id": student_user_id,
+    }
+
+
+async def unlink_student_user(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    student_user_id: uuid.UUID,
+) -> None:
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to manage student links.",
+        )
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    link = (
+        await session.execute(
+            select(StudentLink).where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.user_id == student_user_id,
+                StudentLink.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if link is None:
+        raise ApiError(404, "not_found", "Student link not found.")
+    await session.delete(link)
+    await log_audit(
+        session,
+        action="student.unlinked",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="student",
+        target_id=student.id,
+        details={"student_user_id": str(student_user_id)},
+    )
+    await session.commit()
+
+
+async def get_student_link(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> dict | None:
+    """The login user linked to this student record, if any.
+    OWNER/ADMIN only (the link is an admin fact, not student data)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to read student links.",
+        )
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    row = (
+        await session.execute(
+            select(StudentLink, User)
+            .join(User, User.id == StudentLink.user_id)
+            .where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.student_id == student_id,
+            )
+        )
+    ).first()
+    if row is None:
+        return None
+    link, linked_user = row
+    return {
+        "student_id": student_id,
+        "user_id": link.user_id,
+        "user_email": linked_user.email,
+        "user_full_name": linked_user.full_name,
+    }
+
+
+async def my_student(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> dict:
+    """The caller's own linked student record (GET /me/student).
+    STUDENT role only; 404 when the user has no link in this org."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only a student can read their own record this way.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            404, "not_found", "No student record is linked to this account."
+        )
+    student = await load_org_row(session, Student, linked, organization_id)
+    _check_not_deleted(student, "Student")
+    return _student_out(student)
+
+
+async def my_children(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> list[dict]:
+    """The caller's linked children (GET /me/children). PARENT role
+    only; an empty list (not a 403) when no children are linked yet."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "PARENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only a parent can list their children this way.",
+        )
+    allowed = await _parent_student_ids(session, organization_id, user.id)
+    if not allowed:
+        return []
+    rows = (
+        await session.execute(
+            select(Student).where(
+                Student.organization_id == organization_id,
+                Student.id.in_(allowed),
+                Student.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    return [_student_out(s) for s in rows]
+
+
+# --- learning materials / video protection (Phase 12) -----------------------
+
+_VIDEO_MIME_TYPES = {"video/mp4", "video/webm", "video/quicktime", "video/x-msvideo"}
+
+
+def _storage_root() -> Path:
+    """Local file store for learning materials. Never served directly."""
+    root = Path(__file__).resolve().parent.parent / settings.storage_dir
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _safe_filename(filename: str) -> str:
+    name = os.path.basename(filename or "video").strip() or "video"
+    keep = [c if (c.isalnum() or c in "._-") else "_" for c in name]
+    return "".join(keep)[:120] or "video"
+
+
+def _material_out(material: LearningMaterial, group_name: str | None = None) -> dict:
+    return {
+        "id": material.id,
+        "organization_id": material.organization_id,
+        "group_id": material.group_id,
+        "group_name": group_name,
+        "title": material.title,
+        "mime_type": material.mime_type,
+        "file_size_bytes": material.file_size_bytes,
+        "duration_seconds": material.duration_seconds,
+        "created_by": material.created_by,
+        "created_at": material.created_at,
+        "updated_at": material.updated_at,
+    }
+
+
+async def _material_group_ids(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    role: str,
+) -> set[uuid.UUID] | None:
+    """Groups whose materials this caller may see. None means
+    organization-wide (OWNER/ADMIN/ASSISTANT)."""
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return None
+    if role == "TEACHER":
+        return await _teacher_group_ids(session, organization_id, user.id)
+    if role == "PARENT":
+        return await _parent_group_ids(session, organization_id, user.id)
+    if role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return set()
+        return await _student_group_ids(session, organization_id, linked)
+    return set()
+
+
+async def _material_access(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material: LearningMaterial,
+    write: bool = False,
+) -> None:
+    """Who may see / manage one material. Upload and delete are
+    OWNER/ADMIN or the group's own teacher. Reading follows the same
+    scope as exams: a student sees their groups' materials plus
+    org-wide ones; a parent sees their children's groups' plus
+    org-wide ones; org-wide materials (group NULL) belong to everyone
+    in the org with a read role."""
+    role = await _resolve_role(session, user, organization_id)
+    if write:
+        if role in _MANAGE_ROLES:
+            return
+        if role == "TEACHER" and material.group_id is not None:
+            group = await load_org_row(
+                session, Group, material.group_id, organization_id
+            )
+            if group.teacher_user_id == user.id:
+                return
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to manage learning materials.",
+        )
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return
+    if material.group_id is None:
+        return  # org-wide material: every org member with a read role
+    allowed = await _material_group_ids(
+        session, user=user, organization_id=organization_id, role=role
+    )
+    if allowed is not None and material.group_id in allowed:
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission for this learning material.",
+    )
+
+
+async def upload_material(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    title: str,
+    filename: str,
+    mime_type: str,
+    data: bytes,
+) -> dict:
+    """OWNER/ADMIN, or the group's own teacher. Stores the file bytes
+    under backend/storage/<organization_id>/ (never a client-supplied
+    path) and creates the material row in one transaction: a failed
+    write rolls the row back, and a failed row leaves no orphan file
+    on disk (the file is removed again)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to upload learning materials.",
+        )
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        if role == "TEACHER" and group.teacher_user_id != user.id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Teachers can only upload to their own groups.",
+            )
+    clean_title = title.strip()
+    if not clean_title:
+        raise ApiError(422, "validation_error", "title must not be empty.")
+    if mime_type not in _VIDEO_MIME_TYPES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only video files are accepted (mp4, webm, mov, avi).",
+        )
+    if len(data) > settings.video_max_upload_bytes:
+        raise ApiError(422, "validation_error", "File is too large (max 500 MB).")
+    if not data:
+        raise ApiError(422, "validation_error", "The file is empty.")
+    material_id = uuid.uuid4()
+    storage_key = f"{organization_id}/{material_id}_{_safe_filename(filename)}"
+    path = _storage_root() / storage_key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_bytes(data)
+    except OSError as exc:
+        raise ApiError(500, "storage_error", "Could not store the video file.") from exc
+    material = LearningMaterial(
+        id=material_id,
+        organization_id=organization_id,
+        group_id=group_id,
+        title=clean_title,
+        storage_key=storage_key,
+        mime_type=mime_type,
+        file_size_bytes=len(data),
+        created_by=user.id,
+    )
+    session.add(material)
+    try:
+        await session.flush()
+        await log_audit(
+            session,
+            action="material.uploaded",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="learning_material",
+            target_id=material.id,
+            details={"title": clean_title, "group_id": str(group_id)},
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    group_names = {}
+    if group is not None:
+        group_names = {group.id: group.name}
+    return _material_out(material, group_names.get(material.group_id))
+
+
+async def list_materials(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read. TEACHER sees own groups' materials plus
+    org-wide ones; ASSISTANT org-wide; PARENT sees children's groups'
+    plus org-wide; STUDENT sees their own groups' plus org-wide."""
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        # A pinned group must be visible to the caller (same strict
+        # rule as exams); the list query restricts itself otherwise.
+        probe = LearningMaterial(
+            organization_id=organization_id, group_id=group.id
+        )
+        await _material_access(
+            session, user=user, organization_id=organization_id, material=probe
+        )
+    stmt = scoped_select(LearningMaterial, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(LearningMaterial.group_id == group_id)
+    elif role not in _MANAGE_ROLES and role != "ASSISTANT":
+        allowed = await _material_group_ids(
+            session, user=user, organization_id=organization_id, role=role
+        )
+        if allowed is not None:
+            stmt = stmt.where(
+                (LearningMaterial.group_id.is_(None))
+                | (LearningMaterial.group_id.in_(allowed))
+                if allowed
+                else (LearningMaterial.group_id.is_(None))
+            )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(LearningMaterial.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    materials = list(rows)
+    group_names: dict = {}
+    group_ids = {m.group_id for m in materials if m.group_id is not None}
+    if group_ids:
+        name_rows = (
+            await session.execute(
+                select(Group.id, Group.name).where(
+                    Group.organization_id == organization_id,
+                    Group.id.in_(group_ids),
+                )
+            )
+        ).all()
+        group_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _material_out(m, group_names.get(m.group_id)) for m in materials
+    ], total
+
+
+async def get_material(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+) -> dict:
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session, user=user, organization_id=organization_id, material=material
+    )
+    group_name = None
+    if material.group_id is not None:
+        group = await load_org_row(
+            session, Group, material.group_id, organization_id
+        )
+        group_name = group.name
+    return _material_out(material, group_name)
+
+
+async def delete_material(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+) -> None:
+    """OWNER/ADMIN only. Removes the row and the file bytes."""
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session,
+        user=user,
+        organization_id=organization_id,
+        material=material,
+        write=True,
+    )
+    path = _storage_root() / material.storage_key
+    await session.delete(material)
+    await log_audit(
+        session,
+        action="material.deleted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="learning_material",
+        target_id=material.id,
+        details={"title": material.title},
+    )
+    await session.commit()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+async def material_watch_url(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+) -> dict:
+    """Mint a signed, expiring watch URL for one material. The token is
+    bound to the requesting user and the material, and dies after
+    `video_watch_ttl_seconds` (15 min). The file bytes themselves are
+    never in this response — only the /stream URL that carries the
+    token. Scope is re-checked here AND at stream time."""
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session, user=user, organization_id=organization_id, material=material
+    )
+    path = _storage_root() / material.storage_key
+    if not path.is_file():
+        raise ApiError(
+            404, "not_found", "The video file is not available."
+        )
+    token = sign_watch_token(material.id, user.id)
+    return {
+        "watch_url": f"/api/v1/stream/{token}",
+        "expires_in_seconds": settings.video_watch_ttl_seconds,
+        "mime_type": material.mime_type,
+        "title": material.title,
+    }
+
+
+async def stream_material_file(
+    session: AsyncSession,
+    *,
+    material_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> tuple[LearningMaterial, Path]:
+    """Resolve a verified watch token to the file on disk. The caller
+    (the /stream endpoint) has already verified the token's signature
+    and expiry; this re-checks that the token's user may still see the
+    material (still enrolled / still linked / still a member), so
+    revoking access also kills outstanding links. Returns the material
+    row and the absolute file path."""
+    material = await session.get(LearningMaterial, material_id)
+    if material is None:
+        raise ApiError(404, "not_found", "Video not found.")
+    member = await session.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == material.organization_id,
+            OrganizationMembership.user_id == user_id,
+        )
+    )
+    if member.scalar_one_or_none() is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this video.",
+        )
+    # Rebuild a minimal user for the scope check (role comes from the
+    # membership row, not from the token).
+    from app.models import User as UserModel
+
+    token_user = await session.get(UserModel, user_id)
+    if token_user is None:
+        raise ApiError(403, "forbidden", "You do not have permission.")
+    await _material_access(
+        session,
+        user=token_user,
+        organization_id=material.organization_id,
+        material=material,
+    )
+    path = _storage_root() / material.storage_key
+    if not path.is_file():
+        raise ApiError(404, "not_found", "Video not found.")
+    return material, path
