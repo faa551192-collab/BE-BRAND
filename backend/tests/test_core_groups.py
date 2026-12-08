@@ -167,11 +167,14 @@ async def test_list_and_get_groups_scoped(client, session):
         _url(org.id), headers=auth_headers(setup["tokens"]["ASSISTANT"])
     )
     assert response.json()["total"] == 2
+    # Phase 12: a parent with no linked children and an unlinked
+    # student get empty lists (200, total 0), not a 403.
     for role in ("PARENT", "STUDENT"):
         response = await client.get(
             _url(org.id), headers=auth_headers(setup["tokens"][role])
         )
-        assert response.status_code == 403, role
+        assert response.status_code == 200, role
+        assert response.json()["total"] == 0, role
     # Get: teacher own 200, other group 403; cross-org 403; missing 404.
     response = await client.get(
         _item_url(org.id, mine["id"]),
