@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
+  Bell,
   BookOpen,
   Building2,
   CalendarCheck,
+  FileText,
   GraduationCap,
   LayoutDashboard,
   LogOut,
@@ -14,9 +16,9 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useLang } from '../lib/i18n'
-import { api } from '../lib/api'
-import type { Organization } from '../lib/types'
-import { useEffect } from 'react'
+import { api, qs } from '../lib/api'
+import type { NotificationItem, Organization, Page } from '../lib/types'
+import { useCallback, useEffect } from 'react'
 
 const NAV = [
   { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
@@ -26,7 +28,145 @@ const NAV = [
   { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
   { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
   { to: '/finance', labelKey: 'finance' as const, icon: Wallet },
+  { to: '/reports', labelKey: 'reports' as const, icon: FileText },
 ] as const
+
+/**
+ * Notification bell (Phase 13): unread count badge + a dropdown with
+ * the latest notifications. Non-critical: a failed count just hides
+ * the badge; the full list lives on /notifications.
+ */
+function NotificationBell() {
+  const { org } = useAuth()
+  const { t } = useLang()
+  const [count, setCount] = useState(0)
+  const [open, setOpen] = useState(false)
+  const [items, setItems] = useState<NotificationItem[]>([])
+  const [loading, setLoading] = useState(false)
+  const orgId = org?.organizationId
+
+  const loadCount = useCallback(async () => {
+    if (!orgId) return
+    try {
+      const data = await api<{ unread_count: number }>(
+        `/notifications/unread-count${qs({ organization_id: orgId })}`,
+      )
+      setCount(data.unread_count)
+    } catch {
+      // Bell is non-critical; a failed count just hides the badge.
+    }
+  }, [orgId])
+
+  useEffect(() => {
+    void loadCount()
+    const timer = window.setInterval(() => void loadCount(), 60000)
+    return () => window.clearInterval(timer)
+  }, [loadCount])
+
+  const togglePanel = async () => {
+    if (!open && orgId) {
+      setLoading(true)
+      try {
+        const page = await api<Page<NotificationItem>>(
+          `/notifications${qs({ organization_id: orgId, per_page: 10 })}`,
+        )
+        setItems(page.items)
+      } catch {
+        setItems([])
+      } finally {
+        setLoading(false)
+      }
+    }
+    setOpen((v) => !v)
+  }
+
+  const markRead = async (id: string) => {
+    if (!orgId) return
+    try {
+      await api(`/notifications/${id}/read${qs({ organization_id: orgId })}`, {
+        method: 'PATCH',
+      })
+      setItems((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
+      )
+      setCount((c) => Math.max(0, c - 1))
+    } catch {
+      // Non-critical; the list page still works.
+    }
+  }
+
+  const markAll = async () => {
+    if (!orgId) return
+    try {
+      await api(`/notifications/read-all${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+      })
+      setItems((prev) => prev.map((n) => ({ ...n, is_read: true })))
+      setCount(0)
+    } catch {
+      // Non-critical; the list page still works.
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => void togglePanel()}
+        className="relative rounded-xl border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
+        aria-label={t.notifications}
+      >
+        <Bell className="h-5 w-5" />
+        {count > 0 && (
+          <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold text-white ltr" dir="ltr">
+            {count > 99 ? '99+' : count}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="absolute end-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <span className="text-sm font-bold text-slate-900">{t.notifications}</span>
+            <button
+              onClick={() => void markAll()}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            >
+              {t.markAllRead}
+            </button>
+          </div>
+          {loading ? (
+            <p className="px-4 py-6 text-center text-sm text-slate-400">{t.loading}</p>
+          ) : items.length === 0 ? (
+            <p className="px-4 py-6 text-center text-sm text-slate-400">{t.noNotifications}</p>
+          ) : (
+            <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+              {items.map((n) => (
+                <li key={n.id}>
+                  <button
+                    type="button"
+                    onClick={() => void markRead(n.id)}
+                    className={`block w-full px-4 py-3 text-start hover:bg-slate-50 ${
+                      n.is_read ? 'opacity-60' : 'bg-indigo-50/50'
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold text-slate-800">{n.title}</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{n.body}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link
+            to="/notifications"
+            onClick={() => setOpen(false)}
+            className="block border-t border-slate-100 px-4 py-3 text-center text-sm font-medium text-indigo-600 hover:bg-slate-50"
+          >
+            {t.viewAll}
+          </Link>
+        </div>
+      )}
+    </div>
+  )
+}
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
@@ -51,10 +191,17 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           // assistants never see the Organizations page (its members list
           // is OWNER/ADMIN-only in the API).
           if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg) return null
-          // Phase 12: students and parents see ONLY their home page — the
-          // admin pages are hidden from them (the backend forbids them
-          // there anyway; the nav just doesn't offer what they can't do).
-          if ((isStudent || isParent) && item.labelKey !== 'dashboard') return null
+          // Phase 12: students and parents see ONLY their home page —
+          // the admin pages are hidden from them (the backend forbids
+          // them there anyway; the nav just doesn't offer what they
+          // can't do). Phase 13: the Reports page is their own report,
+          // so students and parents see it too.
+          if (
+            (isStudent || isParent) &&
+            item.labelKey !== 'dashboard' &&
+            item.labelKey !== 'reports'
+          )
+            return null
           const Icon = item.icon
           // Phase 11–12: the home item is the workspace for teachers, the
           // student's own page for students, and the children page for
@@ -193,6 +340,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           )}
 
           <div className="ms-auto flex items-center gap-2">
+            <NotificationBell />
             <button
               onClick={toggle}
               className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
