@@ -246,11 +246,13 @@ async def test_list_students_parent_only_children_and_student_role_403(
     )
     assert response.status_code == 200
     assert [i["id"] for i in response.json()["items"]] == [child["id"]]
-    # STUDENT role has no resolvable scope in Phase 6.
+    # Phase 12: an unlinked STUDENT gets an empty list (200, total 0),
+    # not a 403 — the empty-state contract the student home depends on.
     response = await client.get(
         _url(org.id), headers=auth_headers(setup["tokens"]["STUDENT"])
     )
-    assert response.status_code == 403
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
     _ = other
 
 
