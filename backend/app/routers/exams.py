@@ -1,0 +1,361 @@
+"""Exams & grades endpoints (Phase 8) — API_SPECIFICATION.md §2 (Exams &
+grades) and RBAC_MATRIX.md.
+
+Base path /api/v1/exams. The organization is selected with a required
+`?organization_id=` query parameter; it is a selector, never an
+authority — membership in that organization is verified on every call
+(SEC-AUTHZ-03) and a non-member gets a generic 403.
+
+- POST /exams: create an exam (group exam, or org-wide when group_id
+  is null). OWNER/ADMIN or the group's own teacher.
+- GET /exams: owner-scope read, filterable by group_id.
+- GET /exams/summary: per-student grade summary (per-exam marks and
+  percentage plus overall totals and average percentage).
+- GET /exams/{id}: one exam.
+- POST /exams/{id}/results: bulk grade entry, one transaction — one bad
+  row rejects the whole submission; re-entry updates instead of
+  duplicating. OWNER/ADMIN or the group's own teacher (assistants may
+  NOT enter grades).
+- GET /exams/{id}/results: owner-scope read of one exam's results.
+- PATCH /exams/{id}/results/{student_id}: correct one result.
+  OWNER/ADMIN or the group's own teacher.
+- GET /students/{id}/results: one student's results across all exams
+  (registered on a second router with the /students prefix).
+
+`/summary` is registered before `/{exam_id}` so the literal segment is
+never parsed as an exam id. Marks are NUMERIC(8,2) — money is integer
+piasters, marks keep NUMERIC per the merged Phase 2 decision.
+
+Note: the API spec defines no PATCH/DELETE for the exam itself (and the
+RBAC matrix has no update/delete exam rows), so none is added — an
+exam's mutable content is its grades, corrected through the results
+endpoints.
+"""
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import core as core_service
+from app.auth import get_current_user
+from app.db import get_session
+from app.models import User
+
+# Marks are NUMERIC(8,2) in the database. In JSON they are returned as
+# numbers (float), not strings: a 2-decimal value round-trips exactly
+# through float's shortest repr (8.5 -> 8.5, 9.00 -> 9.0).
+DecimalNumber = Annotated[
+    Decimal,
+    PlainSerializer(lambda v: float(v), return_type=float, when_used="json"),
+]
+
+router = APIRouter(prefix="/exams", tags=["exams"])
+student_router = APIRouter(prefix="/students", tags=["exams"])
+
+
+# --- schemas ---------------------------------------------------------------
+
+class ExamCreateRequest(BaseModel):
+    group_id: uuid.UUID | None = None
+    title: str
+    total_marks: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    exam_date: date | None = None
+
+
+class ExamOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    group_id: uuid.UUID | None
+    group_name: str | None
+    title: str
+    total_marks: DecimalNumber
+    exam_date: date | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ExamPage(BaseModel):
+    items: list[ExamOut]
+    total: int
+    page: int
+    per_page: int
+
+
+class GradeItemRequest(BaseModel):
+    student_id: uuid.UUID
+    marks: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+
+
+class BulkResultsRequest(BaseModel):
+    results: list[GradeItemRequest]
+
+
+class ResultUpdateRequest(BaseModel):
+    marks: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+
+
+class ExamResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    exam_id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str | None
+    marks: DecimalNumber
+    total_marks: DecimalNumber
+    percentage: float | None
+    exam_date: date | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ExamResultPage(BaseModel):
+    items: list[ExamResultOut]
+    total: int
+    page: int
+    per_page: int
+
+
+class StudentResultOut(BaseModel):
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    exam_id: uuid.UUID
+    exam_title: str
+    student_id: uuid.UUID
+    student_name: str | None
+    marks: DecimalNumber
+    total_marks: DecimalNumber
+    percentage: float | None
+    exam_date: date | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StudentResultPage(BaseModel):
+    items: list[StudentResultOut]
+    total: int
+    page: int
+    per_page: int
+
+
+class GradeSummaryExamRow(BaseModel):
+    exam_id: uuid.UUID
+    title: str
+    exam_date: date | None
+    total_marks: DecimalNumber
+    marks: DecimalNumber
+    percentage: float | None
+
+
+class GradeSummaryRow(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    grade_level: str
+    exams_taken: int
+    total_marks: DecimalNumber
+    total_obtained: DecimalNumber
+    average_percentage: float | None
+    exams: list[GradeSummaryExamRow]
+
+
+class GradeSummaryPage(BaseModel):
+    items: list[GradeSummaryRow]
+    total: int
+    page: int
+    per_page: int
+
+
+# --- exam endpoints ---------------------------------------------------------
+
+@router.post("", response_model=ExamOut, status_code=201)
+async def create_exam(
+    payload: ExamCreateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    exam = await core_service.create_exam(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=payload.group_id,
+        title=payload.title,
+        total_marks=payload.total_marks,
+        exam_date=payload.exam_date,
+    )
+    return ExamOut(**exam)
+
+
+@router.get("", response_model=ExamPage)
+async def list_exams(
+    organization_id: uuid.UUID = Query(...),
+    group_id: uuid.UUID | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await core_service.list_exams(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        page=page,
+        per_page=per_page,
+    )
+    return ExamPage(
+        items=[ExamOut(**item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.get("/summary", response_model=GradeSummaryPage)
+async def grades_summary(
+    organization_id: uuid.UUID = Query(...),
+    group_id: uuid.UUID | None = Query(None),
+    student_id: uuid.UUID | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await core_service.grades_summary(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        student_id=student_id,
+        page=page,
+        per_page=per_page,
+    )
+    return GradeSummaryPage(
+        items=[GradeSummaryRow(**item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.get("/{exam_id}", response_model=ExamOut)
+async def get_exam(
+    exam_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    exam = await core_service.get_exam(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+    )
+    return ExamOut(**exam)
+
+
+@router.post(
+    "/{exam_id}/results", response_model=list[ExamResultOut], status_code=201
+)
+async def record_results(
+    exam_id: uuid.UUID,
+    payload: BulkResultsRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    rows = await core_service.record_results(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+        results=[
+            {"student_id": item.student_id, "marks": item.marks}
+            for item in payload.results
+        ],
+    )
+    return [ExamResultOut(**row) for row in rows]
+
+
+@router.get("/{exam_id}/results", response_model=ExamResultPage)
+async def list_results(
+    exam_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await core_service.list_results(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+        page=page,
+        per_page=per_page,
+    )
+    return ExamResultPage(
+        items=[ExamResultOut(**item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.patch(
+    "/{exam_id}/results/{student_id}", response_model=ExamResultOut
+)
+async def update_result(
+    exam_id: uuid.UUID,
+    student_id: uuid.UUID,
+    payload: ResultUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    row = await core_service.update_result(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+        student_id=student_id,
+        marks=payload.marks,
+    )
+    return ExamResultOut(**row)
+
+
+# --- one student's results (under /students) -------------------------------
+
+@student_router.get(
+    "/{student_id}/results", response_model=StudentResultPage
+)
+async def list_student_results(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await core_service.list_student_results(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+        page=page,
+        per_page=per_page,
+    )
+    return StudentResultPage(
+        items=[StudentResultOut(**item) for item in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
