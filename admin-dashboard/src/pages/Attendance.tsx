@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type {
@@ -36,6 +37,10 @@ function todayIso(): string {
 
 export default function Attendance() {
   const { org, canManageStudents } = useAuth()
+  const [searchParams] = useSearchParams()
+  // Phase 11: the teacher home deep-links here with ?group_id= so the right
+  // group is preselected instead of defaulting to the first one.
+  const requestedGroupId = searchParams.get('group_id') ?? ''
   const [tab, setTab] = useState<Tab>('record')
   const [groups, setGroups] = useState<Group[]>([])
   const [groupId, setGroupId] = useState('')
@@ -61,13 +66,17 @@ export default function Attendance() {
         `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
       )
       setGroups(data.items)
-      if (data.items.length > 0 && !groupId) setGroupId(data.items[0].id)
+      // Prefer the deep-linked group when it is one of the loaded groups
+      // (for a teacher the backend already returns only their own groups).
+      const requested = data.items.find((g) => g.id === requestedGroupId)
+      if (requested) setGroupId(requested.id)
+      else if (data.items.length > 0 && !groupId) setGroupId(data.items[0].id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطأ غير معروف')
     } finally {
       setLoading(false)
     }
-  }, [orgId, groupId])
+  }, [orgId, groupId, requestedGroupId])
 
   useEffect(() => {
     void loadGroups()
