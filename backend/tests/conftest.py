@@ -15,8 +15,6 @@ import pytest
 from alembic import command
 from alembic.config import Config
 
-from app.config import settings
-
 
 def _load_env_file(path: str = ".env") -> None:
     if not os.path.exists(path):
@@ -30,10 +28,17 @@ def _load_env_file(path: str = ".env") -> None:
 
 
 # .env (local dev) or real env vars (CI) provide TEST_DATABASE_URL.
+# This MUST run before app.config is imported: Settings reads the
+# environment at instantiation, so overriding DATABASE_URL afterwards
+# would leave the app pointed at the dev database — and the teardown
+# below would then drop the dev DB's tables. (That is exactly what
+# happened before this fix: tests ran on `bebrand` and wiped it.)
 _load_env_file()
-os.environ["DATABASE_URL"] = os.environ.get(
-    "TEST_DATABASE_URL", settings.test_database_url
-)
+_test_url = os.environ.get("TEST_DATABASE_URL")
+if _test_url:
+    os.environ["DATABASE_URL"] = _test_url
+
+from app.config import settings  # noqa: E402
 
 
 def _alembic_config() -> Config:
