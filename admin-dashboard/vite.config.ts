@@ -75,5 +75,11 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/__tests__/setup.ts'],
+    // Unit tests live under src/ only. The Playwright end-to-end specs
+    // in e2e/ use Playwright's own test() runner — Vitest must NOT try
+    // to collect them (CI run #315 failed exactly on that: "Playwright
+    // Test did not expect test() to be called here").
+    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    exclude: ['**/node_modules/**', '**/dist/**', 'e2e/**'],
   },
 })
