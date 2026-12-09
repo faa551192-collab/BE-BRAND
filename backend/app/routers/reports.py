@@ -24,7 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import core as core_service
 from app.auth import get_current_user, rate_limit_dependency
 from app.db import get_session
+from app.errors import ApiError
+from app.jobs import QueueUnavailable, create_job_row, enqueue_job
 from app.models import User
+from app.tenancy import require_org_member
 from app.routers.attendance import AttendanceSummaryRow
 from app.routers.exams import ExamOut, GradeSummaryRow
 from app.routers.finance import FeeOut
@@ -132,6 +135,58 @@ async def group_report(
         group_id=group_id,
     )
     return GroupReportOut(**report)
+
+
+class ReportExportJobOut(BaseModel):
+    job_id: uuid.UUID
+    status: str
+
+
+@router.post(
+    "/groups/{group_id}/export",
+    response_model=ReportExportJobOut,
+    status_code=202,
+)
+async def export_group_report(
+    group_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_group")),
+):
+    """Phase D: generate a group report in the background instead of
+    building it in the request. Creates a ``background_jobs`` row and
+    enqueues it; poll ``GET /api/v1/jobs/{job_id}`` — the finished
+    report (JSON) is in the job's ``result``. If the queue (Redis) is
+    unreachable the request fails with 503. The synchronous
+    GET /reports/groups/{id} endpoint is unchanged."""
+    # Membership first: it also sets the RLS org context, without
+    # which the background_jobs INSERT is rejected by its WITH CHECK
+    # policy. (The finer-grained report authorization runs again in
+    # the worker via core.group_report; a job that fails it ends as
+    # a dead-letter with the error on the row.)
+    await require_org_member(session, user.id, organization_id)
+    row = await create_job_row(
+        session,
+        job_name="export_group_report_job",
+        organization_id=organization_id,
+        requested_by_user_id=user.id,
+        payload={"group_id": str(group_id)},
+    )
+    await session.commit()
+    try:
+        await enqueue_job(
+            "export_group_report_job",
+            row.id,
+            organization_id=str(organization_id),
+            user_id=str(user.id),
+            group_id=str(group_id),
+        )
+    except QueueUnavailable as exc:
+        await session.delete(row)
+        await session.commit()
+        raise ApiError(503, "queue_unavailable", str(exc))
+    return ReportExportJobOut(job_id=row.id, status="queued")
 
 
 @audit_router.get("", response_model=AuditLogPage)
