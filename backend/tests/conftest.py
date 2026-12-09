@@ -65,6 +65,26 @@ async def _table_names() -> set[str]:
 @pytest.fixture(scope="session", autouse=True)
 def _migrated_test_db():
     """Apply the real migration on a clean test DB, drop everything after."""
+    # Phase B reliability: start from a CLEAN database. A previous run
+    # killed mid-way (e.g. by a VM replacement) skips the teardown
+    # below and leaves rows behind — including a SUPER_ADMIN, which
+    # makes test_bootstrap_first_super_admin fail for the wrong reason
+    # (that is exactly what happened in the first Phase B baseline
+    # run: 1 failed, 225 passed, on pristine Phase 15 code). Dropping
+    # first makes every run independent of leftover state.
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.models import Base
+
+    async def _drop_all():
+        eng = create_async_engine(settings.database_url)
+        async with eng.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+        await eng.dispose()
+
+    asyncio.run(_drop_all())
     command.upgrade(_alembic_config(), "head")
     yield
     # Teardown with a FRESH engine: the module engine's pool is bound to the
@@ -116,3 +136,102 @@ async def session():
         await s.commit()
         await s.close()
     reset_operation_rate_limits()
+
+
+# --- Phase B fix for CI run #197: non-superuser RLS test role --------
+# The problem: in CI the DB user (POSTGRES_USER in the postgres:16
+# image) IS a superuser, and a PostgreSQL superuser bypasses RLS even
+# when FORCE ROW LEVEL SECURITY is on — so the RLS visibility tests
+# passed locally (222/226 in CI, 4 RLS tests failed) because direct
+# SQL saw every org's rows. Locally `bebrand` is NOT a superuser
+# (rolsuper=f, rolbypassrls=f), so the same tests passed there.
+# The RLS visibility tests therefore run their assertions through a
+# dedicated NON-superuser role, so they prove RLS applies to an
+# ordinary user exactly like the production app user.
+#
+# Creating a role needs CREATEROLE: in CI the connecting user is a
+# superuser, so this fixture creates the role itself. Locally
+# `bebrand` has no CREATEROLE, so the role is created once out-of-band
+# by a superuser (one-liner, cluster-wide, survives DB drops):
+#   sudo -u postgres psql -d bebrand_test -c "DO $$ BEGIN IF NOT EXISTS
+#   (SELECT FROM pg_roles WHERE rolname='bebrand_rls_test') THEN CREATE
+#   ROLE bebrand_rls_test LOGIN PASSWORD 'rls-test-only' NOSUPERUSER
+#   NOCREATEDB NOCREATEROLE NOBYPASSRLS; END IF; END $$;"
+# The password is a fixed TEST-ONLY credential for the ephemeral test
+# database (same pattern as the CI-only `bebrand-ci` password already
+# in .github/workflows/ci.yml) — never a production secret.
+# If the role cannot be created and does not exist, the fixture
+# returns None and the RLS tests SKIP with a clear message instead of
+# passing vacuously or failing for the wrong reason.
+
+RLS_TEST_ROLE = "bebrand_rls_test"
+RLS_TEST_PASSWORD = "rls-test-only"
+
+
+def _rls_test_url() -> str:
+    """Connection URL for the non-superuser RLS test role, derived
+    from the test database URL (same host/port/database, different
+    credentials)."""
+    from urllib.parse import quote, urlparse, urlunparse
+
+    url = urlparse(settings.database_url)
+    host = url.hostname or "localhost"
+    port = f":{url.port}" if url.port else ""
+    netloc = f"{RLS_TEST_ROLE}:{quote(RLS_TEST_PASSWORD, safe='')}@{host}{port}"
+    return urlunparse((url.scheme, netloc, url.path, "", "", ""))
+
+
+@pytest.fixture(scope="session")
+def _rls_test_role_url(_migrated_test_db):
+    """Ensure the non-superuser RLS test role exists and can SELECT
+    tenant rows. Returns its connection URL, or None when the role
+    cannot be created (operator must create it as superuser — see
+    the comment above). Grants run every session: the connecting
+    user owns the tables, so it can grant in both environments."""
+    from sqlalchemy import text
+
+    async def _setup():
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        eng = create_async_engine(settings.database_url)
+        try:
+            async with eng.begin() as conn:
+                exists = await conn.scalar(
+                    text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+                    {"r": RLS_TEST_ROLE},
+                )
+                if not exists:
+                    try:
+                        # CREATE ROLE takes no bound parameters
+                        # (utility statement), so the fixed test-only
+                        # password is inlined; the role name is a
+                        # constant, not user input.
+                        await conn.execute(
+                            text(
+                                "CREATE ROLE bebrand_rls_test LOGIN "
+                                "PASSWORD 'rls-test-only' NOSUPERUSER "
+                                "NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                            )
+                        )
+                    except Exception:
+                        return None
+                await conn.execute(
+                    text("GRANT USAGE ON SCHEMA public TO bebrand_rls_test")
+                )
+                await conn.execute(
+                    text(
+                        "GRANT SELECT ON ALL TABLES IN SCHEMA public "
+                        "TO bebrand_rls_test"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                        "GRANT SELECT ON TABLES TO bebrand_rls_test"
+                    )
+                )
+                return _rls_test_url()
+        finally:
+            await eng.dispose()
+
+    return asyncio.run(_setup())
