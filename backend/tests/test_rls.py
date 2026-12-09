@@ -1,0 +1,341 @@
+"""Phase 15 — Row Level Security (RLS) tests.
+
+RLS is Layer 3 defense-in-depth (D-006): the app layer (Layer 1) and
+composite FKs (Layer 2) still do the primary scoping. These tests prove
+the database itself enforces tenant isolation even when the app layer
+is bypassed or buggy:
+
+- RLS is ENABLED and FORCED on every tenant table, with a policy.
+- Direct SQL under an org context sees only that org's rows.
+- Direct SQL with NO context sees nothing (fail closed).
+- Direct SQL under the platform sentinel sees everything (platform
+  operations only — the sentinel is never set from a client).
+- A query that forgets the org filter (a simulated app bug) still
+  returns only the caller's org rows.
+- The user context exposes only the caller's own user-keyed rows.
+- A session closed through get_session returns a clean connection
+  to the pool (no context leaks into the next request).
+- The migration is reversible (downgrade + upgrade).
+
+The session fixture runs under the platform sentinel (so the seeding
+helpers can insert orgs/memberships/tenant rows); each test below
+sets its own context explicitly before asserting.
+"""
+
+import asyncio
+
+import pytest
+from sqlalchemy import text
+
+from app.rls import (
+    clear_rls_context,
+    set_org_context,
+    set_platform_context,
+    set_user_context,
+)
+from tests.helpers import (
+    auth_headers,
+    client,  # noqa: F401  (fixture — importing registers it)
+    login,
+    make_member,
+    make_org,
+    make_user,
+    org_with_roles,
+    unique_email,
+)
+
+TENANT_TABLES = [
+    "organizations",
+    "organization_memberships",
+    "students",
+    "groups",
+    "group_enrollments",
+    "attendance_records",
+    "exams",
+    "exam_results",
+    "fees",
+    "payments",
+    "learning_materials",
+    "student_links",
+    "guardian_links",
+    "notifications",
+    "audit_logs",
+    "subscriptions",
+]
+
+
+@pytest.mark.asyncio
+async def test_rls_enabled_and_forced_on_all_tenant_tables(session):
+    """Every tenant table has RLS enabled, FORCED (the app connects as
+    the table owner, so plain RLS would not apply), and exactly one
+    tenant-isolation policy."""
+    rows = (
+        await session.execute(
+            text(
+                "SELECT tablename, rowsecurity, relforcerowsecurity "
+                "FROM pg_tables "
+                "JOIN pg_class ON pg_class.relname = pg_tables.tablename "
+                "WHERE schemaname = 'public' "
+                "AND tablename = ANY(:tables)"
+            ),
+            {"tables": TENANT_TABLES},
+        )
+    ).all()
+    by_table = {r[0]: (r[1], r[2]) for r in rows}
+    assert set(by_table) == set(TENANT_TABLES), (
+        f"missing tables: {set(TENANT_TABLES) - set(by_table)}"
+    )
+    for table in TENANT_TABLES:
+        enabled, forced = by_table[table]
+        assert enabled, f"RLS not enabled on {table}"
+        assert forced, f"RLS not FORCED on {table} (owner bypass!)"
+    policies = (
+        await session.execute(
+            text(
+                "SELECT tablename FROM pg_policies "
+                "WHERE schemaname = 'public' "
+                "AND policyname LIKE '%_tenant_isolation'"
+            )
+        )
+    ).scalars().all()
+    assert set(policies) == set(TENANT_TABLES), (
+        f"missing policies: {set(TENANT_TABLES) - set(policies)}"
+    )
+
+
+async def _seed_two_orgs_with_students(session):
+    """Two orgs, each with one student inserted directly. Returns
+    (org_a, org_b, student_a_id, student_b_id)."""
+    org_a = await make_org(session, name="RLS A")
+    org_b = await make_org(session, name="RLS B")
+    from app.models import Student
+
+    student_a = Student(
+        organization_id=org_a.id, full_name="A Student", grade_level="1"
+    )
+    student_b = Student(
+        organization_id=org_b.id, full_name="B Student", grade_level="1"
+    )
+    session.add(student_a)
+    session.add(student_b)
+    await session.flush()
+    await session.commit()
+    return org_a, org_b, student_a.id, student_b.id
+
+
+async def _student_ids_visible(session):
+    rows = (
+        await session.execute(text("SELECT id FROM students"))
+    ).scalars().all()
+    return set(rows)
+
+
+@pytest.mark.asyncio
+async def test_direct_sql_respects_org_context(session):
+    """Raw SQL (no app layer at all) sees only the org in the
+    session context."""
+    org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
+        session
+    )
+    await set_org_context(session, org_a.id)
+    assert await _student_ids_visible(session) == {student_a}
+    await set_org_context(session, org_b.id)
+    assert await _student_ids_visible(session) == {student_b}
+
+
+@pytest.mark.asyncio
+async def test_direct_sql_no_context_sees_nothing(session):
+    """Fail closed: a session with no org context sees no tenant rows
+    at all — even though rows exist."""
+    org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
+        session
+    )
+    await clear_rls_context(session)
+    assert await _student_ids_visible(session) == set()
+
+
+@pytest.mark.asyncio
+async def test_direct_sql_platform_sentinel_sees_all(session):
+    """The platform sentinel (server-side only) sees every org's rows
+    — this is what platform operations use."""
+    org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
+        session
+    )
+    await set_platform_context(session)
+    # Filter by this test's orgs: earlier tests in this file created
+    # their own students in the shared test DB, and the sentinel
+    # legitimately sees all of them.
+    rows = (
+        await session.execute(
+            text(
+                "SELECT id FROM students WHERE organization_id IN "
+                "(:a, :b)"
+            ),
+            {"a": str(org_a.id), "b": str(org_b.id)},
+        )
+    ).scalars().all()
+    assert set(rows) == {student_a, student_b}
+
+
+@pytest.mark.asyncio
+async def test_simulated_app_bug_still_isolated(session):
+    """The app bug that RLS exists for: a query that FORGOT the
+    organization filter. Under org A's context it must still return
+    only A's rows — the database, not the app, enforces it."""
+    org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
+        session
+    )
+    await set_org_context(session, org_a.id)
+    # No WHERE clause at all — the exact query a buggy service
+    # function would run.
+    rows = (
+        await session.execute(text("SELECT id FROM students"))
+    ).scalars().all()
+    assert set(rows) == {student_a}
+
+
+@pytest.mark.asyncio
+async def test_user_context_exposes_only_own_memberships(session):
+    """With only a user context (no org), the caller sees their own
+    membership rows and nothing else — not other users' memberships,
+    and not tenant rows that need an org."""
+    org_a = await make_org(session, name="RLS UserCtx")
+    user_a = await make_user(session, email=unique_email("rls-a"))
+    user_b = await make_user(session, email=unique_email("rls-b"))
+    await make_member(session, org=org_a, user=user_a, role="ADMIN")
+    await make_member(session, org=org_a, user=user_b, role="TEACHER")
+    await clear_rls_context(session)
+    await set_user_context(session, user_a.id)
+    mine = (
+        await session.execute(
+            text("SELECT user_id FROM organization_memberships")
+        )
+    ).scalars().all()
+    assert mine == [user_a.id]
+    # Tenant rows still need an org context.
+    assert await _student_ids_visible(session) == set()
+
+
+@pytest.mark.asyncio
+async def test_null_org_audit_insert_with_no_context(session):
+    """Regression (found by the login flow): SQLAlchemy inserts with
+    INSERT ... RETURNING, and PostgreSQL checks the USING clause for
+    the returned row. A login audit event — no org, no user context
+    yet — must be insertable, or every login fails."""
+    from app.audit import log_audit
+
+    user = await make_user(session, email=unique_email("audit"))
+    await clear_rls_context(session)
+    row = await log_audit(
+        session,
+        action="auth.login",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={},
+    )
+    await session.flush()
+    assert row.id is not None
+
+
+@pytest.mark.asyncio
+async def test_pool_hygiene_after_session_close(session):
+    """A session closed through get_session returns a clean connection
+    to the pool: the next request on a reused connection must NOT see
+    the previous request's org."""
+    from app.db import get_session
+
+    org_a = await make_org(session, name="RLS Pool")
+    gen = get_session()
+    s = await gen.__anext__()
+    await set_org_context(s, org_a.id)
+    current = (
+        await s.execute(
+            text("SELECT current_setting('app.current_org_id', true)")
+        )
+    ).scalar_one()
+    assert current == str(org_a.id)
+    # Close: get_session's finally clears the context first.
+    try:
+        await gen.__anext__()
+    except StopAsyncIteration:
+        pass
+    gen2 = get_session()
+    s2 = await gen2.__anext__()
+    try:
+        current2 = (
+            await s2.execute(
+                text("SELECT current_setting('app.current_org_id', true)")
+            )
+        ).scalar_one()
+        assert current2 == "", f"RLS context leaked into the next session: {current2!r}"
+    finally:
+        try:
+            await gen2.__anext__()
+        except StopAsyncIteration:
+            pass
+
+
+@pytest.mark.asyncio
+async def test_http_cross_org_still_403_with_rls(session, client):
+    """End-to-end: with RLS on, the app still returns 403 (not an
+    empty list, not a 500) when org B's owner reads org A's student,
+    and A's data is unchanged."""
+    ctx = await org_with_roles(session, client)
+    org_a = ctx["org"]
+    tokens_a = ctx["tokens"]
+    tokens_b = ctx["tokens_b"]
+    from tests.helpers import make_student_via_api
+
+    student = await make_student_via_api(client, tokens_a, org_a.id)
+    r = await client.get(
+        f"/api/v1/students/{student['id']}?organization_id={ctx['org_b'].id}",
+        headers=auth_headers(tokens_b),
+    )
+    assert r.status_code == 403, r.text
+    # A's data is unchanged.
+    r = await client.get(
+        f"/api/v1/students/{student['id']}?organization_id={org_a.id}",
+        headers=auth_headers(tokens_a["ORGANIZATION_OWNER"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["full_name"] == student["full_name"]
+
+
+@pytest.mark.asyncio
+async def test_migration_downgrade_upgrade_round_trip(session):
+    """The Phase 15 migration is reversible: downgrade to the Phase 14
+    revision removes the policies/functions, upgrade restores them."""
+    from alembic import command
+    from alembic.config import Config
+
+    from app.config import settings
+
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", settings.database_url)
+
+    async def _policy_count():
+        return (
+            await session.execute(
+                text(
+                    "SELECT count(*) FROM pg_policies "
+                    "WHERE schemaname = 'public' "
+                    "AND policyname LIKE '%_tenant_isolation'"
+                )
+            )
+        ).scalar_one()
+
+    assert await _policy_count() == len(TENANT_TABLES)
+    try:
+        # Alembic's env.py runs migrations via asyncio.run, which
+        # cannot be called from this test's running event loop — run
+        # the commands in a worker thread instead.
+        await asyncio.to_thread(command.downgrade, cfg, "8316f6970259")
+        assert await _policy_count() == 0, "policies survived the downgrade"
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        assert await _policy_count() == len(TENANT_TABLES), (
+            "policies not restored by the upgrade"
+        )
+    finally:
+        # Never leave the test DB downgraded for the tests after us.
+        await asyncio.to_thread(command.upgrade, cfg, "head")
