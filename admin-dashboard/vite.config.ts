@@ -1,9 +1,69 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Phase H5: PWA (Progressive Web App = the site installs like an
+    // app + works offline). vite-plugin-pwa generates the manifest and
+    // a service worker (a background script the browser runs to cache
+    // the app shell and recent API reads). "autoUpdate" = the worker
+    // updates itself when a new build is deployed.
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icons/*.png'],
+      manifest: {
+        name: 'BE BRAND — English',
+        short_name: 'BE BRAND',
+        description: 'Be Brand • In English — إدارة المنظمة والطلاب والحضور والمالية',
+        lang: 'ar',
+        dir: 'rtl',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#ffffff',
+        theme_color: '#4f46e5',
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          {
+            src: '/icons/icon-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
+            src: '/icons/apple-touch-icon.png',
+            sizes: '180x180',
+            type: 'image/png',
+            purpose: 'apple touch icon',
+          },
+        ],
+      },
+      workbox: {
+        // Precache the built app shell (JS/CSS/HTML/icons).
+        globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        runtimeCaching: [
+          {
+            // API reads (GET /api/v1/…): try the network first, fall
+            // back to the last cached response when offline. Only GET
+            // requests are cached — writes always go to the network.
+            urlPattern: /\/api\/v1\//,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'be-brand-api',
+              networkTimeoutSeconds: 5,
+              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
+      },
+    }),
+  ],
   server: {
     port: 5173,
     proxy: {
