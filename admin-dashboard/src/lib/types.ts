@@ -1,6 +1,9 @@
 // Types mirror the backend response models exactly (see backend/app/routers/*).
 // Money is integer piasters; marks are numbers (Decimal serialized as float).
 
+import { formatMoney } from './format'
+import type { Lang } from './i18n'
+
 export type Role =
   | 'SUPER_ADMIN'
   | 'ORGANIZATION_OWNER'
@@ -235,11 +238,14 @@ export function piastersToEgp(piasters: number): number {
   return piasters / 100
 }
 
-export function formatEgp(piasters: number): string {
-  return `${piastersToEgp(piasters).toLocaleString('en-EG', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })} ج.م`
+/**
+ * Phase H2: delegates to the Intl-based formatter in lib/format.ts.
+ * The `lang` parameter defaults to Arabic, so the 38 existing call
+ * sites keep working unchanged; pages that already know the current
+ * language pass it to render money correctly in English too.
+ */
+export function formatEgp(piasters: number, lang: Lang = 'ar'): string {
+  return formatMoney(piasters, lang)
 }
 
 /** Phase 12: learning materials (videos) + signed watch URLs. */
