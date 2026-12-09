@@ -122,6 +122,11 @@ async def register_user(
         if await super_admin_exists(session):
             raise ApiError(401, "unauthorized", "Authentication required.")
     elif caller.is_super_admin:
+        # Phase 15 (RLS): a platform caller works under the platform
+        # sentinel until an organization is selected below.
+        from app.rls import set_org_context, set_platform_context
+
+        await set_platform_context(session)
         if organization_id is not None and (
             role is None or role not in ORG_ROLES
         ):
@@ -142,6 +147,11 @@ async def register_user(
                 "Organization members can only create users inside "
                 "their own organization.",
             )
+        # Phase 15 (RLS): scope the session to the target org before
+        # the membership check; a non-member still gets 403 below.
+        from app.rls import set_org_context
+
+        await set_org_context(session, organization_id)
         membership = await _membership(session, caller.id, organization_id)
         if membership is None or membership.role not in (
             "ORGANIZATION_OWNER",
@@ -434,6 +444,11 @@ async def grant_support(
             "Support duration must be between 1 and "
             f"{settings.support_max_duration_minutes} minutes.",
         )
+    # Phase 15 (RLS): the org lookup below runs under the platform
+    # sentinel (a SUPER_ADMIN has no org context of their own).
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
     org = await session.get(Organization, organization_id)
     if org is None:
         raise ApiError(404, "not_found", "Organization not found.")
@@ -472,6 +487,11 @@ async def revoke_support(
         raise ApiError(
             403, "forbidden", "Only a platform admin can revoke support access."
         )
+    # Phase 15 (RLS): see grant_support — platform sentinel for the
+    # org lookup.
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
     org = await session.get(Organization, organization_id)
     if org is None:
         raise ApiError(404, "not_found", "Organization not found.")
@@ -495,6 +515,13 @@ async def is_support_active(
 ) -> bool:
     """True only when the latest support event for this admin+org is a grant
     whose end time has not passed (auto-expiring)."""
+    # Phase 15 (RLS): the grant row is found via the actor clause of
+    # the audit_logs policy, so the user context must be this admin —
+    # this also makes the check work when called directly (tests),
+    # not only through an HTTP request.
+    from app.rls import set_user_context
+
+    await set_user_context(session, super_admin_id)
     row = (
         await session.execute(
             select(AuditLog)
@@ -526,6 +553,11 @@ async def support_status(
     super_admin_id: uuid.UUID,
     organization_id: uuid.UUID,
 ) -> dict:
+    # Phase 15 (RLS): same actor-clause requirement as
+    # is_support_active — set the user context first.
+    from app.rls import set_user_context
+
+    await set_user_context(session, super_admin_id)
     row = (
         await session.execute(
             select(AuditLog)
@@ -593,6 +625,13 @@ async def get_current_user(
     user = await session.get(User, user_id)
     if user is None or not user.is_active:
         raise ApiError(401, "unauthorized", "Invalid or expired token.")
+    # Phase 15 (RLS): the user context lets user-keyed tables
+    # (memberships, student/guardian links, notifications, audit
+    # actor rows) resolve the caller's own rows before an org is
+    # selected. Set on every authenticated request.
+    from app.rls import set_user_context
+
+    await set_user_context(session, user.id)
     return user
 
 
@@ -615,6 +654,13 @@ async def require_org_access(
     """The organization comes from the caller's membership, never from the
     request (SEC-AUTHZ-03). Raises a generic 403 whether the org exists or
     not (API spec §3 rule 3)."""
+    # Phase 15 (RLS): scope the session to the claimed org BEFORE the
+    # membership lookup. RLS only narrows visibility to that org; the
+    # membership check below still 403s a non-member, so setting the
+    # context first leaks nothing.
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
     membership = await _membership(session, user.id, organization_id)
     if membership is None or membership.role not in allowed_roles:
         raise ApiError(
@@ -635,5 +681,20 @@ def require_org_role(*roles: str):
         session: AsyncSession = Depends(get_session),
     ) -> OrganizationMembership:
         return await require_org_access(session, user, organization_id, set(roles))
+
+    return _dep
+
+
+def rate_limit_dependency(operation: str):
+    """Dependency factory for expensive operations (Phase 15, D-02):
+    ``Depends(rate_limit_dependency("import_students"))`` allows 60
+    calls per minute per authenticated user, else 429. The import is
+    lazy because auth.py is imported by security.py's callers; the
+    check itself lives in app.security."""
+
+    def _dep(user: User = Depends(get_current_user)) -> None:
+        from app.security import check_operation_rate_limit
+
+        check_operation_rate_limit(operation, str(user.id))
 
     return _dep
