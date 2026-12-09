@@ -13,6 +13,7 @@ import type {
 import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { useLang } from '../lib/i18n'
+import { formatDateTime } from '../lib/format'
 
 /**
  * Reports page (Phase 13): student reports, group reports, and the
@@ -32,7 +33,7 @@ function pct(rate: number | null): string {
 
 export default function Reports() {
   const { org, canManageOrg, isStudent, isParent } = useAuth()
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const [tab, setTab] = useState<Tab>('student')
   const [students, setStudents] = useState<Student[]>([])
   const [groups, setGroups] = useState<Group[]>([])
@@ -173,7 +174,7 @@ export default function Reports() {
               setSelectedStudent(e.target.value)
               setStudentReport(null)
             }}
-            className="mb-4 w-full max-w-md rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            className="mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
             aria-label={t.pickStudent}
           >
             <option value="">{t.pickStudent}</option>
@@ -201,7 +202,7 @@ export default function Reports() {
               setSelectedGroup(e.target.value)
               setGroupReport(null)
             }}
-            className="mb-4 w-full max-w-md rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            className="mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
             aria-label={t.pickGroup}
           >
             <option value="">{t.pickGroup}</option>
@@ -224,8 +225,8 @@ export default function Reports() {
       {tab === 'audit' && (
         <Card className="p-5">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <FileText className="h-5 w-5 text-slate-500" />
-            <h2 className="font-bold text-slate-900">
+            <FileText className="h-5 w-5 text-muted" />
+            <h2 className="font-bold text-text">
               {t.auditLog} · {auditTotal}
             </h2>
             <input
@@ -235,7 +236,7 @@ export default function Reports() {
                 if (e.key === 'Enter') void loadAudit()
               }}
               placeholder="fees.created"
-              className="ms-auto w-48 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 ltr"
+              className="ms-auto w-48 rounded-xl border border-border px-3 py-2 text-sm outline-none focus:border-accent ltr"
               dir="ltr"
             />
             <Button variant="secondary" onClick={() => void loadAudit()}>
@@ -245,14 +246,14 @@ export default function Reports() {
           {audit.length === 0 ? (
             <EmptyState message={t.empty} />
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {audit.map((row) => (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="font-mono text-xs font-semibold text-indigo-700 ltr" dir="ltr">
+                  <span className="font-mono text-xs font-semibold text-accent-soft-text ltr" dir="ltr">
                     {row.action}
                   </span>
-                  <span className="text-xs text-slate-500 ltr" dir="ltr">
-                    {new Date(row.created_at).toLocaleString()}
+                  <span className="text-xs text-muted ltr" dir="ltr">
+                    {formatDateTime(row.created_at, lang)}
                   </span>
                 </li>
               ))}
@@ -265,34 +266,34 @@ export default function Reports() {
 }
 
 function StudentReportView({ report }: { report: StudentReport }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const a = report.attendance
   const g = report.grades
   return (
     <div className="space-y-4">
       <Card className="p-5">
-        <h2 className="text-lg font-extrabold text-slate-900">{report.student.full_name}</h2>
-        <p className="text-sm text-slate-500">
+        <h2 className="text-lg font-extrabold text-text">{report.student.full_name}</h2>
+        <p className="text-sm text-muted">
           {report.student.grade_level} · {report.groups.map((gr) => gr.name).join('، ') || '—'}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl bg-slate-50 p-3 text-center">
-            <p className="text-xl font-extrabold text-slate-900 ltr" dir="ltr">{pct(a.rate)}</p>
-            <p className="text-xs text-slate-500">الحضور ({a.present}/{a.total})</p>
+          <div className="rounded-xl bg-surface-muted p-3 text-center">
+            <p className="text-xl font-extrabold text-text ltr" dir="ltr">{pct(a.rate)}</p>
+            <p className="text-xs text-muted">الحضور ({a.present}/{a.total})</p>
           </div>
-          <div className="rounded-xl bg-slate-50 p-3 text-center">
-            <p className="text-xl font-extrabold text-slate-900 ltr" dir="ltr">
+          <div className="rounded-xl bg-surface-muted p-3 text-center">
+            <p className="text-xl font-extrabold text-text ltr" dir="ltr">
               {g.average_percentage === null ? '—' : `${g.average_percentage}%`}
             </p>
-            <p className="text-xs text-slate-500">متوسط الدرجات ({g.exams_taken})</p>
+            <p className="text-xs text-muted">متوسط الدرجات ({g.exams_taken})</p>
           </div>
-          <div className="rounded-xl bg-slate-50 p-3 text-center">
-            <p className="text-xl font-extrabold text-slate-900 ltr" dir="ltr">{a.absent}</p>
-            <p className="text-xs text-slate-500">أيام الغياب</p>
+          <div className="rounded-xl bg-surface-muted p-3 text-center">
+            <p className="text-xl font-extrabold text-text ltr" dir="ltr">{a.absent}</p>
+            <p className="text-xs text-muted">أيام الغياب</p>
           </div>
-          <div className="rounded-xl bg-slate-50 p-3 text-center">
-            <p className="text-xl font-extrabold text-slate-900 ltr" dir="ltr">{g.total_obtained}/{g.total_marks}</p>
-            <p className="text-xs text-slate-500">مجموع الدرجات</p>
+          <div className="rounded-xl bg-surface-muted p-3 text-center">
+            <p className="text-xl font-extrabold text-text ltr" dir="ltr">{g.total_obtained}/{g.total_marks}</p>
+            <p className="text-xs text-muted">مجموع الدرجات</p>
           </div>
         </div>
       </Card>
@@ -300,34 +301,34 @@ function StudentReportView({ report }: { report: StudentReport }) {
       {report.finance && (
         <Card className="p-5">
           <div className="mb-3 flex items-center gap-2">
-            <Wallet className="h-5 w-5 text-indigo-600" />
-            <h3 className="font-bold text-slate-900">{t.myFees}</h3>
+            <Wallet className="h-5 w-5 text-accent" />
+            <h3 className="font-bold text-text">{t.myFees}</h3>
             <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
-              {t.totalBalance}: {formatEgp(report.finance.total_outstanding)}
+              {t.totalBalance}: {formatEgp(report.finance.total_outstanding, lang)}
             </span>
           </div>
           <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-slate-900 ltr" dir="ltr">{formatEgp(report.finance.total_fees)}</p>
-              <p className="text-xs text-slate-500">{t.totalFees}</p>
+              <p className="font-bold text-text ltr" dir="ltr">{formatEgp(report.finance.total_fees, lang)}</p>
+              <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid)}</p>
-              <p className="text-xs text-slate-500">{t.totalPaid}</p>
+              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid, lang)}</p>
+              <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding)}</p>
-              <p className="text-xs text-slate-500">{t.totalBalance}</p>
+              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding, lang)}</p>
+              <p className="text-xs text-muted">{t.totalBalance}</p>
             </div>
           </div>
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-border">
             {report.finance.fees.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="text-slate-700">
+                <span className="text-text">
                   {f.description ?? 'رسوم'} · {f.due_date ?? ''}
                 </span>
-                <span className="font-bold text-slate-900 ltr" dir="ltr">
-                  {formatEgp(f.amount)} · {t.totalPaid} {formatEgp(f.paid)} · {t.totalBalance} {formatEgp(f.balance)}
+                <span className="font-bold text-text ltr" dir="ltr">
+                  {formatEgp(f.amount, lang)} · {t.totalPaid} {formatEgp(f.paid, lang)} · {t.totalBalance} {formatEgp(f.balance, lang)}
                 </span>
               </li>
             ))}
@@ -336,15 +337,15 @@ function StudentReportView({ report }: { report: StudentReport }) {
       )}
 
       <Card className="p-5">
-        <h3 className="mb-3 font-bold text-slate-900">الدرجات بالتفصيل</h3>
+        <h3 className="mb-3 font-bold text-text">الدرجات بالتفصيل</h3>
         {g.exams.length === 0 ? (
           <EmptyState message={t.empty} />
         ) : (
           <ul className="space-y-2">
             {g.exams.map((e) => (
               <li key={e.exam_id} className="flex items-center justify-between text-sm">
-                <span className="text-slate-700">{e.title}</span>
-                <span className="font-bold text-slate-900 ltr" dir="ltr">
+                <span className="text-text">{e.title}</span>
+                <span className="font-bold text-text ltr" dir="ltr">
                   {e.marks} / {e.total_marks}
                   {e.percentage !== null ? ` · ${e.percentage}%` : ''}
                 </span>
@@ -358,42 +359,42 @@ function StudentReportView({ report }: { report: StudentReport }) {
 }
 
 function GroupReportView({ report }: { report: GroupReport }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   return (
     <div className="space-y-4">
       <Card className="p-5">
-        <h2 className="text-lg font-extrabold text-slate-900">{report.group.name}</h2>
-        <p className="text-sm text-slate-500">
+        <h2 className="text-lg font-extrabold text-text">{report.group.name}</h2>
+        <p className="text-sm text-muted">
           {report.group.grade_level} · {report.group.student_count} طالب
         </p>
         {report.finance && (
           <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-slate-900 ltr" dir="ltr">{formatEgp(report.finance.total_fees)}</p>
-              <p className="text-xs text-slate-500">{t.totalFees}</p>
+              <p className="font-bold text-text ltr" dir="ltr">{formatEgp(report.finance.total_fees, lang)}</p>
+              <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid)}</p>
-              <p className="text-xs text-slate-500">{t.totalPaid}</p>
+              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid, lang)}</p>
+              <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding)}</p>
-              <p className="text-xs text-slate-500">{t.totalBalance}</p>
+              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding, lang)}</p>
+              <p className="text-xs text-muted">{t.totalBalance}</p>
             </div>
           </div>
         )}
       </Card>
 
       <Card className="p-5">
-        <h3 className="mb-3 font-bold text-slate-900">{t.roster} ({report.roster.length})</h3>
+        <h3 className="mb-3 font-bold text-text">{t.roster} ({report.roster.length})</h3>
         {report.roster.length === 0 ? (
           <EmptyState message={t.empty} />
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-border">
             {report.roster.map((row) => (
               <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="font-medium text-slate-800">{row.full_name}</span>
-                <span className="text-slate-600">
+                <span className="font-medium text-text">{row.full_name}</span>
+                <span className="text-muted">
                   الحضور {pct(row.attendance_rate)} · المتوسط{' '}
                   {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
                 </span>
@@ -404,15 +405,15 @@ function GroupReportView({ report }: { report: GroupReport }) {
       </Card>
 
       <Card className="p-5">
-        <h3 className="mb-3 font-bold text-slate-900">{t.examsCount} ({report.exams.length})</h3>
+        <h3 className="mb-3 font-bold text-text">{t.examsCount} ({report.exams.length})</h3>
         {report.exams.length === 0 ? (
           <EmptyState message={t.empty} />
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-border">
             {report.exams.map((e) => (
               <li key={e.id} className="flex items-center justify-between py-2 text-sm">
-                <span className="text-slate-700">{e.title}</span>
-                <span className="font-bold text-slate-900 ltr" dir="ltr">{e.total_marks}</span>
+                <span className="text-text">{e.title}</span>
+                <span className="font-bold text-text ltr" dir="ltr">{e.total_marks}</span>
               </li>
             ))}
           </ul>
