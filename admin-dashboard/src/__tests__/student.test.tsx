@@ -372,7 +372,7 @@ describe('student/parent navigation', () => {
     render(<App />)
     await loginAs(user, 'student@example.com')
     await screen.findByText(/أهلاً يا أحمد/)
-    const nav = screen.getByRole('navigation')
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).getByText('صفحتي')).toBeInTheDocument()
     // Phase 13: students see their own report, but nothing else.
     expect(within(nav).getByText('التقارير')).toBeInTheDocument()
@@ -390,7 +390,7 @@ describe('student/parent navigation', () => {
     render(<App />)
     await loginAs(user, 'parent@example.com')
     await screen.findByRole('heading', { name: 'أولادي' })
-    const nav = screen.getByRole('navigation')
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).getByText('أولادي')).toBeInTheDocument()
     // Phase 13: parents see their children's report, but nothing else.
     expect(within(nav).getByText('التقارير')).toBeInTheDocument()
