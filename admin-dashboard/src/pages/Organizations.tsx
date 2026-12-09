@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type { Member, Organization, Page } from '../lib/types'
@@ -88,7 +89,8 @@ export default function Organizations() {
       setOwnerEmail('')
       setOwnerPassword('')
       setOwnerName('')
-      alert('تم إنشاء المنظمة')
+      // Phase H4: a Sonner toast replaces the blocking window.alert().
+      toast.success('تم إنشاء المنظمة')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
     }
@@ -152,7 +154,7 @@ export default function Organizations() {
 
       {isSuperAdmin && (
         <Card className="mb-6 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">إنشاء منظمة جديدة</h2>
+          <h2 className="mb-4 font-bold text-text">إنشاء منظمة جديدة</h2>
           <form onSubmit={createOrg} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="اسم المنظمة">
               <Input value={newName} onChange={(e) => setNewName(e.target.value)} required />
@@ -193,7 +195,7 @@ export default function Organizations() {
               <Button type="submit">إنشاء المنظمة</Button>
             </div>
           </form>
-          {formError && <p className="mt-3 text-sm text-red-600">{formError}</p>}
+          {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
         </Card>
       )}
 
@@ -206,8 +208,8 @@ export default function Organizations() {
       {orgData && (
         <>
           <Card className="mb-6 p-5">
-            <h2 className="text-lg font-bold text-slate-900">{orgData.name}</h2>
-            <div className="mt-2 grid grid-cols-1 gap-2 text-sm text-slate-600 sm:grid-cols-3">
+            <h2 className="text-lg font-bold text-text">{orgData.name}</h2>
+            <div className="mt-2 grid grid-cols-1 gap-2 text-sm text-muted sm:grid-cols-3">
               <p>
                 Slug: <span className="ltr font-mono" dir="ltr">{orgData.slug}</span>
               </p>
@@ -218,13 +220,13 @@ export default function Organizations() {
           </Card>
 
           <Card className="p-5">
-            <h2 className="mb-4 font-bold text-slate-900">الأعضاء</h2>
+            <h2 className="mb-4 font-bold text-text">الأعضاء</h2>
             {members && members.items.length > 0 ? (
               <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-slate-200 text-start text-slate-500">
+                      <tr className="border-b border-border text-start text-muted">
                         <th className="py-2 text-start font-medium">الاسم</th>
                         <th className="py-2 text-start font-medium">البريد</th>
                         <th className="py-2 text-start font-medium">الدور</th>
@@ -233,8 +235,8 @@ export default function Organizations() {
                     </thead>
                     <tbody>
                       {members.items.map((m) => (
-                        <tr key={m.user_id} className="border-b border-slate-100">
-                          <td className="py-2 font-medium text-slate-800">{m.full_name}</td>
+                        <tr key={m.user_id} className="border-b border-border">
+                          <td className="py-2 font-medium text-text">{m.full_name}</td>
                           <td className="py-2 ltr text-left" dir="ltr">
                             {m.email}
                           </td>
@@ -274,8 +276,8 @@ export default function Organizations() {
             )}
 
             {canManageOrg && (
-              <form onSubmit={addMember} className="mt-6 border-t border-slate-100 pt-4">
-                <h3 className="mb-3 font-semibold text-slate-900">إضافة عضو</h3>
+              <form onSubmit={addMember} className="mt-6 border-t border-border pt-4">
+                <h3 className="mb-3 font-semibold text-text">إضافة عضو</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Field label="البريد الإلكتروني">
                     <Input
@@ -315,7 +317,7 @@ export default function Organizations() {
                 </Button>
               </form>
             )}
-            {formError && <p className="mt-3 text-sm text-red-600">{formError}</p>}
+            {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
           </Card>
         </>
       )}
