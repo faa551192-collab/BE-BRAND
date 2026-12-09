@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
@@ -47,6 +48,39 @@ export default function Attendance() {
   const [sessionDate, setSessionDate] = useState(todayIso())
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [marks, setMarks] = useState<Record<string, AttendanceStatus>>({})
+  // Phase H3: the marking list is virtualized — a group can hold hundreds
+  // of students and only the visible rows (plus a small overscan) live in
+  // the DOM. `measureElement` falls back to the 64px estimate when the
+  // browser reports 0 (e.g. jsdom in tests).
+  const markingListRef = useRef<HTMLDivElement>(null)
+  const rowVirtualizer = useVirtualizer({
+    count: enrollments.length,
+    getScrollElement: () => markingListRef.current,
+    estimateSize: () => 64,
+    overscan: 5,
+    // The list box is 480px tall (max-h-[480px]); give the virtualizer
+    // that viewport up front so the first rows render before the
+    // browser measures the box (in jsdom it never does).
+    initialRect: { width: 800, height: 480 },
+    // The default observer reports the measured box height — 0 in
+    // jsdom, which would hide every row. Fall back to the 480px box
+    // height whenever the measurement comes back 0; a real browser
+    // always measures a real height, so this never triggers there.
+    observeElementRect: (instance, cb) => {
+      const el = instance.scrollElement
+      if (!el) return () => {}
+      const report = () => {
+        const rect = el.getBoundingClientRect()
+        cb({ width: rect.width || 800, height: rect.height || 480 })
+      }
+      report()
+      if (typeof ResizeObserver === 'undefined') return () => {}
+      const ro = new ResizeObserver(report)
+      ro.observe(el)
+      return () => ro.disconnect()
+    },
+    measureElement: (el) => el.getBoundingClientRect().height || 64,
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -204,7 +238,7 @@ export default function Attendance() {
       </Card>
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -220,48 +254,60 @@ export default function Attendance() {
             <EmptyState message="لا يوجد طلاب مسجّلون في هذه المجموعة بعد" />
           ) : (
             <form onSubmit={submitSession}>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">الصف</th>
-                      <th className="px-4 py-3 text-start font-medium">الحالة</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {enrollments.map((en) => (
-                      <tr key={en.student_id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">{en.full_name}</td>
-                        <td className="px-4 py-3 text-slate-600">{en.grade_level}</td>
-                        <td className="px-4 py-3">
-                          <div className="flex gap-1">
-                            {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map((s) => (
+              {/* Virtualized marking list: only visible rows are rendered. */}
+              <div
+                ref={markingListRef}
+                data-testid="marking-list"
+                className="max-h-[480px] overflow-y-auto"
+              >
+                <div
+                  className="relative w-full"
+                  style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+                >
+                  {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                    const en = enrollments[virtualRow.index]
+                    return (
+                      <div
+                        key={en.student_id}
+                        data-index={virtualRow.index}
+                        ref={rowVirtualizer.measureElement}
+                        className="absolute start-0 top-0 flex w-full items-center gap-2 border-b border-border px-4 py-2"
+                        style={{ transform: `translateY(${virtualRow.start}px)` }}
+                      >
+                        <span className="min-w-0 flex-1 truncate font-medium text-text">
+                          {en.full_name}
+                        </span>
+                        <span className="w-14 shrink-0 text-sm text-muted">
+                          {en.grade_level}
+                        </span>
+                        <div className="flex shrink-0 gap-1">
+                          {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map(
+                            (status) => (
                               <button
-                                key={s}
+                                key={status}
                                 type="button"
                                 onClick={() =>
-                                  setMarks((m) => ({ ...m, [en.student_id]: s }))
+                                  setMarks((m) => ({ ...m, [en.student_id]: status }))
                                 }
-                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                                  marks[en.student_id] === s
-                                    ? s === 'present'
+                                className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition ${
+                                  marks[en.student_id] === status
+                                    ? status === 'present'
                                       ? 'bg-green-600 text-white'
-                                      : s === 'absent'
+                                      : status === 'absent'
                                         ? 'bg-red-600 text-white'
                                         : 'bg-amber-500 text-white'
-                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    : 'bg-surface-muted text-muted hover:bg-surface-muted'
                                 }`}
                               >
-                                {STATUS_LABELS[s]}
+                                {STATUS_LABELS[status]}
                               </button>
-                            ))}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            ),
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
               {canManageStudents && (
                 <div className="p-4">
@@ -280,7 +326,7 @@ export default function Attendance() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">المجموعة</th>
                       <th className="px-4 py-3 text-start font-medium">التاريخ</th>
@@ -289,15 +335,15 @@ export default function Attendance() {
                   </thead>
                   <tbody>
                     {records.items.map((r) => (
-                      <tr key={r.id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">
+                      <tr key={r.id} className="border-b border-border">
+                        <td className="px-4 py-3 font-medium text-text">
                           {r.student_name ?? '—'}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{r.group_name ?? '—'}</td>
+                        <td className="px-4 py-3 text-muted">{r.group_name ?? '—'}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {r.session_date}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{STATUS_LABELS[r.status]}</td>
+                        <td className="px-4 py-3 text-muted">{STATUS_LABELS[r.status]}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -318,7 +364,7 @@ export default function Attendance() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">حاضر</th>
                       <th className="px-4 py-3 text-start font-medium">غائب</th>
@@ -329,13 +375,13 @@ export default function Attendance() {
                   </thead>
                   <tbody>
                     {summary.items.map((row) => (
-                      <tr key={row.student_id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">{row.full_name}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.present}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.absent}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.late}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.total}</td>
-                        <td className="px-4 py-3 text-slate-600">
+                      <tr key={row.student_id} className="border-b border-border">
+                        <td className="px-4 py-3 font-medium text-text">{row.full_name}</td>
+                        <td className="px-4 py-3 text-muted">{row.present}</td>
+                        <td className="px-4 py-3 text-muted">{row.absent}</td>
+                        <td className="px-4 py-3 text-muted">{row.late}</td>
+                        <td className="px-4 py-3 text-muted">{row.total}</td>
+                        <td className="px-4 py-3 text-muted">
                           {row.rate === null ? '—' : `${Math.round(row.rate * 100)}%`}
                         </td>
                       </tr>
