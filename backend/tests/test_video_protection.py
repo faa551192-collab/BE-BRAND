@@ -92,17 +92,19 @@ async def _setup_with_material(session, client):
 def test_sign_verify_round_trip():
     material_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    token = sign_watch_token(material_id, user_id)
+    org_id = uuid.uuid4()
+    token = sign_watch_token(material_id, user_id, org_id)
     assert "." in token
-    got_material, got_user = verify_watch_token(token)
+    got_material, got_user, got_org = verify_watch_token(token)
     assert got_material == material_id
     assert got_user == user_id
+    assert got_org == org_id
 
 
 def test_tampered_token_rejected():
     material_id = uuid.uuid4()
     user_id = uuid.uuid4()
-    token = sign_watch_token(material_id, user_id)
+    token = sign_watch_token(material_id, user_id, uuid.uuid4())
     body, _sig = token.split(".", 1)
     # Flip one character of the payload (a different material id).
     tampered = body[:-1] + ("A" if body[-1] != "A" else "B")
@@ -114,7 +116,7 @@ def test_tampered_token_rejected():
 
 
 def test_expired_token_rejected():
-    token = sign_watch_token(uuid.uuid4(), uuid.uuid4(), ttl_seconds=-10)
+    token = sign_watch_token(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), ttl_seconds=-10)
     with pytest.raises(ValueError):
         verify_watch_token(token)
 
@@ -237,6 +239,7 @@ async def test_student_watch_and_stream(session, client):
     expired = sign_watch_token(
         uuid.UUID(material["id"]),
         ctx["users"]["STUDENT"].id,
+        ctx["org"].id,
         ttl_seconds=-10,
     )
     r = await client.get(f"/api/v1/stream/{expired}")
