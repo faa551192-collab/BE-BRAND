@@ -103,6 +103,11 @@ async def _require_manage_access(
         ):
             # Support grants act with owner-level access for the grant's
             # duration; the membership returned is synthetic (no row).
+            # Phase 15 (RLS): scope the session to this org so the
+            # org/member queries that follow can see its rows.
+            from app.rls import set_org_context
+
+            await set_org_context(session, organization_id)
             return OrganizationMembership(
                 organization_id=organization_id,
                 user_id=user.id,
@@ -146,6 +151,13 @@ async def create_organization(
             "Only a platform admin can create organizations.",
         )
     slug = validate_slug(slug)
+    # Phase 15 (RLS): org creation is a platform operation — the
+    # slug check and the org INSERT run under the platform sentinel.
+    # Once the org row exists, the context switches to the new org
+    # for the trial subscription + owner membership below.
+    from app.rls import set_org_context, set_platform_context
+
+    await set_platform_context(session)
     existing = (
         await session.execute(
             select(Organization.id).where(Organization.slug == slug)
@@ -159,6 +171,7 @@ async def create_organization(
         )
         session.add(org)
         await session.flush()
+        await set_org_context(session, org.id)
         # Phase 14: every new org starts on a trial subscription (default
         # plan). The org row's subscription_status is 'trial' either way.
         await create_trial_subscription(session, org)
@@ -195,6 +208,10 @@ async def get_organization(
     (platform scope). A non-member gets a generic 403 whether the org
     exists or not; a SUPER_ADMIN asking for a missing org gets 404."""
     if user.is_super_admin:
+        # Phase 15 (RLS): a platform read runs under the sentinel.
+        from app.rls import set_platform_context
+
+        await set_platform_context(session)
         return await _org_or_404(session, organization_id)
     await require_org_member(session, user.id, organization_id)
     return await _org_or_404(session, organization_id)
