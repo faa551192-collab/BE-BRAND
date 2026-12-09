@@ -60,9 +60,14 @@ None of them changes this shape.
 - **Layer 2 — database constraints:** composite foreign keys include
   `organization_id`, so a row can never reference another organization's row.
 - **Layer 3 — Row-Level Security (defense in depth, Phase 15):** RLS policies
-  are planned as an additional layer on top of layers 1–2. RLS is never the
-  only isolation layer and is not required for the MVP if the app-level tests
-  pass.
+  are IMPLEMENTED (migration `c4d8f2a91b63`, `backend/app/rls.py`) as an
+  additional layer on top of layers 1–2 — FORCED on all 16 tenant tables,
+  context via `app.current_org_id` / `app.current_user_id` session settings,
+  platform sentinel for SUPER_ADMIN operations. RLS is never the only
+  isolation layer. Two rules proved by Phase 15 tests: one connection per
+  request (an unbound session may switch pooled connections on commit and
+  lose the context), and the context clear must be COMMITTED (an
+  uncommitted clear is reverted by the close's rollback).
 - **Cross-tenant tests are mandatory** (Phase 5): a user in organization A
   must fail to read, update, or delete organization B's data, including via
   search, export, and reports. Any failure blocks release.
