@@ -64,6 +64,41 @@ TENANT_TABLES = [
 ]
 
 
+@pytest.fixture
+async def rls_session(_rls_test_role_url):
+    """An AsyncSession connected as the NON-superuser RLS test role
+    (see conftest.py). RLS enforcement is only real for a
+    non-superuser — a superuser bypasses RLS even when FORCED, which
+    is exactly why CI run #197 failed while the same tests passed
+    locally. Skips when the role is unavailable. Seeding still uses
+    the owner `session` fixture (platform sentinel); this session
+    only asserts visibility, so SELECT is enough."""
+    if _rls_test_role_url is None:
+        pytest.skip(
+            "non-superuser RLS test role unavailable: CREATE ROLE needs "
+            "a superuser — create it once as superuser, see conftest.py"
+        )
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.db import AsyncSessionLocal
+    from app.rls import clear_rls_context
+
+    eng = create_async_engine(_rls_test_role_url)
+    try:
+        async with eng.connect() as conn:
+            s = AsyncSessionLocal(bind=conn)
+            yield s
+            try:
+                await s.rollback()
+            except Exception:
+                pass
+            await clear_rls_context(s)
+            await s.commit()
+            await s.close()
+    finally:
+        await eng.dispose()
+
+
 @pytest.mark.asyncio
 async def test_rls_enabled_and_forced_on_all_tenant_tables(session):
     """Every tenant table has RLS enabled, FORCED (the app connects as
@@ -131,42 +166,46 @@ async def _student_ids_visible(session):
 
 
 @pytest.mark.asyncio
-async def test_direct_sql_respects_org_context(session):
+async def test_direct_sql_respects_org_context(session, rls_session):
     """Raw SQL (no app layer at all) sees only the org in the
-    session context."""
+    session context. Asserted through the NON-superuser connection:
+    a superuser would bypass RLS and see every org (CI run #197)."""
     org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
         session
     )
-    await set_org_context(session, org_a.id)
-    assert await _student_ids_visible(session) == {student_a}
-    await set_org_context(session, org_b.id)
-    assert await _student_ids_visible(session) == {student_b}
+    await set_org_context(rls_session, org_a.id)
+    assert await _student_ids_visible(rls_session) == {student_a}
+    await set_org_context(rls_session, org_b.id)
+    assert await _student_ids_visible(rls_session) == {student_b}
 
 
 @pytest.mark.asyncio
-async def test_direct_sql_no_context_sees_nothing(session):
+async def test_direct_sql_no_context_sees_nothing(session, rls_session):
     """Fail closed: a session with no org context sees no tenant rows
-    at all — even though rows exist."""
+    at all — even though rows exist. Asserted through the
+    NON-superuser connection (CI run #197)."""
     org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
         session
     )
-    await clear_rls_context(session)
-    assert await _student_ids_visible(session) == set()
+    await clear_rls_context(rls_session)
+    assert await _student_ids_visible(rls_session) == set()
 
 
 @pytest.mark.asyncio
-async def test_direct_sql_platform_sentinel_sees_all(session):
+async def test_direct_sql_platform_sentinel_sees_all(session, rls_session):
     """The platform sentinel (server-side only) sees every org's rows
-    — this is what platform operations use."""
+    — this is what platform operations use. Asserted through the
+    NON-superuser connection, so it proves the sentinel (not a
+    superuser bypass) is what opens the visibility."""
     org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
         session
     )
-    await set_platform_context(session)
+    await set_platform_context(rls_session)
     # Filter by this test's orgs: earlier tests in this file created
     # their own students in the shared test DB, and the sentinel
     # legitimately sees all of them.
     rows = (
-        await session.execute(
+        await rls_session.execute(
             text(
                 "SELECT id FROM students WHERE organization_id IN "
                 "(:a, :b)"
@@ -178,42 +217,44 @@ async def test_direct_sql_platform_sentinel_sees_all(session):
 
 
 @pytest.mark.asyncio
-async def test_simulated_app_bug_still_isolated(session):
+async def test_simulated_app_bug_still_isolated(session, rls_session):
     """The app bug that RLS exists for: a query that FORGOT the
     organization filter. Under org A's context it must still return
-    only A's rows — the database, not the app, enforces it."""
+    only A's rows — the database, not the app, enforces it. Asserted
+    through the NON-superuser connection (CI run #197)."""
     org_a, org_b, student_a, student_b = await _seed_two_orgs_with_students(
         session
     )
-    await set_org_context(session, org_a.id)
+    await set_org_context(rls_session, org_a.id)
     # No WHERE clause at all — the exact query a buggy service
     # function would run.
     rows = (
-        await session.execute(text("SELECT id FROM students"))
+        await rls_session.execute(text("SELECT id FROM students"))
     ).scalars().all()
     assert set(rows) == {student_a}
 
 
 @pytest.mark.asyncio
-async def test_user_context_exposes_only_own_memberships(session):
+async def test_user_context_exposes_only_own_memberships(session, rls_session):
     """With only a user context (no org), the caller sees their own
     membership rows and nothing else — not other users' memberships,
-    and not tenant rows that need an org."""
+    and not tenant rows that need an org. Asserted through the
+    NON-superuser connection (CI run #197)."""
     org_a = await make_org(session, name="RLS UserCtx")
     user_a = await make_user(session, email=unique_email("rls-a"))
     user_b = await make_user(session, email=unique_email("rls-b"))
     await make_member(session, org=org_a, user=user_a, role="ADMIN")
     await make_member(session, org=org_a, user=user_b, role="TEACHER")
-    await clear_rls_context(session)
-    await set_user_context(session, user_a.id)
+    await clear_rls_context(rls_session)
+    await set_user_context(rls_session, user_a.id)
     mine = (
-        await session.execute(
+        await rls_session.execute(
             text("SELECT user_id FROM organization_memberships")
         )
     ).scalars().all()
     assert mine == [user_a.id]
     # Tenant rows still need an org context.
-    assert await _student_ids_visible(session) == set()
+    assert await _student_ids_visible(rls_session) == set()
 
 
 @pytest.mark.asyncio
