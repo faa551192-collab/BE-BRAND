@@ -65,13 +65,20 @@ async def stream_video(
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        material_id, user_id = verify_watch_token(token)
+        material_id, user_id, organization_id = verify_watch_token(token)
     except ValueError:
         raise ApiError(
             403,
             "forbidden",
             "This video link is invalid or has expired.",
         )
+    # Phase 15 (RLS): the stream endpoint has no Bearer token — the
+    # signed token IS the authorization, and it carries the org, so
+    # the RLS org context comes from the token itself (HMAC-signed,
+    # so the org is trustworthy) before the material is loaded.
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
     material, path = await core_service.stream_material_file(
         session, material_id=material_id, user_id=user_id
     )
