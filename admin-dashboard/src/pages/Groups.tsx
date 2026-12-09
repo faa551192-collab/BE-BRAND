@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type { Enrollment, Group, Page, Student } from '../lib/types'
@@ -200,14 +206,14 @@ export default function Groups() {
       />
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
 
       {showCreate && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">إضافة مجموعة جديدة</h2>
+          <h2 className="mb-4 font-bold text-text">إضافة مجموعة جديدة</h2>
           <form onSubmit={createGroup} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="اسم المجموعة">
               <Input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -243,7 +249,7 @@ export default function Groups() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-start text-slate-500">
+                <tr className="border-b border-border text-start text-muted">
                   <th className="px-4 py-3 text-start font-medium">المجموعة</th>
                   <th className="px-4 py-3 text-start font-medium">الصف</th>
                   <th className="px-4 py-3 text-start font-medium">الجدول</th>
@@ -254,13 +260,13 @@ export default function Groups() {
                 {groups.items.map((g) => (
                   <tr
                     key={g.id}
-                    className="cursor-pointer border-b border-slate-100 hover:bg-slate-50"
+                    className="cursor-pointer border-b border-border hover:bg-surface-muted"
                     onClick={() => openDetail(g)}
                   >
-                    <td className="px-4 py-3 font-medium text-slate-800">{g.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{g.grade_level}</td>
-                    <td className="px-4 py-3 text-slate-600">{g.schedule_note ?? '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{g.student_count}</td>
+                    <td className="px-4 py-3 font-medium text-text">{g.name}</td>
+                    <td className="px-4 py-3 text-muted">{g.grade_level}</td>
+                    <td className="px-4 py-3 text-muted">{g.schedule_note ?? '—'}</td>
+                    <td className="px-4 py-3 text-muted">{g.student_count}</td>
                   </tr>
                 ))}
               </tbody>
@@ -275,18 +281,11 @@ export default function Groups() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4">
-          <Card className="mt-10 w-full max-w-2xl p-6">
-            <div className="mb-4 flex items-start justify-between">
-              <h2 className="text-lg font-bold text-slate-900">{selected.name}</h2>
-              <button
-                onClick={() => setSelected(null)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                aria-label="إغلاق"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+        <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{selected.name}</DialogTitle>
+            </DialogHeader>
             <form onSubmit={updateGroup} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label="اسم المجموعة">
                 <Input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -313,15 +312,15 @@ export default function Groups() {
               </div>
             </form>
 
-            <div className="mt-6 border-t border-slate-100 pt-4">
-              <h3 className="mb-2 font-semibold text-slate-900">
+            <div className="mt-6 border-t border-border pt-4">
+              <h3 className="mb-2 font-semibold text-text">
                 الطلاب المسجّلون ({enrollments.length})
               </h3>
               {enrollments.length > 0 ? (
                 <ul className="space-y-1 text-sm">
                   {enrollments.map((en) => (
                     <li key={en.student_id} className="flex items-center justify-between py-1">
-                      <span className="text-slate-800">
+                      <span className="text-text">
                         {en.full_name} · {en.grade_level}
                       </span>
                       {canManageStudents && (
@@ -333,7 +332,7 @@ export default function Groups() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-slate-400">لا يوجد طلاب مسجّلون بعد</p>
+                <p className="text-sm text-faint">لا يوجد طلاب مسجّلون بعد</p>
               )}
 
               {canManageStudents && (
@@ -356,8 +355,8 @@ export default function Groups() {
                 </form>
               )}
             </div>
-          </Card>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )
