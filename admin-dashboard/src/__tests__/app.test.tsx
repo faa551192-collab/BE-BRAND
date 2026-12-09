@@ -177,7 +177,7 @@ describe('role gating', () => {
     // Phase 11: a teacher lands on the teacher workspace (mocked groups are
     // empty, so the empty state shows) — not on the admin dashboard.
     await screen.findByText(/لا توجد مجموعات مرتبطة بك بعد/)
-    const nav = screen.getByRole('navigation')
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).queryByText('المالية')).toBeNull()
     expect(within(nav).getByText('الطلاب')).toBeInTheDocument()
   })
@@ -190,7 +190,7 @@ describe('role gating', () => {
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByText('أحمد محمد')
-    const nav = screen.getByRole('navigation')
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).getByText('المالية')).toBeInTheDocument()
   })
 })
@@ -204,12 +204,23 @@ describe('students page', () => {
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByText('أحمد محمد')
-    await user.click(screen.getByRole('link', { name: 'الطلاب' }))
-    await waitFor(() => {
-      expect(screen.getByText('بحث وإضافة وتعديل الطلاب')).toBeInTheDocument()
-    })
-    // Open the detail modal for the first student.
-    await user.click(screen.getByText('أحمد محمد'))
+    // Phase H3: the bottom nav duplicates the sidebar links — click the
+    // sidebar one.
+    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    await user.click(within(sidebarNav).getByRole('link', { name: 'الطلاب' }))
+    await waitFor(
+      () => {
+        expect(screen.getByText('بحث وإضافة وتعديل الطلاب')).toBeInTheDocument()
+      },
+      // The Students page is a 261 kB lazy chunk: under full-suite
+      // parallelism its transform can exceed waitFor's 1000ms default
+      // while React keeps the old tree hidden (display:none) mid-suspense.
+      { timeout: 5000 },
+    )
+    // Open the detail modal for the first student. findByText (not
+    // getByText): the page is lazy-loaded and its list is a cached
+    // query, so the row arrives after the mount (skeleton first).
+    await user.click(await screen.findByText('أحمد محمد'))
     expect(await screen.findByText('أولياء الأمور المرتبطون')).toBeInTheDocument()
   })
 
@@ -236,7 +247,9 @@ describe('students page', () => {
     await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    await user.click(await screen.findByRole('link', { name: 'الطلاب' }))
+    // Phase H3: the bottom nav duplicates the sidebar links.
+    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    await user.click(await within(sidebarNav).findByRole('link', { name: 'الطلاب' }))
     expect(await screen.findByText('لا توجد بيانات بعد')).toBeInTheDocument()
   })
 })
