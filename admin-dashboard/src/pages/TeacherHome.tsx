@@ -125,21 +125,21 @@ export default function TeacherHome() {
         <>
           <Card className="mt-6 p-5">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-bold text-slate-900">حضور اليوم</h2>
-              <Link to="/attendance" className="text-sm font-medium text-indigo-600 hover:underline">
+              <h2 className="font-bold text-text">حضور اليوم</h2>
+              <Link to="/attendance" className="text-sm font-medium text-accent hover:underline">
                 صفحة الحضور
               </Link>
             </div>
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {groups.map((g) => {
                 const recorded = today[g.id] ?? false
                 return (
                   <li key={g.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <div>
-                      <p className="font-medium text-slate-800">
+                      <p className="font-medium text-text">
                         {g.name} · {g.grade_level}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-muted">
                         {g.student_count} طالب{g.student_count === 1 ? '' : ''}
                         {g.schedule_note ? ` · ${g.schedule_note}` : ''}
                       </p>
@@ -171,18 +171,18 @@ export default function TeacherHome() {
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-bold text-slate-900">مجموعاتي</h2>
-                <Link to="/groups" className="text-sm font-medium text-indigo-600 hover:underline">
+                <h2 className="font-bold text-text">مجموعاتي</h2>
+                <Link to="/groups" className="text-sm font-medium text-accent hover:underline">
                   عرض الكل
                 </Link>
               </div>
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-border">
                 {groups.map((g) => (
                   <li key={g.id} className="flex items-center justify-between py-2 text-sm">
-                    <Link to="/groups" className="font-medium text-slate-800 hover:underline">
+                    <Link to="/groups" className="font-medium text-text hover:underline">
                       {g.name}
                     </Link>
-                    <span className="text-slate-500">
+                    <span className="text-muted">
                       {g.grade_level} · {g.student_count} طالب
                     </span>
                   </li>
@@ -192,17 +192,17 @@ export default function TeacherHome() {
 
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-bold text-slate-900">أحدث الامتحانات</h2>
-                <Link to="/exams" className="text-sm font-medium text-indigo-600 hover:underline">
+                <h2 className="font-bold text-text">أحدث الامتحانات</h2>
+                <Link to="/exams" className="text-sm font-medium text-accent hover:underline">
                   إدخال الدرجات
                 </Link>
               </div>
               {exams && exams.items.length > 0 ? (
-                <ul className="divide-y divide-slate-100">
+                <ul className="divide-y divide-border">
                   {exams.items.map((ex) => (
                     <li key={ex.id} className="flex items-center justify-between py-2 text-sm">
-                      <span className="font-medium text-slate-800">{ex.title}</span>
-                      <span className="text-slate-500">
+                      <span className="font-medium text-text">{ex.title}</span>
+                      <span className="text-muted">
                         {ex.group_name ?? 'عام'} · {ex.total_marks} درجة
                       </span>
                     </li>
