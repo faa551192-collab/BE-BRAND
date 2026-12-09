@@ -61,6 +61,10 @@ TENANT_TABLES = [
     "notifications",
     "audit_logs",
     "subscriptions",
+    "background_jobs",
+    "notification_preferences",
+    "notification_deliveries",
+    "payment_intents",
 ]
 
 
