@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ApiError
-from app.models import OrganizationMembership
+from app.models import OrganizationMembership, User
 
 
 async def require_org_member(
@@ -44,6 +44,26 @@ async def require_org_member(
     )
     membership = result.scalar_one_or_none()
     if membership is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    return membership
+
+
+async def require_org_role(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    roles: tuple[str, ...],
+) -> OrganizationMembership:
+    """Membership with one of ``roles`` in this organization, else a
+    generic 403. (Phase D: the async-import endpoint must refuse a
+    non-manager BEFORE staging a file or creating a job row.)"""
+    membership = await require_org_member(session, user.id, organization_id)
+    if membership.role not in roles:
         raise ApiError(
             403,
             "forbidden",
