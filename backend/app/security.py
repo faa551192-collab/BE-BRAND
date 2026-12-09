@@ -32,19 +32,43 @@ PASSWORD_DENYLIST = frozenset(
     {
         "password",
         "password123",
+        "password1",
         "1234567890",
         "123456789",
+        "12345678",
+        "123456789a",
+        "1111111111",
+        "0000000000",
+        "aaaaaaaaaa",
+        "abc1234567",
         "qwerty123",
+        "qwertyuiop",
         "letmein123",
         "admin12345",
+        "admin1234",
         "welcome123",
+        "welcome1",
         "iloveyou123",
         "be-brand123",
         "bebrand123",
         "mostafa123",
         "12345678910",
-        "0000000000",
-        "aaaaaaaaaa",
+        "football12",
+        "monkey1234",
+        "dragon1234",
+        "master1234",
+        "sunshine12",
+        "princess12",
+        "passw0rd12",
+        "secret1234",
+        "freedom123",
+        "whatever12",
+        "superman12",
+        "batman1234",
+        "computer12",
+        "internet12",
+        "shadow1234",
+        "hunter1234",
     }
 )
 
@@ -159,3 +183,50 @@ def clear_failed_logins(identifier: str) -> None:
 def reset_login_attempts() -> None:
     """Test helper: clear all recorded login failures."""
     _login_failures.clear()
+
+
+# --- Expensive-operation rate limiting (Phase 15, D-02 / SEC-API-05) -----
+# Login is rate-limited above; import, export, reports, audit-log reads
+# and video upload had no limit. This is a single-process, per-user
+# fixed-window guard (60 calls / 60 seconds per operation). It does NOT
+# replace the login limiter and is NOT a distributed limiter — a
+# multi-instance deployment needs a shared store (Redis) in a later
+# phase. ``reset_operation_rate_limits()`` exists so the test suite can
+# clear the buckets between tests.
+
+import threading
+import time as _time
+
+from app.errors import ApiError
+
+_operation_buckets: dict[tuple[str, str], list[float]] = {}
+_operation_lock = threading.Lock()
+_OPERATION_LIMIT = 60
+_OPERATION_WINDOW_SECONDS = 60
+
+
+def check_operation_rate_limit(operation: str, user_id: str) -> None:
+    """Raise ApiError(429) when the caller is over the per-operation
+    limit; otherwise record the call."""
+    now = _time.monotonic()
+    key = (operation, user_id)
+    with _operation_lock:
+        bucket = [
+            t
+            for t in _operation_buckets.get(key, [])
+            if now - t < _OPERATION_WINDOW_SECONDS
+        ]
+        if len(bucket) >= _OPERATION_LIMIT:
+            raise ApiError(
+                429,
+                "rate_limited",
+                "Too many requests. Please try again shortly.",
+            )
+        bucket.append(now)
+        _operation_buckets[key] = bucket
+
+
+def reset_operation_rate_limits() -> None:
+    """Test helper: clear all operation rate-limit buckets."""
+    with _operation_lock:
+        _operation_buckets.clear()
