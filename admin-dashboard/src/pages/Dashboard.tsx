@@ -1,54 +1,29 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
-import { formatEgp, type Arrears, type Fee, type Page, type Student, type Subscription } from '../lib/types'
-import { Card, EmptyState, ErrorBox, PageHeader, Spinner, Stat } from '../components/ui'
+import { useLang } from '../lib/i18n'
+import { useDashboard } from '../lib/queries'
+import { formatEgp } from '../lib/types'
+import {
+  Card,
+  EmptyState,
+  ErrorBox,
+  PageHeader,
+  Skeleton,
+  SkeletonRows,
+  Stat,
+} from '../components/ui'
 
 export default function Dashboard() {
   const { org } = useAuth()
-  const [students, setStudents] = useState<Page<Student> | null>(null)
-  const [arrears, setArrears] = useState<Arrears | null>(null)
-  const [fees, setFees] = useState<Page<Fee> | null>(null)
-  const [subscription, setSubscription] = useState<Subscription | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
+  const { lang } = useLang()
   const orgId = org?.organizationId
-
-  useEffect(() => {
-    if (!orgId) return
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    ;(async () => {
-      try {
-        const [s, a, f, sub] = await Promise.all([
-          api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 5 })}`),
-          // Finance is OWNER/ADMIN only; a teacher sees 403 — treat as empty.
-          api<Arrears>(`/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`).catch(
-            () => null,
-          ),
-          api<Page<Fee>>(`/fees${qs({ organization_id: orgId, per_page: 5 })}`).catch(() => null),
-          // Phase 14: the subscription banner (OWNER/ADMIN only; a
-          // teacher sees 403 — treat as absent, not an error).
-          api<Subscription>(`/organizations/${orgId}/subscription`).catch(() => null),
-        ])
-        if (cancelled) return
-        setStudents(s)
-        setArrears(a)
-        setFees(f)
-        setSubscription(sub)
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'خطأ غير معروف')
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [orgId])
+  // Phase H1: one cached query for the four parallel calls — a revisit
+  // within 30s renders instantly from cache, no spinner, no refetch.
+  const { data, isPending, isError, error, refetch } = useDashboard(orgId)
+  const students = data?.students ?? null
+  const arrears = data?.arrears ?? null
+  const fees = data?.fees ?? null
+  const subscription = data?.subscription ?? null
 
   if (!orgId) {
     return (
@@ -59,8 +34,28 @@ export default function Dashboard() {
     )
   }
 
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
+  // Skeleton instead of a bare spinner: the layout stays put while data loads.
+  if (isPending)
+    return (
+      <div>
+        <PageHeader title="لوحة التحكم" subtitle="نظرة سريعة على منظمتك اليوم" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+        <div className="mt-6">
+          <SkeletonRows rows={4} />
+        </div>
+      </div>
+    )
+  if (isError)
+    return (
+      <ErrorBox
+        message={error instanceof Error ? error.message : 'خطأ غير معروف'}
+        onRetry={() => void refetch()}
+      />
+    )
 
   return (
     <div>
@@ -79,7 +74,7 @@ export default function Dashboard() {
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
         <Link
           to="/subscription"
-          className="mb-4 block rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700 hover:bg-red-100"
+          className="mb-4 block rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
         >
           اشتراكك موقوف — لا يمكنك إجراء أي تعديل؛ القراءة فقط متاحة. تواصل مع إدارة المنصة.
         </Link>
@@ -87,7 +82,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'trial' && subscription.trial_days_left !== null && subscription.trial_days_left <= 3 && (
         <Link
           to="/subscription"
-          className="mb-4 block rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm font-medium text-indigo-800 hover:bg-indigo-100"
+          className="mb-4 block rounded-2xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
         >
           باقتك التجريبية تنتهي خلال {subscription.trial_days_left} {subscription.trial_days_left === 1 ? 'يوم' : 'أيام'} — تواصل مع إدارة المنصة لتفعيل اشتراكك.
         </Link>
@@ -102,7 +97,7 @@ export default function Dashboard() {
         />
         <Stat
           label="المتأخرات"
-          value={arrears ? formatEgp(arrears.total_outstanding) : '—'}
+          value={arrears ? formatEgp(arrears.total_outstanding, lang) : '—'}
           sub={arrears ? `${arrears.total} رسم متأخر` : 'غير متاح لدورك'}
         />
         <Stat label="المنظمة" value={org?.role ?? '—'} sub="دورك في المنظمة" />
@@ -111,17 +106,17 @@ export default function Dashboard() {
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-bold text-slate-900">أحدث الطلاب</h2>
-            <Link to="/students" className="text-sm font-medium text-indigo-600 hover:underline">
+            <h2 className="font-bold text-text">أحدث الطلاب</h2>
+            <Link to="/students" className="text-sm font-medium text-accent hover:underline">
               عرض الكل
             </Link>
           </div>
           {students && students.items.length > 0 ? (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {students.items.map((s) => (
                 <li key={s.id} className="flex items-center justify-between py-2 text-sm">
-                  <span className="font-medium text-slate-800">{s.full_name}</span>
-                  <span className="text-slate-500">{s.grade_level}</span>
+                  <span className="font-medium text-text">{s.full_name}</span>
+                  <span className="text-muted">{s.grade_level}</span>
                 </li>
               ))}
             </ul>
@@ -132,18 +127,18 @@ export default function Dashboard() {
 
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-bold text-slate-900">أحدث الرسوم</h2>
-            <Link to="/finance" className="text-sm font-medium text-indigo-600 hover:underline">
+            <h2 className="font-bold text-text">أحدث الرسوم</h2>
+            <Link to="/finance" className="text-sm font-medium text-accent hover:underline">
               عرض الكل
             </Link>
           </div>
           {fees && fees.items.length > 0 ? (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {fees.items.map((f) => (
                 <li key={f.id} className="flex items-center justify-between py-2 text-sm">
-                  <span className="font-medium text-slate-800">{f.student_name ?? '—'}</span>
-                  <span className="text-slate-500">
-                    {formatEgp(f.amount)} · {f.status}
+                  <span className="font-medium text-text">{f.student_name ?? '—'}</span>
+                  <span className="text-muted">
+                    {formatEgp(f.amount, lang)} · {f.status}
                   </span>
                 </li>
               ))}
