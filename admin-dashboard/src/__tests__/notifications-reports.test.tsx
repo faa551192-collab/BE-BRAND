@@ -388,11 +388,9 @@ describe('notification bell', () => {
     await user.click(bell)
     expect(await screen.findByText('درجة جديدة')).toBeInTheDocument()
     expect(screen.getByText('غياب')).toBeInTheDocument()
-    await user.click(
-      screen
-        .getAllByRole('link', { name: 'عرض الكل' })
-        .find((a) => a.getAttribute('href') === '/notifications')!,
-    )
+    // Phase H4: the bell panel is a Radix menu now — "view all" is a
+    // menu item that navigates, not a link.
+    await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
     expect(await screen.findByText('2 · غير مقروءة')).toBeInTheDocument()
   })
 })
@@ -405,11 +403,9 @@ describe('notifications page', () => {
     await loginAs(user, 'owner@example.com')
     await screen.findByRole('link', { name: 'التقارير' })
     await user.click(screen.getByLabelText('الإشعارات'))
-    await user.click(
-      screen
-        .getAllByRole('link', { name: 'عرض الكل' })
-        .find((a) => a.getAttribute('href') === '/notifications')!,
-    )
+    // Phase H4: the bell panel is a Radix menu now — "view all" is a
+    // menu item that navigates, not a link.
+    await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
     expect(await screen.findByText('درجة جديدة')).toBeInTheDocument()
     expect(screen.getByText('غياب')).toBeInTheDocument()
     // Three "غير مقروءة" texts: the unread filter button + one chip
@@ -431,11 +427,9 @@ describe('notifications page', () => {
     await loginAs(user, 'owner@example.com')
     await screen.findByRole('link', { name: 'التقارير' })
     await user.click(screen.getByLabelText('الإشعارات'))
-    await user.click(
-      screen
-        .getAllByRole('link', { name: 'عرض الكل' })
-        .find((a) => a.getAttribute('href') === '/notifications')!,
-    )
+    // Phase H4: the bell panel is a Radix menu now — "view all" is a
+    // menu item that navigates, not a link.
+    await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
     await user.click(await screen.findByRole('button', { name: /درجة جديدة/ }))
     await waitFor(() => {
       expect(calls.some((c) => c.startsWith('PATCH') && c.includes('/notifications/n1/read'))).toBe(true)
@@ -449,8 +443,11 @@ describe('reports page', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
-    await screen.findByRole('link', { name: 'التقارير' })
-    await user.click(screen.getByRole('link', { name: 'التقارير' }))
+    // Phase H3: the bottom nav duplicates the sidebar links — use the
+    // sidebar one (students/parents see Reports in both).
+    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    await within(sidebarNav).findByRole('link', { name: 'التقارير' })
+    await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
     await user.selectOptions(await screen.findByLabelText('اختر طالبًا'), 's1')
     expect(await screen.findByText('رسومي')).toBeInTheDocument()
     expect(screen.getByText(/المتبقي عليّ: 50 ج\.م/)).toBeInTheDocument()
@@ -463,8 +460,11 @@ describe('reports page', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
-    await screen.findByRole('link', { name: 'التقارير' })
-    await user.click(screen.getByRole('link', { name: 'التقارير' }))
+    // Phase H3: the bottom nav duplicates the sidebar links — use the
+    // sidebar one (students/parents see Reports in both).
+    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    await within(sidebarNav).findByRole('link', { name: 'التقارير' })
+    await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
     await user.click(screen.getByRole('button', { name: /تقرير المجموعة/ }))
     await user.selectOptions(await screen.findByLabelText('اختر مجموعة'), 'g1')
     expect(await screen.findByText('مجموعة أ')).toBeInTheDocument()
@@ -476,8 +476,11 @@ describe('reports page', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
-    await screen.findByRole('link', { name: 'التقارير' })
-    await user.click(screen.getByRole('link', { name: 'التقارير' }))
+    // Phase H3: the bottom nav duplicates the sidebar links — use the
+    // sidebar one (students/parents see Reports in both).
+    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    await within(sidebarNav).findByRole('link', { name: 'التقارير' })
+    await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
     await user.click(screen.getByRole('button', { name: /سجل التدقيق/ }))
     expect(await screen.findByText('fees.created')).toBeInTheDocument()
   })
@@ -495,7 +498,7 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     expect(screen.getByText(/مدفوع 100 ج\.م · متبقي 50 ج\.م/)).toBeInTheDocument()
     expect(screen.getByText('سجل مدفوعاتي')).toBeInTheDocument()
     // Students see Reports in the nav now, but still never Finance.
-    const nav = screen.getByRole('navigation')
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).getByText('التقارير')).toBeInTheDocument()
     expect(within(nav).queryByText('المالية')).toBeNull()
   })
@@ -518,7 +521,11 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     render(<App />)
     await loginAs(user, 'student@example.com')
     await screen.findByText(/أهلاً يا أحمد/)
-    await user.click(screen.getByRole('link', { name: 'التقارير' }))
+    await user.click(
+      within(
+        screen.getByRole('navigation', { name: 'القائمة الرئيسية' }),
+      ).getByRole('link', { name: 'التقارير' }),
+    )
     expect(await screen.findByText('رسومي')).toBeInTheDocument()
     expect(screen.getByText(/المتبقي عليّ: 50 ج\.م/)).toBeInTheDocument()
   })
