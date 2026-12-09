@@ -21,7 +21,9 @@ async def client():
 async def test_health_returns_ok(client):
     response = await client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "app": "BE BRAND SaaS"}
+    # Phase B added the app version so an operator can see which
+    # build is answering (version comes from settings.app_version).
+    assert response.json() == {"status": "ok", "app": "BE BRAND SaaS", "version": "0.1.0"}
 
 
 async def test_health_db_returns_connected(client):
