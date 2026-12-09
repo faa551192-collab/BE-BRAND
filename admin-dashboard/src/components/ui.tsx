@@ -1,9 +1,20 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
+import {
+  forwardRef,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react'
 import { useLang } from '../lib/i18n'
 
+/**
+ * Shared UI (Phase H4): every class here uses design tokens
+ * (bg-surface, text-text, border-border…) instead of raw slate/indigo
+ * hex values, so the components render correctly in light and dark.
+ */
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`rounded-2xl border border-slate-200 bg-white shadow-sm ${className}`}>
+    <div className={`rounded-2xl border border-border bg-surface shadow-sm ${className}`}>
       {children}
     </div>
   )
@@ -16,14 +27,16 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'danger' | 'ghost' }) {
   const styles = {
-    primary: 'bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-indigo-300',
-    secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50',
-    danger: 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300',
-    ghost: 'bg-transparent text-slate-600 hover:bg-slate-100',
+    primary: 'bg-accent text-white hover:bg-accent-strong disabled:opacity-50',
+    secondary: 'bg-surface text-text border border-border hover:bg-surface-muted',
+    danger: 'bg-danger text-white hover:bg-danger-strong disabled:opacity-50',
+    ghost: 'bg-transparent text-muted hover:bg-surface-muted',
   }[variant]
   return (
     <button
-      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${styles} ${className}`}
+      // Phase H3: 44px minimum touch target (min-h-11) — a teacher
+      // tapping on a phone must hit the button first time, every time.
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${styles} ${className}`}
       {...props}
     >
       {children}
@@ -31,28 +44,41 @@ export function Button({
   )
 }
 
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={`w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 ${props.className ?? ''}`}
-    />
-  )
-}
+/**
+ * Input — forwardRef so react-hook-form's `register()` ref reaches the
+ * real <input>. (Phase H4 fix: as a plain function component React 18
+ * dropped the ref with "Function components cannot be given refs", so
+ * the form's values were never tracked and a valid student create
+ * always failed validation with "expected string, received undefined".)
+ */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input(props, ref) {
+    return (
+      <input
+        ref={ref}
+        {...props}
+        className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+      />
+    )
+  },
+)
 
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...props}
-      className={`w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 ${props.className ?? ''}`}
-    />
-  )
-}
+export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
+  function Select(props, ref) {
+    return (
+      <select
+        ref={ref}
+        {...props}
+        className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+      />
+    )
+  },
+)
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
+      <span className="mb-1 block text-sm font-medium text-text">{label}</span>
       {children}
     </label>
   )
@@ -61,9 +87,35 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 export function Spinner({ label }: { label?: string }) {
   const { t } = useLang()
   return (
-    <div className="flex items-center justify-center gap-3 py-12 text-slate-500">
-      <div className="h-6 w-6 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600" />
+    <div className="flex items-center justify-center gap-3 py-12 text-muted">
+      <div className="h-6 w-6 animate-spin rounded-full border-4 border-accent/20 border-t-accent" />
       <span className="text-sm">{label ?? t.loading}</span>
+    </div>
+  )
+}
+
+/**
+ * Skeleton (Phase H1): a pulsing placeholder shaped like the content
+ * being loaded — the page keeps its layout instead of flashing a
+ * spinner, so it feels faster and does not jump when data arrives.
+ */
+export function Skeleton({ className = '' }: { className?: string }) {
+  return (
+    <div
+      data-testid="skeleton"
+      aria-hidden="true"
+      className={`animate-pulse rounded-xl bg-surface-muted ${className}`}
+    />
+  )
+}
+
+/** Skeleton for a stats row (Dashboard) or a table card (Students). */
+export function SkeletonRows({ rows = 4 }: { rows?: number }) {
+  return (
+    <div className="space-y-3" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <Skeleton key={i} className="h-12 w-full" />
+      ))}
     </div>
   )
 }
@@ -71,14 +123,14 @@ export function Spinner({ label }: { label?: string }) {
 export function EmptyState({ message }: { message?: string }) {
   const { t } = useLang()
   return (
-    <div className="py-12 text-center text-sm text-slate-400">{message ?? t.empty}</div>
+    <div className="py-12 text-center text-sm text-faint">{message ?? t.empty}</div>
   )
 }
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useLang()
   return (
-    <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+    <div className="rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
       <p className="font-semibold">{t.error}</p>
       <p className="mt-1 ltr text-left" dir="ltr">
         {message}
@@ -104,8 +156,8 @@ export function PageHeader({
   return (
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+        <h1 className="text-2xl font-bold text-text">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -123,11 +175,11 @@ export function Stat({
 }) {
   return (
     <Card className="p-5">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="mt-1 text-3xl font-bold text-slate-900 ltr" dir="ltr">
+      <p className="text-sm text-muted">{label}</p>
+      <p className="mt-1 text-3xl font-bold text-text ltr" dir="ltr">
         {value}
       </p>
-      {sub && <p className="mt-1 text-xs text-slate-400">{sub}</p>}
+      {sub && <p className="mt-1 text-xs text-faint">{sub}</p>}
     </Card>
   )
 }
@@ -146,7 +198,7 @@ export function Pagination({
   const { t } = useLang()
   const pages = Math.max(1, Math.ceil(total / perPage))
   return (
-    <div className="flex items-center justify-between px-4 py-3 text-sm text-slate-600">
+    <div className="flex items-center justify-between px-4 py-3 text-sm text-muted">
       <span>
         {t.page} {page} {t.of} {pages} · {t.total}: {total}
       </span>
