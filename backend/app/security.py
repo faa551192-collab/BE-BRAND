@@ -230,3 +230,40 @@ def reset_operation_rate_limits() -> None:
     """Test helper: clear all operation rate-limit buckets."""
     with _operation_lock:
         _operation_buckets.clear()
+
+
+# --- General API rate limiting (Phase C / SEC-API-05) ----------------------
+# Login has its own lockout above; the six heavy operations have their own
+# per-user limiter. This is the catch-all: a fixed window per client IP
+# for every API request, so one client cannot flood the whole API.
+# Default 600 requests / 60 seconds per IP. /health and /health/db are
+# exempt — a health check must never be rate-limited. Like the other
+# limiters here this is single-process only; a multi-instance deployment
+# needs a shared store (Redis, Phase D). ``reset_api_rate_limits()``
+# exists so the test suite can clear the buckets between tests.
+
+_api_buckets: dict[str, list[float]] = {}
+_api_lock = threading.Lock()
+
+
+def check_api_rate_limit(ip: str) -> int | None:
+    """Return seconds to wait (Retry-After) when ``ip`` is over the
+    general API limit, otherwise record the call and return None."""
+    now = _time.monotonic()
+    window = float(settings.api_rate_limit_window_seconds)
+    limit = int(settings.api_rate_limit_per_minute)
+    with _api_lock:
+        bucket = [t for t in _api_buckets.get(ip, []) if now - t < window]
+        if len(bucket) >= limit:
+            oldest = min(bucket)
+            retry_after = max(1, int(window - (now - oldest)) + 1)
+            return retry_after
+        bucket.append(now)
+        _api_buckets[ip] = bucket
+    return None
+
+
+def reset_api_rate_limits() -> None:
+    """Test helper: clear all general API rate-limit buckets."""
+    with _api_lock:
+        _api_buckets.clear()
