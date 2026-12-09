@@ -10,7 +10,11 @@ import httpx
 import pytest
 
 from app.models import Organization, OrganizationMembership, User
-from app.security import hash_password, reset_login_attempts
+from app.security import (
+    hash_password,
+    reset_api_rate_limits,
+    reset_login_attempts,
+)
 
 STRONG_PASSWORD = "correct-horse-battery-staple-42"
 
@@ -27,10 +31,12 @@ async def client():
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
-    """Isolate login rate-limit state between tests."""
+    """Isolate login + API rate-limit state between tests."""
     reset_login_attempts()
+    reset_api_rate_limits()
     yield
     reset_login_attempts()
+    reset_api_rate_limits()
 
 
 async def make_user(
