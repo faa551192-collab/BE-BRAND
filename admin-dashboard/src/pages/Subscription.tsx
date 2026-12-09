@@ -26,14 +26,14 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
   return (
     <div>
       <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-slate-700">{label}</span>
-        <span className="text-slate-500 ltr" dir="ltr">
+        <span className="font-medium text-text">{label}</span>
+        <span className="text-muted ltr" dir="ltr">
           {entry.used} / {entry.limit === null ? '∞' : entry.limit}
         </span>
       </div>
-      <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-muted">
         <div
-          className={`h-full rounded-full ${pct !== null && pct >= 100 ? 'bg-rose-500' : 'bg-indigo-600'}`}
+          className={`h-full rounded-full ${pct !== null && pct >= 100 ? 'bg-rose-500' : 'bg-accent'}`}
           style={{ width: pct === null ? '8%' : `${pct}%` }}
         />
       </div>
@@ -96,7 +96,7 @@ export default function Subscription() {
         </div>
       )}
       {['suspended', 'cancelled'].includes(sub.effective_status) && (
-        <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="mb-4 rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
           {t.suspendedWarning}
         </div>
       )}
@@ -113,7 +113,7 @@ export default function Subscription() {
       </div>
 
       <Card className="mt-6 p-5">
-        <h2 className="mb-4 font-bold text-slate-900">{t.usage}</h2>
+        <h2 className="mb-4 font-bold text-text">{t.usage}</h2>
         <div className="space-y-4">
           {Object.entries(sub.usage).map(([dimension, entry]) => (
             <UsageBar
