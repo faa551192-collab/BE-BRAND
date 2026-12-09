@@ -16,15 +16,20 @@ from app.config import settings
 from app.db import engine
 from app.errors import ApiError
 from app.logging_config import RequestIdMiddleware, configure_logging
+from app.rate_limit import ApiRateLimitMiddleware
+from app.security_headers import SecurityHeadersMiddleware
 from app.sentry_config import init_sentry
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
 from app.routers import exams as exams_router
 from app.routers import finance as finance_router
 from app.routers import groups as groups_router
+from app.routers import jobs as jobs_router
 from app.routers import learning as learning_router
 from app.routers import me as me_router
 from app.routers import notifications as notifications_router
+from app.routers import notification_preferences as notification_preferences_router
+from app.routers import payments as payments_router
 from app.routers import organizations as organizations_router
 from app.routers import reports as reports_router
 from app.routers import stream as stream_router
@@ -57,10 +62,20 @@ if settings.cors_allow_origins.strip():
         allow_headers=["*"],
     )
 
-# Request IDs (Phase B): added after CORS so it is the outermost
-# middleware — it sees every request, including CORS preflights, and
-# logs one JSON line per request.
+# General API rate limiting (Phase C): added after CORS and before the
+# request-ID middleware, so it runs inside the request-ID middleware
+# (a 429 still carries X-Request-ID) and outside CORS.
+app.add_middleware(ApiRateLimitMiddleware)
+
+# Request IDs (Phase B): added after the rate limiter so it is outside
+# it — it sees every request, including CORS preflights, and logs one
+# JSON line per request.
 app.add_middleware(RequestIdMiddleware)
+
+# Security headers (Phase C): added last so it is the outermost
+# middleware — every response, including 429s and CORS preflights,
+# carries the security headers.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.exception_handler(ApiError)
@@ -132,9 +147,13 @@ app.include_router(exams_router.student_router, prefix="/api/v1")
 app.include_router(finance_router.router, prefix="/api/v1")
 app.include_router(finance_router.finance_router, prefix="/api/v1")
 app.include_router(me_router.router, prefix="/api/v1")
+app.include_router(jobs_router.router, prefix="/api/v1")
 app.include_router(learning_router.router, prefix="/api/v1")
 app.include_router(stream_router.router, prefix="/api/v1")
 app.include_router(notifications_router.router, prefix="/api/v1")
+app.include_router(notification_preferences_router.router, prefix="/api/v1")
+app.include_router(payments_router.router, prefix="/api/v1")
+app.include_router(payments_router.webhook_router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(reports_router.audit_router, prefix="/api/v1")
 app.include_router(subscriptions_router.router, prefix="/api/v1")
