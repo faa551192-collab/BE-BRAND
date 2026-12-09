@@ -34,14 +34,14 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+    <div className="flex min-h-screen items-center justify-center bg-surface-muted px-4">
       <Card className="w-full max-w-md p-8">
         <div className="mb-6 text-center">
-          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-2xl font-extrabold text-white">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-2xl font-extrabold text-white">
             B
           </span>
-          <h1 className="mt-4 text-2xl font-bold text-slate-900">{t.appName}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t.loginSubtitle}</p>
+          <h1 className="mt-4 text-2xl font-bold text-text">{t.appName}</h1>
+          <p className="mt-1 text-sm text-muted">{t.loginSubtitle}</p>
         </div>
 
         <form onSubmit={submit} className="space-y-4">
@@ -70,7 +70,7 @@ export default function Login() {
           </Field>
 
           {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            <div className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
               {error}
             </div>
           )}
