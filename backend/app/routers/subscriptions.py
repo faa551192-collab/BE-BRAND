@@ -29,6 +29,18 @@ router = APIRouter(prefix="/platform", tags=["platform"])
 org_router = APIRouter(prefix="/organizations", tags=["organizations"])
 
 
+async def _platform_ctx(
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Phase 15 (RLS): platform endpoints run under the platform
+    sentinel. Declared after ``require_super_admin`` in each
+    signature, so the sentinel is only set once the caller is
+    verified as a platform admin."""
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
+
+
 # --- schemas ---------------------------------------------------------------
 
 class PlanCreateRequest(BaseModel):
@@ -148,6 +160,7 @@ class PlatformStatsOut(BaseModel):
 async def list_plans(
     include_inactive: bool = Query(True),
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     plans = await sub_service.list_plans(
@@ -160,6 +173,7 @@ async def list_plans(
 async def create_plan(
     payload: PlanCreateRequest,
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     plan = await sub_service.create_plan(
@@ -185,6 +199,7 @@ async def update_plan(
     plan_id: uuid.UUID,
     payload: PlanUpdateRequest,
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     plan = await sub_service.update_plan(
@@ -211,6 +226,7 @@ async def update_plan(
 @router.get("/stats", response_model=PlatformStatsOut)
 async def platform_stats(
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     return await sub_service.platform_stats(session)
@@ -223,6 +239,7 @@ async def list_platform_organizations(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     items, total = await sub_service.list_org_subscriptions(
@@ -243,6 +260,7 @@ async def list_platform_organizations(
 async def get_platform_subscription(
     organization_id: uuid.UUID,
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     return await sub_service.org_subscription_detail(session, organization_id)
@@ -256,6 +274,7 @@ async def change_platform_subscription(
     organization_id: uuid.UUID,
     payload: ChangeSubscriptionRequest,
     super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     return await sub_service.change_subscription(
