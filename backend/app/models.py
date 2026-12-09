@@ -675,6 +675,13 @@ class Notification(Base, BaseMixin):
             "created_at",
         ),
         Index("ix_notifications_user_unread", "user_id", "is_read"),
+        # Composite FK so a notification can never point at another
+        # org's student (Layer 2, D-006).
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+            name="fk_notifications_student",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -692,12 +699,115 @@ class Notification(Base, BaseMixin):
     entity_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # The student this notification is about (Phase E). The delivery
+    # job needs it for the student's name and the parent's phone.
+    # NULL for notifications not tied to a student.
+    student_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
     is_read: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
     read_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class NotificationPreference(Base, BaseMixin):
+    """One user's opt-in for one channel in one organization
+    (Phase E). Opt-in (موافقة مسبقة): a parent must explicitly agree
+    to receive WhatsApp messages before anything is sent to them.
+    No row = opted OUT (the delivery job treats a missing preference
+    as False). One row per (user, org, channel)."""
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_notification_preferences_id_org",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "organization_id",
+            "channel",
+            name="uq_notification_preferences_user_org_channel",
+        ),
+        Index(
+            "ix_notification_preferences_org_user",
+            "organization_id",
+            "user_id",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(
+        Text, nullable=False, default="whatsapp"
+    )
+    opted_in: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+
+
+class NotificationDelivery(Base, BaseMixin):
+    """The provider outcome of one notification on one channel
+    (Phase E). One row per (notification, channel): sent (with the
+    provider's message id), failed (with the error), or skipped
+    (with the reason — no opt-in, no phone, no template). The
+    background job's retries are tracked on the background_jobs row;
+    this row records what the provider actually did."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_notification_deliveries_id_org",
+        ),
+        UniqueConstraint(
+            "notification_id",
+            "channel",
+            name="uq_notification_deliveries_notification_channel",
+        ),
+        Index(
+            "ix_notification_deliveries_org_status",
+            "organization_id",
+            "status",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'sent', 'failed', 'skipped')",
+            name="ck_notification_deliveries_status",
+        ),
+        # Composite FK: notifications has no single-column PK — its
+        # unique key is (id, organization_id) (Phase 13 migration).
+        ForeignKeyConstraint(
+            ["notification_id", "organization_id"],
+            ["notifications.id", "notifications.organization_id"],
+            name="fk_notification_deliveries_notification",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    notification_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(
+        Text, nullable=False, default="whatsapp"
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="pending"
+    )
+    provider_message_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class RefreshToken(Base, CreatedOnlyMixin):
@@ -730,3 +840,138 @@ class PasswordReset(Base, CreatedOnlyMixin):
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BackgroundJob(Base, BaseMixin):
+    """One row per background job (Phase D) — the queue's record of work.
+
+    - status: queued → running → succeeded, or failed. ``failed`` is
+      the dead-letter state: all retries are exhausted and the error
+      is kept here (``error``) — a failed job is never silently
+      dropped, and an operator can see exactly what went wrong.
+    - payload: the job's inputs (org, user, filename, ...).
+    - result: the job's outputs once it succeeds (import counts, or
+      the generated report) — JSON, so it is readable via GET /jobs.
+    - attempts: how many times the worker has run it (max 3).
+    - organization_id is nullable for platform jobs; the RLS policy
+      (see the Phase D migration) lets only the job's org — or the
+      platform sentinel — see a row.
+    """
+
+    __tablename__ = "background_jobs"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_background_jobs_id_org"
+        ),
+        CheckConstraint("attempts >= 0", name="ck_jobs_attempts_non_negative"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed')",
+            name="ck_jobs_status",
+        ),
+        Index(
+            "ix_background_jobs_org_status", "organization_id", "status"
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+    requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    job_name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="queued"
+    )
+    payload: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+
+class PaymentIntent(Base, BaseMixin):
+    """One online checkout attempt (Phase F). A customer pays a fee
+    through a gateway (Paymob); this row tracks the attempt from
+    checkout to settlement.
+
+    - status: pending → succeeded (webhook confirmed the money) or
+      failed (gateway said no / the customer abandoned it).
+    - gateway_order_id: the gateway's order id (Paymob order id).
+      The webhook finds this row by it.
+    - gateway_transaction_id: the gateway's transaction id (Paymob
+      transaction id), set on the webhook. The append-only Payment
+      row created from it carries idempotency key
+      ``paymob:<transaction id>`` — a replayed webhook can never
+      create a second payment.
+    - webhook_payload: the last webhook body, kept for audit.
+    - The money itself is recorded ONLY as an append-only Payment
+      row (created by the webhook handler); this row is bookkeeping,
+      never money.
+    """
+
+    __tablename__ = "payment_intents"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_payment_intents_id_org"
+        ),
+        UniqueConstraint(
+            "gateway",
+            "gateway_order_id",
+            name="uq_payment_intents_gateway_order",
+        ),
+        CheckConstraint("amount > 0", name="ck_payment_intents_amount_positive"),
+        CheckConstraint(
+            "status IN ('pending', 'succeeded', 'failed', 'cancelled')",
+            name="ck_payment_intents_status",
+        ),
+        ForeignKeyConstraint(
+            ["fee_id", "organization_id"],
+            ["fees.id", "fees.organization_id"],
+            name="fk_payment_intents_fee",
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+            name="fk_payment_intents_student",
+        ),
+        Index(
+            "ix_payment_intents_org_status", "organization_id", "status"
+        ),
+        Index(
+            "ix_payment_intents_gateway_order_id", "gateway_order_id"
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    fee_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, index=True
+    )
+    # INTEGER piasters. 15000 = 150.00 EGP (same as fees/payments).
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(
+        Text, nullable=False, default="EGP"
+    )
+    gateway: Mapped[str] = mapped_column(Text, nullable=False, default="paymob")
+    gateway_order_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    gateway_transaction_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="pending"
+    )
+    payment_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    webhook_payload: Mapped[dict | None] = mapped_column(
+        JSONB, nullable=True
+    )
