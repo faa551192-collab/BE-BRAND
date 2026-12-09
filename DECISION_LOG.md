@@ -78,6 +78,7 @@ changed silently — a correction adds a new entry that supersedes the old one.
 ## D-006 — Isolation hardened: composite FKs + RLS as defense-in-depth
 
 - **Decision (2026-12-07, Phase 2, merged from external review):** in addition to app-level scoping (D-002), composite foreign keys include `organization_id`, and PostgreSQL Row-Level Security is planned as an additional layer in Phase 15 hardening.
+- **Implemented in Phase 15 (2026-12-09):** RLS enabled + FORCED on all 16 tenant tables (migration `c4d8f2a91b63`); context via `app.current_org_id` / `app.current_user_id` session settings + all-zero-UUID platform sentinel; see D-011 and `docs/PHASE15_QA_SECURITY_AUDIT.md` §2.
 - **Why:** a cross-org reference becomes impossible at the database level, not just in application code; RLS adds a second net if application code ever misses a filter.
 - **Cost:** small (unique constraints + policies). **Security:** higher. **Reversible:** RLS can be added/removed per policy; composite FKs are a schema change.
 
@@ -107,3 +108,10 @@ changed silently — a correction adds a new entry that supersedes the old one.
 - **Branches: deferred.** `DATABASE_SCHEMA.md` mentions branches for Phase 14 but the API spec defines no branch endpoints; no branch feature was built. It needs an owner decision + spec.
 - **Why:** plans must be changeable without a code deploy; a past-due org that can still operate and pay can recover, while a suspended org must be fully read-only; manual billing keeps the launch unblocked while the provider decision is still the owner's.
 - **Cost:** two tables + one service module + gates on write paths; the UI only hides what the backend forbids. **Security:** higher — billing state is enforced server-side on every write, and cross-org subscription access is a generic 403. **Reversible:** plan prices/limits are data; the gate semantics are a service-layer change.
+
+## D-011 — RLS design: session settings, platform sentinel, one connection per request (Phase 15)
+
+- **Decision (2026-12-09, Phase 15):** RLS context is two session-level PostgreSQL settings (`app.current_org_id`, `app.current_user_id`, via `set_config(..., false)`), read by helper functions `app_org_id()` / `app_user_id()`; the platform sentinel is the all-zero UUID, set only by server-side code for verified SUPER_ADMIN operations. `FORCE ROW LEVEL SECURITY` on all 16 tenant tables (the app connects as table owner). Fail closed (no context → no rows).
+- **Why session-level (not transaction-local):** service functions `commit()` mid-request; a transaction-local setting would vanish on commit. Two consequences proved by tests: (1) one connection per request — an unbound AsyncSession may switch pooled connections on commit and lose the context mid-request, so `get_session` binds one connection; (2) the context clear must be COMMITTED — `set_config(..., false)` inside a transaction is reverted when that transaction rolls back, and `session.close()` rolls back, so an uncommitted clear never sticks (a fresh session inherited the sentinel before this fix).
+- **INSERT ... RETURNING also checks USING:** SQLAlchemy inserts with RETURNING, and PostgreSQL checks the USING clause for the returned row. The audit_logs USING clause therefore also allows `organization_id IS NULL`, or login audit events (no org, no user context yet) could never be inserted. The app never lists NULL-org rows to anyone.
+- **Cost:** one `set_config` round-trip per context set; one bound connection per request. **Security:** higher — the database enforces isolation even if app code forgets a filter (proved by a simulated-bug test). **Reversible:** drop the policies / disable RLS via the migration downgrade (tested).
