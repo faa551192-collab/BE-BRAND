@@ -1,3 +1,18 @@
+/**
+ * i18n (Phase H2): react-i18next is now the string engine.
+ *
+ * "react-i18next" = the standard React binding for i18next: it owns the
+ * translation tables, falls back to Arabic when an English key is
+ * missing, and supports interpolation for future strings.
+ *
+ * The pages keep the existing `useLang()` API (`t`, `lang`, `dir`,
+ * `toggle`) unchanged — no page was rewritten for this migration; the
+ * strings below are the same tables as before, now registered as
+ * i18next resources and read back through `i18n.getFixedT(lang)`.
+ * Arabic is the default and the fallback language.
+ */
+import i18n from 'i18next'
+import { initReactI18next, useTranslation } from 'react-i18next'
 import {
   createContext,
   useContext,
@@ -118,6 +133,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     orgStatus: 'الحالة',
     plan: 'الباقة',
     renewHint: 'للتجديد أو تغيير الباقة تواصل مع إدارة المنصة.',
+    commandPaletteHint: 'الأسهم للتنقل · Enter للفتح · Esc للإغلاق',
   },
   en: {
     appName: 'Be Brand',
@@ -227,6 +243,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     orgStatus: 'Status',
     plan: 'Plan',
     renewHint: 'To renew or change your plan, contact the platform administrator.',
+    commandPaletteHint: 'Arrows to move · Enter to open · Esc to close',
   },
 } as const
 
@@ -243,6 +260,18 @@ const LangContext = createContext<LangState | null>(null)
 
 const LANG_KEY = 'be-brand-lang'
 
+if (!i18n.isInitialized) {
+  void i18n.use(initReactI18next).init({
+    resources: {
+      ar: { translation: STRINGS.ar },
+      en: { translation: STRINGS.en },
+    },
+    lng: 'ar',
+    fallbackLng: 'ar',
+    interpolation: { escapeValue: false },
+  })
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(() => {
     const saved = localStorage.getItem(LANG_KEY)
@@ -251,21 +280,31 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
   const dir = lang === 'ar' ? 'rtl' : 'ltr'
 
+  // Subscribe to i18next so a language switch re-renders consumers.
+  useTranslation()
+
   useEffect(() => {
     document.documentElement.lang = lang
     document.documentElement.dir = dir
     localStorage.setItem(LANG_KEY, lang)
+    void i18n.changeLanguage(lang)
   }, [lang, dir])
 
-  const value = useMemo<LangState>(
-    () => ({
+  const value = useMemo<LangState>(() => {
+    // getFixedT(lang) reads from the i18next resource store for exactly
+    // this language (falling back to Arabic), so the record is correct
+    // on the first render after a toggle — no async-switch flash.
+    const fixedT = i18n.getFixedT(lang)
+    const t: Strings = Object.fromEntries(
+      Object.keys(STRINGS[lang]).map((key) => [key, fixedT(key)]),
+    )
+    return {
       lang,
       dir,
-      t: STRINGS[lang],
+      t,
       toggle: () => setLang((l) => (l === 'ar' ? 'en' : 'ar')),
-    }),
-    [lang, dir],
-  )
+    }
+  }, [lang, dir])
 
   return <LangContext.Provider value={value}>{children}</LangContext.Provider>
 }
