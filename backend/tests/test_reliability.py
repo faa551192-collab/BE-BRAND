@@ -253,8 +253,12 @@ async def test_backup_and_restore_round_trip(session):
     tmp = Path(os.environ.get("TMPDIR", "/tmp")) / "bebrand-backup-test"
     tmp.mkdir(parents=True, exist_ok=True)
     try:
+        # NOTE (Phase C fix for CI #213): the scripts are invoked through
+        # `bash` on purpose — files uploaded to GitHub via the API lose
+        # the executable bit, so direct execution fails there with
+        # PermissionError. `bash script.sh` works with or without +x.
         backup = subprocess.run(
-            [str(REPO_ROOT / "scripts" / "backup.sh"), str(tmp)],
+            ["bash", str(REPO_ROOT / "scripts" / "backup.sh"), str(tmp)],
             env=env,
             capture_output=True,
             text=True,
@@ -291,7 +295,7 @@ async def test_backup_and_restore_round_trip(session):
                 )
 
         restore = subprocess.run(
-            [str(REPO_ROOT / "scripts" / "restore.sh"), str(dump), target],
+            ["bash", str(REPO_ROOT / "scripts" / "restore.sh"), str(dump), target],
             env=env,
             capture_output=True,
             text=True,
