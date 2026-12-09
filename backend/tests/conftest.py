@@ -108,7 +108,10 @@ def _migrated_test_db():
 async def session():
     from app.db import AsyncSessionLocal, engine
     from app.rls import clear_rls_context, set_platform_context
-    from app.security import reset_operation_rate_limits
+    from app.security import (
+        reset_api_rate_limits,
+        reset_operation_rate_limits,
+    )
 
     # Phase 15 (RLS + rate limiting): every test starts from a clean
     # slate — no RLS context leaking from a previous test's pooled
@@ -124,6 +127,7 @@ async def session():
     # the context, COMMIT the clear (an uncommitted clear is reverted
     # by the close's rollback), then close.
     reset_operation_rate_limits()
+    reset_api_rate_limits()
     async with engine.connect() as conn:
         s = AsyncSessionLocal(bind=conn)
         await set_platform_context(s)
@@ -136,6 +140,7 @@ async def session():
         await s.commit()
         await s.close()
     reset_operation_rate_limits()
+    reset_api_rate_limits()
 
 
 # --- Phase B fix for CI run #197: non-superuser RLS test role --------
