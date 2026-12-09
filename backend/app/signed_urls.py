@@ -5,7 +5,8 @@ from a direct file path. The only way to watch is a signed URL that:
 - is HMAC-SHA256 signed with a dedicated secret (derived from the JWT
   secret with a domain separator when VIDEO_SIGNING_SECRET is unset, so
   a video token can never be mistaken for a JWT),
-- is bound to one material, one user, and one purpose ("video"),
+- is bound to one material, one user, one organization, and one
+  purpose ("video"),
 - expires after a short TTL (15 minutes by default),
 - is verified with a constant-time comparison, so a tampered or expired
   token is refused with the same generic error as a missing one.
@@ -47,13 +48,19 @@ def _b64decode(text: str) -> bytes:
 def sign_watch_token(
     material_id: uuid.UUID,
     user_id: uuid.UUID,
+    organization_id: uuid.UUID,
     ttl_seconds: int | None = None,
 ) -> str:
-    """Mint a signed watch token for one user and one material."""
+    """Mint a signed watch token for one user and one material in one
+    organization. The org is bound into the token (Phase 15) so the
+    /stream endpoint — which has no Bearer token — can set the RLS
+    org context from the signed token itself before loading the
+    material."""
     ttl = ttl_seconds if ttl_seconds is not None else settings.video_watch_ttl_seconds
     payload = {
         "m": str(material_id),
         "u": str(user_id),
+        "o": str(organization_id),
         "e": int(time.time()) + int(ttl),
         "p": _PURPOSE,
     }
@@ -64,8 +71,9 @@ def sign_watch_token(
     return f"{body}.{_b64encode(sig)}"
 
 
-def verify_watch_token(token: str) -> tuple[uuid.UUID, uuid.UUID]:
-    """Verify a watch token. Returns (material_id, user_id).
+def verify_watch_token(token: str) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Verify a watch token. Returns (material_id, user_id,
+    organization_id).
 
     Raises ValueError for anything invalid: malformed token, bad
     signature (tampered), wrong purpose, or expired. Callers map this
@@ -87,6 +95,10 @@ def verify_watch_token(token: str) -> tuple[uuid.UUID, uuid.UUID]:
     if not isinstance(payload.get("e"), int) or payload["e"] < int(time.time()):
         raise ValueError("expired watch token")
     try:
-        return uuid.UUID(payload["m"]), uuid.UUID(payload["u"])
+        return (
+            uuid.UUID(payload["m"]),
+            uuid.UUID(payload["u"]),
+            uuid.UUID(payload["o"]),
+        )
     except (KeyError, ValueError, AttributeError, TypeError) as exc:
         raise ValueError("invalid watch token") from exc
