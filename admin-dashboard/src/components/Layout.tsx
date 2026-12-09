@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
   BookOpen,
+  Search,
   Building2,
   CalendarCheck,
   CreditCard,
@@ -12,12 +13,25 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
+  Sun,
   Users,
   Wallet,
   X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useLang } from '../lib/i18n'
+import { useTheme } from '../lib/theme'
+import CommandPalette from './CommandPalette'
+import { ErrorBoundary } from './ErrorBoundary'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu'
 import { api, qs } from '../lib/api'
 import type { NotificationItem, Organization, Page } from '../lib/types'
 import { useCallback, useEffect } from 'react'
@@ -36,15 +50,17 @@ const NAV = [
 ] as const
 
 /**
- * Notification bell (Phase 13): unread count badge + a dropdown with
- * the latest notifications. Non-critical: a failed count just hides
+ * Notification bell (Phase 13, migrated to Radix DropdownMenu in H4):
+ * unread count badge + a menu with the latest notifications. Each
+ * notification is a menu item; marking one read keeps the menu open
+ * (onSelect preventDefault). Non-critical: a failed count just hides
  * the badge; the full list lives on /notifications.
  */
 function NotificationBell() {
   const { org } = useAuth()
   const { t } = useLang()
+  const navigate = useNavigate()
   const [count, setCount] = useState(0)
-  const [open, setOpen] = useState(false)
   const [items, setItems] = useState<NotificationItem[]>([])
   const [loading, setLoading] = useState(false)
   const orgId = org?.organizationId
@@ -67,21 +83,19 @@ function NotificationBell() {
     return () => window.clearInterval(timer)
   }, [loadCount])
 
-  const togglePanel = async () => {
-    if (!open && orgId) {
-      setLoading(true)
-      try {
-        const page = await api<Page<NotificationItem>>(
-          `/notifications${qs({ organization_id: orgId, per_page: 10 })}`,
-        )
-        setItems(page.items)
-      } catch {
-        setItems([])
-      } finally {
-        setLoading(false)
-      }
+  const loadItems = async () => {
+    if (!orgId) return
+    setLoading(true)
+    try {
+      const page = await api<Page<NotificationItem>>(
+        `/notifications${qs({ organization_id: orgId, per_page: 10 })}`,
+      )
+      setItems(page.items)
+    } catch {
+      setItems([])
+    } finally {
+      setLoading(false)
     }
-    setOpen((v) => !v)
   }
 
   const markRead = async (id: string) => {
@@ -113,62 +127,62 @@ function NotificationBell() {
   }
 
   return (
-    <div className="relative">
-      <button
-        onClick={() => void togglePanel()}
-        className="relative rounded-xl border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
-        aria-label={t.notifications}
-      >
-        <Bell className="h-5 w-5" />
-        {count > 0 && (
-          <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold text-white ltr" dir="ltr">
-            {count > 99 ? '99+' : count}
-          </span>
-        )}
-      </button>
-      {open && (
-        <div className="absolute end-0 top-12 z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
-          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-            <span className="text-sm font-bold text-slate-900">{t.notifications}</span>
-            <button
-              onClick={() => void markAll()}
-              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
-            >
-              {t.markAllRead}
-            </button>
-          </div>
-          {loading ? (
-            <p className="px-4 py-6 text-center text-sm text-slate-400">{t.loading}</p>
-          ) : items.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-slate-400">{t.noNotifications}</p>
-          ) : (
-            <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
-              {items.map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => void markRead(n.id)}
-                    className={`block w-full px-4 py-3 text-start hover:bg-slate-50 ${
-                      n.is_read ? 'opacity-60' : 'bg-indigo-50/50'
-                    }`}
-                  >
-                    <span className="block text-sm font-semibold text-slate-800">{n.title}</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{n.body}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+    <DropdownMenu onOpenChange={(open) => open && void loadItems()}>
+      <DropdownMenuTrigger asChild>
+        <button
+          className="relative rounded-xl border border-border bg-surface p-2 text-text hover:bg-surface-muted"
+          aria-label={t.notifications}
+        >
+          <Bell className="h-5 w-5" />
+          {count > 0 && (
+            <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white ltr" dir="ltr">
+              {count > 99 ? '99+' : count}
+            </span>
           )}
-          <Link
-            to="/notifications"
-            onClick={() => setOpen(false)}
-            className="block border-t border-slate-100 px-4 py-3 text-center text-sm font-medium text-indigo-600 hover:bg-slate-50"
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-80 max-w-[calc(100vw-2rem)]" align="end">
+        <DropdownMenuLabel className="flex items-center justify-between">
+          <span>{t.notifications}</span>
+          <button
+            onClick={() => void markAll()}
+            className="text-xs font-medium text-accent hover:text-accent-strong"
           >
-            {t.viewAll}
-          </Link>
-        </div>
-      )}
-    </div>
+            {t.markAllRead}
+          </button>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {loading ? (
+          <p className="px-4 py-6 text-center text-sm text-faint">{t.loading}</p>
+        ) : items.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-faint">{t.noNotifications}</p>
+        ) : (
+          items.map((n) => (
+            <DropdownMenuItem
+              key={n.id}
+              className="flex-col items-start gap-0.5 py-3"
+              onSelect={(e) => {
+                // Keep the menu open after marking one read.
+                e.preventDefault()
+                void markRead(n.id)
+              }}
+            >
+              <span className={`block text-sm font-semibold ${n.is_read ? 'opacity-60' : ''}`}>
+                {n.title}
+              </span>
+              <span className="block text-xs text-muted">{n.body}</span>
+            </DropdownMenuItem>
+          ))
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="justify-center font-medium text-accent"
+          onSelect={() => navigate('/notifications')}
+        >
+          {t.viewAll}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -178,17 +192,17 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-lg font-extrabold text-white">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-lg font-extrabold text-white">
           B
         </span>
         <span>
-          <span className="block text-lg font-extrabold leading-5 text-slate-900">
+          <span className="block text-lg font-extrabold leading-5 text-text">
             {t.appName}
           </span>
-          <span className="block text-xs text-slate-500">{t.appSubtitle}</span>
+          <span className="block text-xs text-muted">{t.appSubtitle}</span>
         </span>
       </Link>
-      <nav className="flex-1 space-y-1 px-3">
+      <nav className="flex-1 space-y-1 px-3" aria-label="القائمة الرئيسية">
         {NAV.map((item) => {
           if (item.labelKey === 'finance' && !canSeeFinance) return null
           // Phase 14: the platform page is SUPER_ADMIN only.
@@ -231,8 +245,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                   isActive
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-600 hover:bg-slate-100'
+                    ? 'bg-accent-soft text-accent-soft-text'
+                    : 'text-muted hover:bg-surface-muted'
                 }`
               }
             >
@@ -242,7 +256,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           )
         })}
       </nav>
-      <div className="border-t border-slate-200 px-5 py-4 text-xs text-slate-400">
+      <div className="border-t border-border px-5 py-4 text-xs text-faint">
         <p className="ltr text-left font-mono" dir="ltr">
           {org ? org.organizationId.slice(0, 8) : '—'}
         </p>
@@ -252,13 +266,108 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
+/**
+ * Mobile bottom nav (Phase H3): the five destinations a teacher opens
+ * every day, always one thumb-tap away — no hamburger needed. Hidden on
+ * desktop (lg). Students/parents get only Home + Reports, matching the
+ * sidebar rules. 44px minimum touch targets (min-h-11).
+ */
+function BottomNav() {
+  const { t } = useLang()
+  const { canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  const items = [
+    { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+    { to: '/students', labelKey: 'students' as const, icon: Users },
+    { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
+    { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
+    { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+    { to: '/reports', labelKey: 'reports' as const, icon: FileText },
+  ].filter((item) => {
+    if (isStudent || isParent) {
+      return item.labelKey === 'dashboard' || item.labelKey === 'reports'
+    }
+    if (item.labelKey === 'reports') return false
+    if (item.labelKey === 'students' && !canManageOrg && !isTeacher && !isSuperAdmin) return false
+    return true
+  })
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      aria-label="التنقل السريع"
+    >
+      {items.map((item) => {
+        const Icon = item.icon
+        const label =
+          item.labelKey === 'dashboard'
+            ? isStudent
+              ? t.studentHome
+              : isParent
+                ? t.parentHome
+                : isTeacher
+                  ? t.teacherHome
+                  : t[item.labelKey]
+            : t[item.labelKey]
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={'end' in item && item.end}
+            className={({ isActive }) =>
+              `flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-2 text-[11px] font-medium ${
+                isActive ? 'text-accent' : 'text-muted'
+              }`
+            }
+          >
+            <Icon className="h-5 w-5 shrink-0" />
+            <span className="truncate">{label}</span>
+          </NavLink>
+        )
+      })}
+    </nav>
+  )
+}
+
+/**
+ * PageTransition (Phase H4): a short fade + rise when a page opens.
+ * A plain CSS animation on mount — no animation library needed for a
+ * 0.2s fade (Framer Motion was measured adding ~150 kB to the main
+ * bundle for this one effect, so it was removed). The
+ * `prefers-reduced-motion` media query in index.css collapses the
+ * animation to nothing when the user prefers reduced motion.
+ */
+function PageTransition({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  return (
+    <main
+      key={location.pathname}
+      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-6"
+    >
+      {children}
+    </main>
+  )
+}
+
 export default function Layout({ children }: { children?: ReactNode }) {
   const { t, toggle, lang } = useLang()
+  const { resolved, toggle: toggleTheme } = useTheme()
   const { user, org, setOrg, logout } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [orgs, setOrgs] = useState<Organization[]>([])
   const [orgError, setOrgError] = useState(false)
+
+  // Phase H3: Ctrl/Cmd+K opens the command palette from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // Load the organizations the user belongs to (for the org switcher).
   // SUPER_ADMIN has no memberships: org switching is not available.
@@ -288,9 +397,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen bg-background">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-slate-200 bg-white lg:block">
+      <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
       </aside>
 
@@ -301,9 +410,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
             className="absolute inset-0 bg-slate-900/40"
             onClick={() => setMenuOpen(false)}
           />
-          <aside className="absolute inset-y-0 start-0 w-64 bg-white shadow-xl">
+          <aside className="absolute inset-y-0 start-0 w-64 bg-surface shadow-xl">
             <button
-              className="absolute end-3 top-3 rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+              className="absolute end-3 top-3 rounded-lg p-2 text-muted hover:bg-surface-muted"
               onClick={() => setMenuOpen(false)}
               aria-label="Close menu"
             >
@@ -315,9 +424,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur">
+        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-surface/90 px-4 py-3 backdrop-blur">
           <button
-            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+            className="rounded-lg p-2 text-muted hover:bg-surface-muted lg:hidden"
             onClick={() => setMenuOpen(true)}
             aria-label="Open menu"
           >
@@ -328,7 +437,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <select
               value={org.organizationId}
               onChange={(e) => setOrg(e.target.value)}
-              className="max-w-56 truncate rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              className="max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent"
               aria-label={t.organization}
             >
               {orgs.map((o) => (
@@ -339,24 +448,43 @@ export default function Layout({ children }: { children?: ReactNode }) {
             </select>
           )}
           {orgs.length === 1 && (
-            <span className="truncate text-sm font-semibold text-slate-800">{orgs[0].name}</span>
+            <span className="truncate text-sm font-semibold text-text">{orgs[0].name}</span>
           )}
           {orgError && orgs.length === 0 && (
-            <span className="text-sm text-slate-400">{t.organization}</span>
+            <span className="text-sm text-faint">{t.organization}</span>
           )}
 
           <div className="ms-auto flex items-center gap-2">
+            <button
+              onClick={() => setPaletteOpen(true)}
+              className="flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-muted hover:bg-surface-muted"
+              aria-label="بحث سريع (Ctrl+K)"
+            >
+              <Search className="h-4 w-4" />
+              <span className="hidden text-xs md:block">بحث سريع</span>
+              <kbd className="hidden rounded-md border border-border bg-surface-muted px-1.5 py-0.5 text-[10px] text-faint md:block">
+                Ctrl K
+              </kbd>
+            </button>
             <NotificationBell />
             <button
+              onClick={toggleTheme}
+              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
+              aria-label={resolved === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+              title={resolved === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+            >
+              {resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
               onClick={toggle}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
             >
               {lang === 'ar' ? 'English' : 'العربية'}
             </button>
-            <span className="hidden text-sm text-slate-600 sm:block">{user?.full_name}</span>
+            <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
             <button
               onClick={handleLogout}
-              className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
             >
               <LogOut className="h-4 w-4" />
               {t.logout}
@@ -364,10 +492,15 @@ export default function Layout({ children }: { children?: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
-          {children ?? <Outlet />}
-        </main>
+        <PageTransition>
+          <ErrorBoundary title="حدث خطأ أثناء عرض هذه الصفحة">
+            {children ?? <Outlet />}
+          </ErrorBoundary>
+        </PageTransition>
       </div>
+
+      <BottomNav />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   )
 }
