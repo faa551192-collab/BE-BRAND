@@ -77,5 +77,16 @@ class Settings(BaseSettings):
     # Set CORS_ALLOW_ORIGINS in production; never "*".
     cors_allow_origins: str = ""
 
+    # --- Phase B: reliability / observability ---
+    # App version reported by /health (bump on releases).
+    app_version: str = "0.1.0"
+    # Sentry DSN (error tracking). Empty = Sentry OFF. Set SENTRY_DSN
+    # in production from the Sentry project; never commit a real DSN.
+    sentry_dsn: str | None = None
+    # Environment name reported to Sentry (development/staging/production).
+    sentry_environment: str = "development"
+    # Log level for the JSON structured logs (DEBUG/INFO/WARNING/ERROR).
+    log_level: str = "INFO"
+
 
 settings = Settings()
