@@ -20,7 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import core as core_service
 from app.auth import get_current_user, rate_limit_dependency
 from app.db import get_session
+from app.errors import ApiError
+from app.jobs import QueueUnavailable, create_job_row, enqueue_job, staging_dir
 from app.models import Student, User
+from app.tenancy import require_org_role
 
 router = APIRouter(prefix="/students", tags=["students"])
 
@@ -162,6 +165,78 @@ async def import_students(
         filename=file.filename or "",
         data=data,
     )
+
+
+class ImportJobOut(BaseModel):
+    job_id: uuid.UUID
+    status: str
+
+
+@router.post(
+    "/import-async", response_model=ImportJobOut, status_code=202
+)
+async def import_students_async(
+    file: UploadFile = File(...),
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("import_students")),
+):
+    """Phase D: enqueue a student import instead of running it in the
+    request. The file is staged under storage/jobs/<job_id>/, a
+    ``background_jobs`` row is created (status ``queued``), and the
+    worker runs the same import logic. Returns 202 + the job id —
+    poll ``GET /api/v1/jobs/{job_id}`` for the outcome. If the queue
+    (Redis) is unreachable the request fails with 503 and nothing is
+    staged. The synchronous POST /import endpoint is unchanged."""
+    # Same guards as the synchronous import, up front: only
+    # OWNER/ADMIN may import, and the file must be a small CSV/XLSX.
+    await require_org_role(
+        session,
+        user=user,
+        organization_id=organization_id,
+        roles=("ORGANIZATION_OWNER", "ADMIN"),
+    )
+    data = await file.read()
+    if len(data) > core_service.MAX_IMPORT_BYTES:
+        raise ApiError(
+            422, "validation_error", "File is too large (max 5 MB)."
+        )
+    if not data:
+        raise ApiError(422, "validation_error", "The file is empty.")
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith((".csv", ".xlsx", ".xls")):
+        raise ApiError(
+            422,
+            "validation_error",
+            "Unsupported file type; upload a .csv or .xlsx file.",
+        )
+    row = await create_job_row(
+        session,
+        job_name="import_students_job",
+        organization_id=organization_id,
+        requested_by_user_id=user.id,
+        payload={"filename": filename},
+    )
+    await session.commit()
+    directory = staging_dir(row.id)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(data)
+    try:
+        await enqueue_job(
+            "import_students_job",
+            row.id,
+            organization_id=str(organization_id),
+            user_id=str(user.id),
+            filename=filename,
+        )
+    except QueueUnavailable as exc:
+        # The queue is down: do not leave a job that can never run.
+        await session.delete(row)
+        await session.commit()
+        (directory / filename).unlink(missing_ok=True)
+        raise ApiError(503, "queue_unavailable", str(exc))
+    return ImportJobOut(job_id=row.id, status="queued")
 
 
 @router.get("/export")
