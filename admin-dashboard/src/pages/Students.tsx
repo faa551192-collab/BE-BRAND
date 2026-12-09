@@ -1,8 +1,45 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Download, Plus, Search, Upload, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { useForm, type UseFormReturn } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import {
+  EMPTY_STUDENT_FORM,
+  studentFormToPayload,
+  studentSchema,
+  type StudentFormValues,
+} from '../lib/studentForm'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  Plus,
+  Search,
+  Upload,
+} from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
+// TanStack Table v9 moved the v8 API to the /legacy entry point; the
+// main entry is the new store-based API. The legacy entry is the
+// documented v8-compatible surface — same columns, sorting, rows.
+import { flexRender, type SortingState } from '@tanstack/react-table'
+import {
+  legacyCreateColumnHelper as createColumnHelper,
+  getCoreRowModel,
+  getSortedRowModel,
+  useLegacyTable as useReactTable,
+  type LegacyColumnDef,
+} from '@tanstack/react-table/legacy'
 import { useAuth } from '../lib/auth'
+import { useLang } from '../lib/i18n'
+import { formatDate } from '../lib/format'
 import { api, getAccessToken, qs, API_URL } from '../lib/api'
-import type { Guardian, Page, Student } from '../lib/types'
+import { useInvalidateStudents, useStudents } from '../lib/queries'
+import type { Guardian, Student } from '../lib/types'
 import {
   Button,
   Card,
@@ -13,20 +50,67 @@ import {
   PageHeader,
   Pagination,
   Select,
-  Spinner,
+  SkeletonRows,
 } from '../components/ui'
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
 
+/**
+ * The five student fields, shared by the create form and the edit modal.
+ * Validation lives in the Zod schema (lib/studentForm.ts); errors show
+ * in Arabic under the field. `register` wires the input to react-hook-form.
+ */
+function StudentFormFields({ form }: { form: UseFormReturn<StudentFormValues> }) {
+  const { register, formState: { errors } } = form
+  return (
+    <>
+      <Field label="الاسم الكامل">
+        <Input {...register('full_name')} />
+        {errors.full_name && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.full_name.message}</p>
+        )}
+      </Field>
+      <Field label="الصف الدراسي">
+        <Select {...register('grade_level')}>
+          {GRADES.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </Select>
+        {errors.grade_level && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.grade_level.message}</p>
+        )}
+      </Field>
+      <Field label="هاتف الطالب">
+        <Input {...register('phone')} dir="ltr" className="ltr text-left" />
+        {errors.phone && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.phone.message}</p>
+        )}
+      </Field>
+      <Field label="هاتف ولي الأمر">
+        <Input {...register('parent_phone')} dir="ltr" className="ltr text-left" />
+        {errors.parent_phone && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.parent_phone.message}</p>
+        )}
+      </Field>
+      <Field label="ملاحظات">
+        <Input {...register('notes')} />
+        {errors.notes && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.notes.message}</p>
+        )}
+      </Field>
+    </>
+  )
+}
+
 export default function Students() {
   const { org, canManageStudents, canManageOrg } = useAuth()
-  const [students, setStudents] = useState<Page<Student> | null>(null)
+  const { lang } = useLang()
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
   const [qInput, setQInput] = useState('')
   const [grade, setGrade] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [selected, setSelected] = useState<Student | null>(null)
@@ -34,57 +118,104 @@ export default function Students() {
   const [importResult, setImportResult] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  // Create/edit form state.
-  const [fullName, setFullName] = useState('')
-  const [gradeLevel, setGradeLevel] = useState('prep1')
-  const [phone, setPhone] = useState('')
-  const [parentPhone, setParentPhone] = useState('')
-  const [notes, setNotes] = useState('')
+  // Phase H3: one Hook Form instance for create + edit, validated by
+  // the Zod schema (Arabic errors). No per-keystroke page re-renders.
+  const form = useForm<StudentFormValues>({
+    resolver: zodResolver(studentSchema),
+    defaultValues: EMPTY_STUDENT_FORM,
+  })
+  const { handleSubmit, reset: resetFormValues } = form
 
   const orgId = org?.organizationId
 
-  const load = useCallback(async () => {
+  // Phase H1: the list is a cached query — revisiting the page (or
+  // changing back from a detail) renders instantly from cache while a
+  // background refetch keeps it fresh; no full-page spinner on revisit.
+  const {
+    data: students,
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+  } = useStudents(orgId, {
+    q: q || undefined,
+    grade_level: grade || undefined,
+    page,
+    per_page: 20,
+  })
+  const errorMessage = isError
+    ? error instanceof Error
+      ? error.message
+      : 'خطأ غير معروف'
+    : null
+  // After a write, invalidate instead of re-fetching by hand: the query
+  // refetches in the background and the list updates when data arrives.
+  const invalidateStudents = useInvalidateStudents()
+  const refresh = () => {
+    if (orgId) void invalidateStudents(orgId)
+  }
+
+  // Phase H3: TanStack Table drives the list — sortable columns, rows
+  // rendered from the table model. Sorting applies to the LOADED page
+  // (20 rows): the backend list endpoint has no sort parameter, so a
+  // server-wide sort is not possible without a backend change.
+  const [sorting, setSorting] = useState<SortingState>([])
+  // Typed as any-value columns: the four accessors return string and
+  // string|null, and the table only needs a uniform column type.
+  const columns: LegacyColumnDef<Student, any>[] = useMemo(() => {
+    const helper = createColumnHelper<Student>()
+    return [
+      helper.accessor('full_name', {
+        header: 'الاسم',
+        cell: (info) => (
+          <span className="font-medium text-text">{info.getValue()}</span>
+        ),
+      }),
+      helper.accessor('grade_level', { header: 'الصف' }),
+      helper.accessor('phone', {
+        header: 'الهاتف',
+        enableSorting: false,
+        cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
+      }),
+      helper.accessor('parent_phone', {
+        header: 'هاتف ولي الأمر',
+        enableSorting: false,
+        cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
+      }),
+    ]
+  }, [])
+  const table = useReactTable({
+    data: students?.items ?? [],
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  })
+
+  const loadGuardians = async (studentId: string) => {
     if (!orgId) return
-    setLoading(true)
-    setError(null)
     try {
-      const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, q: q || undefined, grade_level: grade || undefined, page, per_page: 20 })}`,
+      const data = await api<Guardian[]>(
+        `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
       )
-      setStudents(data)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
-    } finally {
-      setLoading(false)
+      setGuardians(data)
+    } catch {
+      setGuardians([])
     }
-  }, [orgId, q, grade, page])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const loadGuardians = useCallback(
-    async (studentId: string) => {
-      if (!orgId) return
-      try {
-        const data = await api<Guardian[]>(
-          `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
-        )
-        setGuardians(data)
-      } catch {
-        setGuardians([])
-      }
-    },
-    [orgId],
-  )
+  }
 
   const openDetail = (s: Student) => {
     setSelected(s)
-    setFullName(s.full_name)
-    setGradeLevel(s.grade_level)
-    setPhone(s.phone ?? '')
-    setParentPhone(s.parent_phone ?? '')
-    setNotes(s.notes ?? '')
+    resetFormValues({
+      full_name: s.full_name,
+      // Student.grade_level is a plain string; the form schema narrows
+      // it to the known grade enum (the Select only offers those).
+      grade_level: s.grade_level as StudentFormValues['grade_level'],
+      phone: s.phone ?? '',
+      parent_phone: s.parent_phone ?? '',
+      notes: s.notes ?? '',
+    })
     void loadGuardians(s.id)
   }
 
@@ -94,39 +225,28 @@ export default function Students() {
   }
 
   const resetForm = () => {
-    setFullName('')
-    setGradeLevel('prep1')
-    setPhone('')
-    setParentPhone('')
-    setNotes('')
+    resetFormValues(EMPTY_STUDENT_FORM)
     setFormError(null)
   }
 
-  const createStudent = async (e: FormEvent) => {
-    e.preventDefault()
+  const createStudent = async (values: StudentFormValues) => {
     if (!orgId) return
     setFormError(null)
     try {
       await api<Student>(`/students${qs({ organization_id: orgId })}`, {
         method: 'POST',
-        body: {
-          full_name: fullName,
-          grade_level: gradeLevel,
-          phone: phone || null,
-          parent_phone: parentPhone || null,
-          notes: notes || null,
-        },
+        body: studentFormToPayload(values),
       })
       resetForm()
       setShowCreate(false)
-      await load()
+      refresh()
+      toast.success('تمت إضافة الطالب')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
     }
   }
 
-  const updateStudent = async (e: FormEvent) => {
-    e.preventDefault()
+  const updateStudent = async (values: StudentFormValues) => {
     if (!orgId || !selected) return
     setFormError(null)
     try {
@@ -134,17 +254,12 @@ export default function Students() {
         `/students/${selected.id}${qs({ organization_id: orgId })}`,
         {
           method: 'PATCH',
-          body: {
-            full_name: fullName,
-            grade_level: gradeLevel,
-            phone: phone || null,
-            parent_phone: parentPhone || null,
-            notes: notes || null,
-          },
+          body: studentFormToPayload(values),
         },
       )
       setSelected(updated)
-      await load()
+      refresh()
+      toast.success('تم حفظ التعديلات')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
     }
@@ -157,7 +272,8 @@ export default function Students() {
     try {
       await api(`/students/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
       closeDetail()
-      await load()
+      refresh()
+      toast.success('تم حذف الطالب')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
     }
@@ -194,7 +310,7 @@ export default function Students() {
         { method: 'POST', formData: form },
       )
       setImportResult(`تم استيراد ${result.created} طالب`)
-      await load()
+      refresh()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
     }
@@ -252,7 +368,7 @@ export default function Students() {
         </div>
       )}
       {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -267,7 +383,7 @@ export default function Students() {
           }}
         >
           <div className="relative min-w-56 flex-1">
-            <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
             <Input
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
@@ -289,29 +405,9 @@ export default function Students() {
 
       {showCreate && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">إضافة طالب جديد</h2>
-          <form onSubmit={createStudent} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="الاسم الكامل">
-              <Input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-            </Field>
-            <Field label="الصف الدراسي">
-              <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
-                {GRADES.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="هاتف الطالب">
-              <Input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" className="ltr text-left" />
-            </Field>
-            <Field label="هاتف ولي الأمر">
-              <Input value={parentPhone} onChange={(e) => setParentPhone(e.target.value)} dir="ltr" className="ltr text-left" />
-            </Field>
-            <Field label="ملاحظات">
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-            </Field>
+          <h2 className="mb-4 font-bold text-text">إضافة طالب جديد</h2>
+          <form onSubmit={handleSubmit(createStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <StudentFormFields form={form} />
             <div className="flex items-end gap-2">
               <Button type="submit">حفظ الطالب</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
@@ -323,36 +419,64 @@ export default function Students() {
       )}
 
       {loading ? (
-        <Spinner />
-      ) : error ? (
-        <ErrorBox message={error} onRetry={() => void load()} />
+        <Card className="p-4">
+          <SkeletonRows rows={5} />
+        </Card>
+      ) : errorMessage ? (
+        <ErrorBox message={errorMessage} onRetry={() => void refetch()} />
       ) : students && students.items.length > 0 ? (
         <Card>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-start text-slate-500">
-                  <th className="px-4 py-3 text-start font-medium">الاسم</th>
-                  <th className="px-4 py-3 text-start font-medium">الصف</th>
-                  <th className="px-4 py-3 text-start font-medium">الهاتف</th>
-                  <th className="px-4 py-3 text-start font-medium">هاتف ولي الأمر</th>
-                </tr>
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <tr
+                    key={headerGroup.id}
+                    className="border-b border-border text-start text-muted"
+                  >
+                    {headerGroup.headers.map((header) => (
+                      <th key={header.id} className="px-4 py-3 text-start font-medium">
+                        {header.column.getCanSort() ? (
+                          <button
+                            type="button"
+                            onClick={header.column.getToggleSortingHandler()}
+                            className="inline-flex min-h-11 items-center gap-1 font-medium text-muted hover:text-text"
+                          >
+                            {flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                            {header.column.getIsSorted() === 'asc' ? (
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            ) : header.column.getIsSorted() === 'desc' ? (
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowUpDown className="h-3.5 w-3.5 opacity-50" />
+                            )}
+                          </button>
+                        ) : (
+                          flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                ))}
               </thead>
               <tbody>
-                {students.items.map((s) => (
+                {table.getRowModel().rows.map((row) => (
                   <tr
-                    key={s.id}
-                    className="cursor-pointer border-b border-slate-100 hover:bg-slate-50"
-                    onClick={() => openDetail(s)}
+                    key={row.id}
+                    className="cursor-pointer border-b border-border hover:bg-surface-muted"
+                    onClick={() => openDetail(row.original)}
                   >
-                    <td className="px-4 py-3 font-medium text-slate-800">{s.full_name}</td>
-                    <td className="px-4 py-3 text-slate-600">{s.grade_level}</td>
-                    <td className="px-4 py-3 ltr text-left" dir="ltr">
-                      {s.phone ?? '—'}
-                    </td>
-                    <td className="px-4 py-3 ltr text-left" dir="ltr">
-                      {s.parent_phone ?? '—'}
-                    </td>
+                    {row.getVisibleCells().map((cell) => (
+                      <td key={cell.id} className="px-4 py-3 text-muted">
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -367,36 +491,13 @@ export default function Students() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4">
-          <Card className="mt-10 w-full max-w-2xl p-6">
-            <div className="mb-4 flex items-start justify-between">
-              <h2 className="text-lg font-bold text-slate-900">{selected.full_name}</h2>
-              <button onClick={closeDetail} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="إغلاق">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <form onSubmit={updateStudent} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="الاسم الكامل">
-                <Input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-              </Field>
-              <Field label="الصف الدراسي">
-                <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
-                  {GRADES.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="هاتف الطالب">
-                <Input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" className="ltr text-left" />
-              </Field>
-              <Field label="هاتف ولي الأمر">
-                <Input value={parentPhone} onChange={(e) => setParentPhone(e.target.value)} dir="ltr" className="ltr text-left" />
-              </Field>
-              <Field label="ملاحظات">
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </Field>
+        <Dialog open onOpenChange={(v) => !v && closeDetail()}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{selected.full_name}</DialogTitle>
+            </DialogHeader>
+            <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <StudentFormFields form={form} />
               <div className="flex items-end gap-2">
                 {canManageStudents && <Button type="submit">حفظ التعديلات</Button>}
                 {canManageOrg && (
@@ -407,10 +508,10 @@ export default function Students() {
               </div>
             </form>
 
-            <div className="mt-6 border-t border-slate-100 pt-4">
-              <h3 className="mb-2 font-semibold text-slate-900">أولياء الأمور المرتبطون</h3>
+            <div className="mt-6 border-t border-border pt-4">
+              <h3 className="mb-2 font-semibold text-text">أولياء الأمور المرتبطون</h3>
               {guardians.length > 0 ? (
-                <ul className="space-y-1 text-sm text-slate-600">
+                <ul className="space-y-1 text-sm text-muted">
                   {guardians.map((g) => (
                     <li key={g.parent_user_id}>
                       {g.parent_full_name ?? g.parent_email ?? g.parent_user_id}
@@ -418,14 +519,14 @@ export default function Students() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-slate-400">لا يوجد ولي أمر مرتبط بعد</p>
+                <p className="text-sm text-faint">لا يوجد ولي أمر مرتبط بعد</p>
               )}
-              <p className="mt-2 text-xs text-slate-400">
-                تم الإنشاء: {new Date(selected.created_at).toLocaleDateString('ar-EG')}
+              <p className="mt-2 text-xs text-faint">
+                تم الإنشاء: {formatDate(selected.created_at, lang)}
               </p>
             </div>
-          </Card>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )
