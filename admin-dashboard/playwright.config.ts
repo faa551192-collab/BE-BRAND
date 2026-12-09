@@ -1,0 +1,90 @@
+/**
+ * Playwright config (Phase H5) — real-browser user journeys.
+ *
+ * "Playwright" = the browser-automation tool: it opens a real Chromium,
+ * clicks like a user, and asserts what the user sees. Two projects run
+ * the same journeys: RTL (Arabic, the default) and LTR (English).
+ *
+ * The config starts both servers itself: the backend API on :8001
+ * (against the TEST database — never the dev DB) and the production
+ * frontend preview on :4173 (so the tested code is the real build).
+ * Ports 8000/5173 are left alone for the live demo.
+ *
+ * Browser: Playwright's own Chromium download is blocked by the sandbox
+ * egress proxy, so the config uses the system Chromium at
+ * /opt/meta-chromium/chrome when it exists (and Playwright's bundled
+ * browser otherwise, e.g. in CI). `--no-sandbox` is needed because the
+ * sandbox runs as root.
+ */
+import { defineConfig, devices } from '@playwright/test'
+import { readFileSync, existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+
+function testDbUrl(): string {
+  if (process.env.E2E_DATABASE_URL) return process.env.E2E_DATABASE_URL
+  const envPath = join(__dirname, '..', 'backend', '.env')
+  if (existsSync(envPath)) {
+    for (const line of readFileSync(envPath, 'utf8').split('\n')) {
+      const m = line.match(/^TEST_DATABASE_URL=(.*)$/)
+      if (m) return m[1].trim().replace(/^['"]|['"]$/g, '')
+    }
+  }
+  throw new Error(
+    'E2E needs a test database: set E2E_DATABASE_URL or TEST_DATABASE_URL in backend/.env',
+  )
+}
+
+export default defineConfig({
+  testDir: './e2e',
+  globalSetup: './e2e/global.setup.ts',
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: [['list']],
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  use: {
+    baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:4173',
+    trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
+    launchOptions: {
+      ...(existsSync('/opt/meta-chromium/chrome')
+        ? { executablePath: '/opt/meta-chromium/chrome' }
+        : {}),
+      args: ['--no-sandbox'],
+    },
+  },
+  projects: [
+    {
+      name: 'chromium-rtl',
+      use: { ...devices['Desktop Chrome'], locale: 'ar-EG' },
+    },
+    {
+      name: 'chromium-ltr',
+      use: { ...devices['Desktop Chrome'], locale: 'en-US' },
+    },
+  ],
+  webServer: [
+    {
+      // Apply migrations first: pytest creates/drops the test DB schema
+      // per run, so outside pytest the test DB is empty (no tables).
+      // `alembic upgrade head` is idempotent — a no-op when already at head.
+      command: 'venv/bin/alembic upgrade head && venv/bin/python -m uvicorn app.main:app --port 8001',
+      cwd: join(__dirname, '..', 'backend'),
+      url: 'http://localhost:8001/health',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: { DATABASE_URL: testDbUrl() },
+    },
+    {
+      command: 'npm run preview -- --port 4173 --strictPort',
+      url: 'http://localhost:4173',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+  ],
+})
