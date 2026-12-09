@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type {
@@ -260,7 +267,7 @@ export default function Exams() {
       </Card>
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -272,7 +279,7 @@ export default function Exams() {
 
       {showCreate && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">إضافة امتحان جديد</h2>
+          <h2 className="mb-4 font-bold text-text">إضافة امتحان جديد</h2>
           <form onSubmit={createExam} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="عنوان الامتحان">
               <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
@@ -329,7 +336,7 @@ export default function Exams() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الامتحان</th>
                       <th className="px-4 py-3 text-start font-medium">المجموعة</th>
                       <th className="px-4 py-3 text-start font-medium">الدرجة الكلية</th>
@@ -340,12 +347,12 @@ export default function Exams() {
                     {exams.items.map((ex) => (
                       <tr
                         key={ex.id}
-                        className="cursor-pointer border-b border-slate-100 hover:bg-slate-50"
+                        className="cursor-pointer border-b border-border hover:bg-surface-muted"
                         onClick={() => openExam(ex)}
                       >
-                        <td className="px-4 py-3 font-medium text-slate-800">{ex.title}</td>
-                        <td className="px-4 py-3 text-slate-600">{ex.group_name ?? 'عام'}</td>
-                        <td className="px-4 py-3 text-slate-600">{ex.total_marks}</td>
+                        <td className="px-4 py-3 font-medium text-text">{ex.title}</td>
+                        <td className="px-4 py-3 text-muted">{ex.group_name ?? 'عام'}</td>
+                        <td className="px-4 py-3 text-muted">{ex.total_marks}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {ex.exam_date ?? '—'}
                         </td>
@@ -371,7 +378,7 @@ export default function Exams() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">عدد الامتحانات</th>
                       <th className="px-4 py-3 text-start font-medium">المحصّل</th>
@@ -381,12 +388,12 @@ export default function Exams() {
                   </thead>
                   <tbody>
                     {summary.items.map((row) => (
-                      <tr key={row.student_id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">{row.full_name}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.exams_taken}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.total_obtained}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.total_marks}</td>
-                        <td className="px-4 py-3 text-slate-600">
+                      <tr key={row.student_id} className="border-b border-border">
+                        <td className="px-4 py-3 font-medium text-text">{row.full_name}</td>
+                        <td className="px-4 py-3 text-muted">{row.exams_taken}</td>
+                        <td className="px-4 py-3 text-muted">{row.total_obtained}</td>
+                        <td className="px-4 py-3 text-muted">{row.total_marks}</td>
+                        <td className="px-4 py-3 text-muted">
                           {row.average_percentage === null
                             ? '—'
                             : `${row.average_percentage.toFixed(1)}%`}
@@ -405,30 +412,21 @@ export default function Exams() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4">
-          <Card className="mt-10 w-full max-w-3xl p-6">
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">{selected.title}</h2>
-                <p className="text-sm text-slate-500">
-                  الدرجة الكلية: {selected.total_marks} · {selected.group_name ?? 'امتحان عام'}
-                </p>
-              </div>
-              <button
-                onClick={() => setSelected(null)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                aria-label="إغلاق"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+        <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>{selected.title}</DialogTitle>
+              <DialogDescription>
+                الدرجة الكلية: {selected.total_marks} · {selected.group_name ?? 'امتحان عام'}
+              </DialogDescription>
+            </DialogHeader>
 
-            <h3 className="mb-2 font-semibold text-slate-900">النتائج المسجّلة</h3>
+            <h3 className="mb-2 font-semibold text-text">النتائج المسجّلة</h3>
             {results && results.items.length > 0 ? (
               <div className="mb-6 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-3 py-2 text-start font-medium">الطالب</th>
                       <th className="px-3 py-2 text-start font-medium">الدرجة</th>
                       <th className="px-3 py-2 text-start font-medium">النسبة</th>
@@ -437,20 +435,20 @@ export default function Exams() {
                   </thead>
                   <tbody>
                     {results.items.map((r) => (
-                      <tr key={r.id} className="border-b border-slate-100">
-                        <td className="px-3 py-2 font-medium text-slate-800">
+                      <tr key={r.id} className="border-b border-border">
+                        <td className="px-3 py-2 font-medium text-text">
                           {r.student_name ?? '—'}
                         </td>
-                        <td className="px-3 py-2 text-slate-600">
+                        <td className="px-3 py-2 text-muted">
                           {r.marks} / {r.total_marks}
                         </td>
-                        <td className="px-3 py-2 text-slate-600">
+                        <td className="px-3 py-2 text-muted">
                           {r.percentage === null ? '—' : `${r.percentage.toFixed(1)}%`}
                         </td>
                         <td className="px-3 py-2">
                           {canManageStudents && (
                             <button
-                              className="text-sm font-medium text-indigo-600 hover:underline"
+                              className="text-sm font-medium text-accent hover:underline"
                               onClick={() => {
                                 const next = window.prompt(
                                   `تصحيح درجة ${r.student_name ?? ''} (الكلية ${r.total_marks}):`,
@@ -469,16 +467,16 @@ export default function Exams() {
                 </table>
               </div>
             ) : (
-              <p className="mb-6 text-sm text-slate-400">لا توجد نتائج مسجّلة بعد</p>
+              <p className="mb-6 text-sm text-faint">لا توجد نتائج مسجّلة بعد</p>
             )}
 
             {canManageStudents && enrollments.length > 0 && (
               <form onSubmit={submitResults}>
-                <h3 className="mb-2 font-semibold text-slate-900">إدخال درجات جماعي</h3>
+                <h3 className="mb-2 font-semibold text-text">إدخال درجات جماعي</h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {enrollments.map((en) => (
                     <label key={en.student_id} className="flex items-center gap-2 text-sm">
-                      <span className="w-40 truncate font-medium text-slate-800">
+                      <span className="w-40 truncate font-medium text-text">
                         {en.full_name}
                       </span>
                       <Input
@@ -502,8 +500,8 @@ export default function Exams() {
                 </Button>
               </form>
             )}
-          </Card>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )
