@@ -134,11 +134,13 @@ describe('Intl formatting', () => {
     expect(formatDate('2026-12-08T10:00:00Z', 'ar')).toBe('08‏/12‏/2026')
     expect(formatDate('2026-12-08T10:00:00Z', 'en')).toBe('Dec 8, 2026')
     // Arabic datetime uses Western digits (consistent with money/marks)
-    // and the Arabic AM/PM marker.
-    const arDateTime = formatDateTime('2026-12-08T10:00:00Z', 'ar')
+    // and the Arabic AM/PM marker. 08:00 UTC is AM in both UTC and
+    // Cairo (+2 = 10:00) — the test must not depend on the runner's
+    // timezone (10:00 UTC is PM in Cairo and used to fail locally).
+    const arDateTime = formatDateTime('2026-12-08T08:00:00Z', 'ar')
     expect(arDateTime).toContain('2026')
     expect(arDateTime).toContain('ص')
-    expect(formatDateTime('2026-12-08T10:00:00Z', 'en')).toContain('Dec 8, 2026')
+    expect(formatDateTime('2026-12-08T08:00:00Z', 'en')).toContain('Dec 8, 2026')
   })
 })
 
