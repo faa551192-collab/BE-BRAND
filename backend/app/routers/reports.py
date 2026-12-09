@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
-from app.auth import get_current_user
+from app.auth import get_current_user, rate_limit_dependency
 from app.db import get_session
 from app.models import User
 from app.routers.attendance import AttendanceSummaryRow
@@ -106,6 +106,7 @@ async def student_report(
     organization_id: uuid.UUID = Query(...),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_student")),
 ):
     report = await core_service.student_report(
         session,
@@ -122,6 +123,7 @@ async def group_report(
     organization_id: uuid.UUID = Query(...),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_group")),
 ):
     report = await core_service.group_report(
         session,
@@ -141,6 +143,7 @@ async def audit_logs(
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("audit_logs")),
 ):
     items, total = await core_service.list_audit_logs(
         session,
