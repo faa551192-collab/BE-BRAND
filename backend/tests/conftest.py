@@ -86,7 +86,33 @@ def _migrated_test_db():
 
 @pytest.fixture
 async def session():
-    from app.db import AsyncSessionLocal
+    from app.db import AsyncSessionLocal, engine
+    from app.rls import clear_rls_context, set_platform_context
+    from app.security import reset_operation_rate_limits
 
-    async with AsyncSessionLocal() as s:
+    # Phase 15 (RLS + rate limiting): every test starts from a clean
+    # slate — no RLS context leaking from a previous test's pooled
+    # connection, and empty rate-limit buckets. The fixture session
+    # is bound to ONE connection for the whole test (see get_session:
+    # an unbound session may switch pooled connections on commit and
+    # lose the RLS context), and it runs under the PLATFORM sentinel
+    # so the seeding helpers (which insert orgs/memberships/tenant
+    # rows directly) keep working; HTTP requests use their own
+    # sessions (get_session clears the context on close), and RLS
+    # tests set their own context explicitly before asserting.
+    # Teardown mirrors get_session: roll back unfinished work, clear
+    # the context, COMMIT the clear (an uncommitted clear is reverted
+    # by the close's rollback), then close.
+    reset_operation_rate_limits()
+    async with engine.connect() as conn:
+        s = AsyncSessionLocal(bind=conn)
+        await set_platform_context(s)
         yield s
+        try:
+            await s.rollback()
+        except Exception:
+            pass
+        await clear_rls_context(s)
+        await s.commit()
+        await s.close()
+    reset_operation_rate_limits()
