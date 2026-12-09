@@ -1396,6 +1396,27 @@ async def import_students(
     }
 
 
+def _sanitize_csv_cell(value: str) -> str:
+    """Neutralize CSV formula injection (SEC-API-07 / T11).
+
+    A cell that starts (after leading spaces/tabs, which spreadsheet
+    apps trim) with ``=``, ``+``, ``-`` or ``@`` — or starts with a
+    tab / carriage return — is executed as a formula when the file is
+    opened in Excel/Sheets. Prefixing such a cell with a single quote
+    forces it to be treated as plain text. Applied to every
+    user-controlled column in every CSV export.
+    """
+    if not value:
+        return value
+    stripped = value.lstrip(" \t")
+    if stripped and (
+        stripped[0] in "=+-@"
+        or value[0] in "\t\r"
+    ):
+        return "'" + value
+    return value
+
+
 async def export_students_csv(
     session: AsyncSession,
     *,
@@ -1453,8 +1474,13 @@ async def export_students_csv(
     writer.writerow(["full_name", "phone", "parent_phone", "grade_level", "notes"])
     for s in rows:
         writer.writerow(
-            [s.full_name, s.phone or "", s.parent_phone or "", s.grade_level,
-             s.notes or ""]
+            [
+                _sanitize_csv_cell(s.full_name),
+                _sanitize_csv_cell(s.phone or ""),
+                _sanitize_csv_cell(s.parent_phone or ""),
+                _sanitize_csv_cell(s.grade_level),
+                _sanitize_csv_cell(s.notes or ""),
+            ]
         )
     return buf.getvalue()
 
@@ -4497,7 +4523,9 @@ async def material_watch_url(
         raise ApiError(
             404, "not_found", "The video file is not available."
         )
-    token = sign_watch_token(material.id, user.id)
+    token = sign_watch_token(
+        material.id, user.id, material.organization_id
+    )
     return {
         "watch_url": f"/api/v1/stream/{token}",
         "expires_in_seconds": settings.video_watch_ttl_seconds,
