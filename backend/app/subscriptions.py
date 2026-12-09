@@ -602,6 +602,10 @@ async def change_subscription(
             "forbidden",
             "Only a platform admin can manage subscriptions.",
         )
+    # Phase 15 (RLS): a platform operation runs under the sentinel.
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
     org = await session.get(Organization, organization_id)
     if org is None:
         raise ApiError(404, "not_found", "Organization not found.")
@@ -684,6 +688,10 @@ async def list_org_subscriptions(
     """SUPER_ADMIN platform view: every organization with its
     subscription (effective status), plan and student count. Filter by
     effective status and/or name/slug search."""
+    # Phase 15 (RLS): a platform-wide read runs under the sentinel.
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
     stmt = select(Organization).order_by(Organization.created_at.desc())
     if q:
         stmt = stmt.where(
@@ -743,6 +751,10 @@ async def platform_stats(session: AsyncSession) -> dict:
     Money is the platform-wide sum of received (positive) payments in
     piasters — an aggregate total, never a single organization's
     breakdown."""
+    # Phase 15 (RLS): a platform-wide read runs under the sentinel.
+    from app.rls import set_platform_context
+
+    await set_platform_context(session)
     orgs = (await session.execute(select(Organization))).scalars().all()
     now = datetime.now(timezone.utc)
     by_status: dict[str, int] = {}
