@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     login_max_failures_per_account: int = 5
     login_max_failures_per_ip: int = 20
     login_lockout_minutes: int = 15
+    # General API rate limiting (Phase C / SEC-API-05): fixed window
+    # per client IP for every API request. /health is exempt.
+    api_rate_limit_per_minute: int = 600
+    api_rate_limit_window_seconds: int = 60
     # SUPER_ADMIN support mode: maximum grant length (RBAC rule 5).
     support_max_duration_minutes: int = 480  # 8 hours
 
@@ -87,6 +91,32 @@ class Settings(BaseSettings):
     sentry_environment: str = "development"
     # Log level for the JSON structured logs (DEBUG/INFO/WARNING/ERROR).
     log_level: str = "INFO"
+
+    # --- Phase D: background jobs (Redis queue) ---
+    # Redis URL for the job queue (arq). Local dev runs redis-server
+    # on localhost:6379; production uses a hosted Redis (Phase 16
+    # decision) via the REDIS_URL env var.
+    redis_url: str = "redis://localhost:6379/0"
+
+    # --- Phase E: WhatsApp notifications ---
+    # Meta WhatsApp Business Cloud API credentials. BOTH must be set
+    # for real sending; when either is empty the app uses the log-only
+    # provider and nothing leaves the server. The owner must create
+    # the WhatsApp Business number + access token in Meta's dashboard
+    # (open decision); the token lives ONLY in the environment.
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_access_token: str | None = None
+
+    # --- Phase F: Paymob online payments ---
+    # ALL FOUR must be set for real online payments; when any is
+    # missing the app uses the log-only gateway and no real money
+    # moves. The owner must create the Paymob merchant account and
+    # copy these four values from the Paymob dashboard (open
+    # decision); secrets live ONLY in the environment.
+    paymob_api_key: str | None = None
+    paymob_integration_id: str | None = None
+    paymob_iframe_id: str | None = None
+    paymob_hmac_secret: str | None = None
 
 
 settings = Settings()
