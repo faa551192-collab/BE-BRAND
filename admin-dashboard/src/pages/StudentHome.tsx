@@ -80,17 +80,17 @@ function Ring({
             strokeDashoffset={offset}
           />
         </svg>
-        <span className="absolute inset-0 flex items-center justify-center text-lg font-extrabold text-slate-900 ltr" dir="ltr">
+        <span className="absolute inset-0 flex items-center justify-center text-lg font-extrabold text-text ltr" dir="ltr">
           {value === null ? '—' : `${shown}%`}
         </span>
       </div>
-      <span className="mt-2 text-xs font-medium text-slate-500">{label}</span>
+      <span className="mt-2 text-xs font-medium text-muted">{label}</span>
     </div>
   )
 }
 
 function scoreColor(percentage: number | null): string {
-  if (percentage === null) return 'bg-slate-200'
+  if (percentage === null) return 'bg-surface-muted'
   if (percentage >= 85) return 'bg-emerald-500'
   if (percentage >= 60) return 'bg-amber-500'
   return 'bg-rose-500'
@@ -236,7 +236,7 @@ export default function StudentHome() {
                 : 'سجّل حضورك النهارده وابدأ سلسلتك'}
             </p>
           </div>
-          <div className="flex items-center gap-2 rounded-2xl bg-white/15 px-4 py-3">
+          <div className="flex items-center gap-2 rounded-2xl bg-surface/15 px-4 py-3">
             <Flame className="h-8 w-8 text-amber-300" />
             <div>
               <p className="text-2xl font-extrabold leading-6 ltr" dir="ltr">{streak}</p>
@@ -259,14 +259,14 @@ export default function StudentHome() {
           />
         </Card>
         <Card className="flex flex-col items-center justify-center p-5">
-          <BookOpen className="h-7 w-7 text-indigo-600" />
-          <p className="mt-2 text-2xl font-extrabold text-slate-900 ltr" dir="ltr">{groups.length}</p>
-          <p className="text-xs font-medium text-slate-500">مجموعاتي</p>
+          <BookOpen className="h-7 w-7 text-accent" />
+          <p className="mt-2 text-2xl font-extrabold text-text ltr" dir="ltr">{groups.length}</p>
+          <p className="text-xs font-medium text-muted">مجموعاتي</p>
         </Card>
         <Card className="flex flex-col items-center justify-center p-5">
           <PlayCircle className="h-7 w-7 text-fuchsia-600" />
-          <p className="mt-2 text-2xl font-extrabold text-slate-900 ltr" dir="ltr">{lessons.length}</p>
-          <p className="text-xs font-medium text-slate-500">دروس فيديو</p>
+          <p className="mt-2 text-2xl font-extrabold text-text ltr" dir="ltr">{lessons.length}</p>
+          <p className="text-xs font-medium text-muted">دروس فيديو</p>
         </Card>
       </div>
 
@@ -274,23 +274,23 @@ export default function StudentHome() {
         {/* My groups */}
         <Card className="p-5">
           <div className="mb-3 flex items-center gap-2">
-            <BookOpen className="h-5 w-5 text-indigo-600" />
-            <h2 className="font-bold text-slate-900">مجموعاتي</h2>
+            <BookOpen className="h-5 w-5 text-accent" />
+            <h2 className="font-bold text-text">مجموعاتي</h2>
           </div>
           {groups.length === 0 ? (
             <EmptyState message="لسه مش مسجَّل في أي مجموعة — اطلب من المدرّس يضيفك لمجموعة." />
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {groups.map((g) => (
                 <li key={g.id} className="flex items-center justify-between py-3">
                   <div>
-                    <p className="font-medium text-slate-800">{g.name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="font-medium text-text">{g.name}</p>
+                    <p className="text-xs text-muted">
                       {g.grade_level}
                       {g.schedule_note ? ` · ${g.schedule_note}` : ''}
                     </p>
                   </div>
-                  <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                  <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-semibold text-accent-soft-text">
                     {g.student_count} طالب
                   </span>
                 </li>
@@ -303,7 +303,7 @@ export default function StudentHome() {
         <Card className="p-5">
           <div className="mb-3 flex items-center gap-2">
             <Trophy className="h-5 w-5 text-amber-500" />
-            <h2 className="font-bold text-slate-900">أحدث درجاتي</h2>
+            <h2 className="font-bold text-text">أحدث درجاتي</h2>
             {average !== null && (
               <span className="ms-auto rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ltr" dir="ltr">
                 المتوسط {average}%
@@ -317,13 +317,13 @@ export default function StudentHome() {
               {results.map((r) => (
                 <li key={r.id}>
                   <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium text-slate-800">{r.exam_date ?? ''}</span>
-                    <span className="font-bold text-slate-900 ltr" dir="ltr">
+                    <span className="font-medium text-text">{r.exam_date ?? ''}</span>
+                    <span className="font-bold text-text ltr" dir="ltr">
                       {r.marks} / {r.total_marks}
                       {r.percentage !== null ? ` · ${r.percentage}%` : ''}
                     </span>
                   </div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
+                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-muted">
                     <div
                       className={`h-full rounded-full ${scoreColor(r.percentage)}`}
                       style={{ width: `${r.percentage ?? 0}%` }}
@@ -340,17 +340,17 @@ export default function StudentHome() {
       <Card className="mt-6 p-5">
         <div className="mb-3 flex items-center gap-2">
           <PlayCircle className="h-5 w-5 text-fuchsia-600" />
-          <h2 className="font-bold text-slate-900">دروسي — فيديوهات مجموعاتي</h2>
+          <h2 className="font-bold text-text">دروسي — فيديوهات مجموعاتي</h2>
         </div>
         {lessons.length === 0 ? (
           <EmptyState message="لسه مفيش دروس فيديو لمجموعاتك — المدرّس بينزلها هنا." />
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-border">
             {lessons.map((m) => (
               <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div>
-                  <p className="font-medium text-slate-800">{m.title}</p>
-                  <p className="text-xs text-slate-500">
+                  <p className="font-medium text-text">{m.title}</p>
+                  <p className="text-xs text-muted">
                     {m.group_name ?? 'عام'}
                     {m.file_size_bytes > 0
                       ? ` · ${(m.file_size_bytes / 1024 / 1024).toFixed(1)} MB`
@@ -371,8 +371,8 @@ export default function StudentHome() {
       {/* My fees (Phase 13): what I paid and what I still owe. */}
       <Card className="mt-6 p-5">
         <div className="mb-3 flex items-center gap-2">
-          <Wallet className="h-5 w-5 text-indigo-600" />
-          <h2 className="font-bold text-slate-900">رسومي</h2>
+          <Wallet className="h-5 w-5 text-accent" />
+          <h2 className="font-bold text-text">رسومي</h2>
           <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
             المتبقي عليّ: {formatEgp(fees.reduce((s, f) => s + f.balance, 0))}
           </span>
@@ -381,26 +381,26 @@ export default function StudentHome() {
           <EmptyState message="لا توجد رسوم مسجلة عليك بعد." />
         ) : (
           <div>
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-border">
               {fees.map((f) => (
                 <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="text-slate-700">
+                  <span className="text-text">
                     {f.description ?? 'رسوم'}
                     {f.due_date ? ` · تستحق ${f.due_date}` : ''}
                   </span>
-                  <span className="font-bold text-slate-900 ltr" dir="ltr">
+                  <span className="font-bold text-text ltr" dir="ltr">
                     {formatEgp(f.amount)} · مدفوع {formatEgp(f.paid)} · متبقي {formatEgp(f.balance)}
                   </span>
                 </li>
               ))}
             </ul>
             {payments.length > 0 && (
-              <div className="mt-3 border-t border-slate-100 pt-3">
-                <h3 className="mb-2 text-sm font-bold text-slate-800">سجل مدفوعاتي</h3>
-                <ul className="divide-y divide-slate-100">
+              <div className="mt-3 border-t border-border pt-3">
+                <h3 className="mb-2 text-sm font-bold text-text">سجل مدفوعاتي</h3>
+                <ul className="divide-y divide-border">
                   {payments.map((p) => (
                     <li key={p.id} className="flex items-center justify-between py-1.5 text-sm">
-                      <span className="text-slate-600">
+                      <span className="text-muted">
                         {p.method} · {p.received_at.slice(0, 10)}
                       </span>
                       <span className="font-bold text-emerald-700 ltr" dir="ltr">
@@ -419,18 +419,18 @@ export default function StudentHome() {
       <Card className="mt-6 p-5">
         <div className="mb-3 flex items-center gap-2">
           <CalendarCheck className="h-5 w-5 text-emerald-600" />
-          <h2 className="font-bold text-slate-900">حضوري الأخير</h2>
-          <span className="ms-auto rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+          <h2 className="font-bold text-text">حضوري الأخير</h2>
+          <span className="ms-auto rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
             الحضور {pct(attendanceRate)}
           </span>
         </div>
         {records.length === 0 ? (
           <EmptyState message="لسه مفيش جلسات حضور مسجلة ليك." />
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-border">
             {records.slice(0, 5).map((r) => (
               <li key={r.id} className="flex items-center justify-between py-2 text-sm">
-                <span className="text-slate-700">
+                <span className="text-text">
                   {r.session_date} · {r.group_name ?? ''}
                 </span>
                 <span
@@ -450,7 +450,7 @@ export default function StudentHome() {
         )}
       </Card>
 
-      <p className="mt-6 flex items-center gap-2 text-center text-xs text-slate-400">
+      <p className="mt-6 flex items-center gap-2 text-center text-xs text-faint">
         <Star className="h-4 w-4 text-amber-400" />
         درجاتك وحضورك ودروسك هنا بس — مفيش حد غيرك بيشوف صفحتك دي.
       </p>
