@@ -216,7 +216,7 @@ export default function Platform() {
 
       <Card className="mt-6 p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <h2 className="font-bold text-slate-900">{t.organizations}</h2>
+          <h2 className="font-bold text-text">{t.organizations}</h2>
           <div className="ms-auto flex flex-wrap items-center gap-2">
             <Input
               placeholder={t.search}
@@ -249,7 +249,7 @@ export default function Platform() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 text-start text-slate-500">
+                  <tr className="border-b border-border text-start text-muted">
                     <th className="py-2 text-start font-medium">{t.organization}</th>
                     <th className="py-2 text-start font-medium">{t.plan}</th>
                     <th className="py-2 text-start font-medium">{t.orgStatus}</th>
@@ -259,13 +259,13 @@ export default function Platform() {
                 </thead>
                 <tbody>
                   {orgs.items.map((row) => (
-                    <tr key={row.organization_id} className="border-b border-slate-50">
-                      <td className="py-2 font-medium text-slate-800">{row.name}</td>
-                      <td className="py-2 text-slate-600">{row.plan_name}</td>
-                      <td className="py-2 text-slate-600">
+                    <tr key={row.organization_id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{row.name}</td>
+                      <td className="py-2 text-muted">{row.plan_name}</td>
+                      <td className="py-2 text-muted">
                         {t[STATUS_LABEL[row.subscription_status]] ?? row.subscription_status}
                       </td>
-                      <td className="py-2 text-slate-600 ltr" dir="ltr">
+                      <td className="py-2 text-muted ltr" dir="ltr">
                         {row.students_count}
                       </td>
                       <td className="py-2">
@@ -287,7 +287,7 @@ export default function Platform() {
 
       {editing && (
         <Card className="mt-6 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">
+          <h2 className="mb-4 font-bold text-text">
             {t.subscriptionFor} — {editing.name}
           </h2>
           {saveError && <ErrorBox message={saveError} />}
@@ -324,14 +324,14 @@ export default function Platform() {
 
       <Card className="mt-6 p-5">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-bold text-slate-900">{t.plans}</h2>
+          <h2 className="font-bold text-text">{t.plans}</h2>
           <Button variant="secondary" onClick={() => setShowNewPlan((v) => !v)}>
             {t.createPlan}
           </Button>
         </div>
         {planError && <ErrorBox message={planError} />}
         {showNewPlan && (
-          <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4 sm:grid-cols-2">
+          <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
             <Field label={t.planName}>
               <Input
                 value={newPlan.name}
@@ -387,7 +387,7 @@ export default function Platform() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-100 text-start text-slate-500">
+                <tr className="border-b border-border text-start text-muted">
                   <th className="py-2 text-start font-medium">{t.planName}</th>
                   <th className="py-2 text-start font-medium">{t.priceMonthly}</th>
                   <th className="py-2 text-start font-medium">{t.trialDays}</th>
@@ -397,25 +397,25 @@ export default function Platform() {
               </thead>
               <tbody>
                 {plans.map((p) => (
-                  <tr key={p.id} className="border-b border-slate-50">
-                    <td className="py-2 font-medium text-slate-800">
+                  <tr key={p.id} className="border-b border-border">
+                    <td className="py-2 font-medium text-text">
                       {p.name}
                       {p.is_default && (
-                        <span className="ms-2 rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
+                        <span className="ms-2 rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent-soft-text">
                           {t.planDefault}
                         </span>
                       )}
                       {!p.is_active && (
-                        <span className="ms-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                        <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
                           {t.statusSuspended}
                         </span>
                       )}
                     </td>
-                    <td className="py-2 text-slate-600">{formatEgp(p.price_monthly_piasters)}</td>
-                    <td className="py-2 text-slate-600 ltr" dir="ltr">
+                    <td className="py-2 text-muted">{formatEgp(p.price_monthly_piasters)}</td>
+                    <td className="py-2 text-muted ltr" dir="ltr">
                       {p.trial_days}
                     </td>
-                    <td className="py-2 text-slate-600 ltr" dir="ltr">
+                    <td className="py-2 text-muted ltr" dir="ltr">
                       {p.max_students ?? '∞'} / {p.max_groups ?? '∞'} / {p.max_teachers ?? '∞'} /{' '}
                       {p.max_video_lessons ?? '∞'}
                     </td>
