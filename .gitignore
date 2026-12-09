@@ -44,3 +44,9 @@ Thumbs.db
 *.p12
 credentials.json
 secrets/
+
+# Playwright e2e (Phase H5)
+admin-dashboard/e2e/.seed.json
+admin-dashboard/test-results/
+admin-dashboard/playwright-report/
+admin-dashboard/playwright/.cache/
