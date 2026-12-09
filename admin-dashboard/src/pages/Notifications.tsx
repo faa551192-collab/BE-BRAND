@@ -1,49 +1,47 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { toast } from 'sonner'
 import { Bell, CheckCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import type { NotificationItem, Page } from '../lib/types'
-import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { useMarkAllRead, useNotifications } from '../lib/queries'
+import type { NotificationItem } from '../lib/types'
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorBox,
+  PageHeader,
+  SkeletonRows,
+} from '../components/ui'
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useLang } from '../lib/i18n'
+import { formatDateTime } from '../lib/format'
 
 /**
  * Notifications page (Phase 13): the caller's own notifications,
  * newest first, with an unread-only filter, pagination, mark-one-read
  * on click, and mark-all-read. Everything comes from the real API;
  * the backend only ever returns the caller's own rows.
+ *
+ * Phase H1: the list is a cached query (revisit within 30s renders
+ * instantly, no spinner), and mark-all-read is optimistic — the chips
+ * disappear the moment the button is tapped, rolling back only if the
+ * server refuses.
  */
 export default function Notifications() {
   const { org } = useAuth()
-  const { t } = useLang()
-  const [items, setItems] = useState<NotificationItem[]>([])
-  const [total, setTotal] = useState(0)
+  const { t, lang } = useLang()
   const [page, setPage] = useState(1)
   const [unreadOnly, setUnreadOnly] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
 
   const orgId = org?.organizationId
-
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const data = await api<Page<NotificationItem>>(
-        `/notifications${qs({ organization_id: orgId, unread_only: unreadOnly ? 1 : null, page, per_page: 20 })}`,
-      )
-      setItems(data.items)
-      setTotal(data.total)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, unreadOnly, page])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const { data, isPending: loading, isError, error, refetch } = useNotifications(orgId, {
+    unreadOnly,
+    page,
+  })
+  const items: NotificationItem[] = data?.items ?? []
+  const total = data?.total ?? 0
+  const markAllRead = useMarkAllRead(orgId)
 
   const markRead = async (id: string) => {
     if (!orgId) return
@@ -51,32 +49,41 @@ export default function Notifications() {
       await api(`/notifications/${id}/read${qs({ organization_id: orgId })}`, {
         method: 'PATCH',
       })
-      setItems((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
-      )
+      // Keep the single-item flow simple: refresh the cached page.
+      await refetch()
     } catch {
       // Non-critical; the item just stays unread.
     }
   }
 
-  const markAll = async () => {
+  const markAll = () => {
     if (!orgId) return
-    try {
-      await api(`/notifications/read-all${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-      })
-      setItems((prev) => prev.map((n) => ({ ...n, is_read: true })))
-    } catch {
-      // Non-critical; the items just stay unread.
-    }
+    // Phase H4: transient Sonner confirmation for mark-all-read.
+    markAllRead.mutate(undefined, {
+      onSuccess: () => toast.success('تم تعليم الكل كمقروء'),
+    })
   }
 
   if (!orgId) {
     return <PageHeader title={t.notifications} subtitle={t.noOrganization} />
   }
 
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => void load()} />
+  if (loading)
+    return (
+      <div>
+        <PageHeader title={t.notifications} subtitle={t.unread} />
+        <Card className="p-4">
+          <SkeletonRows rows={5} />
+        </Card>
+      </div>
+    )
+  if (isError)
+    return (
+      <ErrorBox
+        message={error instanceof Error ? error.message : 'خطأ غير معروف'}
+        onRetry={() => void refetch()}
+      />
+    )
 
   const totalPages = Math.max(1, Math.ceil(total / 20))
 
@@ -84,24 +91,20 @@ export default function Notifications() {
     <div>
       <PageHeader title={t.notifications} subtitle={`${total} · ${t.unread}`} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Button
-          variant={unreadOnly ? 'primary' : 'secondary'}
-          onClick={() => {
-            setUnreadOnly(true)
+        {/* Phase H4: the All/Unread filter is a Radix Tabs control now —
+            arrow-key movement between tabs and aria-selected come free. */}
+        <Tabs
+          value={unreadOnly ? 'unread' : 'all'}
+          onValueChange={(v) => {
+            setUnreadOnly(v === 'unread')
             setPage(1)
           }}
         >
-          {t.unread}
-        </Button>
-        <Button
-          variant={!unreadOnly ? 'primary' : 'secondary'}
-          onClick={() => {
-            setUnreadOnly(false)
-            setPage(1)
-          }}
-        >
-          {t.viewAll}
-        </Button>
+          <TabsList>
+            <TabsTrigger value="all">{t.viewAll}</TabsTrigger>
+            <TabsTrigger value="unread">{t.unread}</TabsTrigger>
+          </TabsList>
+        </Tabs>
         <Button variant="secondary" onClick={() => void markAll()} className="ms-auto">
           <CheckCheck className="h-4 w-4" /> {t.markAllRead}
         </Button>
@@ -118,23 +121,23 @@ export default function Notifications() {
               <button
                 type="button"
                 onClick={() => void markRead(n.id)}
-                className={`block w-full rounded-2xl border p-4 text-start transition hover:bg-slate-50 ${
+                className={`block w-full rounded-2xl border p-4 text-start transition hover:bg-surface-muted ${
                   n.is_read
-                    ? 'border-slate-200 bg-white opacity-70'
-                    : 'border-indigo-200 bg-indigo-50/60'
+                    ? 'border-border bg-surface opacity-70'
+                    : 'border-accent/30 bg-accent-soft/60'
                 }`}
               >
                 <span className="flex items-start gap-3">
-                  <Bell className="mt-0.5 h-5 w-5 shrink-0 text-indigo-600" />
+                  <Bell className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-bold text-slate-900">{n.title}</span>
-                    <span className="mt-0.5 block text-sm text-slate-600">{n.body}</span>
-                    <span className="mt-1 block text-xs text-slate-400 ltr" dir="ltr">
-                      {new Date(n.created_at).toLocaleString()}
+                    <span className="block font-bold text-text">{n.title}</span>
+                    <span className="mt-0.5 block text-sm text-muted">{n.body}</span>
+                    <span className="mt-1 block text-xs text-faint ltr" dir="ltr">
+                      {formatDateTime(n.created_at, lang)}
                     </span>
                   </span>
                   {!n.is_read && (
-                    <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                    <span className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-white">
                       {t.unread}
                     </span>
                   )}
@@ -153,7 +156,7 @@ export default function Notifications() {
           >
             {t.previous}
           </Button>
-          <span className="text-slate-600">
+          <span className="text-muted">
             {t.page} {page} {t.of} {totalPages}
           </span>
           <Button
