@@ -164,9 +164,25 @@ async def login(
     email_key = f"email:{payload.email.strip().lower()}"
     ip = request.client.host if request.client else "unknown"
     ip_key = f"ip:{ip}"
-    if is_login_locked(
+    locked_by_account = is_login_locked(
         email_key, max_failures=settings.login_max_failures_per_account
-    ) or is_login_locked(ip_key, max_failures=settings.login_max_failures_per_ip):
+    )
+    locked_by_ip = is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    )
+    if locked_by_account or locked_by_ip:
+        # Phase C: a lockout is a security event — record it in the
+        # audit log (append-only) before refusing. No email or IP is
+        # stored in the details, only which counter tripped.
+        await log_audit(
+            session,
+            action="auth.login_locked",
+            target_type="user",
+            details={
+                "locked_by": "account" if locked_by_account else "ip"
+            },
+        )
+        await session.commit()
         raise ApiError(
             429, "rate_limited", "Too many failed attempts. Try again later."
         )
