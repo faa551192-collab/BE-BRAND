@@ -15,6 +15,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import settings
 from app.db import engine
 from app.errors import ApiError
+from app.logging_config import RequestIdMiddleware, configure_logging
+from app.sentry_config import init_sentry
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
 from app.routers import exams as exams_router
@@ -28,6 +30,11 @@ from app.routers import reports as reports_router
 from app.routers import stream as stream_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
+
+# Phase B (reliability): structured JSON logs for every line the app
+# emits, and Sentry error tracking — off unless SENTRY_DSN is set.
+configure_logging(settings.log_level)
+init_sentry(settings.sentry_dsn, settings.sentry_environment)
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
 
@@ -49,6 +56,11 @@ if settings.cors_allow_origins.strip():
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+# Request IDs (Phase B): added after CORS so it is the outermost
+# middleware — it sees every request, including CORS preflights, and
+# logs one JSON line per request.
+app.add_middleware(RequestIdMiddleware)
 
 
 @app.exception_handler(ApiError)
@@ -131,7 +143,15 @@ app.include_router(subscriptions_router.org_router, prefix="/api/v1")
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "app": settings.app_name}
+    # Liveness only (fast, no database round-trip): the process is up
+    # and serving. /health/db below is the readiness check that also
+    # proves the database is reachable. `version` lets operators and
+    # the frontend confirm which release is running.
+    return {
+        "status": "ok",
+        "app": settings.app_name,
+        "version": settings.app_version,
+    }
 
 
 @app.get("/health/db")
