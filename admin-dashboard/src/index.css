@@ -1,6 +1,68 @@
 @import "tailwindcss";
 
-@theme {
+/* Dark-mode variant (Phase H4): Tailwind v4 needs this line so the
+   `dark:` prefix follows the `.dark` class on <html> (class strategy),
+   not the OS media query. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens (Phase H4): every color the app uses is a token with a
+ * light value and a dark value. Components use token names
+ * (bg-surface, text-text, border-border…) and never a raw slate hex,
+ * so the whole app flips theme by toggling one class on <html>.
+ */
+:root {
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --surface-muted: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --faint: #94a3b8;
+  --accent: #4f46e5;
+  --accent-strong: #4338ca;
+  --accent-soft: #eef2ff;
+  --accent-soft-text: #4338ca;
+  --danger: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-soft: #fef2f2;
+  --success: #16a34a;
+}
+
+.dark {
+  --background: #0f172a;
+  --surface: #1e293b;
+  --surface-muted: #0f172a;
+  --border: #334155;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --faint: #64748b;
+  --accent: #818cf8;
+  --accent-strong: #6366f1;
+  --accent-soft: #1e1b4b;
+  --accent-soft-text: #a5b4fc;
+  --danger: #f87171;
+  --danger-strong: #ef4444;
+  --danger-soft: #450a0a;
+  --success: #4ade80;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-text: var(--accent-soft-text);
+  --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
   --font-sans: "Alexandria", "Outfit", ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -9,8 +71,8 @@ html {
 }
 
 body {
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--background);
+  color: var(--text);
 }
 
 /* Numbers and Latin text stay LTR-shaped even inside RTL layout. */
@@ -25,6 +87,39 @@ body {
   height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--border);
   border-radius: 8px;
+}
+
+/*
+ * Page enter (Phase H4): the 0.2s fade + rise on page mount, in plain
+ * CSS — no animation library needed for this one effect.
+ */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: page-enter 0.2s ease-out;
+}
+
+/*
+ * Reduced motion (Phase H4): when the OS says the user prefers less
+ * motion, all CSS transitions/animations collapse to instant.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
