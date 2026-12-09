@@ -31,6 +31,11 @@ async def require_org_member(
 ) -> OrganizationMembership:
     """Any-role membership of the caller in this organization, else a
     generic 403 (no existence leak)."""
+    # Phase 15 (RLS): scope the session to the claimed org BEFORE the
+    # membership lookup (same reasoning as require_org_access).
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
     result = await session.execute(
         select(OrganizationMembership).where(
             OrganizationMembership.user_id == user_id,
@@ -71,14 +76,41 @@ async def load_org_row(
     - Row exists but belongs to another organization -> generic 403
       (the caller must not learn it exists).
     - Row belongs to this organization -> the row.
+
+    Phase 15 (RLS): the org context is set first, so the first lookup
+    only ever sees this organization's rows. When it finds nothing,
+    the 404-vs-403 distinction is preserved with a second lookup
+    under the platform sentinel (server-side only, never from a
+    client): a row found there exists in another organization (403),
+    otherwise it exists nowhere (404). A cross-org row found by the
+    sentinel lookup is expunged immediately so it never stays in the
+    session's identity map, and the org context is restored before
+    returning or raising.
     """
+    from app.rls import set_org_context, set_platform_context
+
+    await set_org_context(session, organization_id)
     row = await session.get(model, row_id)
-    if row is None:
-        raise ApiError(404, "not_found", "Resource not found.")
-    if row.organization_id != organization_id:
+    if row is not None:
+        if row.organization_id != organization_id:
+            # Unreachable while RLS is on (the row would be hidden),
+            # kept as a backstop if RLS is ever disabled.
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission for this resource.",
+            )
+        return row
+    await set_platform_context(session)
+    try:
+        other = await session.get(model, row_id)
+    finally:
+        await set_org_context(session, organization_id)
+    if other is not None:
+        session.expunge(other)
         raise ApiError(
             403,
             "forbidden",
             "You do not have permission for this resource.",
         )
-    return row
+    raise ApiError(404, "not_found", "Resource not found.")
