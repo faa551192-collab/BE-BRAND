@@ -1,0 +1,25 @@
+"""Background-job worker entrypoint (Phase D).
+
+Run with:  python -m worker
+(or:        arq app.jobs.WorkerSettings)
+
+The worker pulls jobs off the Redis queue (``REDIS_URL`` env var,
+default redis://localhost:6379/0) and runs them. It is a separate
+process from the API server — the API only enqueues. Keep it running
+in production (e.g. as a second process on the host, or a worker
+dyno/service next to the API).
+"""
+
+import asyncio
+
+from arq import run_worker
+
+from app.jobs import WorkerSettings
+
+
+def main() -> None:
+    asyncio.run(run_worker(WorkerSettings))
+
+
+if __name__ == "__main__":
+    main()
