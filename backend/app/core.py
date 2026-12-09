@@ -81,12 +81,15 @@ from app.models import (
     GuardianLink,
     LearningMaterial,
     Notification,
+    NotificationPreference,
     OrganizationMembership,
     Payment,
+    PaymentIntent,
     Student,
     StudentLink,
     User,
 )
+from app.payment_gateways import GatewayError, get_payment_gateway
 from app.signed_urls import sign_watch_token
 from app.subscriptions import (
     check_limit,
@@ -2035,6 +2038,27 @@ async def update_attendance(
     )
 
 
+async def _paginate_students(
+    session: AsyncSession, stmt, *, page: int, per_page: int
+) -> tuple[list, int]:
+    """Total + one page of students, paginated in SQL. The summary
+    endpoints used to load EVERY student into memory and slice in
+    Python — with thousands of students, every page request loaded
+    the whole org. Now the database does the paging (COUNT for the
+    total, OFFSET/LIMIT for the page)."""
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    page_students = (
+        await session.execute(
+            stmt.offset((page - 1) * per_page).limit(per_page)
+        )
+    ).scalars().all()
+    return page_students, total
+
+
 async def attendance_summary(
     session: AsyncSession,
     *,
@@ -2074,7 +2098,8 @@ async def attendance_summary(
         student=student,
     )
     if student is not None:
-        students = [student]
+        total = 1
+        page_students = [student] if page == 1 else []
     elif group is not None:
         enrolled = await _enrolled_student_ids(
             session, organization_id, group.id
@@ -2091,15 +2116,18 @@ async def attendance_summary(
             enrolled &= {linked} if linked is not None else set()
         if not enrolled:
             return [], 0
-        students = (
-            await session.execute(
-                select(Student).where(
-                    Student.organization_id == organization_id,
-                    Student.id.in_(enrolled),
-                    Student.deleted_at.is_(None),
-                )
+        stmt = (
+            select(Student)
+            .where(
+                Student.organization_id == organization_id,
+                Student.id.in_(enrolled),
+                Student.deleted_at.is_(None),
             )
-        ).scalars().all()
+            .order_by(Student.created_at.desc())
+        )
+        page_students, total = await _paginate_students(
+            session, stmt, page=page, per_page=per_page
+        )
     else:
         stmt = scoped_select(Student, organization_id)
         if role == "TEACHER":
@@ -2123,11 +2151,10 @@ async def attendance_summary(
             if linked is None:
                 return [], 0
             stmt = stmt.where(Student.id == linked)
-        students = (
-            await session.execute(stmt.order_by(Student.created_at.desc()))
-        ).scalars().all()
-    total = len(students)
-    page_students = students[(page - 1) * per_page : page * per_page]
+        stmt = stmt.order_by(Student.created_at.desc())
+        page_students, total = await _paginate_students(
+            session, stmt, page=page, per_page=per_page
+        )
     if not page_students:
         return [], total
     counts_stmt = (
@@ -3068,7 +3095,8 @@ async def grades_summary(
         student=student,
     )
     if student is not None:
-        students = [student]
+        total = 1
+        page_students = [student] if page == 1 else []
     elif group is not None:
         enrolled = await _enrolled_student_ids(
             session, organization_id, group.id
@@ -3085,15 +3113,18 @@ async def grades_summary(
             enrolled &= {linked} if linked is not None else set()
         if not enrolled:
             return [], 0
-        students = (
-            await session.execute(
-                select(Student).where(
-                    Student.organization_id == organization_id,
-                    Student.id.in_(enrolled),
-                    Student.deleted_at.is_(None),
-                )
+        stmt = (
+            select(Student)
+            .where(
+                Student.organization_id == organization_id,
+                Student.id.in_(enrolled),
+                Student.deleted_at.is_(None),
             )
-        ).scalars().all()
+            .order_by(Student.created_at.desc())
+        )
+        page_students, total = await _paginate_students(
+            session, stmt, page=page, per_page=per_page
+        )
     else:
         stmt = scoped_select(Student, organization_id)
         if role == "TEACHER":
@@ -3117,11 +3148,10 @@ async def grades_summary(
             if linked is None:
                 return [], 0
             stmt = stmt.where(Student.id == linked)
-        students = (
-            await session.execute(stmt.order_by(Student.created_at.desc()))
-        ).scalars().all()
-    total = len(students)
-    page_students = students[(page - 1) * per_page : page * per_page]
+        stmt = stmt.order_by(Student.created_at.desc())
+        page_students, total = await _paginate_students(
+            session, stmt, page=page, per_page=per_page
+        )
     if not page_students:
         return [], total
     results_stmt = (
@@ -3194,7 +3224,7 @@ async def grades_summary(
 
 # --- fees & payments (Phase 9) ----------------------------------------------
 
-_FINANCE_METHODS = {"cash", "transfer", "other"}
+_FINANCE_METHODS = {"cash", "transfer", "other", "online"}
 _FEE_STATUSES = {"unpaid", "partial", "paid"}
 
 
@@ -3585,6 +3615,233 @@ async def get_fee(
     return _fee_out(
         fee, paid_map.get(fee.id, 0), names.get(fee.student_id)
     )
+
+
+async def create_online_checkout(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+    gateway=None,
+) -> dict:
+    """Start an online checkout for one fee's REMAINING balance (POST
+    /fees/{id}/checkout-online). Scope is the same as reading the fee
+    (OWNER/ADMIN any fee; STUDENT own; PARENT a child's fee — via
+    ``get_fee``). The gateway is called FIRST with order_ref = the
+    new intent id; the intent row is created only after the gateway
+    returns a checkout URL, so a gateway failure leaves no orphan
+    row. A fee with nothing left to pay is a 409. The customer pays
+    exactly the remaining balance — never more, never less.
+    ``gateway`` is for tests (a fake); production uses
+    ``get_payment_gateway()``."""
+    fee_out = await get_fee(
+        session, user=user, organization_id=organization_id, fee_id=fee_id
+    )
+    remaining = fee_out["balance"]
+    if remaining <= 0:
+        raise ApiError(
+            409, "conflict", "This fee has nothing left to pay."
+        )
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    student = await load_org_row(
+        session, Student, fee.student_id, organization_id
+    )
+    chosen = gateway if gateway is not None else get_payment_gateway()
+    intent_id = uuid.uuid4()
+    try:
+        checkout = await chosen.create_checkout(
+            amount_piasters=remaining,
+            currency=fee.currency,
+            order_ref=str(intent_id),
+            customer_name=student.full_name,
+            customer_email=user.email,
+            customer_phone=user.phone,
+        )
+    except GatewayError as exc:
+        raise ApiError(
+            502, "gateway_error", f"Payment gateway failed: {exc}"
+        ) from exc
+    intent = PaymentIntent(
+        id=intent_id,
+        organization_id=organization_id,
+        fee_id=fee.id,
+        student_id=fee.student_id,
+        amount=remaining,
+        currency=fee.currency,
+        gateway=chosen.name,
+        gateway_order_id=checkout.gateway_order_id,
+        status="pending",
+        payment_url=checkout.payment_url,
+        requested_by_user_id=user.id,
+    )
+    session.add(intent)
+    await session.commit()
+    return {
+        "payment_intent_id": intent.id,
+        "fee_id": fee.id,
+        "amount": remaining,
+        "currency": fee.currency,
+        "gateway": chosen.name,
+        "payment_url": checkout.payment_url,
+        "gateway_order_id": checkout.gateway_order_id,
+    }
+
+
+async def handle_paymob_webhook(
+    session: AsyncSession,
+    payload: dict,
+    *,
+    gateway=None,
+) -> dict:
+    """Handle one Paymob transaction webhook (POST
+    /payments/webhooks/paymob). The callback is trusted ONLY after
+    its HMAC signature verifies — otherwise anyone could forge a
+    "payment succeeded" message. Steps: verify → parse → find the
+    intent by the gateway order id (locked FOR UPDATE, so concurrent
+    duplicate webhooks serialize) → if already succeeded, return
+    already_processed (idempotent replay) → if not success/pending,
+    mark failed → if the amount/currency mismatches the intent, mark
+    failed (the money is NOT recorded — the payload is kept on the
+    intent for the owner to investigate) → otherwise record the money
+    as an append-only Payment row (method "online", idempotency key
+    ``paymob:<transaction id>``) with an audit log entry and the
+    payment-received notification, and mark the intent succeeded.
+
+    The money was already taken by Paymob, so it MUST be recorded
+    even if the org's subscription would block a manual write (a
+    gateway payment is an external settlement, not a user write) —
+    the Payment row is therefore created directly here, with the same
+    guards as ``record_payment`` (fee locked FOR UPDATE, append-only,
+    audit log, notification). ``gateway`` is for tests (a fake);
+    production uses ``get_payment_gateway()``."""
+    chosen = gateway if gateway is not None else get_payment_gateway()
+    signature = payload.get("hmac")
+    if not chosen.verify_webhook_signature(payload, signature):
+        raise ApiError(
+            401, "unauthorized", "Invalid webhook signature."
+        )
+    try:
+        event = chosen.parse_webhook(payload)
+    except GatewayError as exc:
+        raise ApiError(
+            422, "validation_error", f"Malformed webhook: {exc}"
+        ) from exc
+    if not event["gateway_order_id"]:
+        raise ApiError(
+            422, "validation_error", "Webhook has no order id."
+        )
+    intent = (
+        await session.execute(
+            select(PaymentIntent)
+            .where(
+                PaymentIntent.gateway_order_id
+                == event["gateway_order_id"]
+            )
+            .with_for_update()
+        )
+    ).scalars().first()
+    if intent is None:
+        raise ApiError(404, "not_found", "Unknown gateway order.")
+    intent.webhook_payload = payload
+    if intent.status == "succeeded":
+        await session.commit()
+        return {"status": "already_processed"}
+    if not event["success"] or event["pending"]:
+        intent.status = "failed"
+        await session.commit()
+        return {"status": "failed"}
+    if (
+        event["amount_piasters"] != intent.amount
+        or event["currency"] != intent.currency
+    ):
+        intent.status = "failed"
+        await session.commit()
+        return {"status": "amount_mismatch"}
+    # Idempotency: the Paymob transaction id is the payment's
+    # idempotency key — a replayed webhook finds the existing payment.
+    idempotency_key = f"paymob:{event['gateway_transaction_id']}"
+    existing = (
+        await session.execute(
+            select(Payment).where(
+                Payment.idempotency_key == idempotency_key
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        intent.status = "succeeded"
+        intent.gateway_transaction_id = event["gateway_transaction_id"]
+        await session.commit()
+        return {"status": "already_processed", "payment_id": existing.id}
+    fee = await load_org_row(
+        session, Fee, intent.fee_id, intent.organization_id
+    )
+    await session.execute(
+        select(Fee)
+        .where(
+            Fee.id == fee.id,
+            Fee.organization_id == intent.organization_id,
+        )
+        .with_for_update()
+    )
+    owner_id = (
+        await session.execute(
+            select(OrganizationMembership.user_id).where(
+                OrganizationMembership.organization_id
+                == intent.organization_id,
+                OrganizationMembership.role == "ORGANIZATION_OWNER",
+            )
+        )
+    ).scalars().first()
+    received_by = owner_id or intent.requested_by_user_id
+    payment = Payment(
+        organization_id=intent.organization_id,
+        fee_id=fee.id,
+        student_id=fee.student_id,
+        amount=event["amount_piasters"],
+        currency=event["currency"],
+        method="online",
+        received_by=received_by,
+        idempotency_key=idempotency_key,
+    )
+    session.add(payment)
+    await session.flush()
+    await log_audit(
+        session,
+        action="payments.recorded",
+        actor_user_id=received_by,
+        organization_id=intent.organization_id,
+        target_type="payment",
+        target_id=payment.id,
+        details={
+            "fee_id": str(fee.id),
+            "amount": event["amount_piasters"],
+            "method": "online",
+            "gateway": "paymob",
+            "gateway_transaction_id": event["gateway_transaction_id"],
+        },
+    )
+    names = await _student_names(
+        session, intent.organization_id, {fee.student_id}
+    )
+    student_name = names.get(fee.student_id, "الطالب")
+    await _notify_student_and_parents(
+        session,
+        organization_id=intent.organization_id,
+        student_id=fee.student_id,
+        type="payment_received",
+        title=f"تم استلام دفعة — {_format_egp(event['amount_piasters'])}",
+        body=(
+            f"تم استلام {_format_egp(event['amount_piasters'])} (online) "
+            f"من {student_name}."
+        ),
+        entity_type="payment",
+        entity_id=payment.id,
+    )
+    intent.status = "succeeded"
+    intent.gateway_transaction_id = event["gateway_transaction_id"]
+    await session.commit()
+    return {"status": "succeeded", "payment_id": payment.id}
 
 
 async def record_payment(
@@ -4669,8 +4926,81 @@ async def _notify_student_and_parents(
                 body=body,
                 entity_type=entity_type,
                 entity_id=entity_id,
+                # Phase E: the delivery job needs the student.
+                student_id=student_id,
             )
         )
+
+
+async def get_notification_preference(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    channel: str,
+) -> dict:
+    """The caller's own WhatsApp opt-in for one org (GET
+    /me/notification-preferences). No row = opted OUT. Any org
+    member may ask for their own preference."""
+    if channel != "whatsapp":
+        raise ApiError(422, "validation_error", f"Unknown channel: {channel}")
+    await _resolve_role(session, user, organization_id)
+    row = (
+        await session.execute(
+            select(NotificationPreference).where(
+                NotificationPreference.organization_id == organization_id,
+                NotificationPreference.user_id == user.id,
+                NotificationPreference.channel == channel,
+            )
+        )
+    ).scalars().first()
+    return {
+        "organization_id": organization_id,
+        "channel": channel,
+        "opted_in": bool(row.opted_in) if row else False,
+    }
+
+
+async def set_notification_preference(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    channel: str,
+    opted_in: bool,
+) -> dict:
+    """Set the caller's own WhatsApp opt-in for one org (PUT
+    /me/notification-preferences). Upsert: one row per (user, org,
+    channel). The user id always comes from the token — a caller can
+    never change anyone else's preference."""
+    if channel != "whatsapp":
+        raise ApiError(422, "validation_error", f"Unknown channel: {channel}")
+    await _resolve_role(session, user, organization_id)
+    row = (
+        await session.execute(
+            select(NotificationPreference).where(
+                NotificationPreference.organization_id == organization_id,
+                NotificationPreference.user_id == user.id,
+                NotificationPreference.channel == channel,
+            )
+        )
+    ).scalars().first()
+    if row is None:
+        row = NotificationPreference(
+            organization_id=organization_id,
+            user_id=user.id,
+            channel=channel,
+            opted_in=opted_in,
+        )
+        session.add(row)
+    else:
+        row.opted_in = opted_in
+    await session.commit()
+    return {
+        "organization_id": organization_id,
+        "channel": channel,
+        "opted_in": bool(row.opted_in),
+    }
 
 
 async def list_notifications(
