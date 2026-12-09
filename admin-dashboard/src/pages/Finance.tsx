@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
+import { useLang } from '../lib/i18n'
+import { formatDate } from '../lib/format'
 import { api, newIdempotencyKey, qs } from '../lib/api'
 import {
   formatEgp,
@@ -28,6 +37,7 @@ type Tab = 'fees' | 'arrears' | 'history'
 
 export default function Finance() {
   const { org } = useAuth()
+  const { lang } = useLang()
   const [tab, setTab] = useState<Tab>('fees')
   const [fees, setFees] = useState<Page<Fee> | null>(null)
   const [page, setPage] = useState(1)
@@ -247,7 +257,7 @@ export default function Finance() {
       </div>
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -259,7 +269,7 @@ export default function Finance() {
 
       {showCreate && tab === 'fees' && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-slate-900">إضافة رسم جديد</h2>
+          <h2 className="mb-4 font-bold text-text">إضافة رسم جديد</h2>
           <form onSubmit={createFee} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="الطالب">
               <Select value={feeStudentId} onChange={(e) => setFeeStudentId(e.target.value)} required>
@@ -326,7 +336,7 @@ export default function Finance() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">المبلغ</th>
                       <th className="px-4 py-3 text-start font-medium">المدفوع</th>
@@ -339,14 +349,14 @@ export default function Finance() {
                     {fees.items.map((f) => (
                       <tr
                         key={f.id}
-                        className="cursor-pointer border-b border-slate-100 hover:bg-slate-50"
+                        className="cursor-pointer border-b border-border hover:bg-surface-muted"
                         onClick={() => openFee(f)}
                       >
-                        <td className="px-4 py-3 font-medium text-slate-800">{f.student_name ?? '—'}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(f.amount)}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(f.paid)}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(f.balance)}</td>
-                        <td className="px-4 py-3 text-slate-600">{statusLabel[f.status] ?? f.status}</td>
+                        <td className="px-4 py-3 font-medium text-text">{f.student_name ?? '—'}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(f.amount, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(f.paid, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(f.balance, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{statusLabel[f.status] ?? f.status}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {f.due_date ?? '—'}
                         </td>
@@ -370,12 +380,12 @@ export default function Finance() {
           {arrears && arrears.items.length > 0 ? (
             <>
               <div className="bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-                إجمالي المتأخرات: {formatEgp(arrears.total_outstanding)} · {arrears.total} رسم متأخر
+                إجمالي المتأخرات: {formatEgp(arrears.total_outstanding, lang)} · {arrears.total} رسم متأخر
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">المبلغ</th>
                       <th className="px-4 py-3 text-start font-medium">المدفوع</th>
@@ -385,14 +395,14 @@ export default function Finance() {
                   </thead>
                   <tbody>
                     {arrears.items.map((row) => (
-                      <tr key={row.fee_id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">
+                      <tr key={row.fee_id} className="border-b border-border">
+                        <td className="px-4 py-3 font-medium text-text">
                           {row.student_name ?? '—'}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(row.amount)}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(row.paid)}</td>
-                        <td className="px-4 py-3 text-slate-600">{formatEgp(row.balance)}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.days_overdue ?? '—'}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(row.amount, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(row.paid, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{formatEgp(row.balance, lang)}</td>
+                        <td className="px-4 py-3 text-muted">{row.days_overdue ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -410,12 +420,12 @@ export default function Finance() {
           {history && history.items.length > 0 ? (
             <>
               <div className="bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
-                إجمالي المحصّل (صافي): {formatEgp(history.total_collected)}
+                إجمالي المحصّل (صافي): {formatEgp(history.total_collected, lang)}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">الطالب</th>
                       <th className="px-4 py-3 text-start font-medium">المبلغ</th>
                       <th className="px-4 py-3 text-start font-medium">الطريقة</th>
@@ -424,17 +434,17 @@ export default function Finance() {
                   </thead>
                   <tbody>
                     {history.items.map((p) => (
-                      <tr key={p.id} className="border-b border-slate-100">
-                        <td className="px-4 py-3 font-medium text-slate-800">
+                      <tr key={p.id} className="border-b border-border">
+                        <td className="px-4 py-3 font-medium text-text">
                           {p.student_name ?? '—'}
                         </td>
-                        <td className={`px-4 py-3 ${p.amount < 0 ? 'text-red-600' : 'text-slate-600'}`}>
-                          {formatEgp(p.amount)}
+                        <td className={`px-4 py-3 ${p.amount < 0 ? 'text-danger' : 'text-muted'}`}>
+                          {formatEgp(p.amount, lang)}
                           {p.reversal_of ? ' (مرتجع)' : ''}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{p.method}</td>
+                        <td className="px-4 py-3 text-muted">{p.method}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
-                          {new Date(p.received_at).toLocaleDateString('ar-EG')}
+                          {formatDate(p.received_at, lang)}
                         </td>
                       </tr>
                     ))}
@@ -450,33 +460,24 @@ export default function Finance() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4">
-          <Card className="mt-10 w-full max-w-2xl p-6">
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  رسم {selected.student_name ?? ''} — {formatEgp(selected.amount)}
-                </h2>
-                <p className="text-sm text-slate-500">
-                  المدفوع: {formatEgp(selected.paid)} · المتبقي: {formatEgp(selected.balance)} ·{' '}
-                  {statusLabel[selected.status] ?? selected.status}
-                </p>
-              </div>
-              <button
-                onClick={() => setSelected(null)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                aria-label="إغلاق"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+        <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>
+                رسم {selected.student_name ?? ''} — {formatEgp(selected.amount, lang)}
+              </DialogTitle>
+              <DialogDescription>
+                المدفوع: {formatEgp(selected.paid, lang)} · المتبقي: {formatEgp(selected.balance, lang)} ·{' '}
+                {statusLabel[selected.status] ?? selected.status}
+              </DialogDescription>
+            </DialogHeader>
 
-            <h3 className="mb-2 font-semibold text-slate-900">المدفوعات</h3>
+            <h3 className="mb-2 font-semibold text-text">المدفوعات</h3>
             {payments && payments.items.length > 0 ? (
               <div className="mb-6 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-start text-slate-500">
+                    <tr className="border-b border-border text-start text-muted">
                       <th className="px-3 py-2 text-start font-medium">المبلغ</th>
                       <th className="px-3 py-2 text-start font-medium">الطريقة</th>
                       <th className="px-3 py-2 text-start font-medium">التاريخ</th>
@@ -485,24 +486,24 @@ export default function Finance() {
                   </thead>
                   <tbody>
                     {payments.items.map((p) => (
-                      <tr key={p.id} className="border-b border-slate-100">
-                        <td className={`px-3 py-2 ${p.amount < 0 ? 'text-red-600' : 'text-slate-700'}`}>
-                          {formatEgp(p.amount)}
+                      <tr key={p.id} className="border-b border-border">
+                        <td className={`px-3 py-2 ${p.amount < 0 ? 'text-danger' : 'text-text'}`}>
+                          {formatEgp(p.amount, lang)}
                         </td>
-                        <td className="px-3 py-2 text-slate-600">{p.method}</td>
+                        <td className="px-3 py-2 text-muted">{p.method}</td>
                         <td className="px-3 py-2 ltr text-left" dir="ltr">
-                          {new Date(p.received_at).toLocaleDateString('ar-EG')}
+                          {formatDate(p.received_at, lang)}
                         </td>
                         <td className="px-3 py-2">
                           {p.reversal_of ? (
-                            <span className="text-slate-400">مرتجع</span>
+                            <span className="text-faint">مرتجع</span>
                           ) : (
                             p.amount > 0 && (
                               <button
-                                className="text-sm font-medium text-red-600 hover:underline"
+                                className="text-sm font-medium text-danger hover:underline"
                                 onClick={() => {
                                   const next = window.prompt(
-                                    `مبلغ المرتجع بالجنيه لدفعة ${formatEgp(p.amount)}:`,
+                                    `مبلغ المرتجع بالجنيه لدفعة ${formatEgp(p.amount, lang)}:`,
                                     String(p.amount / 100),
                                   )
                                   if (next !== null && next !== '') {
@@ -525,11 +526,11 @@ export default function Finance() {
                 </table>
               </div>
             ) : (
-              <p className="mb-6 text-sm text-slate-400">لا توجد مدفوعات بعد</p>
+              <p className="mb-6 text-sm text-faint">لا توجد مدفوعات بعد</p>
             )}
 
             <form onSubmit={(e) => void recordPayment(e)}>
-              <h3 className="mb-2 font-semibold text-slate-900">تسجيل دفعة جديدة</h3>
+              <h3 className="mb-2 font-semibold text-text">تسجيل دفعة جديدة</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Field label="المبلغ (جنيه)">
                   <Input
@@ -555,12 +556,12 @@ export default function Finance() {
                   <Button type="submit">تسجيل الدفعة</Button>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
+              <p className="mt-2 text-xs text-faint">
                 كل دفعة تُسجَّل بمفتاح Idempotency فريد — إعادة الإرسال لا تكرر الدفعة.
               </p>
             </form>
-          </Card>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )
