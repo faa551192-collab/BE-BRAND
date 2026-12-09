@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
-from app.auth import get_current_user
+from app.auth import get_current_user, rate_limit_dependency
 from app.db import get_session
 from app.models import User
 
@@ -62,6 +62,7 @@ async def upload_material(
     organization_id: uuid.UUID = Query(...),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("upload_material")),
 ):
     data = await file.read()
     return await core_service.upload_material(
