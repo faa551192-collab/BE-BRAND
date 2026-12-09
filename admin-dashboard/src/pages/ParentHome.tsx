@@ -139,16 +139,16 @@ export default function ParentHome() {
                 <button
                   type="button"
                   onClick={() => setExpanded(open ? null : child.student.id)}
-                  className="flex w-full flex-wrap items-center gap-4 p-5 text-start hover:bg-slate-50"
+                  className="flex w-full flex-wrap items-center gap-4 p-5 text-start hover:bg-surface-muted"
                 >
-                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-100 text-lg font-extrabold text-indigo-700">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-lg font-extrabold text-accent-soft-text">
                     {child.student.full_name.trim().charAt(0)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-lg font-bold text-slate-900">
+                    <span className="block truncate text-lg font-bold text-text">
                       {child.student.full_name}
                     </span>
-                    <span className="block text-xs text-slate-500">
+                    <span className="block text-xs text-muted">
                       {gradeLabel(child.student.grade_level)}
                     </span>
                   </span>
@@ -165,20 +165,20 @@ export default function ParentHome() {
                     المتبقي {formatEgp(child.feesBalance)}
                   </span>
                   <ChevronDown
-                    className={`h-5 w-5 text-slate-400 transition ${open ? 'rotate-180' : ''}`}
+                    className={`h-5 w-5 text-faint transition ${open ? 'rotate-180' : ''}`}
                   />
                 </button>
 
                 {open && (
-                  <div className="border-t border-slate-100 p-5">
+                  <div className="border-t border-border p-5">
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <div>
-                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-800">
+                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
                           <GraduationCap className="h-4 w-4 text-amber-500" />
                           أحدث الدرجات ({child.examsTaken} امتحان)
                         </h3>
                         {child.results.length === 0 ? (
-                          <p className="text-sm text-slate-400">لسه مفيش درجات.</p>
+                          <p className="text-sm text-faint">لسه مفيش درجات.</p>
                         ) : (
                           <ul className="space-y-2">
                             {child.results.map((r) => (
@@ -186,8 +186,8 @@ export default function ParentHome() {
                                 key={r.id}
                                 className="flex items-center justify-between text-sm"
                               >
-                                <span className="text-slate-700">{r.exam_date ?? ''}</span>
-                                <span className="font-bold text-slate-900 ltr" dir="ltr">
+                                <span className="text-text">{r.exam_date ?? ''}</span>
+                                <span className="font-bold text-text ltr" dir="ltr">
                                   {r.marks} / {r.total_marks}
                                   {r.percentage !== null ? ` · ${r.percentage}%` : ''}
                                 </span>
@@ -197,12 +197,12 @@ export default function ParentHome() {
                         )}
                       </div>
                       <div>
-                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-800">
+                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
                           <CalendarCheck className="h-4 w-4 text-emerald-600" />
                           الحضور الأخير ({child.present} / {child.total} جلسة)
                         </h3>
                         {child.records.length === 0 ? (
-                          <p className="text-sm text-slate-400">لسه مفيش جلسات حضور مسجلة.</p>
+                          <p className="text-sm text-faint">لسه مفيش جلسات حضور مسجلة.</p>
                         ) : (
                           <ul className="space-y-2">
                             {child.records.map((r) => (
@@ -210,7 +210,7 @@ export default function ParentHome() {
                                 key={r.id}
                                 className="flex items-center justify-between text-sm"
                               >
-                                <span className="text-slate-700">
+                                <span className="text-text">
                                   {r.session_date} · {r.group_name ?? ''}
                                 </span>
                                 <span
@@ -234,13 +234,13 @@ export default function ParentHome() {
                         )}
                       </div>
                     </div>
-                    <div className="mt-4 border-t border-slate-100 pt-4">
-                      <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-800">
-                        <Wallet className="h-4 w-4 text-indigo-600" />
+                    <div className="mt-4 border-t border-border pt-4">
+                      <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
+                        <Wallet className="h-4 w-4 text-accent" />
                         رسوم {child.student.full_name} — المتبقي {formatEgp(child.feesBalance)}
                       </h3>
                       {child.fees.length === 0 ? (
-                        <p className="text-sm text-slate-400">لسه مفيش رسوم مسجلة.</p>
+                        <p className="text-sm text-faint">لسه مفيش رسوم مسجلة.</p>
                       ) : (
                         <ul className="space-y-2">
                           {child.fees.map((f) => (
@@ -248,11 +248,11 @@ export default function ParentHome() {
                               key={f.id}
                               className="flex flex-wrap items-center justify-between gap-2 text-sm"
                             >
-                              <span className="text-slate-700">
+                              <span className="text-text">
                                 {f.description ?? 'رسوم'}
                                 {f.due_date ? ` · تستحق ${f.due_date}` : ''}
                               </span>
-                              <span className="font-bold text-slate-900 ltr" dir="ltr">
+                              <span className="font-bold text-text ltr" dir="ltr">
                                 {formatEgp(f.amount)} · مدفوع {formatEgp(f.paid)} · متبقي {formatEgp(f.balance)}
                               </span>
                             </li>
@@ -268,7 +268,7 @@ export default function ParentHome() {
         </div>
       )}
 
-      <p className="mt-6 flex items-center gap-2 text-center text-xs text-slate-400">
+      <p className="mt-6 flex items-center gap-2 text-center text-xs text-faint">
         <Users className="h-4 w-4" />
         بتشوف أولادك بس — كل عيلة ليها صفحتها الخاصة.
       </p>
