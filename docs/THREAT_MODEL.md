@@ -62,9 +62,14 @@ data export (CSV/Excel download), audit log reads.
 
 ## 6. Residual risks (accepted for the MVP, tracked)
 
-- **R1 — Row-Level Security is not yet enabled in the MVP.** Isolation relies on
+- **R1 — Row-Level Security is not yet enabled in the MVP.** ~~Isolation relies on
   app-level checks + composite FKs + tests. RLS is planned as an additional
-  layer in Phase 15; it is never the only layer.
+  layer in Phase 15; it is never the only layer.~~ **CLOSED in Phase 15
+  (2026-12-09):** RLS is now enabled and FORCED on all 16 tenant tables
+  (migration `c4d8f2a91b63`, `backend/app/rls.py`); see
+  `docs/PHASE15_QA_SECURITY_AUDIT.md` §2. Two implementation bugs were
+  found and fixed in-phase (pooled-connection context leak; INSERT ...
+  RETURNING also checks USING).
 - **R2 — Single-server deployment.** No WAF, no separate DB host in the first
   deployment. Accepted for the MVP; hardened in Phase 16.
 - **R3 — No automated secret-scanning in CI yet.** Added in Phase 3 (CI) with
