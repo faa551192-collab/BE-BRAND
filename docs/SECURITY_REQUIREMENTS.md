@@ -1,6 +1,8 @@
 # SECURITY_REQUIREMENTS.md — BE BRAND SaaS
 
 **Status: Phase 2 — design (2026-12-07). Each requirement is verified by a test in Phase 4–5 and re-checked in Phase 15.**
+
+**Phase 15 re-check (2026-12-09):** all requirements re-verified — full backend suite 226/226 + frontend 40/40. New in Phase 15: SEC-API-05 extended (per-user 60/min limiter on import/export/reports/audit/upload, D-02); SEC-AUTH-07 denylist expanded 15 → 38 entries (D-09); SEC-API-07 CSV formula injection fixed (D-01); RLS enabled as Layer 3 (D-07/R1 closed). Open items from the Phase 15 defect register: JWT in localStorage (accepted risk, httpOnly cookies + CSRF is a Phase 16 item), frontend tests not in CI, no burned-in video watermark, no homework router. Full register + checklists A/H0: `docs/PHASE15_QA_SECURITY_AUDIT.md`.
 **References (not certifications): OWASP ASVS 5.0.0, OWASP Top 10:2025, OWASP API Security Top 10, NIST SSDF.**
 
 ## Authentication (AUTH)
