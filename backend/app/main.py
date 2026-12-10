@@ -40,6 +40,7 @@ from app.routers import reports as reports_router
 from app.routers import stream as stream_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
+from app.routers import teacher as teacher_router
 
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
@@ -194,6 +195,8 @@ app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(reports_router.audit_router, prefix="/api/v1")
 app.include_router(subscriptions_router.router, prefix="/api/v1")
 app.include_router(subscriptions_router.org_router, prefix="/api/v1")
+app.include_router(teacher_router.router, prefix="/api/v1")
+app.include_router(teacher_router.public_router, prefix="/api/v1")
 
 
 @app.get("/health")
