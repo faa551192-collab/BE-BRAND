@@ -70,8 +70,13 @@ def _unique_order_id() -> str:
     return f"paymob-order-{next(_order_counter)}"
 
 
-def _paymob_transport(captured: list, *, auth_status: int = 200):
-    """Fake Paymob API: auth token, order, payment key."""
+def _paymob_transport(captured: list, *, auth_status: int = 200, inquiry: dict | None = None):
+    """Fake Paymob API: auth token, order, payment key, and the
+    transaction-inquiry GET (Phase 17 Step 4: the webhook handler
+    re-asks Paymob for the transaction before recording money).
+    `inquiry` overrides fields of the canned inquiry response —
+    tests that need Paymob to disagree with the webhook (failed
+    payment, amount mismatch) pass their own values here."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(
@@ -92,6 +97,21 @@ def _paymob_transport(captured: list, *, auth_status: int = 200):
             return httpx.Response(200, json={"id": 987654321})
         if path.endswith("/acceptance/payment_keys"):
             return httpx.Response(200, json={"token": "pay-key-abc"})
+        if "/acceptance/transactions/" in path:
+            tx_id = path.rsplit("/", 1)[-1]
+            body = {
+                "id": int(tx_id) if tx_id.isdigit() else tx_id,
+                "amount_cents": 15000,
+                "currency": "EGP",
+                "success": True,
+                "pending": False,
+                "is_refunded": False,
+                "is_voided": False,
+                "order": {"id": 987654321},
+            }
+            if inquiry is not None:
+                body.update(inquiry)
+            return httpx.Response(200, json=body)
         return httpx.Response(404, json={"message": "unknown path"})
 
     return httpx.MockTransport(handler)
@@ -105,7 +125,9 @@ def _paymob_gateway(captured: list, **kwargs):
         hmac_secret=HMAC_SECRET,
         client=httpx.AsyncClient(
             transport=_paymob_transport(
-                captured, auth_status=kwargs.get("auth_status", 200)
+                captured,
+                auth_status=kwargs.get("auth_status", 200),
+                inquiry=kwargs.get("inquiry"),
             )
         ),
     )
@@ -322,6 +344,8 @@ def test_paymob_parse_webhook():
         "currency": "EGP",
         "success": True,
         "pending": False,
+        "is_refunded": False,
+        "is_voided": False,
     }
     with pytest.raises(GatewayError):
         gateway.parse_webhook({"no": "obj"})
@@ -514,11 +538,9 @@ async def test_webhook_success_creates_exactly_one_payment(
     from app.core import handle_paymob_webhook
 
     org, fee, intent, out = await _checkout_intent(session, client, monkeypatch)
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
+    # Paymob's inquiry must agree with the webhook, including the order.
+    gateway = _paymob_gateway(
+        [], inquiry={"order": {"id": intent.gateway_order_id}}
     )
     obj = _webhook_obj(order={"id": intent.gateway_order_id})
     result = await handle_paymob_webhook(
@@ -547,15 +569,10 @@ async def test_webhook_replay_is_idempotent(session, client, monkeypatch):
     from app.core import handle_paymob_webhook
 
     org, fee, intent, out = await _checkout_intent(session, client, monkeypatch)
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
     order_id = _unique_order_id()
     intent.gateway_order_id = order_id
     await session.commit()
+    gateway = _paymob_gateway([], inquiry={"order": {"id": order_id}})
     payload = _signed_payload(_webhook_obj(order={"id": order_id}))
     first = await handle_paymob_webhook(session, payload, gateway=gateway)
     second = await handle_paymob_webhook(session, payload, gateway=gateway)
@@ -569,15 +586,10 @@ async def test_webhook_bad_signature_rejected(session, client, monkeypatch):
     from app.core import handle_paymob_webhook
 
     org, fee, intent, out = await _checkout_intent(session, client, monkeypatch)
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
     order_id = _unique_order_id()
     intent.gateway_order_id = order_id
     await session.commit()
+    gateway = _paymob_gateway([], inquiry={"order": {"id": order_id}})
     payload = _signed_payload(_webhook_obj(order={"id": order_id}))
     payload["hmac"] = "0" * 128
     with pytest.raises(ApiError) as exc_info:
@@ -597,12 +609,7 @@ async def test_webhook_bad_signature_rejected(session, client, monkeypatch):
 async def test_webhook_unknown_order(session, client):
     from app.core import handle_paymob_webhook
 
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
+    gateway = _paymob_gateway([])
     with pytest.raises(ApiError) as exc_info:
         await handle_paymob_webhook(
             session, _signed_payload(_webhook_obj()), gateway=gateway
@@ -616,15 +623,14 @@ async def test_webhook_failed_payment_marks_intent_failed(
     from app.core import handle_paymob_webhook
 
     org, fee, intent, out = await _checkout_intent(session, client, monkeypatch)
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
     order_id = _unique_order_id()
     intent.gateway_order_id = order_id
     await session.commit()
+    # Paymob's own records must agree the payment failed.
+    gateway = _paymob_gateway(
+        [],
+        inquiry={"success": False, "order": {"id": order_id}},
+    )
     result = await handle_paymob_webhook(
         session,
         _signed_payload(_webhook_obj(order={"id": order_id}, success=False)),
@@ -646,15 +652,12 @@ async def test_webhook_amount_mismatch(session, client, monkeypatch):
     from app.core import handle_paymob_webhook
 
     org, fee, intent, out = await _checkout_intent(session, client, monkeypatch)
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
     order_id = _unique_order_id()
     intent.gateway_order_id = order_id
     await session.commit()
+    gateway = _paymob_gateway(
+        [], inquiry={"amount_cents": 9999, "order": {"id": order_id}}
+    )
     result = await handle_paymob_webhook(
         session,
         _signed_payload(
@@ -675,12 +678,7 @@ async def test_webhook_endpoint_via_http(session, client, monkeypatch):
     # so its HMAC check would always fail — monkeypatch the handler's
     # gateway via the core module instead: the route calls
     # core.handle_paymob_webhook, which calls get_payment_gateway().
-    gateway = PaymobGateway(
-        api_key="k",
-        integration_id="111",
-        iframe_id="222",
-        hmac_secret=HMAC_SECRET,
-    )
+    gateway = _paymob_gateway([], inquiry={"order": {"id": order_id}})
     monkeypatch.setattr("app.core.get_payment_gateway", lambda: gateway)
     response = await client.post(
         "/api/v1/payments/webhooks/paymob",
