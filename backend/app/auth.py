@@ -99,6 +99,8 @@ async def register_user(
     organization_id: uuid.UUID | None = None,
     role: str | None = None,
     is_super_admin: bool = False,
+    # Phase 18: the ONE job for an ASSISTANT membership (else None).
+    assistant_job: str | None = None,
 ) -> User:
     """Create a user, optionally as a member of an organization.
 
@@ -169,6 +171,18 @@ async def register_user(
         if org is None:
             raise ApiError(404, "not_found", "Organization not found.")
 
+    # Phase 18: a job belongs to an ASSISTANT membership only.
+    if assistant_job is not None:
+        from app.tenancy import ASSISTANT_JOBS
+
+        if role != "ASSISTANT" or assistant_job not in ASSISTANT_JOBS:
+            raise ApiError(
+                422,
+                "validation_error",
+                "assistant_job is only valid for ASSISTANT members "
+                "and must be one of: attendance, grades, fees, all.",
+            )
+
     if await _user_by_email(session, email) is not None:
         raise ApiError(
             409, "conflict", "An account with this email already exists."
@@ -188,6 +202,7 @@ async def register_user(
                 organization_id=organization_id,
                 user_id=user.id,
                 role=role,  # type: ignore[arg-type]
+                assistant_job=assistant_job,
             )
         )
     await log_audit(
