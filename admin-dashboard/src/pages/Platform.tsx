@@ -62,7 +62,10 @@ export default function Platform() {
     slug: '',
     description: '',
     grade_level: '',
-    price_monthly_piasters: 0,
+    // The form works in EGP — a human types "250" meaning 250 جنيه.
+    // Convert to integer piasters only at the API boundary (×100);
+    // the backend still stores money as integer piasters.
+    price_monthly_egp: 0,
     trial_days: 30,
     max_students: '',
     max_groups: '',
@@ -148,7 +151,7 @@ export default function Platform() {
           slug: newPlan.slug.trim().toLowerCase(),
           description: newPlan.description.trim() || null,
           grade_level: newPlan.grade_level || null,
-          price_monthly_piasters: Number(newPlan.price_monthly_piasters),
+          price_monthly_piasters: Math.round(Number(newPlan.price_monthly_egp) * 100),
           currency: 'EGP',
           trial_days: Number(newPlan.trial_days),
           max_students: toLimit(newPlan.max_students),
@@ -164,7 +167,7 @@ export default function Platform() {
         slug: '',
         description: '',
         grade_level: '',
-        price_monthly_piasters: 0,
+        price_monthly_egp: 0,
         trial_days: 30,
         max_students: '',
         max_groups: '',
@@ -364,13 +367,14 @@ export default function Platform() {
                 <option value="prep3">{t.gradePrep3}</option>
               </Select>
             </Field>
-            <Field label={t.priceMonthlyPiasters}>
+            <Field label={t.priceMonthlyEgp}>
               <Input
                 type="number"
                 min={0}
-                value={newPlan.price_monthly_piasters}
+                step="0.01"
+                value={newPlan.price_monthly_egp}
                 onChange={(e) =>
-                  setNewPlan({ ...newPlan, price_monthly_piasters: Number(e.target.value) })
+                  setNewPlan({ ...newPlan, price_monthly_egp: Number(e.target.value) })
                 }
               />
             </Field>
