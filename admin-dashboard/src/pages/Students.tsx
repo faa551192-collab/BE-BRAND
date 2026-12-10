@@ -83,6 +83,12 @@ function StudentFormFields({
           <p className="mt-1 text-xs font-medium text-danger">{errors.full_name.message}</p>
         )}
       </Field>
+      <Field label={t.studentCodeLabel}>
+        <Input {...register('code')} dir="ltr" className="ltr text-left" placeholder={t.studentCodeHint} />
+        {errors.code && (
+          <p className="mt-1 text-xs font-medium text-danger">{errors.code.message}</p>
+        )}
+      </Field>
       <Field label={t.gradeLevelLabel}>
         <Select {...register('grade_level')}>
           {GRADES.map((g) => (
@@ -208,6 +214,13 @@ export default function Students() {
           <span className="font-medium text-text">{info.getValue()}</span>
         ),
       }),
+      // Phase 18: the teacher-assigned student code (unique per org).
+      helper.accessor('code', {
+        header: t.studentCodeLabel,
+        cell: (info) => (
+          <span dir="ltr" className="ltr">{info.getValue() ?? '—'}</span>
+        ),
+      }),
       helper.accessor('grade_level', { header: t.gradeCol }),
       // Phase 17 Step 2: the branch name ('' when the branch list
       // has not loaded yet — the id is still there).
@@ -253,6 +266,7 @@ export default function Students() {
     setSelected(s)
     resetFormValues({
       full_name: s.full_name,
+      code: s.code ?? '',
       // Student.grade_level is a plain string; the form schema narrows
       // it to the known grade enum (the Select only offers those).
       grade_level: s.grade_level as StudentFormValues['grade_level'],
