@@ -6,11 +6,13 @@
  * body covers both directions; the LTR run sets `be-brand-lang=en`
  * before the app loads, which flips `dir` to `ltr`.
  *
- * Honest note (the known H2 gap): only the translated strings switch
- * to English. Page-internal labels that are still hardcoded Arabic in
- * the app (Attendance tabs, Finance tabs, the payment form, success
- * banners) stay Arabic in BOTH runs — the table below records that
- * instead of inventing English strings that don't exist.
+ * Honest note: Phase H5 recorded these page-internal labels as
+ * hardcoded Arabic (the H2 gap). Phase 17 Step 9 (localization)
+ * translated them since — the table below now carries the real
+ * English strings, verified against src/lib/i18n.tsx and the LTR
+ * run's page snapshots. If a string below ever goes stale again,
+ * the LTR run fails on the missing name and the snapshot shows the
+ * real one.
  */
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -41,6 +43,7 @@ export const L: Record<Lang, Record<string, string>> = {
     password: 'كلمة المرور',
     loginButton: 'دخول',
     reports: 'التقارير',
+    mainMenu: 'القائمة الرئيسية',
     attendance: 'الحضور',
     finance: 'المالية',
     recordTab: 'تسجيل جلسة',
@@ -58,17 +61,18 @@ export const L: Record<Lang, Record<string, string>> = {
     password: 'Password',
     loginButton: 'Sign in',
     reports: 'Reports',
+    mainMenu: 'Main menu',
     attendance: 'Attendance',
     finance: 'Finance',
-    // Hardcoded Arabic in the app (H2 gap) — same in both runs.
-    recordTab: 'تسجيل جلسة',
-    group: 'المجموعة',
-    saveSession: 'حفظ حضور الجلسة',
-    feesTab: 'الرسوم',
-    amount: 'المبلغ (جنيه)',
-    recordPayment: 'تسجيل الدفعة',
-    paymentDone: 'تم تسجيل الدفعة',
-    sessionDone: 'تم تسجيل حضور 2 طالب',
+    // Translated in Phase 17 Step 9 — real English strings now.
+    recordTab: 'Record session',
+    group: 'Group',
+    saveSession: 'Save session attendance',
+    feesTab: 'Fees',
+    amount: 'Amount (EGP)',
+    recordPayment: 'Record payment',
+    paymentDone: 'Payment recorded',
+    sessionDone: 'Recorded attendance for 2 students',
     englishToggle: 'English',
   },
 }
