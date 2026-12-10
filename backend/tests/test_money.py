@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
-from app.models import Fee, Organization, Payment, Student, User
+from app.models import Branch, Fee, Organization, Payment, Student, User
 
 
 async def _money_column_type(session, table: str) -> str:
@@ -34,8 +34,15 @@ async def _make_fee_setup(session, slug: str):
     )
     session.add(user)
     await session.flush()
+    # Phase 17 Step 2: students carry a NOT NULL branch_id.
+    branch = Branch(organization_id=org.id, name="Main branch", is_default=True)
+    session.add(branch)
+    await session.flush()
     student = Student(
-        organization_id=org.id, full_name="Student", grade_level="prep1"
+        organization_id=org.id,
+        branch_id=branch.id,
+        full_name="Student",
+        grade_level="prep1",
     )
     session.add(student)
     await session.flush()
