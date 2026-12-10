@@ -23,6 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import ApiError
 from app.models import OrganizationMembership, User
 
+# Phase 18: the ONE job an assistant account may do. 'all' means the
+# teacher assigned every task to this one assistant. Defined here
+# (not core.py) so organizations.py and auth.py can use it without
+# importing the whole core service.
+ASSISTANT_JOBS = {"attendance", "grades", "fees", "all"}
+
 
 async def require_org_member(
     session: AsyncSession,
