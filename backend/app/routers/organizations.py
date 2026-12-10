@@ -79,12 +79,19 @@ class AddMemberRequest(BaseModel):
     role: str
     password: str | None = None
     full_name: str | None = None
+    # Phase 18: the ONE job for an ASSISTANT account (else None).
+    assistant_job: str | None = None
 
     _email = field_validator("email", mode="after")(_validate_email)
 
 
 class ChangeRoleRequest(BaseModel):
     role: str
+
+
+class ChangeJobRequest(BaseModel):
+    # Phase 18: an assistant's ONE job.
+    assistant_job: str
 
 
 class OrganizationOut(BaseModel):
@@ -104,6 +111,8 @@ class MemberOut(BaseModel):
     email: str
     full_name: str
     role: str
+    # Phase 18: the assistant's ONE job (None otherwise).
+    assistant_job: str | None = None
     # Present on list responses; create/update responses omit it.
     joined_at: str | None = None
 
@@ -225,6 +234,7 @@ async def list_members(
                 email=item["email"],
                 full_name=item["full_name"],
                 role=item["role"],
+                assistant_job=item.get("assistant_job"),
                 joined_at=item["joined_at"].isoformat(),
             )
             for item in items
@@ -252,12 +262,41 @@ async def add_member(
         role=payload.role,
         password=payload.password,
         full_name=payload.full_name,
+        assistant_job=payload.assistant_job,
     )
     return MemberOut(
         user_id=member["user_id"],
         email=member["email"],
         full_name=member["full_name"],
         role=member["role"],
+        assistant_job=member.get("assistant_job"),
+    )
+
+
+@router.patch(
+    "/{organization_id}/members/{user_id}/job", response_model=MemberOut
+)
+async def change_member_job(
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ChangeJobRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 18: change an assistant's ONE job (OWNER/ADMIN only)."""
+    member = await org_service.change_member_job(
+        session,
+        user=user,
+        organization_id=organization_id,
+        target_user_id=user_id,
+        new_job=payload.assistant_job,
+    )
+    return MemberOut(
+        user_id=member["user_id"],
+        email=member["email"],
+        full_name=member["full_name"],
+        role=member["role"],
+        assistant_job=member.get("assistant_job"),
     )
 
 
@@ -281,6 +320,7 @@ async def change_member_role(
         email=member["email"],
         full_name=member["full_name"],
         role=member["role"],
+        assistant_job=member.get("assistant_job"),
     )
 
 
