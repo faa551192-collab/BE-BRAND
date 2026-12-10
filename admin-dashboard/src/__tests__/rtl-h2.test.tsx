@@ -32,13 +32,6 @@ const ME_OWNER = {
   memberships: [{ organization_id: ORG_ID, role: 'ORGANIZATION_OWNER' }],
 }
 
-const TOKENS = {
-  access_token: 'access-token',
-  refresh_token: 'refresh-token',
-  token_type: 'bearer',
-  expires_in: 900,
-}
-
 const ORG = { id: ORG_ID, name: 'Center A', slug: 'center-a' }
 
 function jsonResponse(body: unknown, status = 200) {
@@ -52,10 +45,11 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 function installFetch() {
+  let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
-    if (url.endsWith('/auth/me')) return jsonResponse(ME_OWNER)
+    if (url.endsWith('/auth/login')) { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
+    if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(ME_OWNER) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
     if (url.includes(`/organizations/${ORG_ID}`)) return jsonResponse(ORG)
     if (url.includes('/notifications/unread-count')) {
       return jsonResponse({ unread_count: 0 })
@@ -91,7 +85,7 @@ describe('direction toggle (react-i18next)', () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
@@ -103,10 +97,13 @@ describe('direction toggle (react-i18next)', () => {
       expect(document.documentElement.dir).toBe('ltr')
     })
     expect(document.documentElement.lang).toBe('en')
-    // The sidebar nav link is translated (the Dashboard page title
-    // itself is still hardcoded Arabic — a known gap, see the H2 doc).
+    // Phase 17 Step 9: the Dashboard page title itself is localized
+    // now (the H2 known gap is closed) — English heading in EN mode,
+    // and no Arabic heading survives.
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'لوحة التحكم' })).not.toBeInTheDocument()
     // Phase H3: the bottom nav duplicates the sidebar links.
-    const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    const sidebarNav = screen.getByRole('navigation', { name: 'Main menu' })
     expect(await within(sidebarNav).findByRole('link', { name: 'Dashboard' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'العربية' }))
@@ -114,6 +111,7 @@ describe('direction toggle (react-i18next)', () => {
       expect(document.documentElement.dir).toBe('rtl')
     })
     expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument()
   })
 })
 
