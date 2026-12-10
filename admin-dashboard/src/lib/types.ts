@@ -92,6 +92,19 @@ export interface Student {
   notes: string | null
   /** Phase 18: the teacher-assigned student code (unique per org). */
   code?: string | null
+  /** Phase 20A: relative authenticated photo endpoint, or null. */
+  photo_url?: string | null
+  /** Phase 20A: set when the student is archived (hidden from the
+   *  active list); null when active. */
+  archived_at?: string | null
+  /** Phase 20A: fee totals for the table's fee-status column.
+   *  Null for callers who may not see money (teachers / non-fees
+   *  assistants — Phase 13). fee_status: 'paid' | 'partial' |
+   *  'unpaid' | 'none' (no fees at all). */
+  fee_total_piasters?: number | null
+  fee_paid_piasters?: number | null
+  fee_remaining_piasters?: number | null
+  fee_status?: string | null
   created_at: string
   updated_at: string
 }
@@ -101,6 +114,14 @@ export interface Guardian {
   parent_user_id: string
   parent_email: string | null
   parent_full_name: string | null
+}
+
+/** Phase 18: one real weekly schedule entry (weekday follows JS
+ *  Date.getDay(): 0=Sunday..6=Saturday; times are "HH:MM"). */
+export interface GroupSchedule {
+  weekday: number
+  start_time: string
+  end_time: string | null
 }
 
 export interface Group {
@@ -113,6 +134,14 @@ export interface Group {
   grade_level: string
   schedule_note: string | null
   student_count: number
+  /** Phase 18: the real weekly schedule. */
+  schedules?: GroupSchedule[]
+  /** Phase 20A: the group's own per-student price override (null =
+   *  org grade price), max students (null = unlimited), and the
+   *  resolved per-student price the group actually charges. */
+  price_piasters?: number | null
+  capacity?: number | null
+  effective_price_piasters?: number | null
   created_at: string
   updated_at: string
 }
@@ -215,6 +244,8 @@ export interface Fee {
   description: string | null
   status: FeeStatus
   paid: number // integer piasters
+  /** Phase 20A: what was forgiven (waiver rows, not money in). */
+  waived?: number
   balance: number // integer piasters
   created_at: string
   updated_at: string
@@ -241,6 +272,9 @@ export interface ArrearsRow {
   fee_id: string
   student_id: string
   student_name: string | null
+  /** Phase 20A: for the one-tap WhatsApp reminder. */
+  parent_phone?: string | null
+  parent_whatsapp_opted_in?: boolean
   amount: number
   paid: number
   balance: number
@@ -263,6 +297,73 @@ export interface CollectionHistory {
   total_collected: number
   page: number
   per_page: number
+}
+
+/** Phase 20A: one student's money inside a group summary. */
+export interface GroupSummaryStudent {
+  student_id: string
+  full_name: string | null
+  total_fees: number
+  paid: number
+  remaining: number
+  status: string
+}
+
+export interface GroupSummaryMoney {
+  expected_piasters: number
+  collected_piasters: number
+  remaining_piasters: number
+  paid_students: number
+  unpaid_students: number
+  students: GroupSummaryStudent[]
+}
+
+/** Phase 20A: GET /groups/{id}/summary — the group on one click.
+ *  `money` is null for callers who may not see money (teachers). */
+export interface GroupSummary {
+  group: Group
+  student_count: number
+  attendance_rate_pct: number | null
+  attendance_total: number
+  present: number
+  absent: number
+  late: number
+  average_percentage: number | null
+  exams_taken: number
+  money: GroupSummaryMoney | null
+}
+
+/** Phase 20A: GET /fees/{id}/receipt — printable / WhatsApp receipt. */
+export interface FeeReceipt {
+  organization_name: string | null
+  organization_phone: string | null
+  student_id: string
+  student_name: string | null
+  parent_phone: string | null
+  parent_whatsapp_opted_in: boolean
+  fee: Fee
+  payments: Payment[]
+  issued_at: string
+}
+
+/** Phase 20A: GET /finance/monthly-summary. */
+export interface MonthlySummaryGroup {
+  group_id: string
+  group_name: string
+  collected_this_month_piasters: number
+  expected_piasters: number
+  collected_piasters: number
+  remaining_piasters: number
+}
+
+export interface MonthlySummary {
+  year: number
+  month: number
+  income_piasters: number
+  total_expected_piasters: number
+  total_collected_piasters: number
+  total_remaining_piasters: number
+  per_group: MonthlySummaryGroup[]
 }
 
 /** Money helpers: the API uses integer piasters everywhere. */
@@ -310,23 +411,47 @@ export interface HomeworkSubmission {
   feedback: string | null
   graded_by: string | null
   graded_at: string | null
+  /** Phase 20C: file submission (photo/PDF). */
+  file_available: boolean
+  file_mime_type: string | null
+  file_original_name: string | null
+  file_size_bytes: number | null
   created_at: string
   updated_at: string
 }
 
 /** Phase 12: learning materials (videos) + signed watch URLs. */
+export type MaterialSource = 'upload' | 'drive' | 'youtube'
+
 export interface LearningMaterial {
   id: string
   organization_id: string
   group_id: string | null
   group_name: string | null
   title: string
-  mime_type: string
-  file_size_bytes: number
+  /** Phase 20C: upload / drive / youtube. Link materials have no file. */
+  source_type: MaterialSource
+  source_url: string | null
+  /** Server-derived in-app embed URL for drive/youtube, null for uploads. */
+  embed_url: string | null
+  mime_type: string | null
+  file_size_bytes: number | null
   duration_seconds: number | null
   created_by: string
   created_at: string
   updated_at: string
+}
+
+/** Phase 20C: one student's real watch progress on one lesson. */
+export interface WatchProgress {
+  material_id: string
+  student_id: string
+  student_name: string | null
+  duration_seconds: number | null
+  watched_seconds: number
+  watch_pct: number | null
+  segments_count: number
+  high_speed: boolean
 }
 
 export interface WatchUrl {
