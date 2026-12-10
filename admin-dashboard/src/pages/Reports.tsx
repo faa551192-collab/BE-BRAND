@@ -12,7 +12,7 @@ import type {
 } from '../lib/types'
 import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
-import { useLang } from '../lib/i18n'
+import { fmt, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
 
 /**
@@ -73,7 +73,7 @@ export default function Reports() {
         setGroups(g.items)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -93,7 +93,7 @@ export default function Reports() {
       )
       setStudentReport(report)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -109,7 +109,7 @@ export default function Reports() {
       )
       setGroupReport(report)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -126,7 +126,7 @@ export default function Reports() {
       setAudit(data.items)
       setAuditTotal(data.total)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -274,26 +274,26 @@ function StudentReportView({ report }: { report: StudentReport }) {
       <Card className="p-5">
         <h2 className="text-lg font-extrabold text-text">{report.student.full_name}</h2>
         <p className="text-sm text-muted">
-          {report.student.grade_level} · {report.groups.map((gr) => gr.name).join('، ') || '—'}
+          {report.student.grade_level} · {report.groups.map((gr) => gr.name).join(t.listSeparator) || '—'}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl bg-surface-muted p-3 text-center">
             <p className="text-xl font-extrabold text-text ltr" dir="ltr">{pct(a.rate)}</p>
-            <p className="text-xs text-muted">الحضور ({a.present}/{a.total})</p>
+            <p className="text-xs text-muted">{fmt(t.reportAttendance, { present: a.present, total: a.total })}</p>
           </div>
           <div className="rounded-xl bg-surface-muted p-3 text-center">
             <p className="text-xl font-extrabold text-text ltr" dir="ltr">
               {g.average_percentage === null ? '—' : `${g.average_percentage}%`}
             </p>
-            <p className="text-xs text-muted">متوسط الدرجات ({g.exams_taken})</p>
+            <p className="text-xs text-muted">{fmt(t.reportAverage, { count: g.exams_taken })}</p>
           </div>
           <div className="rounded-xl bg-surface-muted p-3 text-center">
             <p className="text-xl font-extrabold text-text ltr" dir="ltr">{a.absent}</p>
-            <p className="text-xs text-muted">أيام الغياب</p>
+            <p className="text-xs text-muted">{t.absentDays}</p>
           </div>
           <div className="rounded-xl bg-surface-muted p-3 text-center">
             <p className="text-xl font-extrabold text-text ltr" dir="ltr">{g.total_obtained}/{g.total_marks}</p>
-            <p className="text-xs text-muted">مجموع الدرجات</p>
+            <p className="text-xs text-muted">{t.totalGrades}</p>
           </div>
         </div>
       </Card>
@@ -325,7 +325,7 @@ function StudentReportView({ report }: { report: StudentReport }) {
             {report.finance.fees.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <span className="text-text">
-                  {f.description ?? 'رسوم'} · {f.due_date ?? ''}
+                  {f.description ?? t.feeFallback} · {f.due_date ?? ''}
                 </span>
                 <span className="font-bold text-text ltr" dir="ltr">
                   {formatEgp(f.amount, lang)} · {t.totalPaid} {formatEgp(f.paid, lang)} · {t.totalBalance} {formatEgp(f.balance, lang)}
@@ -337,7 +337,7 @@ function StudentReportView({ report }: { report: StudentReport }) {
       )}
 
       <Card className="p-5">
-        <h3 className="mb-3 font-bold text-text">الدرجات بالتفصيل</h3>
+        <h3 className="mb-3 font-bold text-text">{t.gradesDetail}</h3>
         {g.exams.length === 0 ? (
           <EmptyState message={t.empty} />
         ) : (
@@ -365,7 +365,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
       <Card className="p-5">
         <h2 className="text-lg font-extrabold text-text">{report.group.name}</h2>
         <p className="text-sm text-muted">
-          {report.group.grade_level} · {report.group.student_count} طالب
+          {report.group.grade_level} · {fmt(report.group.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: report.group.student_count })}
         </p>
         {report.finance && (
           <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
@@ -395,7 +395,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
               <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <span className="font-medium text-text">{row.full_name}</span>
                 <span className="text-muted">
-                  الحضور {pct(row.attendance_rate)} · المتوسط{' '}
+                  {t.attendanceLabel} {pct(row.attendance_rate)} · {t.averageLabel}{' '}
                   {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
                 </span>
               </li>
