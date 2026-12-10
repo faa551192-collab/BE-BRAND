@@ -76,6 +76,8 @@ class FeeOut(BaseModel):
     description: str | None
     status: str
     paid: int
+    # Phase 20A: what was forgiven (waiver rows, not money in).
+    waived: int = 0
     balance: int
     created_at: datetime
     updated_at: datetime
@@ -93,6 +95,12 @@ class PaymentCreateRequest(BaseModel):
     method: str
     currency: str | None = None
     reversal_of: uuid.UUID | None = None
+
+
+class WaiveFeeRequest(BaseModel):
+    # Omitted = waive the whole remaining balance.
+    amount: int | None = None
+    reason: str
 
 
 class PaymentOut(BaseModel):
@@ -125,8 +133,13 @@ class ArrearsRow(BaseModel):
     fee_id: uuid.UUID
     student_id: uuid.UUID
     student_name: str | None
+    # Phase 20A: for the one-tap WhatsApp reminder.
+    parent_phone: str | None = None
+    parent_whatsapp_opted_in: bool = False
     amount: int
     paid: int
+    # Phase 20A: what was forgiven on this fee.
+    waived: int = 0
     balance: int
     due_date: date | None
     days_overdue: int | None
@@ -147,6 +160,39 @@ class CollectionHistoryOut(BaseModel):
     total_collected: int
     page: int
     per_page: int
+
+
+# --- Phase 20A: receipt + monthly summary schemas --------------------------
+
+class FeeReceiptOut(BaseModel):
+    organization_name: str | None
+    organization_phone: str | None
+    student_id: uuid.UUID
+    student_name: str | None
+    parent_phone: str | None
+    parent_whatsapp_opted_in: bool
+    fee: FeeOut
+    payments: list[PaymentOut]
+    issued_at: datetime
+
+
+class MonthlySummaryGroup(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    collected_this_month_piasters: int
+    expected_piasters: int
+    collected_piasters: int
+    remaining_piasters: int
+
+
+class MonthlySummaryOut(BaseModel):
+    year: int
+    month: int
+    income_piasters: int
+    total_expected_piasters: int
+    total_collected_piasters: int
+    total_remaining_piasters: int
+    per_group: list[MonthlySummaryGroup]
 
 
 # --- fee endpoints ----------------------------------------------------------
@@ -271,6 +317,46 @@ async def list_payments(
     )
 
 
+# --- Phase 20A: waive + receipt --------------------------------------------
+
+@router.post("/{fee_id}/waive", response_model=PaymentOut, status_code=201)
+async def waive_fee(
+    fee_id: uuid.UUID,
+    payload: WaiveFeeRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Discount / waive a fee (e.g. a free month). Append-only: the
+    waiver is a negative payment row (method='waiver') — the fee is
+    never edited or deleted. Omit amount to waive the whole
+    remaining balance; reason is required and kept in the audit log."""
+    row = await core_service.waive_fee(
+        session,
+        user=user,
+        organization_id=organization_id,
+        fee_id=fee_id,
+        amount=payload.amount,
+        reason=payload.reason,
+    )
+    return PaymentOut(**row)
+
+
+@router.get("/{fee_id}/receipt", response_model=FeeReceiptOut)
+async def fee_receipt(
+    fee_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """The data for a payment receipt (printable in the UI, or sent
+    to the parent on WhatsApp as text)."""
+    receipt = await core_service.fee_receipt(
+        session, user=user, organization_id=organization_id, fee_id=fee_id
+    )
+    return FeeReceiptOut(**receipt)
+
+
 # --- org-level finance reports ----------------------------------------------
 
 @finance_router.get("/arrears", response_model=ArrearsOut)
@@ -329,3 +415,25 @@ async def collection_history(
         page=page,
         per_page=per_page,
     )
+
+
+# --- Phase 20A: monthly summary --------------------------------------------
+
+@finance_router.get("/monthly-summary", response_model=MonthlySummaryOut)
+async def monthly_summary(
+    organization_id: uuid.UUID = Query(...),
+    year: int = Query(...),
+    month: int = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Income this month (net payments received in the month) +
+    per-group money. OWNER/ADMIN (or a fees/all assistant) only."""
+    summary = await core_service.monthly_summary(
+        session,
+        user=user,
+        organization_id=organization_id,
+        year=year,
+        month=month,
+    )
+    return MonthlySummaryOut(**summary)
