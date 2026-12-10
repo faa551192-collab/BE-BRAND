@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { fmt, useLang } from '../lib/i18n'
 import { useDashboard } from '../lib/queries'
 import { formatEgp } from '../lib/types'
 import {
@@ -15,7 +15,7 @@ import {
 
 export default function Dashboard() {
   const { org } = useAuth()
-  const { lang } = useLang()
+  const { t, lang } = useLang()
   const orgId = org?.organizationId
   // Phase H1: one cached query for the four parallel calls — a revisit
   // within 30s renders instantly from cache, no spinner, no refetch.
@@ -28,8 +28,8 @@ export default function Dashboard() {
   if (!orgId) {
     return (
       <PageHeader
-        title="لوحة التحكم"
-        subtitle="لا توجد منظمة مرتبطة بحسابك بعد — اطلب من مالك المنظمة إضافتك كعضو."
+        title={t.dashboard}
+        subtitle={t.noOrgMember}
       />
     )
   }
@@ -38,7 +38,7 @@ export default function Dashboard() {
   if (isPending)
     return (
       <div>
-        <PageHeader title="لوحة التحكم" subtitle="نظرة سريعة على منظمتك اليوم" />
+        <PageHeader title={t.dashboard} subtitle={t.dashboardSubtitle} />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-24 w-full" />
@@ -52,14 +52,14 @@ export default function Dashboard() {
   if (isError)
     return (
       <ErrorBox
-        message={error instanceof Error ? error.message : 'خطأ غير معروف'}
+        message={error instanceof Error ? error.message : t.unknownError}
         onRetry={() => void refetch()}
       />
     )
 
   return (
     <div>
-      <PageHeader title="لوحة التحكم" subtitle="نظرة سريعة على منظمتك اليوم" />
+      <PageHeader title={t.dashboard} subtitle={t.dashboardSubtitle} />
 
       {/* Phase 14: subscription banner — past-due freezes growth,
           suspended/cancelled blocks writes; the backend enforces it. */}
@@ -68,7 +68,7 @@ export default function Dashboard() {
           to="/subscription"
           className="mb-4 block rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
         >
-          اشتراكك متأخر الدفع — إضافة طلاب أو مجموعات جديدة متوقفة حتى تجدد الاشتراك. اضغط لعرض التفاصيل.
+          {t.pastDueBanner}
         </Link>
       )}
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
@@ -76,7 +76,7 @@ export default function Dashboard() {
           to="/subscription"
           className="mb-4 block rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
         >
-          اشتراكك موقوف — لا يمكنك إجراء أي تعديل؛ القراءة فقط متاحة. تواصل مع إدارة المنصة.
+          {t.suspendedBanner}
         </Link>
       )}
       {subscription && subscription.effective_status === 'trial' && subscription.trial_days_left !== null && subscription.trial_days_left <= 3 && (
@@ -84,31 +84,31 @@ export default function Dashboard() {
           to="/subscription"
           className="mb-4 block rounded-2xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
         >
-          باقتك التجريبية تنتهي خلال {subscription.trial_days_left} {subscription.trial_days_left === 1 ? 'يوم' : 'أيام'} — تواصل مع إدارة المنصة لتفعيل اشتراكك.
+          {fmt(t.trialEndsSoon, { days: subscription.trial_days_left, dayUnit: subscription.trial_days_left === 1 ? t.dayOne : t.dayOther })}
         </Link>
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="الطلاب" value={String(students?.total ?? 0)} />
+        <Stat label={t.students} value={String(students?.total ?? 0)} />
         <Stat
-          label="الرسوم"
+          label={t.fees}
           value={String(fees?.total ?? 0)}
-          sub={fees ? `آخر ${fees.items.length} رسوم معروضة` : undefined}
+          sub={fees ? fmt(t.feesShown, { count: fees.items.length }) : undefined}
         />
         <Stat
-          label="المتأخرات"
+          label={t.arrearsTab}
           value={arrears ? formatEgp(arrears.total_outstanding, lang) : '—'}
-          sub={arrears ? `${arrears.total} رسم متأخر` : 'غير متاح لدورك'}
+          sub={arrears ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total }) : t.notAvailableForRole}
         />
-        <Stat label="المنظمة" value={org?.role ?? '—'} sub="دورك في المنظمة" />
+        <Stat label={t.organization} value={org?.role ?? '—'} sub={t.yourRoleInOrg} />
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-bold text-text">أحدث الطلاب</h2>
+            <h2 className="font-bold text-text">{t.latestStudents}</h2>
             <Link to="/students" className="text-sm font-medium text-accent hover:underline">
-              عرض الكل
+              {t.viewAll}
             </Link>
           </div>
           {students && students.items.length > 0 ? (
@@ -127,9 +127,9 @@ export default function Dashboard() {
 
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-bold text-text">أحدث الرسوم</h2>
+            <h2 className="font-bold text-text">{t.latestFees}</h2>
             <Link to="/finance" className="text-sm font-medium text-accent hover:underline">
-              عرض الكل
+              {t.viewAll}
             </Link>
           </div>
           {fees && fees.items.length > 0 ? (
@@ -144,7 +144,7 @@ export default function Dashboard() {
               ))}
             </ul>
           ) : (
-            <EmptyState message={fees ? 'لا توجد رسوم بعد' : 'المالية متاحة لمالك المنظمة والأدمن فقط'} />
+            <EmptyState message={fees ? t.noFeesYet : t.financeOwnerOnly} />
           )}
         </Card>
       </div>
