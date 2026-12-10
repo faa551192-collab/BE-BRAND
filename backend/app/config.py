@@ -71,6 +71,58 @@ class Settings(BaseSettings):
     storage_dir: str = "storage"
     # Largest single video upload (500 MB).
     video_max_upload_bytes: int = 500 * 1024 * 1024
+    # Longest single video upload (1 hour). A longer video is
+    # rejected at upload — the transcode would take too long and
+    # the file would be too big to stream well on a phone.
+    video_max_duration_seconds: int = 3600
+    # Longest one ffmpeg call (probe or transcode) may run. A
+    # transcode that outlives this is killed and the upload is
+    # rejected — the request never hangs forever.
+    video_watermark_timeout_seconds: int = 600
+    # Font file for the burned-in watermark text. Empty = the first
+    # shipped DejaVu font found on disk (see app/video_watermark.py).
+    video_watermark_font_path: str | None = None
+
+    # --- Phase 17 Step 8 (D-03): httpOnly cookie auth + CSRF ---
+    # Cookie flags for the auth cookies (see app/cookies.py).
+    # COOKIE_SECURE: True = cookies are sent only over HTTPS. None
+    # (default) = automatic: True when APP_ENVIRONMENT=production,
+    # False otherwise. Local dev is plain HTTP, so Secure MUST be off
+    # there — a Secure cookie over http:// is refused by the browser
+    # and login would silently do nothing.
+    cookie_secure: bool | None = None
+    # COOKIE_SAMESITE: "lax" (default), "strict", or "none".
+    # SameSite (same-site = same scheme + same registrable domain;
+    # the port does not matter) controls when the browser attaches a
+    # cookie to a cross-site request. "lax" sends it on same-site
+    # requests and on top-level GET navigations from another site,
+    # but NOT on cross-site POST/fetch — which is the safe default.
+    # "none" sends it cross-site too, but browsers REQUIRE Secure
+    # with it. Production on Railway (frontend and API on different
+    # subdomains) needs "none" + Secure=true when the two hosts are
+    # cross-site — see docs/PHASE17_STEP8_COOKIES_CSRF.md.
+    cookie_samesite: str = "lax"
+    # COOKIE_DOMAIN: None (default) = host-only cookies (each host
+    # gets its own cookie). Set a shared parent domain only when
+    # frontend and API share it and one cookie should cover both.
+    cookie_domain: str | None = None
+
+    @field_validator("cookie_samesite", mode="before")
+    @classmethod
+    def _normalize_cookie_samesite(cls, value: str) -> str:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ("lax", "strict", "none"):
+                return lowered
+        raise ValueError("COOKIE_SAMESITE must be lax, strict, or none.")
+
+    @property
+    def cookie_secure_effective(self) -> bool:
+        """Secure flag actually used: explicit COOKIE_SECURE wins,
+        otherwise True in production, False in dev/test."""
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.app_environment == "production"
 
     # --- Deployment / CORS ---
     # The hosted frontend lives on a different origin than the API, so
@@ -106,6 +158,19 @@ class Settings(BaseSettings):
     # (open decision); the token lives ONLY in the environment.
     whatsapp_phone_number_id: str | None = None
     whatsapp_access_token: str | None = None
+    # --- Phase 17 Step 3: messaging provider honesty ---
+    # Environment name (APP_ENVIRONMENT): "development" (default),
+    # "staging", or "production". The log-only provider — which
+    # writes the message to the log and returns a fake delivery id —
+    # is allowed ONLY in development, or when the explicit flag below
+    # is set. In any other environment without real WhatsApp
+    # credentials, sending FAILS LOUDLY (ProviderMisconfigured)
+    # instead of silently pretending a message was delivered.
+    app_environment: str = "development"
+    # Explicit opt-in to the log-only provider outside development
+    # (MESSAGING_ALLOW_LOG_ONLY=true). Only for staging smoke tests
+    # where a human reads the logs; never set it in production.
+    messaging_allow_log_only: bool = False
 
     # --- Phase F: Paymob online payments ---
     # ALL FOUR must be set for real online payments; when any is
