@@ -11,9 +11,29 @@ Implements the Phase 2 design fragments that point at Phase 14:
 - docs/PHASE0_AUDIT.md — "PHASE 14 — Subscription & Commercial
   Readiness — plans, billing, limits".
 
-Design decisions (see DECISION_LOG D-010):
+Design decisions (see DECISION_LOG D-010, D-011):
 - Plans are configurable data (SUPER_ADMIN manages them). The three
   seeded plans are CONFIGURABLE DEFAULTS, not owner-approved prices.
+- Phase 17 Step 1 (owner decision Dec 9, 18:45) replaces the
+  Growth 299 / Pro 599 defaults with grade plans: Prep 1 and Prep 2
+  at 130 EGP/month per student, Prep 3 at 150 EGP/month per student,
+  each with a 30-day trial (1 month free for every user, then renews
+  normally). The mapping lives inside the existing org-level model:
+  a grade plan is a SubscriptionPlan whose `grade_level` is
+  'prep1' / 'prep2' / 'prep3' and whose price is that grade's
+  per-student monthly price; the Starter plan stays the single
+  default trial-entry plan (free, 30-day trial) because one org
+  teaches several grades and a single default cannot be one grade.
+  After the trial the platform admin moves the org onto the grade
+  plan matching the org's main grade (PATCH
+  /platform/organizations/{id}/subscription). Grade plans carry
+  NULL (unlimited) student/group/teacher/lesson limits: the
+  per-student price is charged through the existing fees/payments
+  flow, so a head-count cap on the grade plan would double-count
+  the same students. The old Growth/Pro rows stay in the table
+  (deactivated, never offered) so past subscriptions keep their
+  history; orgs already on them are NOT moved automatically —
+  that needs the owner's say-so per org.
 - One current subscription per organization (UNIQUE organization_id).
   The `status` on the subscription row is the source of truth; the
   `subscription_status` column on organizations is a cached copy kept
@@ -55,6 +75,15 @@ from app.models import (
 )
 
 SUBSCRIPTION_STATUSES = {"trial", "active", "past_due", "cancelled", "suspended"}
+# Grades a plan can price (Phase 17 Step 1). A grade plan's price is
+# the owner's per-student monthly price for that grade, in piasters.
+GRADE_LEVELS = ("prep1", "prep2", "prep3")
+GRADE_PLAN_PRICES_PIASTERS = {"prep1": 13000, "prep2": 13000, "prep3": 15000}
+# Trial length on every current default plan: 1 month free (Phase 17
+# Step 1). The trial length an org actually gets always comes from
+# its plan's trial_days column; this constant is only the value the
+# seed and the plan-creation default use.
+DEFAULT_TRIAL_DAYS = 30
 # Statuses that block every write (reads still work).
 _WRITE_BLOCKED_STATUSES = {"suspended", "cancelled"}
 # Dimensions a plan can limit. NULL limit = unlimited.
@@ -92,6 +121,114 @@ async def get_default_plan(session: AsyncSession) -> SubscriptionPlan | None:
         )
     )
     return result.scalar_one_or_none()
+
+
+def grade_price_piasters(grade_level: str) -> int:
+    """The owner's per-student monthly price for a grade, in
+    piasters (Phase 17 Step 1): 130 EGP for Prep 1 / Prep 2,
+    150 EGP for Prep 3. Raises 422 for any other grade."""
+    try:
+        return GRADE_PLAN_PRICES_PIASTERS[grade_level]
+    except KeyError:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"grade_level must be one of {sorted(GRADE_LEVELS)}.",
+        )
+
+
+async def get_plan_for_grade(
+    session: AsyncSession, grade_level: str
+) -> SubscriptionPlan | None:
+    """The active grade plan for a grade ('prep1' / 'prep2' /
+    'prep3'), or None when no active plan prices that grade. This
+    is the mapping the platform admin uses to move an org onto its
+    grade's plan after the trial."""
+    grade_price_piasters(grade_level)  # 422 on an unknown grade
+    result = await session.execute(
+        select(SubscriptionPlan).where(
+            SubscriptionPlan.grade_level == grade_level,
+            SubscriptionPlan.is_active.is_(True),
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+# --- per-organization prices (Phase 17 Step 1b) ---------------------------
+
+# Column on Organization holding that grade's override price.
+_ORG_PRICE_COLUMNS = {
+    "prep1": "price_prep1_piasters",
+    "prep2": "price_prep2_piasters",
+    "prep3": "price_prep3_piasters",
+}
+
+
+async def org_grade_price_piasters(
+    session: AsyncSession, organization_id: uuid.UUID, grade_level: str
+) -> tuple[int, str]:
+    """The per-student monthly price ONE organization charges for a
+    grade, in piasters, with its source (Phase 17 Step 1b — owner
+    decision Dec 9, 22:03: pricing is per-teacher configurable, not
+    a fixed global price).
+
+    Resolution order — first match wins:
+    1. ``org_override`` — the org's own price for that grade
+       (``organizations.price_prepN_piasters``), set by its
+       OWNER/ADMIN. This is the org's business decision.
+    2. ``platform_default`` — the active grade plan's price for
+       that grade (the Step 1 seed: 130 EGP Prep 1/2, 150 EGP
+       Prep 3). The plan row is the default price list, so a
+       platform admin repricing the grade plan moves the default
+       for every org without an override.
+    3. The ``GRADE_PLAN_PRICES_PIASTERS`` constant — last resort
+       only, when no active grade plan prices the grade (e.g. the
+       plan was deactivated). Same values as the seed, so the
+       answer never changes, only its source does.
+
+    Raises 422 for an unknown grade and 404 for a missing org."""
+    if grade_level not in GRADE_LEVELS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"grade_level must be one of {sorted(GRADE_LEVELS)}.",
+        )
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    override = getattr(org, _ORG_PRICE_COLUMNS[grade_level])
+    if override is not None:
+        return int(override), "org_override"
+    plan = await get_plan_for_grade(session, grade_level)
+    if plan is not None:
+        return int(plan.price_monthly_piasters), "platform_default"
+    return grade_price_piasters(grade_level), "platform_default"
+
+
+async def org_pricing_out(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> dict:
+    """The org's per-grade price configuration for the settings UI:
+    each grade's override (None = use the platform default) plus
+    the effective price and its source, resolved by
+    ``org_grade_price_piasters``. Used by GET
+    /organizations/{id}/pricing."""
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    prices: dict[str, dict] = {}
+    for grade in GRADE_LEVELS:
+        effective, source = await org_grade_price_piasters(
+            session, organization_id, grade
+        )
+        prices[grade] = {
+            "override_piasters": getattr(
+                org, _ORG_PRICE_COLUMNS[grade]
+            ),
+            "effective_piasters": effective,
+            "source": source,
+        }
+    return {"organization_id": organization_id, "prices": prices}
 
 
 async def get_subscription(
@@ -326,10 +463,17 @@ async def create_plan(
     max_teachers: int | None,
     max_video_lessons: int | None,
     is_default: bool = False,
+    grade_level: str | None = None,
 ) -> SubscriptionPlan:
     if not super_admin.is_super_admin:
         raise ApiError(
             403, "forbidden", "Only a platform admin can manage plans."
+        )
+    if grade_level is not None and grade_level not in GRADE_LEVELS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"grade_level must be one of {sorted(GRADE_LEVELS)}.",
         )
     slug = slug.strip().lower()
     if not slug:
@@ -376,6 +520,7 @@ async def create_plan(
         name=name.strip(),
         slug=slug,
         description=description.strip() if description else None,
+        grade_level=grade_level,
         price_monthly_piasters=price_monthly_piasters,
         currency=currency.strip().upper() or "EGP",
         trial_days=trial_days,
@@ -417,6 +562,7 @@ async def update_plan(
     max_video_lessons: int | None = None,
     is_active: bool | None = None,
     is_default: bool | None = None,
+    grade_level: str | None = None,
 ) -> SubscriptionPlan:
     if not super_admin.is_super_admin:
         raise ApiError(
@@ -495,6 +641,14 @@ async def update_plan(
             setattr(plan, field, value)
     if is_active is not None:
         plan.is_active = is_active
+    if grade_level is not None:
+        if grade_level not in GRADE_LEVELS:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"grade_level must be one of {sorted(GRADE_LEVELS)}.",
+            )
+        plan.grade_level = grade_level
     await log_audit(
         session,
         action="plan.updated",
@@ -533,6 +687,7 @@ def subscription_out(
         "plan_id": subscription.plan_id,
         "plan_name": plan.name,
         "plan_slug": plan.slug,
+        "plan_grade_level": plan.grade_level,
         "status": subscription.status,
         "effective_status": eff,
         "provider": subscription.provider,
@@ -553,6 +708,7 @@ def plan_out(plan: SubscriptionPlan) -> dict:
         "name": plan.name,
         "slug": plan.slug,
         "description": plan.description,
+        "grade_level": plan.grade_level,
         "price_monthly_piasters": plan.price_monthly_piasters,
         "currency": plan.currency,
         "trial_days": plan.trial_days,
