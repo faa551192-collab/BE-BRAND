@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSearchParams } from 'react-router-dom'
+import { Printer, QrCode, ScanLine } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
+import { scanAttendance, type ScanResult } from '../lib/phase19'
+import QrScanner from '../components/QrScanner'
+import QrCardDialog from '../components/QrCardDialog'
+import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -104,7 +109,32 @@ export default function Attendance() {
   const [summary, setSummary] = useState<Page<AttendanceSummaryRow> | null>(null)
   const [sumPage, setSumPage] = useState(1)
 
+  // Phase 19: QR scan mode (camera) alongside the manual marking list.
+  const [mode, setMode] = useState<'manual' | 'scan'>('manual')
+  const [scanHistory, setScanHistory] = useState<ScanResult[]>([])
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [scanBusy, setScanBusy] = useState(false)
+  const [qrStudent, setQrStudent] = useState<Enrollment | null>(null)
+  const [printAllQr, setPrintAllQr] = useState(false)
+
   const orgId = org?.organizationId
+
+  const handleScan = useCallback(
+    async (payload: string) => {
+      if (!orgId || !groupId || scanBusy) return
+      setScanBusy(true)
+      setScanError(null)
+      try {
+        const res = await scanAttendance(orgId, groupId, payload, sessionDate)
+        setScanHistory((h) => [res, ...h].slice(0, 10))
+      } catch (err) {
+        setScanError(err instanceof Error ? err.message : t.unknownError)
+      } finally {
+        setScanBusy(false)
+      }
+    },
+    [orgId, groupId, sessionDate, scanBusy],
+  )
 
   const loadGroups = useCallback(async () => {
     if (!orgId) return
@@ -299,6 +329,25 @@ export default function Attendance() {
             </Field>
           )}
         </div>
+        {tab === 'record' && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              variant={mode === 'scan' ? 'primary' : 'secondary'}
+              onClick={() => setMode('scan')}
+            >
+              <ScanLine className="h-4 w-4" /> {t.scanQr}
+            </Button>
+            <Button
+              variant={mode === 'manual' ? 'primary' : 'secondary'}
+              onClick={() => setMode('manual')}
+            >
+              {t.manualRecord}
+            </Button>
+            <Button variant="secondary" onClick={() => setPrintAllQr(true)} disabled={!groupId}>
+              <Printer className="h-4 w-4" /> {t.printAllQrCards}
+            </Button>
+          </div>
+        )}
       </Card>
 
       {formError && (
@@ -312,7 +361,44 @@ export default function Attendance() {
         </div>
       )}
 
-      {tab === 'record' && (
+      {tab === 'record' && mode === 'scan' && (
+        <Card className="mb-4 p-4">
+          <h2 className="mb-2 font-bold text-text">{t.scanQrTitle}</h2>
+          <QrScanner onScan={(p) => void handleScan(p)} onFallback={() => setMode('manual')} />
+          {scanError && (
+            <p className="mt-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+              {scanError}
+            </p>
+          )}
+          {scanHistory.length > 0 && (
+            <div className="mt-4">
+              <h3 className="mb-2 font-semibold text-text">{t.scanHistory}</h3>
+              <ul className="space-y-1 text-sm">
+                {scanHistory.map((s) => (
+                  <li
+                    key={s.record.id}
+                    className={`flex items-center justify-between rounded-lg px-3 py-2 ${
+                      s.already_recorded ? 'bg-amber-500/10 text-amber-700' : 'bg-emerald-500/10 text-emerald-700'
+                    }`}
+                  >
+                    <span className="font-medium">
+                      {s.full_name}
+                      {s.code ? <span className="ms-2 ltr" dir="ltr">#{s.code}</span> : null}
+                    </span>
+                    <span>
+                      {s.already_recorded
+                        ? fmt(t.scanAlreadyRecorded, { name: s.full_name })
+                        : fmt(t.scanRecorded, { name: s.full_name })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab === 'record' && mode === 'manual' && (
         <Card>
           {enrollments.length === 0 ? (
             <EmptyState message={t.noStudentsInGroup} />
@@ -361,6 +447,15 @@ export default function Attendance() {
                         <span className="w-14 shrink-0 text-sm text-muted">
                           {en.grade_level}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setQrStudent(en)}
+                          aria-label={`${t.qrCard}: ${en.full_name}`}
+                          title={t.qrCard}
+                          className="shrink-0 rounded-lg bg-surface-muted p-2 text-muted hover:bg-surface-muted hover:text-text"
+                        >
+                          <QrCode className="h-4 w-4" />
+                        </button>
                         <div className="flex shrink-0 gap-1">
                           {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map(
                             (status) => (
@@ -478,6 +573,24 @@ export default function Attendance() {
             <EmptyState />
           )}
         </Card>
+      )}
+
+      {qrStudent && orgId && (
+        <QrCardDialog
+          orgId={orgId}
+          studentId={qrStudent.student_id}
+          studentName={qrStudent.full_name}
+          groupName={groups.find((g) => g.id === groupId)?.name}
+          onClose={() => setQrStudent(null)}
+        />
+      )}
+      {printAllQr && orgId && groupId && (
+        <QrCardsPrintDialog
+          orgId={orgId}
+          groupId={groupId}
+          groupName={groups.find((g) => g.id === groupId)?.name ?? ''}
+          onClose={() => setPrintAllQr(false)}
+        />
       )}
     </div>
   )
