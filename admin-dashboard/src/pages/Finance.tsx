@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { MessageCircle, Plus, Receipt as ReceiptIcon } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -7,15 +7,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog'
+import ReceiptDialog from '../components/ReceiptDialog'
 import { useAuth } from '../lib/auth'
 import { fmt, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, newIdempotencyKey, qs } from '../lib/api'
+import { buildReminderMessage } from '../lib/phase20a'
+import { whatsappUrl } from '../lib/whatsapp'
 import {
   formatEgp,
   type Arrears,
   type CollectionHistory,
   type Fee,
+  type MonthlySummary,
   type Page,
   type Payment,
   type Student,
@@ -33,7 +37,7 @@ import {
   Spinner,
 } from '../components/ui'
 
-type Tab = 'fees' | 'arrears' | 'history'
+type Tab = 'fees' | 'arrears' | 'history' | 'summary'
 
 export default function Finance() {
   const { org } = useAuth()
@@ -58,10 +62,22 @@ export default function Finance() {
   const [payments, setPayments] = useState<Page<Payment> | null>(null)
   const [payAmountEgp, setPayAmountEgp] = useState('')
   const [payMethod, setPayMethod] = useState('cash')
+  // Phase 20A: quick pay from the list (no dialog), receipt, waive.
+  const [quickPayFee, setQuickPayFee] = useState<Fee | null>(null)
+  const [quickPayAmountEgp, setQuickPayAmountEgp] = useState('')
+  const [quickPayMethod, setQuickPayMethod] = useState('cash')
+  const [receiptFee, setReceiptFee] = useState<Fee | null>(null)
+  const [waiveAmountEgp, setWaiveAmountEgp] = useState('')
+  const [waiveReason, setWaiveReason] = useState('')
 
   const [arrears, setArrears] = useState<Arrears | null>(null)
   const [history, setHistory] = useState<CollectionHistory | null>(null)
   const [histPage, setHistPage] = useState(1)
+  // Phase 20A: monthly summary (defaults to the current month).
+  const now = new Date()
+  const [summaryYear, setSummaryYear] = useState(now.getFullYear())
+  const [summaryMonth, setSummaryMonth] = useState(now.getMonth() + 1)
+  const [summary, setSummary] = useState<MonthlySummary | null>(null)
 
   const orgId = org?.organizationId
 
@@ -122,10 +138,23 @@ export default function Finance() {
     void loadStudents()
   }, [loadFees, loadStudents])
 
+  const loadSummary = useCallback(async () => {
+    if (!orgId) return
+    try {
+      const data = await api<MonthlySummary>(
+        `/finance/monthly-summary${qs({ organization_id: orgId, year: summaryYear, month: summaryMonth })}`,
+      )
+      setSummary(data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }, [orgId, summaryYear, summaryMonth])
+
   useEffect(() => {
     if (tab === 'arrears') void loadArrears()
     if (tab === 'history') void loadHistory()
-  }, [tab, loadArrears, loadHistory])
+    if (tab === 'summary') void loadSummary()
+  }, [tab, loadArrears, loadHistory, loadSummary])
 
   const loadPayments = useCallback(
     async (fee: Fee) => {
@@ -145,6 +174,8 @@ export default function Finance() {
   const openFee = (fee: Fee) => {
     setSelected(fee)
     setPayAmountEgp('')
+    setWaiveAmountEgp('')
+    setWaiveReason('')
     void loadPayments(fee)
   }
 
@@ -217,6 +248,65 @@ export default function Finance() {
     }
   }
 
+  // Phase 20A: quick pay from the list — same endpoint as the
+  // dialog's recordPayment, without opening the fee. Defaults to
+  // the whole remaining balance.
+  const quickPay = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!orgId || !quickPayFee) return
+    setFormError(null)
+    setSuccess(null)
+    const amountPiasters = Math.round(Number(quickPayAmountEgp) * 100)
+    if (!(amountPiasters > 0)) {
+      setFormError(t.amountGreaterThanZero)
+      return
+    }
+    try {
+      await api(`/fees/${quickPayFee.id}/payments${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': newIdempotencyKey() },
+        body: { amount: amountPiasters, method: quickPayMethod },
+      })
+      setQuickPayFee(null)
+      setQuickPayAmountEgp('')
+      setSuccess(t.paymentRecorded)
+      await loadFees()
+      await loadArrears()
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  // Phase 20A: waive a fee (discount / free month). Append-only: a
+  // negative payment row (method='waiver') — the fee is never
+  // edited or deleted. Empty amount = the whole balance.
+  const waiveFee = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!orgId || !selected) return
+    setFormError(null)
+    setSuccess(null)
+    if (!waiveReason.trim()) {
+      setFormError(t.waiveReasonRequired)
+      return
+    }
+    try {
+      await api(`/fees/${selected.id}/waive${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+        body: {
+          amount: waiveAmountEgp ? Math.round(Number(waiveAmountEgp) * 100) : null,
+          reason: waiveReason.trim(),
+        },
+      })
+      setWaiveAmountEgp('')
+      setWaiveReason('')
+      setSuccess(t.waiveDone)
+      await loadPayments(selected)
+      await loadFees()
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
   if (!orgId) {
     return <PageHeader title={t.finance} subtitle={t.noOrgShort} />
   }
@@ -226,6 +316,19 @@ export default function Finance() {
     partial: t.statusPartial,
     paid: t.statusPaid,
   }
+
+  const methodLabel = (method: string) =>
+    method === 'waiver'
+      ? t.methodWaiver
+      : method === 'cash'
+        ? t.methodCash
+        : method === 'transfer'
+          ? t.methodTransfer
+          : method === 'card'
+            ? t.methodCard
+            : method === 'wallet'
+              ? t.methodWallet
+              : method
 
   return (
     <div>
@@ -244,7 +347,7 @@ export default function Finance() {
         }
       />
 
-      <div className="mb-4 flex gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         <Button variant={tab === 'fees' ? 'primary' : 'secondary'} onClick={() => setTab('fees')}>
           {t.fees}
         </Button>
@@ -253,6 +356,9 @@ export default function Finance() {
         </Button>
         <Button variant={tab === 'history' ? 'primary' : 'secondary'} onClick={() => setTab('history')}>
           {t.historyTab}
+        </Button>
+        <Button variant={tab === 'summary' ? 'primary' : 'secondary'} onClick={() => setTab('summary')}>
+          {t.monthlySummaryTab}
         </Button>
       </div>
 
@@ -343,24 +449,92 @@ export default function Finance() {
                       <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.dueLabel}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {fees.items.map((f) => (
-                      <tr
-                        key={f.id}
-                        className="cursor-pointer border-b border-border hover:bg-surface-muted"
-                        onClick={() => openFee(f)}
-                      >
-                        <td className="px-4 py-3 font-medium text-text">{f.student_name ?? '—'}</td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(f.amount, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(f.paid, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(f.balance, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{statusLabel[f.status] ?? f.status}</td>
-                        <td className="px-4 py-3 ltr text-left" dir="ltr">
-                          {f.due_date ?? '—'}
-                        </td>
-                      </tr>
+                      <Fragment key={f.id}>
+                        <tr
+                          className="cursor-pointer border-b border-border hover:bg-surface-muted"
+                          onClick={() => openFee(f)}
+                        >
+                          <td className="px-4 py-3 font-medium text-text">{f.student_name ?? '—'}</td>
+                          <td className="px-4 py-3 text-muted">{formatEgp(f.amount, lang)}</td>
+                          <td className="px-4 py-3 text-muted">{formatEgp(f.paid, lang)}</td>
+                          <td className="px-4 py-3 text-muted">{formatEgp(f.balance, lang)}</td>
+                          <td className="px-4 py-3 text-muted">{statusLabel[f.status] ?? f.status}</td>
+                          <td className="px-4 py-3 ltr text-left" dir="ltr">
+                            {f.due_date ?? '—'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                              {f.balance > 0 && (
+                                <Button
+                                  variant="secondary"
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickPayFee(f)
+                                    setQuickPayAmountEgp(String(f.balance / 100))
+                                  }}
+                                >
+                                  {t.quickPay}
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                type="button"
+                                onClick={() => setReceiptFee(f)}
+                                aria-label={t.receiptBtn}
+                              >
+                                <ReceiptIcon className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                        {/* Phase 20A: quick pay inline — record a
+                            payment from the list, no dialog. */}
+                        {quickPayFee?.id === f.id && (
+                          <tr className="border-b border-border bg-surface-muted">
+                            <td colSpan={7} className="px-4 py-3">
+                              <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-2">
+                                <Field label={t.payAmountPrefilled}>
+                                  <Input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={quickPayAmountEgp}
+                                    onChange={(e) => setQuickPayAmountEgp(e.target.value)}
+                                    required
+                                    dir="ltr"
+                                    className="ltr w-36 text-left"
+                                  />
+                                </Field>
+                                <Field label={t.paymentMethod}>
+                                  <Select
+                                    value={quickPayMethod}
+                                    onChange={(e) => setQuickPayMethod(e.target.value)}
+                                    className="w-32"
+                                  >
+                                    <option value="cash">{t.methodCash}</option>
+                                    <option value="card">{t.methodCard}</option>
+                                    <option value="transfer">{t.methodTransfer}</option>
+                                    <option value="wallet">{t.methodWallet}</option>
+                                  </Select>
+                                </Field>
+                                <Button type="submit">{t.payNow}</Button>
+                                <Button
+                                  variant="ghost"
+                                  type="button"
+                                  onClick={() => setQuickPayFee(null)}
+                                >
+                                  {t.cancel}
+                                </Button>
+                              </form>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
@@ -391,20 +565,126 @@ export default function Finance() {
                       <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.daysOverdue}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {arrears.items.map((row) => (
-                      <tr key={row.fee_id} className="border-b border-border">
-                        <td className="px-4 py-3 font-medium text-text">
-                          {row.student_name ?? '—'}
-                        </td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(row.amount, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(row.paid, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{formatEgp(row.balance, lang)}</td>
-                        <td className="px-4 py-3 text-muted">{row.days_overdue ?? '—'}</td>
-                      </tr>
-                    ))}
+                    {arrears.items.map((row) => {
+                      const wa = row.parent_phone
+                        ? whatsappUrl(
+                            row.parent_phone,
+                            buildReminderMessage(
+                              {
+                                studentName: row.student_name ?? '',
+                                amountText: formatEgp(row.balance, lang),
+                                dueText: row.due_date,
+                                orgName: 'Be Brand',
+                              },
+                              t,
+                            ),
+                          )
+                        : null
+                      return (
+                        <Fragment key={row.fee_id}>
+                          <tr className="border-b border-border">
+                            <td className="px-4 py-3 font-medium text-text">
+                              {row.student_name ?? '—'}
+                            </td>
+                            <td className="px-4 py-3 text-muted">{formatEgp(row.amount, lang)}</td>
+                            <td className="px-4 py-3 text-muted">{formatEgp(row.paid, lang)}</td>
+                            <td className="px-4 py-3 text-muted">{formatEgp(row.balance, lang)}</td>
+                            <td className="px-4 py-3 text-muted">{row.days_overdue ?? '—'}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex gap-1">
+                                {wa ? (
+                                  <a
+                                    href={wa}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                                    title={
+                                      row.parent_whatsapp_opted_in
+                                        ? undefined
+                                        : t.noParentPhoneForReminder
+                                    }
+                                  >
+                                    <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
+                                  </a>
+                                ) : (
+                                  <span className="self-center text-xs text-faint">
+                                    {t.noParentPhoneShort}
+                                  </span>
+                                )}
+                                <Button
+                                  variant="secondary"
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickPayFee({
+                                      id: row.fee_id,
+                                      organization_id: orgId,
+                                      student_id: row.student_id,
+                                      student_name: row.student_name,
+                                      amount: row.amount,
+                                      currency: 'EGP',
+                                      due_date: row.due_date,
+                                      description: null,
+                                      status: row.status as Fee['status'],
+                                      paid: row.paid,
+                                      balance: row.balance,
+                                      created_at: '',
+                                      updated_at: '',
+                                    })
+                                    setQuickPayAmountEgp(String(row.balance / 100))
+                                  }}
+                                >
+                                  {t.quickPay}
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                          {quickPayFee?.id === row.fee_id && tab === 'arrears' && (
+                            <tr className="border-b border-border bg-surface-muted">
+                              <td colSpan={6} className="px-4 py-3">
+                                <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-2">
+                                  <Field label={t.payAmountPrefilled}>
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      step="0.01"
+                                      value={quickPayAmountEgp}
+                                      onChange={(e) => setQuickPayAmountEgp(e.target.value)}
+                                      required
+                                      dir="ltr"
+                                      className="ltr w-36 text-left"
+                                    />
+                                  </Field>
+                                  <Field label={t.paymentMethod}>
+                                    <Select
+                                      value={quickPayMethod}
+                                      onChange={(e) => setQuickPayMethod(e.target.value)}
+                                      className="w-32"
+                                    >
+                                      <option value="cash">{t.methodCash}</option>
+                                      <option value="card">{t.methodCard}</option>
+                                      <option value="transfer">{t.methodTransfer}</option>
+                                      <option value="wallet">{t.methodWallet}</option>
+                                    </Select>
+                                  </Field>
+                                  <Button type="submit">{t.payNow}</Button>
+                                  <Button
+                                    variant="ghost"
+                                    type="button"
+                                    onClick={() => setQuickPayFee(null)}
+                                  >
+                                    {t.cancel}
+                                  </Button>
+                                </form>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -442,7 +722,7 @@ export default function Finance() {
                           {formatEgp(p.amount, lang)}
                           {p.reversal_of ? t.refundSuffix : ''}
                         </td>
-                        <td className="px-4 py-3 text-muted">{p.method}</td>
+                        <td className="px-4 py-3 text-muted">{methodLabel(p.method)}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {formatDate(p.received_at, lang)}
                         </td>
@@ -459,6 +739,102 @@ export default function Finance() {
         </Card>
       )}
 
+      {tab === 'summary' && (
+        <Card>
+          <div className="p-4">
+            <div className="mb-4 flex flex-wrap items-end gap-3">
+              <Field label={t.monthLabel}>
+                <Input
+                  type="month"
+                  value={`${summaryYear}-${String(summaryMonth).padStart(2, '0')}`}
+                  onChange={(e) => {
+                    const [y, m] = e.target.value.split('-').map(Number)
+                    if (y && m) {
+                      setSummaryYear(y)
+                      setSummaryMonth(m)
+                    }
+                  }}
+                  dir="ltr"
+                  className="ltr w-44 text-left"
+                />
+              </Field>
+              <Button variant="secondary" onClick={() => void loadSummary()}>
+                {t.searchBtn}
+              </Button>
+            </div>
+            {summary ? (
+              <>
+                <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl bg-green-50 p-3">
+                    <p className="text-xs text-green-800">{t.incomeThisMonth}</p>
+                    <p className="text-lg font-bold text-green-900">
+                      {formatEgp(summary.income_piasters, lang)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-surface-muted p-3">
+                    <p className="text-xs text-muted">{t.expectedCol}</p>
+                    <p className="text-lg font-bold text-text">
+                      {formatEgp(summary.total_expected_piasters, lang)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-surface-muted p-3">
+                    <p className="text-xs text-muted">{t.collectedCol}</p>
+                    <p className="text-lg font-bold text-text">
+                      {formatEgp(summary.total_collected_piasters, lang)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-surface-muted p-3">
+                    <p className="text-xs text-muted">{t.remainingCol}</p>
+                    <p className="text-lg font-bold text-text">
+                      {formatEgp(summary.total_remaining_piasters, lang)}
+                    </p>
+                  </div>
+                </div>
+                <h3 className="mb-2 font-semibold text-text">{t.perGroupMoney}</h3>
+                {summary.per_group.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-border text-start text-muted">
+                          <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                          <th className="px-4 py-3 text-start font-medium">{t.collectedThisMonth}</th>
+                          <th className="px-4 py-3 text-start font-medium">{t.expectedCol}</th>
+                          <th className="px-4 py-3 text-start font-medium">{t.collectedCol}</th>
+                          <th className="px-4 py-3 text-start font-medium">{t.remainingCol}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.per_group.map((g) => (
+                          <tr key={g.group_id} className="border-b border-border">
+                            <td className="px-4 py-3 font-medium text-text">{g.group_name}</td>
+                            <td className="px-4 py-3 text-muted">
+                              {formatEgp(g.collected_this_month_piasters, lang)}
+                            </td>
+                            <td className="px-4 py-3 text-muted">
+                              {formatEgp(g.expected_piasters, lang)}
+                            </td>
+                            <td className="px-4 py-3 text-muted">
+                              {formatEgp(g.collected_piasters, lang)}
+                            </td>
+                            <td className="px-4 py-3 text-muted">
+                              {formatEgp(g.remaining_piasters, lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <EmptyState />
+                )}
+              </>
+            ) : (
+              <EmptyState />
+            )}
+          </div>
+        </Card>
+      )}
+
       {selected && (
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
           <DialogContent className="max-w-2xl">
@@ -469,8 +845,16 @@ export default function Finance() {
               <DialogDescription>
                 {t.totalPaid}: {formatEgp(selected.paid, lang)} · {t.remaining}: {formatEgp(selected.balance, lang)} ·{' '}
                 {statusLabel[selected.status] ?? selected.status}
+                {selected.waived ? ` · ${t.waivedLabel}: ${formatEgp(selected.waived, lang)}` : ''}
               </DialogDescription>
             </DialogHeader>
+
+            {/* Phase 20A: printable / WhatsApp receipt. */}
+            <div className="mb-4">
+              <Button variant="secondary" type="button" onClick={() => setReceiptFee(selected)}>
+                <ReceiptIcon className="h-4 w-4" /> {t.receiptBtn}
+              </Button>
+            </div>
 
             <h3 className="mb-2 font-semibold text-text">{t.paymentsTitle}</h3>
             {payments && payments.items.length > 0 ? (
@@ -490,7 +874,7 @@ export default function Finance() {
                         <td className={`px-3 py-2 ${p.amount < 0 ? 'text-danger' : 'text-text'}`}>
                           {formatEgp(p.amount, lang)}
                         </td>
-                        <td className="px-3 py-2 text-muted">{p.method}</td>
+                        <td className="px-3 py-2 text-muted">{methodLabel(p.method)}</td>
                         <td className="px-3 py-2 ltr text-left" dir="ltr">
                           {formatDate(p.received_at, lang)}
                         </td>
@@ -560,8 +944,46 @@ export default function Finance() {
                 {t.idempotencyNote}
               </p>
             </form>
+
+            {/* Phase 20A: waive a fee (discount / free month) —
+                append-only: a negative payment row (method='waiver')
+                with a reason. The fee itself is never edited or
+                deleted. Empty amount = the whole balance. */}
+            {selected.balance > 0 && (
+              <form onSubmit={(e) => void waiveFee(e)} className="mt-6 border-t border-border pt-4">
+                <h3 className="mb-2 font-semibold text-text">{t.waiveTitle}</h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Field label={t.waiveAmountLabel}>
+                    <Input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={waiveAmountEgp}
+                      onChange={(e) => setWaiveAmountEgp(e.target.value)}
+                      placeholder={String(selected.balance / 100)}
+                      dir="ltr"
+                      className="ltr text-left"
+                    />
+                  </Field>
+                  <Field label={t.waiveReason}>
+                    <Input
+                      value={waiveReason}
+                      onChange={(e) => setWaiveReason(e.target.value)}
+                      placeholder={t.waiveReasonPlaceholder}
+                    />
+                  </Field>
+                  <div className="flex items-end">
+                    <Button type="submit" variant="secondary">{t.waiveBtn}</Button>
+                  </div>
+                </div>
+              </form>
+            )}
           </DialogContent>
         </Dialog>
+      )}
+
+      {receiptFee && (
+        <ReceiptDialog orgId={orgId} feeId={receiptFee.id} onClose={() => setReceiptFee(null)} />
       )}
     </div>
   )
