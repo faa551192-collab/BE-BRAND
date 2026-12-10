@@ -96,6 +96,34 @@ function installFetch(me: typeof ME_OWNER | typeof ME_TEACHER, opts: { loginOk?:
     if (url.includes('/members')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
+    // Phase 18: the teacher home is one GET /teacher/hub call now;
+    // this suite's teacher has no groups, so the hub is empty.
+    if (url.includes('/teacher/hub')) {
+      return jsonResponse({
+        business: {
+          expected_piasters: 0,
+          collected_piasters: 0,
+          remaining_piasters: 0,
+          paid_students: 0,
+          unpaid_students: 0,
+          per_group: [],
+          top_unpaid: [],
+        },
+        today_sessions: [],
+        unscheduled_groups: [],
+        alerts: { late_payers: [], many_absences: [] },
+        needs_follow_up: [],
+        pending_homework: { count: 0, items: [] },
+        week_summary: {
+          week_start: '2026-12-05',
+          week_end: '2026-12-11',
+          sessions: 0,
+          attendance_rate_pct: null,
+          collected_piasters: 0,
+        },
+        assistants: [],
+      })
+    }
     if (url.includes('/students')) return jsonResponse(STUDENTS_PAGE)
     if (url.includes('/finance/arrears')) {
       return jsonResponse({ items: [], total: 0, total_outstanding: 0, page: 1, per_page: 20 })
