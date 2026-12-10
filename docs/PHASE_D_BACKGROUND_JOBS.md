@@ -66,8 +66,8 @@ Terms, one line each at first use:
 | `workspace/be-brand-platform/worker_evidence.py` | NEW — local worker evidence script (not in repo) |
 
 ## 5) Open items / decisions for the owner
-- **Hosted Redis** is a Phase 16 decision (local dev uses redis-server on :6379; production needs a hosted Redis URL in `REDIS_URL`).
+- **Hosted Redis — DECIDED in Phase 17 Step 5** (see `docs/PHASE17_STEP5_JOBS_REDIS.md`): Upstash Free is primary (no card, TLS `rediss://`, 500K cmds/mo, eu-central-1), Redis Cloud Free is the fallback; `REDIS_URL` is the single wiring point and the worker runs at `poll_delay=10` (~260K cmds/mo idle). Still needs the owner: create the Upstash database and paste its URL into `REDIS_URL`; decide the Railway worker service (project already has 3 services — cap check, or a combined start command).
+- **Stuck-job recovery — BUILT in Phase 17 Step 5**: lease (120s) + heartbeat (30s) + reaper (5-min cron + `POST /jobs/reap`), per-job timeouts, idempotent reprocessing, dead-letter list at `GET /jobs?status=failed`. The Phase D limitation (a job whose worker dies stays `running` forever) is closed.
 - **npm audit** still could not run in the sandbox (from Phase C).
 - **Sentry real DSN** still needed (from Phase B).
 - **Phase D is NOT pushed** (continuous-work protocol).
-- Known limitation: a job whose worker process dies mid-run stays `running` (visible via GET /jobs with its `updated_at`); a future reaper could re-queue stuck jobs — not built in Phase D.
