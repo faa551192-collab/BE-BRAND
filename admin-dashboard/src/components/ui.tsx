@@ -1,20 +1,34 @@
 import {
   forwardRef,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from 'react'
 import { useLang } from '../lib/i18n'
+import { cn } from '../lib/utils'
 
 /**
  * Shared UI (Phase H4): every class here uses design tokens
  * (bg-surface, text-text, border-border…) instead of raw slate/indigo
  * hex values, so the components render correctly in light and dark.
  */
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function Card({
+  children,
+  className = '',
+  style,
+}: {
+  children: ReactNode
+  className?: string
+  style?: CSSProperties
+}) {
   return (
-    <div className={`rounded-2xl border border-border bg-surface shadow-sm ${className}`}>
+    <div
+      className={`rounded-2xl border border-border bg-surface shadow-sm ${className}`}
+      style={style}
+    >
       {children}
     </div>
   )
@@ -36,7 +50,15 @@ export function Button({
     <button
       // Phase H3: 44px minimum touch target (min-h-11) — a teacher
       // tapping on a phone must hit the button first time, every time.
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed ${styles} ${className}`}
+      // Phase 17 Step 10: cn() (tailwind-merge) so a caller's
+      // className really overrides the variant — plain concat left
+      // BOTH bg-accent and the caller's bg-* in the list and the
+      // login button rendered indigo instead of brand red.
+      className={cn(
+        'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed',
+        styles,
+        className,
+      )}
       {...props}
     >
       {children}
@@ -74,6 +96,21 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
     )
   },
 )
+
+/** Phase 17 Step 7: multi-line text input (homework answers), same
+ * styling as Input. */
+export const Textarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function Textarea(props, ref) {
+  return (
+    <textarea
+      ref={ref}
+      {...props}
+      className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+    />
+  )
+})
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
