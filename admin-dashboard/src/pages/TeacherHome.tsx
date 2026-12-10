@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { CalendarCheck, CheckCircle2, CircleAlert } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
+import { fmt, useLang } from '../lib/i18n'
 import type { Exam, Group, Page } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner, Stat } from '../components/ui'
 
@@ -26,6 +27,7 @@ interface TodayStatus {
  */
 export default function TeacherHome() {
   const { org, user, canRecordAttendance } = useAuth()
+  const { t } = useLang()
   const [groups, setGroups] = useState<Group[]>([])
   const [exams, setExams] = useState<Page<Exam> | null>(null)
   const [today, setToday] = useState<Record<string, boolean>>({})
@@ -70,7 +72,7 @@ export default function TeacherHome() {
       for (const c of checks) byGroup[c.groupId] = c.recorded
       setToday(byGroup)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -83,8 +85,8 @@ export default function TeacherHome() {
   if (!orgId) {
     return (
       <PageHeader
-        title="مجموعاتي"
-        subtitle="لا توجد منظمة مرتبطة بحسابك بعد — اطلب من مالك المنظمة إضافتك كعضو."
+        title={t.teacherHome}
+        subtitle={t.noOrgMember}
       />
     )
   }
@@ -94,30 +96,53 @@ export default function TeacherHome() {
 
   const totalStudents = groups.reduce((sum, g) => sum + g.student_count, 0)
   const recordedCount = groups.filter((g) => today[g.id]).length
-  const title = isAssistant ? 'المجموعات' : 'مجموعاتي'
-  const subtitle = `أهلاً ${user?.full_name ?? ''} — ${isAssistant ? 'سجّل حضور مجموعات المنظمة اليوم' : 'مجموعاتك وحضور اليوم وأحدث الامتحانات'}`
+  const title = isAssistant ? t.groups : t.teacherHome
+  const subtitle = fmt(isAssistant ? t.assistantSubtitle : t.teacherSubtitle, { name: user?.full_name ?? '' })
 
   return (
     <div>
       <PageHeader title={title} subtitle={subtitle} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="مجموعاتي" value={String(groups.length)} />
-        <Stat label="طلابي" value={String(totalStudents)} />
-        <Stat label="الامتحانات" value={String(exams?.total ?? 0)} />
+        <Stat label={t.myGroupsLabel} value={String(groups.length)} />
+        <Stat label={t.myStudentsStat} value={String(totalStudents)} />
+        <Stat label={t.examsCount} value={String(exams?.total ?? 0)} />
         <Stat
-          label="حضور اليوم"
+          label={t.todayAttendanceStat}
           value={`${recordedCount} / ${groups.length}`}
-          sub={groups.length === 0 ? 'لا توجد مجموعات بعد' : 'مجموعة سُجّل حضورها اليوم'}
+          sub={groups.length === 0 ? t.noGroupsStat : t.recordedTodaySub}
         />
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {/* Phase 17 Step 7 (D-06): homework + lesson uploads — the two
+            tools a teacher opens every day after attendance. */}
+        <Card className="p-5">
+          <h2 className="mb-1 font-bold text-text">{t.homework}</h2>
+          <p className="mb-3 text-sm text-muted">
+            {t.homeworkCardDesc}
+          </p>
+          <Link to="/homework">
+            <Button variant="secondary">{t.openHomeworkPage}</Button>
+          </Link>
+        </Card>
+        <Card className="p-5">
+          <h2 className="mb-1 font-bold text-text">{t.lessons}</h2>
+          <p className="mb-3 text-sm text-muted">
+            {t.lessonsCardDesc}
+          </p>
+          <Link to="/lessons">
+            <Button variant="secondary">{t.uploadOrViewLessons}</Button>
+          </Link>
+        </Card>
       </div>
 
       {groups.length === 0 ? (
         <Card className="mt-6 p-5">
-          <EmptyState message="لا توجد مجموعات مرتبطة بك بعد — اطلب من مالك المنظمة إسناد مجموعة إليك، وستظهر هنا مع طلابها وحضورها وامتحاناتها." />
+          <EmptyState message={t.noGroupsAssigned} />
           <div className="mt-4 text-center">
             <Link to="/groups">
-              <Button variant="secondary">عرض صفحة المجموعات</Button>
+              <Button variant="secondary">{t.viewGroupsPage}</Button>
             </Link>
           </div>
         </Card>
@@ -125,9 +150,9 @@ export default function TeacherHome() {
         <>
           <Card className="mt-6 p-5">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-bold text-text">حضور اليوم</h2>
+              <h2 className="font-bold text-text">{t.todayAttendanceStat}</h2>
               <Link to="/attendance" className="text-sm font-medium text-accent hover:underline">
-                صفحة الحضور
+                {t.attendancePageLink}
               </Link>
             </div>
             <ul className="divide-y divide-border">
@@ -140,24 +165,24 @@ export default function TeacherHome() {
                         {g.name} · {g.grade_level}
                       </p>
                       <p className="text-xs text-muted">
-                        {g.student_count} طالب{g.student_count === 1 ? '' : ''}
+                        {fmt(g.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: g.student_count })}
                         {g.schedule_note ? ` · ${g.schedule_note}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
                       {recorded ? (
                         <span className="flex items-center gap-1 rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
-                          <CheckCircle2 className="h-4 w-4" /> تم التسجيل اليوم
+                          <CheckCircle2 className="h-4 w-4" /> {t.recordedToday}
                         </span>
                       ) : (
                         <span className="flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
-                          <CircleAlert className="h-4 w-4" /> لم يُسجَّل بعد
+                          <CircleAlert className="h-4 w-4" /> {t.notRecordedYet}
                         </span>
                       )}
                       {canRecordAttendance && !recorded && (
                         <Link to={`/attendance?group_id=${g.id}`}>
                           <Button variant="secondary">
-                            <CalendarCheck className="h-4 w-4" /> تسجيل الحضور
+                            <CalendarCheck className="h-4 w-4" /> {t.recordAttendanceBtn}
                           </Button>
                         </Link>
                       )}
@@ -171,9 +196,9 @@ export default function TeacherHome() {
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-bold text-text">مجموعاتي</h2>
+                <h2 className="font-bold text-text">{t.myGroupsLabel}</h2>
                 <Link to="/groups" className="text-sm font-medium text-accent hover:underline">
-                  عرض الكل
+                  {t.viewAll}
                 </Link>
               </div>
               <ul className="divide-y divide-border">
@@ -183,7 +208,7 @@ export default function TeacherHome() {
                       {g.name}
                     </Link>
                     <span className="text-muted">
-                      {g.grade_level} · {g.student_count} طالب
+                      {g.grade_level} · {fmt(g.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: g.student_count })}
                     </span>
                   </li>
                 ))}
@@ -192,9 +217,9 @@ export default function TeacherHome() {
 
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-bold text-text">أحدث الامتحانات</h2>
+                <h2 className="font-bold text-text">{t.latestExamsTitle}</h2>
                 <Link to="/exams" className="text-sm font-medium text-accent hover:underline">
-                  إدخال الدرجات
+                  {t.enterGradesLink}
                 </Link>
               </div>
               {exams && exams.items.length > 0 ? (
@@ -203,13 +228,13 @@ export default function TeacherHome() {
                     <li key={ex.id} className="flex items-center justify-between py-2 text-sm">
                       <span className="font-medium text-text">{ex.title}</span>
                       <span className="text-muted">
-                        {ex.group_name ?? 'عام'} · {ex.total_marks} درجة
+                        {ex.group_name ?? t.general} · {fmt(ex.total_marks === 1 ? t.marksCountOne : t.marksCountOther, { marks: ex.total_marks })}
                       </span>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <EmptyState message="لا توجد امتحانات بعد" />
+                <EmptyState message={t.noExamsYet} />
               )}
             </Card>
           </div>
