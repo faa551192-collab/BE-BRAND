@@ -28,6 +28,10 @@ interface AuthState {
   logout: () => Promise<void>
   /** Role of the current user inside the selected organization. */
   role: Role | null
+  /** Phase 18: the ONE job of an assistant account in the selected
+   *  org ('attendance' / 'grades' / 'fees' / 'all'); null for other
+   *  roles and for legacy assistant accounts with no job set. */
+  assistantJob: string | null
   /** True when the user can see org management (owner/admin of selected org). */
   canManageOrg: boolean
   /** True when the user can see finance (owner/admin only, RBAC rule 4). */
@@ -139,6 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       role,
+      assistantJob: org?.membership.assistant_job ?? null,
       canManageOrg: role === 'ORGANIZATION_OWNER' || role === 'ADMIN',
       canSeeFinance: role === 'ORGANIZATION_OWNER' || role === 'ADMIN',
       canManageStudents:
