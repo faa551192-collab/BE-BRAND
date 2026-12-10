@@ -36,6 +36,10 @@ class StudentCreateRequest(BaseModel):
     phone: str | None = None
     parent_phone: str | None = None
     notes: str | None = None
+    # Phase 17 Step 2: omitted = the org's default branch.
+    branch_id: uuid.UUID | None = None
+    # Phase 17 Step 3: consent for WhatsApp to parent_phone.
+    parent_whatsapp_opted_in: bool = False
 
 
 class StudentUpdateRequest(BaseModel):
@@ -44,6 +48,10 @@ class StudentUpdateRequest(BaseModel):
     parent_phone: str | None = None
     grade_level: str | None = None
     notes: str | None = None
+    # Phase 17 Step 2: omitted = no change (OWNER/ADMIN only move).
+    branch_id: uuid.UUID | None = None
+    # Phase 17 Step 3: omitted = no change.
+    parent_whatsapp_opted_in: bool | None = None
 
 
 class StudentOut(BaseModel):
@@ -51,9 +59,12 @@ class StudentOut(BaseModel):
 
     id: uuid.UUID
     organization_id: uuid.UUID
+    branch_id: uuid.UUID
     full_name: str
     phone: str | None
     parent_phone: str | None
+    # Phase 17 Step 3: consent for WhatsApp to parent_phone.
+    parent_whatsapp_opted_in: bool
     grade_level: str
     notes: str | None
     created_at: datetime
@@ -116,6 +127,8 @@ async def create_student(
         phone=payload.phone,
         parent_phone=payload.parent_phone,
         notes=payload.notes,
+        branch_id=payload.branch_id,
+        parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
     )
     return _to_out(student)
 
@@ -126,6 +139,7 @@ async def list_students(
     q: str | None = Query(None),
     grade_level: str | None = Query(None),
     group_id: uuid.UUID | None = Query(None),
+    branch_id: uuid.UUID | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -138,6 +152,7 @@ async def list_students(
         q=q,
         grade_level=grade_level,
         group_id=group_id,
+        branch_id=branch_id,
         page=page,
         per_page=per_page,
     )
@@ -297,6 +312,8 @@ async def update_student(
         parent_phone=payload.parent_phone,
         grade_level=payload.grade_level,
         notes=payload.notes,
+        branch_id=payload.branch_id,
+        parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
     )
     return _to_out(student)
 
