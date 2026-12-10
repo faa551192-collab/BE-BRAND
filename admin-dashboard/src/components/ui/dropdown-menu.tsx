@@ -42,7 +42,7 @@ const DropdownMenuItem = React.forwardRef<
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-xl px-3 py-2 text-sm text-text outline-none transition-colors focus:bg-surface-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'ui-menu-item relative flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-xl px-3 py-2 text-sm text-text outline-none transition-colors focus:bg-surface-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       inset && 'ps-8',
       className,
     )}
