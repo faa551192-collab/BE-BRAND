@@ -1,5 +1,12 @@
 # PHASE 14 — Subscriptions & Commercial Readiness
 
+> **Pricing superseded by Phase 17 Step 1** (owner decision Dec 9,
+> 18:45; see `docs/PHASE17_STEP1_PRICING.md`, DECISION_LOG D-012):
+> the seeded plans below are no longer the prices — Prep 1 / Prep 2
+> are 130 EGP and Prep 3 is 150 EGP per student per month, the trial
+> is 30 days, and Growth / Pro are deactivated. Everything else in
+> this document (service, endpoints, gates, statuses) is unchanged.
+
 **Status:** COMPLETE (implementation + tests + docs done; awaiting owner approval to start Phase 15).
 **Date:** 2026-12-09.
 **Owner approval to start:** Dec 9, 00:21 ("نفذ").
