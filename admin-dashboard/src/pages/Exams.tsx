@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { toast } from 'sonner'
+import { Copy, Plus } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -10,6 +11,7 @@ import {
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
+import { duplicateExam } from '../lib/teacherHub'
 import type {
   Enrollment,
   Exam,
@@ -422,6 +424,26 @@ export default function Exams() {
                 {t.totalMarks}: {selected.total_marks} · {selected.group_name ?? t.generalExam}
               </DialogDescription>
             </DialogHeader>
+
+            {canManageStudents && (
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    if (!orgId) return
+                    try {
+                      await duplicateExam(orgId, selected.id)
+                      toast.success(t.examDuplicated)
+                      await loadExams()
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : t.unknownError)
+                    }
+                  }}
+                >
+                  <Copy className="h-4 w-4" /> {t.duplicateExamBtn}
+                </Button>
+              </div>
+            )}
 
             <h3 className="mb-2 font-semibold text-text">{t.recordedResults}</h3>
             {results && results.items.length > 0 ? (
