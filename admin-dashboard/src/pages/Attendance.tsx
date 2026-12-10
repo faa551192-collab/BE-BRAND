@@ -11,6 +11,7 @@ import type {
   Group,
   Page,
   AttendanceSummaryRow,
+  Student,
 } from '../lib/types'
 import {
   Button,
@@ -48,6 +49,17 @@ export default function Attendance() {
   const [groupId, setGroupId] = useState('')
   const [sessionDate, setSessionDate] = useState(todayIso())
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  // Phase 18: roster search by name OR student code — the search box
+  // queries GET /students?q= (the backend matches the code too) and
+  // the roster shows each student's code next to their name.
+  const [rosterSearch, setRosterSearch] = useState('')
+  const [codeMap, setCodeMap] = useState<Record<string, string | null>>({})
+  /** Student ids matching the current search; null = no search active. */
+  const [searchIds, setSearchIds] = useState<string[] | null>(null)
+  const visibleEnrollments =
+    searchIds === null
+      ? enrollments
+      : enrollments.filter((en) => searchIds.includes(en.student_id))
   const [marks, setMarks] = useState<Record<string, AttendanceStatus>>({})
   // Phase H3: the marking list is virtualized — a group can hold hundreds
   // of students and only the visible rows (plus a small overscan) live in
@@ -55,7 +67,7 @@ export default function Attendance() {
   // browser reports 0 (e.g. jsdom in tests).
   const markingListRef = useRef<HTMLDivElement>(null)
   const rowVirtualizer = useVirtualizer({
-    count: enrollments.length,
+    count: visibleEnrollments.length,
     getScrollElement: () => markingListRef.current,
     estimateSize: () => 64,
     overscan: 5,
@@ -135,6 +147,57 @@ export default function Attendance() {
   useEffect(() => {
     if (tab === 'record') void loadEnrollments()
   }, [tab, loadEnrollments])
+
+  // Phase 18: codes for the roster rows (one /students call per
+  // group, per_page=100 — the common case for a prep group).
+  const loadCodes = useCallback(async () => {
+    if (!orgId || !groupId) return
+    try {
+      const data = await api<Page<Student>>(
+        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 100 })}`,
+      )
+      const map: Record<string, string | null> = {}
+      for (const s of data.items) map[s.id] = s.code ?? null
+      setCodeMap(map)
+    } catch {
+      setCodeMap({})
+    }
+  }, [orgId, groupId])
+
+  useEffect(() => {
+    if (tab === 'record') void loadCodes()
+  }, [tab, loadCodes])
+
+  // Phase 18: the roster search box queries GET /students?q= — the
+  // backend matches the student name OR the code — and the roster
+  // narrows to the matching ids (debounced so typing does not fire
+  // a request per keystroke).
+  useEffect(() => {
+    if (!orgId || !groupId) return
+    const term = rosterSearch.trim()
+    if (!term) {
+      setSearchIds(null)
+      return
+    }
+    const handle = setTimeout(() => {
+      void (async () => {
+        try {
+          const data = await api<Page<Student>>(
+            `/students${qs({ organization_id: orgId, group_id: groupId, q: term, per_page: 100 })}`,
+          )
+          setSearchIds(data.items.map((s) => s.id))
+          setCodeMap((m) => {
+            const next = { ...m }
+            for (const s of data.items) next[s.id] = s.code ?? null
+            return next
+          })
+        } catch {
+          setSearchIds([])
+        }
+      })()
+    }, 300)
+    return () => clearTimeout(handle)
+  }, [rosterSearch, orgId, groupId])
 
   const loadRecords = useCallback(async () => {
     if (!orgId) return
@@ -254,6 +317,18 @@ export default function Attendance() {
           {enrollments.length === 0 ? (
             <EmptyState message={t.noStudentsInGroup} />
           ) : (
+            <>
+              <div className="border-b border-border p-4">
+                <Input
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder={t.searchRoster}
+                  aria-label={t.searchRoster}
+                />
+              </div>
+              {visibleEnrollments.length === 0 ? (
+                <EmptyState message={t.noRosterMatch} />
+              ) : (
             <form onSubmit={submitSession}>
               {/* Virtualized marking list: only visible rows are rendered. */}
               <div
@@ -266,7 +341,7 @@ export default function Attendance() {
                   style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
                 >
                   {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                    const en = enrollments[virtualRow.index]
+                    const en = visibleEnrollments[virtualRow.index]
                     return (
                       <div
                         key={en.student_id}
@@ -277,6 +352,11 @@ export default function Attendance() {
                       >
                         <span className="min-w-0 flex-1 truncate font-medium text-text">
                           {en.full_name}
+                          {codeMap[en.student_id] ? (
+                            <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
+                              #{codeMap[en.student_id]}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="w-14 shrink-0 text-sm text-muted">
                           {en.grade_level}
@@ -316,6 +396,8 @@ export default function Attendance() {
                 </div>
               )}
             </form>
+              )}
+            </>
           )}
         </Card>
       )}
