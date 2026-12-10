@@ -65,3 +65,4 @@ Terms, one line each at first use:
 - **Sentry real DSN** still needed (from Phase B).
 - **Phase E is NOT pushed** (continuous-work protocol).
 - Known limitation: the delivery job sends to the recipient user's `phone`. If a parent's account has no phone, the message is skipped (recorded) — the student's `parent_phone` is NOT used as a fallback.
+  - **FIXED in Phase 17 Step 3** (see `docs/PHASE17_STEP3_WHATSAPP.md`): one validated resolver (`app/contacts.py`) now falls back to `students.parent_phone` (with its own consent flag `parent_whatsapp_opted_in`), a student recipient's own phone is never used, and ambiguous contacts are rejected instead of guessed. The LogOnly provider is also dev-only now — it fails loudly outside development instead of recording fake deliveries.
