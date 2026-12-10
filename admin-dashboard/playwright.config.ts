@@ -10,18 +10,48 @@
  * frontend preview on :4173 (so the tested code is the real build).
  * Ports 8000/5173 are left alone for the live demo.
  *
- * Browser: Playwright's own Chromium download is blocked by the sandbox
- * egress proxy, so the config uses the system Chromium at
- * /opt/meta-chromium/chrome when it exists (and Playwright's bundled
- * browser otherwise, e.g. in CI). `--no-sandbox` is needed because the
+ * Browser: Playwright's own bundled Chromium (installed Phase 17
+ * Step 10 via `npx playwright install chromium` — the sandbox proxy
+ * no longer blocks the Playwright CDN). The config prefers it and
+ * falls back to the system Chromium at /opt/meta-chromium/chrome
+ * only when no bundled browser exists (that managed browser refuses
+ * to start under Playwright). `--no-sandbox` is needed because the
  * sandbox runs as root.
  */
 import { defineConfig, devices } from '@playwright/test'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+
+/**
+ * Phase 17 Step 10: prefer Playwright's own bundled Chromium
+ * (~/.cache/ms-playwright/chromium-<version>/chrome-linux/chrome) — it is the
+ * automation-grade browser. Fall back to the system Muse Browser at
+ * /opt/meta-chromium/chrome only when no bundled Chromium exists.
+ * (The managed browser refuses to start under Playwright: "Hatch
+ * WebGL domain policy is required for browser startup", exit 13.)
+ */
+function bundledChromiumPath(): string | undefined {
+  const base = join(process.env.HOME ?? '', '.cache', 'ms-playwright')
+  if (!existsSync(base)) return undefined
+  for (const dir of readdirSync(base)) {
+    if (!dir.startsWith('chromium-')) continue
+    for (const sub of ['chrome-linux64', 'chrome-linux']) {
+      const p = join(base, dir, sub, 'chrome')
+      if (existsSync(p)) return p
+    }
+  }
+  return undefined
+}
+
+// System browser only as a last resort (it refuses under Playwright).
+const fallbackExecutablePath = bundledChromiumPath()
+  ? undefined
+  : existsSync('/opt/meta-chromium/chrome')
+    ? '/opt/meta-chromium/chrome'
+    : undefined
 
 function testDbUrl(): string {
   if (process.env.E2E_DATABASE_URL) return process.env.E2E_DATABASE_URL
@@ -52,8 +82,10 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     launchOptions: {
-      ...(existsSync('/opt/meta-chromium/chrome')
-        ? { executablePath: '/opt/meta-chromium/chrome' }
+      // Bundled Chromium needs no executablePath (Playwright finds
+      // it itself); only point at the system browser as a fallback.
+      ...(fallbackExecutablePath
+        ? { executablePath: fallbackExecutablePath }
         : {}),
       args: ['--no-sandbox'],
     },
@@ -78,10 +110,22 @@ export default defineConfig({
       url: 'http://localhost:8001/health',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
-      env: { DATABASE_URL: testDbUrl() },
+      env: {
+        DATABASE_URL: testDbUrl(),
+        // The preview origin (4173) is cross-origin to the API, so
+        // the test backend must allow it explicitly — the local .env
+        // sets no CORS_ALLOW_ORIGINS, and without this the browser
+        // blocks every API call (login fails with a generic error).
+        CORS_ALLOW_ORIGINS: 'http://localhost:4173',
+      },
     },
     {
-      command: 'npm run preview -- --port 4173 --strictPort',
+      // Rebuild first: VITE_API_URL is baked into the bundle at
+      // build time, and the checked-in dist/ points at :8000 (the
+      // demo/dev backend). The E2E backend runs on :8001 against
+      // the TEST database — the seeded users exist nowhere else.
+      command:
+        'VITE_API_URL=http://localhost:8001/api/v1 npm run build && npm run preview -- --port 4173 --strictPort',
       url: 'http://localhost:4173',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
