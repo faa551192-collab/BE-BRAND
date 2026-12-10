@@ -40,6 +40,8 @@ class StudentCreateRequest(BaseModel):
     branch_id: uuid.UUID | None = None
     # Phase 17 Step 3: consent for WhatsApp to parent_phone.
     parent_whatsapp_opted_in: bool = False
+    # Phase 18: teacher-assigned student code (unique per org).
+    code: str | None = None
 
 
 class StudentUpdateRequest(BaseModel):
@@ -52,6 +54,8 @@ class StudentUpdateRequest(BaseModel):
     branch_id: uuid.UUID | None = None
     # Phase 17 Step 3: omitted = no change.
     parent_whatsapp_opted_in: bool | None = None
+    # Phase 18: omitted = no change; "" clears the code.
+    code: str | None = None
 
 
 class StudentOut(BaseModel):
@@ -67,6 +71,8 @@ class StudentOut(BaseModel):
     parent_whatsapp_opted_in: bool
     grade_level: str
     notes: str | None
+    # Phase 18: teacher-assigned student code (unique per org).
+    code: str | None
     created_at: datetime
     updated_at: datetime
 
@@ -129,6 +135,7 @@ async def create_student(
         notes=payload.notes,
         branch_id=payload.branch_id,
         parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
+        code=payload.code,
     )
     return _to_out(student)
 
@@ -314,6 +321,7 @@ async def update_student(
         notes=payload.notes,
         branch_id=payload.branch_id,
         parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
+        code=payload.code,
     )
     return _to_out(student)
 
