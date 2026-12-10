@@ -35,6 +35,13 @@ export function studentSchemaFor(lang: Lang) {
       .trim()
       .min(1, translateFor(lang, 'fullNameRequired'))
       .max(200, translateFor(lang, 'fullNameTooLong')),
+    // Phase 18: the teacher-assigned student code (unique per org,
+    // 1-20 chars; the backend answers 409 on a per-org conflict).
+    code: z
+      .string()
+      .trim()
+      .max(20, translateFor(lang, 'codeTooLong'))
+      .optional(),
     grade_level: z.enum(GRADES, { error: translateFor(lang, 'pickGrade') }),
     phone: phoneRule,
     parent_phone: phoneRule,
@@ -50,6 +57,7 @@ export type StudentFormValues = z.infer<typeof studentSchema>
 
 export const EMPTY_STUDENT_FORM: StudentFormValues = {
   full_name: '',
+  code: '',
   grade_level: 'prep1',
   phone: '',
   parent_phone: '',
@@ -61,6 +69,7 @@ export const EMPTY_STUDENT_FORM: StudentFormValues = {
 export function studentFormToPayload(values: StudentFormValues) {
   return {
     full_name: values.full_name,
+    code: values.code || null,
     grade_level: values.grade_level,
     phone: values.phone || null,
     parent_phone: values.parent_phone || null,
