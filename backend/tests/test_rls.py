@@ -75,6 +75,10 @@ TENANT_TABLES = [
     # Phase 17 Step 4: auditable webhook events (org NULL for
     # webhooks that cannot be tied to an org yet).
     "webhook_events",
+    # Phase 18: teacher-hub tables (notes, invites, schedules).
+    "student_notes",
+    "student_invites",
+    "group_schedules",
 ]
 
 
