@@ -47,9 +47,12 @@ class PlanCreateRequest(BaseModel):
     name: str
     slug: str
     description: str | None = None
+    # Phase 17 Step 1: a grade plan prices one grade ('prep1' /
+    # 'prep2' / 'prep3'); NULL = org-wide plan.
+    grade_level: str | None = None
     price_monthly_piasters: int = 0
     currency: str = "EGP"
-    trial_days: int = 14
+    trial_days: int = 30
     max_students: int | None = None
     max_groups: int | None = None
     max_teachers: int | None = None
@@ -60,6 +63,7 @@ class PlanCreateRequest(BaseModel):
 class PlanUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
+    grade_level: str | None = None
     price_monthly_piasters: int | None = None
     currency: str | None = None
     trial_days: int | None = None
@@ -78,6 +82,7 @@ class PlanOut(BaseModel):
     name: str
     slug: str
     description: str | None
+    grade_level: str | None
     price_monthly_piasters: int
     currency: str
     trial_days: int
@@ -102,6 +107,7 @@ class SubscriptionOut(BaseModel):
     plan_id: uuid.UUID
     plan_name: str
     plan_slug: str
+    plan_grade_level: str | None
     status: str
     effective_status: str
     provider: str
@@ -182,6 +188,7 @@ async def create_plan(
         name=payload.name,
         slug=payload.slug,
         description=payload.description,
+        grade_level=payload.grade_level,
         price_monthly_piasters=payload.price_monthly_piasters,
         currency=payload.currency,
         trial_days=payload.trial_days,
@@ -208,6 +215,7 @@ async def update_plan(
         plan_id=plan_id,
         name=payload.name,
         description=payload.description,
+        grade_level=payload.grade_level,
         price_monthly_piasters=payload.price_monthly_piasters,
         currency=payload.currency,
         trial_days=payload.trial_days,
