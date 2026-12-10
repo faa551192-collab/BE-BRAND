@@ -31,6 +31,8 @@ class GroupCreateRequest(BaseModel):
     grade_level: str
     teacher_user_id: uuid.UUID | None = None
     schedule_note: str | None = None
+    # Phase 17 Step 2: omitted = the org's default branch.
+    branch_id: uuid.UUID | None = None
 
 
 class GroupUpdateRequest(BaseModel):
@@ -38,6 +40,8 @@ class GroupUpdateRequest(BaseModel):
     grade_level: str | None = None
     teacher_user_id: uuid.UUID | None = None
     schedule_note: str | None = None
+    # Phase 17 Step 2: omitted = no change (OWNER/ADMIN only move).
+    branch_id: uuid.UUID | None = None
 
 
 class GroupOut(BaseModel):
@@ -45,6 +49,7 @@ class GroupOut(BaseModel):
 
     id: uuid.UUID
     organization_id: uuid.UUID
+    branch_id: uuid.UUID
     teacher_user_id: uuid.UUID | None
     name: str
     grade_level: str
@@ -90,6 +95,7 @@ async def create_group(
         grade_level=payload.grade_level,
         teacher_user_id=payload.teacher_user_id,
         schedule_note=payload.schedule_note,
+        branch_id=payload.branch_id,
     )
     return GroupOut(**group)
 
@@ -100,6 +106,7 @@ async def list_groups(
     q: str | None = Query(None),
     grade_level: str | None = Query(None),
     teacher_user_id: uuid.UUID | None = Query(None),
+    branch_id: uuid.UUID | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -112,6 +119,7 @@ async def list_groups(
         q=q,
         grade_level=grade_level,
         teacher_user_id=teacher_user_id,
+        branch_id=branch_id,
         page=page,
         per_page=per_page,
     )
@@ -153,6 +161,7 @@ async def update_group(
         grade_level=payload.grade_level,
         teacher_user_id=payload.teacher_user_id,
         schedule_note=payload.schedule_note,
+        branch_id=payload.branch_id,
     )
     return GroupOut(**group)
 
