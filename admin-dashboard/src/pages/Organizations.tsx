@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import type { Member, Organization, Page } from '../lib/types'
+import { useLang } from '../lib/i18n'
+import { useBranches, useInvalidateBranches } from '../lib/queries'
+import type { Branch, Member, Organization, Page } from '../lib/types'
 import {
   Button,
   Card,
@@ -20,6 +22,7 @@ const ROLES = ['ORGANIZATION_OWNER', 'ADMIN', 'TEACHER', 'ASSISTANT', 'STUDENT',
 
 export default function Organizations() {
   const { user, org, canManageOrg } = useAuth()
+  const { t } = useLang()
   const [orgData, setOrgData] = useState<Organization | null>(null)
   const [members, setMembers] = useState<Page<Member> | null>(null)
   const [page, setPage] = useState(1)
@@ -43,6 +46,13 @@ export default function Organizations() {
   const orgId = org?.organizationId
   const isSuperAdmin = user?.is_super_admin ?? false
 
+  // Phase 17 Step 2: branches (list + create + deactivate + default).
+  const { data: branches } = useBranches(orgId)
+  const invalidateBranches = useInvalidateBranches()
+  const [branchName, setBranchName] = useState('')
+  const [branchAddress, setBranchAddress] = useState('')
+  const [branchPhone, setBranchPhone] = useState('')
+
   const load = useCallback(async () => {
     if (!orgId) {
       setLoading(false)
@@ -60,7 +70,7 @@ export default function Organizations() {
       setOrgData(o)
       setMembers(m)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -90,9 +100,9 @@ export default function Organizations() {
       setOwnerPassword('')
       setOwnerName('')
       // Phase H4: a Sonner toast replaces the blocking window.alert().
-      toast.success('تم إنشاء المنظمة')
+      toast.success(t.orgCreated)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -115,7 +125,7 @@ export default function Organizations() {
       setMemberName('')
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -129,19 +139,69 @@ export default function Organizations() {
       })
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   const removeMember = async (userId: string) => {
     if (!orgId) return
-    if (!window.confirm('حذف هذا العضو من المنظمة؟')) return
+    if (!window.confirm(t.removeMemberConfirm)) return
     setFormError(null)
     try {
       await api(`/organizations/${orgId}/members/${userId}`, { method: 'DELETE' })
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  // Phase 17 Step 2: branches.
+  const createBranch = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!orgId) return
+    setFormError(null)
+    try {
+      await api<Branch>(`/organizations/${orgId}/branches`, {
+        method: 'POST',
+        body: {
+          name: branchName,
+          address: branchAddress || null,
+          phone: branchPhone || null,
+        },
+      })
+      setBranchName('')
+      setBranchAddress('')
+      setBranchPhone('')
+      void invalidateBranches(orgId)
+      toast.success(t.branchCreated)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const setDefaultBranch = async (branchId: string) => {
+    if (!orgId) return
+    setFormError(null)
+    try {
+      await api(`/organizations/${orgId}/branches/${branchId}`, {
+        method: 'PATCH',
+        body: { is_default: true },
+      })
+      void invalidateBranches(orgId)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const deactivateBranch = async (branchId: string) => {
+    if (!orgId) return
+    if (!window.confirm(t.deactivateBranchConfirm)) return
+    setFormError(null)
+    try {
+      await api(`/organizations/${orgId}/branches/${branchId}`, { method: 'DELETE' })
+      void invalidateBranches(orgId)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -150,16 +210,16 @@ export default function Organizations() {
 
   return (
     <div>
-      <PageHeader title="المنظمات" subtitle="تفاصيل منظمتك وأعضاؤها" />
+      <PageHeader title={t.organizations} subtitle={t.orgSubtitle} />
 
       {isSuperAdmin && (
         <Card className="mb-6 p-5">
-          <h2 className="mb-4 font-bold text-text">إنشاء منظمة جديدة</h2>
+          <h2 className="mb-4 font-bold text-text">{t.createOrgHeading}</h2>
           <form onSubmit={createOrg} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="اسم المنظمة">
+            <Field label={t.orgName}>
               <Input value={newName} onChange={(e) => setNewName(e.target.value)} required />
             </Field>
-            <Field label="Slug (بالإنجليزية، بدون مسافات)">
+            <Field label={t.slugEnglish}>
               <Input
                 value={newSlug}
                 onChange={(e) => setNewSlug(e.target.value)}
@@ -168,7 +228,7 @@ export default function Organizations() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="بريد مالك المنظمة">
+            <Field label={t.orgOwnerEmail}>
               <Input
                 type="email"
                 value={ownerEmail}
@@ -178,10 +238,10 @@ export default function Organizations() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="اسم مالك المنظمة">
+            <Field label={t.orgOwnerName}>
               <Input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required />
             </Field>
-            <Field label="كلمة مرور المالك">
+            <Field label={t.ownerPassword}>
               <Input
                 type="password"
                 value={ownerPassword}
@@ -192,7 +252,7 @@ export default function Organizations() {
               />
             </Field>
             <div className="flex items-end">
-              <Button type="submit">إنشاء المنظمة</Button>
+              <Button type="submit">{t.createOrgBtn}</Button>
             </div>
           </form>
           {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
@@ -201,7 +261,7 @@ export default function Organizations() {
 
       {!orgData && (
         <Card className="p-5">
-          <EmptyState message="لا توجد منظمة محددة — سجّل الدخول بحساب عضو في منظمة، أو أنشئ منظمة جديدة كـ SUPER_ADMIN." />
+          <EmptyState message={t.noOrgSelected} />
         </Card>
       )}
 
@@ -213,24 +273,104 @@ export default function Organizations() {
               <p>
                 Slug: <span className="ltr font-mono" dir="ltr">{orgData.slug}</span>
               </p>
-              <p>الهاتف: {orgData.phone ?? '—'}</p>
-              <p>الاشتراك: {orgData.subscription_status}</p>
-              <p className="sm:col-span-3">العنوان: {orgData.address ?? '—'}</p>
+              <p>{t.phone}: {orgData.phone ?? '—'}</p>
+              <p>{t.subscription}: {orgData.subscription_status}</p>
+              <p className="sm:col-span-3">{t.address}: {orgData.address ?? '—'}</p>
             </div>
           </Card>
 
+          {/* Phase 17 Step 2: branches — every org has one default
+              branch; new students/groups without a branch land there. */}
+          <Card className="mb-6 p-5">
+            <h2 className="mb-4 font-bold text-text">{t.branchesHeading}</h2>
+            {branches && branches.items.length > 0 ? (
+              <ul className="space-y-2">
+                {branches.items.map((b) => (
+                  <li
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-sm"
+                  >
+                    <span className="font-medium text-text">
+                      {b.name}
+                      {b.is_default && (
+                        <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
+                          {t.isDefault}
+                        </span>
+                      )}
+                      {!b.is_active && (
+                        <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger">
+                          {t.inactive}
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-muted">
+                      {b.address ?? '—'}
+                      {b.phone ? ` · ${b.phone}` : ''}
+                    </span>
+                    {canManageOrg && (
+                      <span className="flex gap-2">
+                        {!b.is_default && b.is_active && (
+                          <Button variant="secondary" onClick={() => void setDefaultBranch(b.id)}>
+                            {t.setDefault}
+                          </Button>
+                        )}
+                        {b.is_active && !b.is_default && (
+                          <Button variant="danger" onClick={() => void deactivateBranch(b.id)}>
+                            {t.deactivateBranch}
+                          </Button>
+                        )}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState message={t.noBranches} />
+            )}
+
+            {canManageOrg && (
+              <form onSubmit={createBranch} className="mt-6 border-t border-border pt-4">
+                <h3 className="mb-3 font-semibold text-text">{t.addBranchHeading}</h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Field label={t.branchName}>
+                    <Input
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                      required
+                    />
+                  </Field>
+                  <Field label={t.address}>
+                    <Input value={branchAddress} onChange={(e) => setBranchAddress(e.target.value)} />
+                  </Field>
+                  <Field label={t.phone}>
+                    <Input
+                      value={branchPhone}
+                      onChange={(e) => setBranchPhone(e.target.value)}
+                      dir="ltr"
+                      className="ltr text-left"
+                    />
+                  </Field>
+                </div>
+                <Button type="submit" className="mt-3">
+                  {t.addBranchBtn}
+                </Button>
+              </form>
+            )}
+            {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
+          </Card>
+
           <Card className="p-5">
-            <h2 className="mb-4 font-bold text-text">الأعضاء</h2>
+            <h2 className="mb-4 font-bold text-text">{t.membersHeading}</h2>
             {members && members.items.length > 0 ? (
               <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border text-start text-muted">
-                        <th className="py-2 text-start font-medium">الاسم</th>
-                        <th className="py-2 text-start font-medium">البريد</th>
-                        <th className="py-2 text-start font-medium">الدور</th>
-                        <th className="py-2 text-start font-medium">إجراءات</th>
+                        <th className="py-2 text-start font-medium">{t.nameHeader}</th>
+                        <th className="py-2 text-start font-medium">{t.email}</th>
+                        <th className="py-2 text-start font-medium">{t.roleHeader}</th>
+                        <th className="py-2 text-start font-medium">{t.actions}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -260,7 +400,7 @@ export default function Organizations() {
                           <td className="py-2">
                             {canManageOrg && m.user_id !== user?.id && (
                               <Button variant="danger" onClick={() => void removeMember(m.user_id)}>
-                                حذف
+                                {t.delete}
                               </Button>
                             )}
                           </td>
@@ -277,9 +417,9 @@ export default function Organizations() {
 
             {canManageOrg && (
               <form onSubmit={addMember} className="mt-6 border-t border-border pt-4">
-                <h3 className="mb-3 font-semibold text-text">إضافة عضو</h3>
+                <h3 className="mb-3 font-semibold text-text">{t.addMemberHeading}</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="البريد الإلكتروني">
+                  <Field label={t.email}>
                     <Input
                       type="email"
                       value={memberEmail}
@@ -289,7 +429,7 @@ export default function Organizations() {
                       className="ltr text-left"
                     />
                   </Field>
-                  <Field label="كلمة المرور">
+                  <Field label={t.passwordLabel}>
                     <Input
                       type="password"
                       value={memberPassword}
@@ -299,10 +439,10 @@ export default function Organizations() {
                       className="ltr text-left"
                     />
                   </Field>
-                  <Field label="الاسم الكامل">
+                  <Field label={t.fullNameLabel}>
                     <Input value={memberName} onChange={(e) => setMemberName(e.target.value)} />
                   </Field>
-                  <Field label="الدور">
+                  <Field label={t.roleHeader}>
                     <Select value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
                       {ROLES.map((r) => (
                         <option key={r} value={r}>
@@ -313,7 +453,7 @@ export default function Organizations() {
                   </Field>
                 </div>
                 <Button type="submit" className="mt-3">
-                  إضافة العضو
+                  {t.addMemberBtn}
                 </Button>
               </form>
             )}
