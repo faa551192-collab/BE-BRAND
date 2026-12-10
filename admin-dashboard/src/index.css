@@ -2,8 +2,9 @@
 
 /* Dark-mode variant (Phase H4): Tailwind v4 needs this line so the
    `dark:` prefix follows the `.dark` class on <html> (class strategy),
-   not the OS media query. */
-@custom-variant dark (&:where(.dark, .dark *));
+   not the OS media query. The student cinema scope also counts as dark
+   so `dark:` utilities work inside the student experience. */
+@custom-variant dark (&:where(.dark, .dark *, .student-cinema, .student-cinema *));
 
 /*
  * Design tokens (Phase H4): every color the app uses is a token with a
@@ -18,7 +19,7 @@
   --border: #e2e8f0;
   --text: #0f172a;
   --muted: #64748b;
-  --faint: #94a3b8;
+  --faint: #64748b;
   --accent: #4f46e5;
   --accent-strong: #4338ca;
   --accent-soft: #eef2ff;
@@ -108,6 +109,105 @@ body {
 
 .page-enter {
   animation: page-enter 0.2s ease-out;
+}
+
+/*
+ * Student-experience motion (redesign): staggered card entrances,
+ * floating decorative blobs, and a pop for the streak flame — all
+ * plain CSS, no animation library (Framer Motion was measured at
+ * +~320 kB for one fade and removed).
+ */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Staggered entrance: set style={{ animationDelay: '80ms' }} per card. */
+.animate-fade-up {
+  animation: fade-up 0.45s ease-out both;
+}
+
+.animate-float-slow {
+  animation: float-slow 6s ease-in-out infinite;
+}
+
+.animate-pop {
+  animation: pop-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+
+/* Progress rings sweep from 0 to their value on mount. */
+.ring-arc {
+  transition: stroke-dashoffset 0.9s ease-out;
+}
+
+/*
+ * Student cinema (redesign): the student/parent world is a different
+ * place from the admin dashboard — near-black, Be Brand red, huge
+ * display type. Scoping the tokens to a container class (applied by
+ * Layout for STUDENT/PARENT roles) flips every token-based component
+ * — sidebar, header, cards, buttons — without touching admin. The
+ * accent here is Be Brand red, not the admin indigo.
+ */
+.student-cinema {
+  --background: #0a0a0c;
+  --surface: #141416;
+  --surface-muted: #1e1e21;
+  --border: #2b2b30;
+  --text: #fafafa;
+  --muted: #a1a1aa;
+  --faint: #71717a;
+  --accent: #e8112d;
+  --accent-strong: #b30d24;
+  --accent-soft: #2b0d13;
+  --accent-soft-text: #ff6b7a;
+  --danger: #ff4d5e;
+  --danger-strong: #e8112d;
+  --danger-soft: #2b0d13;
+  --success: #34d399;
+}
+
+/* Giant faint background wordmark for cinema heroes. */
+.cinema-word {
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.07);
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Red glow blob for cinema heroes (absolute, blurred). */
+.cinema-glow {
+  background: radial-gradient(closest-side, rgba(232, 17, 45, 0.45), transparent);
+  filter: blur(8px);
 }
 
 /*
