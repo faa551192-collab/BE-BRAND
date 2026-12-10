@@ -10,6 +10,7 @@
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
+import { useLang } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 
 const Dialog = DialogPrimitive.Root
@@ -38,7 +39,9 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     hideClose?: boolean
   }
->(({ className, children, hideClose, ...props }, ref) => (
+>(({ className, children, hideClose, ...props }, ref) => {
+    const { t } = useLang()
+    return (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -53,15 +56,17 @@ const DialogContent = React.forwardRef<
       {!hideClose && (
         <DialogPrimitive.Close
           className="absolute end-4 top-4 rounded-lg p-2 text-muted opacity-70 transition-opacity hover:bg-surface-muted hover:opacity-100 focus:outline-none"
-          aria-label="إغلاق"
+          aria-label={t.close}
         >
           <X className="h-5 w-5" />
-          <span className="sr-only">إغلاق</span>
+          <span className="sr-only">{t.close}</span>
         </DialogPrimitive.Close>
       )}
     </DialogPrimitive.Content>
   </DialogPortal>
-))
+    )
+  }
+)
 DialogContent.displayName = DialogPrimitive.Content.displayName
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
