@@ -29,6 +29,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import CITEXT, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -69,6 +70,25 @@ class CreatedOnlyMixin:
 
 class Organization(Base, BaseMixin):
     __tablename__ = "organizations"
+    __table_args__ = (
+        # Phase 17 Step 1b: an org's own per-grade student prices, in
+        # integer piasters. NULL = no override — the fee default falls
+        # back to the platform default grade-plan price (130/150 EGP,
+        # Step 1). A set price must be positive: a derived fee amount
+        # of 0 or less is never valid (fees require amount > 0).
+        CheckConstraint(
+            "price_prep1_piasters IS NULL OR price_prep1_piasters > 0",
+            name="ck_organizations_price_prep1_positive",
+        ),
+        CheckConstraint(
+            "price_prep2_piasters IS NULL OR price_prep2_piasters > 0",
+            name="ck_organizations_price_prep2_positive",
+        ),
+        CheckConstraint(
+            "price_prep3_piasters IS NULL OR price_prep3_piasters > 0",
+            name="ck_organizations_price_prep3_positive",
+        ),
+    )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
     slug: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -80,14 +100,79 @@ class Organization(Base, BaseMixin):
     settings: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
+    # Phase 17 Step 1b (owner decision Dec 9, 22:03): pricing is
+    # PER-ORGANIZATION, not global. Each org owner sets their own
+    # per-grade student price; 130 EGP (Prep 1/2) and 150 EGP
+    # (Prep 3) are BE BRAND's own org prices and live on the
+    # platform grade plans as the DEFAULT, not here. NULL on any
+    # of these three columns means "use the platform default for
+    # that grade" (see subscriptions.org_grade_price_piasters).
+    price_prep1_piasters: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    price_prep2_piasters: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    price_prep3_piasters: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
+
+class Branch(Base, BaseMixin):
+    """One physical location of an organization (Phase 17 Step 2).
+
+    A branch belongs to exactly one organization; students and groups
+    each belong to exactly one branch (branch_id, NOT NULL after the
+    backfill in migration f05435a18077). Memberships stay org-level:
+    there are no branch-scoped roles in this step, so every member of
+    the org sees every branch — a branch is a label/filter, not a
+    visibility boundary (see docs/PHASE17_STEP2_BRANCHES.md).
+
+    `is_default`: exactly one default branch per organization (a
+    partial unique index enforces it); new students/groups created
+    without a branch_id land on the default branch. The default
+    branch cannot be deactivated. `is_active = false` is a soft
+    deactivate: existing rows keep their branch, new creates cannot
+    use it."""
+
+    __tablename__ = "branches"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_branches_id_organization_id"
+        ),
+        # Exactly one default branch per organization (partial unique
+        # index — NULL/False rows are unrestricted).
+        Index(
+            "uq_branches_one_default_per_org",
+            "organization_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
 
 
 class SubscriptionPlan(Base, BaseMixin):
-    """Platform-level plan catalogue (Phase 14). Money is INTEGER
-    piasters (D-007). A NULL limit means unlimited. The seeded rows are
-    configurable defaults — the owner has NOT approved final prices
-    (see DECISION_LOG D-010). SUPER_ADMIN manages plans; organizations
-    never write this table."""
+    """Platform-level plan catalogue (Phase 14, repriced Phase 17
+    Step 1). Money is INTEGER piasters (D-007). A NULL limit means
+    unlimited. `grade_level` is NULL for org-wide plans (e.g. the
+    Starter trial entry plan) or 'prep1' / 'prep2' / 'prep3' for a
+    grade plan: the owner's per-student monthly prices are 130 EGP
+    for Prep 1 and Prep 2 and 150 EGP for Prep 3 (see DECISION_LOG
+    D-011). SUPER_ADMIN manages plans; organizations never write
+    this table."""
 
     __tablename__ = "subscription_plans"
     __table_args__ = (
@@ -99,12 +184,20 @@ class SubscriptionPlan(Base, BaseMixin):
         CheckConstraint(
             "trial_days >= 0", name="ck_plans_trial_days_non_negative"
         ),
+        CheckConstraint(
+            "grade_level IS NULL OR grade_level IN "
+            "('prep1', 'prep2', 'prep3')",
+            name="ck_plans_grade_level_allowed",
+        ),
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
     slug: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # INTEGER piasters per month. 29900 = 299.00 EGP.
+    # Grade this plan prices, or NULL for an org-wide plan. A grade
+    # plan's price is the per-student monthly price for that grade.
+    grade_level: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # INTEGER piasters per month. 13000 = 130.00 EGP.
     price_monthly_piasters: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default="0"
     )
@@ -112,7 +205,7 @@ class SubscriptionPlan(Base, BaseMixin):
         Text, nullable=False, server_default="EGP"
     )
     trial_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default="14"
+        Integer, nullable=False, server_default="30"
     )
     max_students: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_groups: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -232,14 +325,36 @@ class Student(Base, BaseMixin):
             "organization_id",
             "grade_level",
         ),
+        # Composite FK (D-006/D-008): a student can never point at
+        # another org's branch. Phase 17 Step 2.
+        ForeignKeyConstraint(
+            ["branch_id", "organization_id"],
+            ["branches.id", "branches.organization_id"],
+            name="fk_students_branch",
+        ),
+        Index("ix_students_branch_id", "branch_id"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id"), nullable=False, index=True
     )
+    # The branch this student belongs to. NOT NULL in the database
+    # (migration f05435a18077 backfills every existing student onto
+    # its org's default branch); the column is nullable=False here
+    # so the model and the schema agree.
+    branch_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str | None] = mapped_column(Text, nullable=True)
     parent_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 17 Step 3: consent for WhatsApp messages sent to
+    # parent_phone. A bare number on the student row belongs to no
+    # user account, so no NotificationPreference row can cover it —
+    # the consent is recorded here instead, set by org staff when
+    # the parent agrees in person / at the center. Default False:
+    # no consent on file = no WhatsApp to this number, ever.
+    parent_whatsapp_opted_in: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     # prep1 / prep2 / prep3 (+ later stages)
     grade_level: Mapped[str] = mapped_column(Text, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -312,11 +427,22 @@ class Group(Base, BaseMixin):
         UniqueConstraint(
             "id", "organization_id", name="uq_groups_id_organization_id"
         ),
+        # Composite FK (D-006/D-008): a group can never point at
+        # another org's branch. Phase 17 Step 2.
+        ForeignKeyConstraint(
+            ["branch_id", "organization_id"],
+            ["branches.id", "branches.organization_id"],
+            name="fk_groups_branch",
+        ),
+        Index("ix_groups_branch_id", "branch_id"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id"), nullable=False, index=True
     )
+    # The branch this group meets at. NOT NULL in the database
+    # (migration f05435a18077 backfills onto the default branch).
+    branch_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     teacher_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
@@ -472,6 +598,12 @@ class Homework(Base, BaseMixin):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Total marks the homework is graded out of (NUMERIC(8,2), same as
+    # exams — Phase 17 Step 7, D-06). A submission's grade is validated
+    # 0 <= grade <= total_marks, following _validate_marks.
+    total_marks: Mapped[Decimal] = mapped_column(
+        Numeric(8, 2), nullable=False, server_default="10"
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False
     )
@@ -507,6 +639,21 @@ class HomeworkSubmission(Base, BaseMixin):
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     # pending / submitted / graded
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    # Phase 17 Step 7 (D-06): the student's answer text, set on submit.
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Grade out of the homework's total_marks (NUMERIC(8,2), CHECK
+    # grade >= 0; the upper bound is enforced by the app, as with exams).
+    grade: Mapped[Decimal | None] = mapped_column(
+        Numeric(8, 2), nullable=True
+    )
+    # Teacher's written feedback on the submission.
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    graded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    graded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class LearningMaterial(Base, BaseMixin):
@@ -760,7 +907,17 @@ class NotificationDelivery(Base, BaseMixin):
     provider's message id), failed (with the error), or skipped
     (with the reason — no opt-in, no phone, no template). The
     background job's retries are tracked on the background_jobs row;
-    this row records what the provider actually did."""
+    this row records what the provider actually did.
+
+    Phase 17 Step 3 (delivery integrity): every send ATTEMPT is
+    counted here (``attempts`` + ``last_attempt_at``), capped by
+    ``MAX_DELIVERY_ATTEMPTS`` in app/jobs.py — a failed delivery is
+    retried only while attempts remain, and a delivery already
+    ``sent`` is never sent again (idempotency: the same
+    notification maps to exactly one send, keyed by
+    ``idempotency_key``). Status ``queued`` = a delivery job is
+    waiting in Redis; ``delivered`` = the provider later confirmed
+    delivery (webhook — not built yet, reserved)."""
 
     __tablename__ = "notification_deliveries"
     __table_args__ = (
@@ -780,7 +937,8 @@ class NotificationDelivery(Base, BaseMixin):
             "status",
         ),
         CheckConstraint(
-            "status IN ('pending', 'sent', 'failed', 'skipped')",
+            "status IN ('pending', 'queued', 'sent', 'delivered', "
+            "'failed', 'skipped')",
             name="ck_notification_deliveries_status",
         ),
         # Composite FK: notifications has no single-column PK — its
@@ -808,6 +966,23 @@ class NotificationDelivery(Base, BaseMixin):
         Text, nullable=True
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 17 Step 3: how many real send attempts were made for
+    # this notification (incremented BEFORE each attempt, so a
+    # crash mid-send still counts). Capped — see MAX_DELIVERY_ATTEMPTS.
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    # Phase 17 Step 3: idempotency key (مفتاح منع التكرار) — a
+    # unique key for this notification+channel (``whatsapp:<id>``)
+    # so a retried job can recognise a send that already happened
+    # instead of sending the same message twice.
+    idempotency_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True, unique=True
+    )
+    # Phase 17 Step 3: when the last send attempt started.
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class RefreshToken(Base, CreatedOnlyMixin):
@@ -853,6 +1028,12 @@ class BackgroundJob(Base, BaseMixin):
     - result: the job's outputs once it succeeds (import counts, or
       the generated report) — JSON, so it is readable via GET /jobs.
     - attempts: how many times the worker has run it (max 3).
+    - lease_expires_at / last_heartbeat_at (Phase 17 Step 5): the
+      worker's lease on a ``running`` job. The worker renews the
+      lease every 30s (heartbeat) while it runs; if the worker
+      process dies, the lease expires and the reaper
+      (``app.jobs.reap_stuck_jobs``) may recover the job. NULL on
+      rows created before the Step 5 migration.
     - organization_id is nullable for platform jobs; the RLS policy
       (see the Phase D migration) lets only the job's org — or the
       platform sentinel — see a row.
@@ -891,6 +1072,13 @@ class BackgroundJob(Base, BaseMixin):
     attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # Phase 17 Step 5 — worker lease / heartbeat (recovery).
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class PaymentIntent(Base, BaseMixin):
@@ -899,7 +1087,11 @@ class PaymentIntent(Base, BaseMixin):
     checkout to settlement.
 
     - status: pending → succeeded (webhook confirmed the money) or
-      failed (gateway said no / the customer abandoned it).
+      failed (gateway said no / the customer abandoned it), or
+      needs_review (Phase 17 Step 4: the money's state is unclear —
+      amount mismatch, or Paymob's own records disagree with the
+      webhook — so a human must look before anything is recorded;
+      never auto-activate from this state).
     - gateway_order_id: the gateway's order id (Paymob order id).
       The webhook finds this row by it.
     - gateway_transaction_id: the gateway's transaction id (Paymob
@@ -925,7 +1117,8 @@ class PaymentIntent(Base, BaseMixin):
         ),
         CheckConstraint("amount > 0", name="ck_payment_intents_amount_positive"),
         CheckConstraint(
-            "status IN ('pending', 'succeeded', 'failed', 'cancelled')",
+            "status IN ('pending', 'succeeded', 'failed', 'cancelled',"
+            " 'needs_review')",
             name="ck_payment_intents_status",
         ),
         ForeignKeyConstraint(
@@ -974,4 +1167,95 @@ class PaymentIntent(Base, BaseMixin):
     )
     webhook_payload: Mapped[dict | None] = mapped_column(
         JSONB, nullable=True
+    )
+
+
+class WebhookEvent(Base, BaseMixin):
+    """One received gateway webhook, stored for audit + idempotency
+    (Phase 17 Step 4). A webhook is a claim from outside the system,
+    so every delivery is recorded — including rejected ones — with
+    its raw payload, whether its signature verified, and what the
+    handler did with it.
+
+    - organization_id: NULL when the webhook cannot be tied to an
+      org yet (unknown gateway order, forged signature).
+    - gateway_transaction_id: the gateway's transaction id. The
+      PARTIAL unique index below covers only rows whose signature
+      verified: a forged delivery can never block the real one from
+      being stored, and a real delivery can never be stored twice.
+    - outcome: what happened — received (not processed yet),
+      succeeded, already_processed, failed, pending (still
+      processing at the gateway), amount_mismatch,
+      verification_mismatch (Paymob's own records disagree with the
+      webhook), verification_failed (the server-to-server check
+      could not run — Paymob will redeliver), verification_not_found
+      (Paymob has no such transaction), refunded, voided,
+      needs_review (held for a human), unknown_order, malformed,
+      unsupported_type, rejected_invalid_signature.
+    - last_success / last_pending / last_is_refunded / last_is_voided:
+      the transaction state the last processed delivery reported.
+      Paymob reuses the SAME transaction id when a transaction is
+      later refunded or voided, so a redelivery is a duplicate ONLY
+      when this stored state matches the new delivery; a changed
+      state (e.g. is_refunded flipping to true) is a new event to
+      handle, not a replay.
+    - The row is append-only in spirit: the handler INSERTs it once
+      and only ever updates `outcome` + the last-state columns as
+      processing proceeds; it never deletes rows.
+    """
+
+    __tablename__ = "webhook_events"
+    __table_args__ = (
+        # One verified event per gateway transaction id. Forged rows
+        # (signature_valid = false) are excluded so a forgery can
+        # never squat on a real transaction id.
+        Index(
+            "uq_webhook_events_gateway_transaction",
+            "gateway",
+            "gateway_transaction_id",
+            unique=True,
+            postgresql_where=text("signature_valid"),
+        ),
+        Index(
+            "ix_webhook_events_org_created",
+            "organization_id",
+            "created_at",
+        ),
+        Index(
+            "ix_webhook_events_gateway_order_id",
+            "gateway_order_id",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True
+    )
+    gateway: Mapped[str] = mapped_column(Text, nullable=False)
+    gateway_transaction_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    gateway_order_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    raw_payload: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    signature_valid: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
+    outcome: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="received"
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_success: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )
+    last_pending: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )
+    last_is_refunded: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )
+    last_is_voided: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
     )
