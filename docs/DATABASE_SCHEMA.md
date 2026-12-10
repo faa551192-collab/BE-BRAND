@@ -31,6 +31,9 @@
 | address | TEXT | |
 | subscription_status | TEXT NOT NULL DEFAULT 'trial' | `trial` / `active` / `past_due` / `suspended` (billing, Phase 14; cached copy of the subscription's effective status — `cancelled` maps to `suspended` here) |
 | settings | JSONB NOT NULL DEFAULT '{}' | org settings (Phase 6+) |
+| price_prep1_piasters | INTEGER NULL | Phase 17 Step 1b: the org's OWN Prep 1 student price; NULL = use the platform default grade-plan price (130 EGP). CHECK: NULL or > 0 |
+| price_prep2_piasters | INTEGER NULL | Phase 17 Step 1b: the org's OWN Prep 2 student price; NULL = platform default (130 EGP). CHECK: NULL or > 0 |
+| price_prep3_piasters | INTEGER NULL | Phase 17 Step 1b: the org's OWN Prep 3 student price; NULL = platform default (150 EGP). CHECK: NULL or > 0 |
 
 ### subscription_plans (Phase 14)
 
@@ -40,9 +43,10 @@
 | name | TEXT NOT NULL | display name |
 | slug | TEXT NOT NULL UNIQUE | URL-safe identifier |
 | description | TEXT | |
-| price_monthly_piasters | INTEGER NOT NULL DEFAULT 0 | integer piasters (D-007); 29900 = 299.00 EGP |
+| grade_level | TEXT NULL | Phase 17 Step 1: NULL = org-wide plan, or 'prep1' / 'prep2' / 'prep3' for a grade plan (CHECK) |
+| price_monthly_piasters | INTEGER NOT NULL DEFAULT 0 | integer piasters (D-007); 13000 = 130.00 EGP (Prep 1/2), 15000 = 150.00 EGP (Prep 3) |
 | currency | TEXT NOT NULL DEFAULT 'EGP' | |
-| trial_days | INTEGER NOT NULL DEFAULT 14 | |
+| trial_days | INTEGER NOT NULL DEFAULT 30 | Phase 17 Step 1: 30-day trial (was 14) |
 | max_students | INTEGER | NULL = unlimited |
 | max_groups | INTEGER | NULL = unlimited |
 | max_teachers | INTEGER | NULL = unlimited |
@@ -50,7 +54,7 @@
 | is_active | BOOLEAN NOT NULL DEFAULT true | an inactive plan cannot be assigned; a plan in use cannot be deactivated |
 | is_default | BOOLEAN NOT NULL DEFAULT false | exactly one default plan (the trial entry point) |
 
-Seeded defaults (configurable, NOT owner-approved prices — see DECISION_LOG D-010): Starter (0, 14d, 50/5/2/10, default), Growth (29900, 14d, 300/20/10/100), Pro (59900, 14d, unlimited).
+Seeded plans (owner-approved prices, Phase 17 Step 1 — see DECISION_LOG D-012, docs/PHASE17_STEP1_PRICING.md): Starter (0, 30d, 50/5/2/10, default, org-wide); Prep 1 (13000, 30d, unlimited), Prep 2 (13000, 30d, unlimited), Prep 3 (15000, 30d, unlimited). Growth (29900) / Pro (59900) deactivated in migration `5610a61ce3c7`, kept for history.
 
 ### subscriptions (Phase 14)
 
@@ -262,8 +266,12 @@ One row = one user's role inside one organization. A user may belong to several 
 - File attachments (Phase 13) — added with their own tables, always with
   `organization_id` and an owner check.
 - Notifications (Phase 13).
-- Branches (Phase 14, Phase 3 scope) — deferred; no branch endpoints
-  exist in the API spec, needs an owner decision + spec.
+- Branches (Phase 17 Step 2) — ADDED: `branches` table (one physical
+  location per organization, `is_active` / `is_default`, exactly one
+  default per org via a partial unique index); `students.branch_id` +
+  `groups.branch_id` (NOT NULL, composite FK with `organization_id`);
+  CRUD endpoints under `/organizations/{id}/branches`; see
+  `docs/PHASE17_STEP2_BRANCHES.md` and DECISION_LOG D-013.
 
 Subscriptions/billing tables were added in Phase 14 (`subscription_plans`,
 `subscriptions` — see above).
