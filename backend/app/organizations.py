@@ -41,7 +41,7 @@ from app.subscriptions import (
     require_growth_allowed,
     require_writes_allowed,
 )
-from app.tenancy import require_org_member
+from app.tenancy import ASSISTANT_JOBS, require_org_member
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MANAGE_ROLES = {"ORGANIZATION_OWNER", "ADMIN"}
@@ -389,6 +389,8 @@ async def list_members(
             "email": member.email,
             "full_name": member.full_name,
             "role": membership.role,
+            # Phase 18: the assistant's ONE job (None otherwise).
+            "assistant_job": membership.assistant_job,
             "joined_at": membership.created_at,
         }
         for membership, member in rows
@@ -405,13 +407,27 @@ async def add_member(
     role: str,
     password: str | None = None,
     full_name: str | None = None,
+    # Phase 18: the ONE job for an ASSISTANT account (else None).
+    assistant_job: str | None = None,
 ) -> dict:
     """ORG_OWNER / ADMIN adds a member. Either an existing user (by email)
     or a brand-new user (email + password + full_name). 409 if the user is
-    already a member. Only ORGANIZATION_OWNER may grant ORGANIZATION_OWNER."""
+    already a member. Only ORGANIZATION_OWNER may grant ORGANIZATION_OWNER.
+    Phase 18: `assistant_job` assigns the assistant's one job at
+    creation (attendance / grades / fees / all); it is a 422 on any
+    other role."""
     caller_membership = await _require_manage_access(session, user, organization_id)
     if role not in ORG_ROLES:
         raise ApiError(422, "validation_error", "Invalid role.")
+    if assistant_job is not None and (
+        role != "ASSISTANT" or assistant_job not in ASSISTANT_JOBS
+    ):
+        raise ApiError(
+            422,
+            "validation_error",
+            "assistant_job is only valid for ASSISTANT members "
+            "and must be one of: attendance, grades, fees, all.",
+        )
     # Phase 14: adding a member is growth (past_due freezes it,
     # suspended/cancelled blocks it); a new TEACHER also counts
     # against the plan's teacher limit.
@@ -445,6 +461,7 @@ async def add_member(
             organization_id=organization_id,
             user_id=existing_user.id,
             role=role,
+            assistant_job=assistant_job,
         )
         session.add(membership)
         await log_audit(
@@ -454,7 +471,7 @@ async def add_member(
             organization_id=organization_id,
             target_type="user",
             target_id=existing_user.id,
-            details={"role": role},
+            details={"role": role, "assistant_job": assistant_job},
         )
         await session.commit()
         return {
@@ -462,6 +479,7 @@ async def add_member(
             "email": existing_user.email,
             "full_name": existing_user.full_name,
             "role": role,
+            "assistant_job": assistant_job,
         }
     if password is None or full_name is None:
         raise ApiError(
@@ -478,12 +496,70 @@ async def add_member(
         caller=user,
         organization_id=organization_id,
         role=role,
+        assistant_job=assistant_job,
     )
     return {
         "user_id": new_user.id,
         "email": new_user.email,
         "full_name": new_user.full_name,
         "role": role,
+        "assistant_job": assistant_job,
+    }
+
+
+async def change_member_job(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    new_job: str,
+) -> dict:
+    """Phase 18: ORG_OWNER / ADMIN changes an assistant's ONE job.
+    Nobody may change their own job; the target must be an ASSISTANT
+    member (422 otherwise); the job must be a valid value. Changing a
+    job is audit-logged under the caller's name."""
+    await _require_manage_access(session, user, organization_id)
+    if new_job not in ASSISTANT_JOBS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "assistant_job must be one of: attendance, grades, fees, all.",
+        )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
+    if target_user_id == user.id:
+        raise ApiError(
+            403, "forbidden", "You cannot change your own job."
+        )
+    membership = await _membership_or_404(
+        session, organization_id, target_user_id
+    )
+    if membership.role != "ASSISTANT":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only an ASSISTANT member has a job to change.",
+        )
+    old_job = membership.assistant_job
+    membership.assistant_job = new_job
+    await log_audit(
+        session,
+        action="org.member_job_changed",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="user",
+        target_id=target_user_id,
+        details={"old_job": old_job, "new_job": new_job},
+    )
+    await session.commit()
+    target = await session.get(User, target_user_id)
+    return {
+        "user_id": target_user_id,
+        "email": target.email if target else None,
+        "full_name": target.full_name if target else None,
+        "role": "ASSISTANT",
+        "assistant_job": new_job,
     }
 
 
@@ -529,6 +605,10 @@ async def change_member_role(
         )
     old_role = membership.role
     membership.role = new_role
+    if new_role != "ASSISTANT":
+        # Phase 18: a job belongs to an ASSISTANT membership only —
+        # leaving a stale job on a TEACHER would silently widen access.
+        membership.assistant_job = None
     await log_audit(
         session,
         action="org.member_role_changed",
