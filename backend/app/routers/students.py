@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,6 +74,16 @@ class StudentOut(BaseModel):
     notes: str | None
     # Phase 18: teacher-assigned student code (unique per org).
     code: str | None
+    # Phase 20A: photo + archive state + fee status for the table.
+    # photo_url is the relative authenticated endpoint, or None.
+    # The fee fields are null for callers who may not see money
+    # (teachers / non-fees assistants — Phase 13).
+    photo_url: str | None = None
+    archived_at: datetime | None = None
+    fee_total_piasters: int | None = None
+    fee_paid_piasters: int | None = None
+    fee_remaining_piasters: int | None = None
+    fee_status: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -134,8 +145,34 @@ class TransferOut(BaseModel):
     enrolled_at: datetime
 
 
-def _to_out(student: Student) -> StudentOut:
-    return StudentOut.model_validate(student)
+class BulkStudentsRequest(BaseModel):
+    student_ids: list[uuid.UUID]
+    action: str  # move_group | archive
+    group_id: uuid.UUID | None = None
+
+
+class BulkSkipped(BaseModel):
+    student_id: str
+    reason: str
+
+
+class BulkStudentsOut(BaseModel):
+    action: str
+    moved: list[str] | None = None
+    archived: list[str] | None = None
+    skipped: list[BulkSkipped] = []
+
+
+def _to_out(student) -> StudentOut:
+    """Phase 20A: list_students returns dicts (with fee totals);
+    single-student endpoints return the ORM row. Both map here."""
+    if isinstance(student, dict):
+        return StudentOut(**student)
+    data = StudentOut.model_validate(student).model_dump()
+    # Phase 20A: the ORM row carries the photo + archive state too.
+    data["photo_url"] = core_service._photo_url(student)
+    data["archived_at"] = student.archived_at
+    return StudentOut(**data)
 
 
 # --- endpoints -------------------------------------------------------------
@@ -170,6 +207,9 @@ async def list_students(
     grade_level: str | None = Query(None),
     group_id: uuid.UUID | None = Query(None),
     branch_id: uuid.UUID | None = Query(None),
+    # Phase 20A: archived students are hidden unless asked for.
+    include_archived: bool = Query(False),
+    archived_only: bool = Query(False),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -183,6 +223,8 @@ async def list_students(
         grade_level=grade_level,
         group_id=group_id,
         branch_id=branch_id,
+        include_archived=include_archived,
+        archived_only=archived_only,
         page=page,
         per_page=per_page,
     )
@@ -360,6 +402,112 @@ async def delete_student(
         session, user=user, organization_id=organization_id, student_id=student_id
     )
     return {"status": "ok"}
+
+
+# --- Phase 20A: bulk actions, archive, photos ----------------------------
+
+@router.post("/bulk", response_model=BulkStudentsOut)
+async def bulk_students(
+    payload: BulkStudentsRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """One action over many students: move_group (needs group_id)
+    or archive. Partial success is normal — see the skipped list."""
+    result = await core_service.bulk_students(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_ids=payload.student_ids,
+        action=payload.action,
+        group_id=payload.group_id,
+    )
+    return BulkStudentsOut(**result)
+
+
+@router.post("/{student_id}/archive", response_model=StudentOut)
+async def archive_student(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Archive instead of delete: hidden from the active list, all
+    data kept, unarchive restores. OWNER/ADMIN only."""
+    student = await core_service.archive_student(
+        session, user=user, organization_id=organization_id, student_id=student_id
+    )
+    return _to_out(student)
+
+
+@router.post("/{student_id}/unarchive", response_model=StudentOut)
+async def unarchive_student(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Restore an archived student to the active list. OWNER/ADMIN only."""
+    student = await core_service.unarchive_student(
+        session, user=user, organization_id=organization_id, student_id=student_id
+    )
+    return _to_out(student)
+
+
+@router.post("/{student_id}/photo", response_model=StudentOut, status_code=201)
+async def upload_student_photo(
+    student_id: uuid.UUID,
+    file: UploadFile = File(...),
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Upload a student's photo from the phone gallery or camera
+    (JPEG/PNG/WebP, max 2 MB). OWNER/ADMIN, the student's own
+    teacher, or the linked student themself. HONEST LIMIT: the file
+    lives on the container's ephemeral disk and vanishes on
+    redeploy — same as video uploads."""
+    data = await file.read()
+    student = await core_service.upload_student_photo(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+        filename=file.filename or "",
+        mime_type=file.content_type or "",
+        data=data,
+    )
+    return _to_out(student)
+
+
+@router.get("/{student_id}/photo")
+async def get_student_photo(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Serve a student's photo (authenticated; same read scope as
+    the student record). A missing file is a 404."""
+    _student, path, mime = await core_service.get_student_photo(
+        session, user=user, organization_id=organization_id, student_id=student_id
+    )
+    return FileResponse(path, media_type=mime)
+
+
+@router.delete("/{student_id}/photo", response_model=StudentOut)
+async def delete_student_photo(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Remove a student's photo. Same writers as the upload."""
+    student = await core_service.delete_student_photo(
+        session, user=user, organization_id=organization_id, student_id=student_id
+    )
+    return _to_out(student)
 
 
 # --- QR card + transfer (Phase 19) -----------------------------------------
