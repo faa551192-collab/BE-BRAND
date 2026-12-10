@@ -40,7 +40,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,6 +125,12 @@ class SubmissionOut(BaseModel):
     feedback: str | None
     graded_by: uuid.UUID | None
     graded_at: datetime | None
+    # Phase 20C: file submission (photo/PDF). The storage key is
+    # never exposed; file_available + the download endpoint serve it.
+    file_available: bool = False
+    file_mime_type: str | None = None
+    file_original_name: str | None = None
+    file_size_bytes: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -257,6 +264,35 @@ async def submit_homework(
     return SubmissionOut(**row)
 
 
+@router.post(
+    "/{homework_id}/submissions/file",
+    response_model=SubmissionOut,
+    status_code=201,
+)
+async def submit_homework_file(
+    homework_id: uuid.UUID,
+    file: UploadFile = File(...),
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 20C: submit a homework FILE (photo of handwritten
+    homework or PDF). Same rules as the text submit — STUDENT only,
+    graded submissions are final. The file ADDS to the submission;
+    a text answer already submitted is kept."""
+    data = await file.read()
+    row = await core_service.submit_homework_file(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        filename=file.filename or "homework",
+        mime_type=file.content_type or "application/octet-stream",
+        data=data,
+    )
+    return SubmissionOut(**row)
+
+
 @router.get("/{homework_id}/submissions", response_model=SubmissionPage)
 async def list_submissions(
     homework_id: uuid.UUID,
@@ -279,6 +315,40 @@ async def list_submissions(
         total=total,
         page=page,
         per_page=per_page,
+    )
+
+
+@router.get("/{homework_id}/submissions/{student_id}/file")
+async def download_submission_file(
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 20C: download one submission's uploaded file (inline,
+    so the teacher opens the image/PDF in the browser and grades
+    it). Auth-checked on every call; the file is never served from
+    a public path. HONEST LIMIT: the file lives on ephemeral disk
+    and vanishes on redeploy."""
+    row, path = await core_service.get_submission_file(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        student_id=student_id,
+    )
+    return FileResponse(
+        path,
+        media_type=row.file_mime_type or "application/octet-stream",
+        filename=row.file_original_name or "homework",
+        headers={
+            "Content-Disposition": (
+                f'inline; filename="{row.file_original_name or "homework"}"'
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
