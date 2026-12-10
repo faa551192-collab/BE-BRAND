@@ -14,7 +14,29 @@
   signature verifies — otherwise anyone could forge a "payment
   succeeded" message. HMAC-SHA512 over 20 fields from ``obj``,
   concatenated in alphabetical order (Paymob's spec; the exact list
-  is pinned in ``paymob_webhook_hmac`` and in the tests).
+  is pinned in ``paymob_webhook_hmac`` and in the tests). The
+  signature itself arrives as the ``hmac`` QUERY PARAMETER
+  (``?hmac=<hex>``) — Paymob does NOT put it in the JSON body
+  (official docs: developers.paymob.com, "HMAC" + "Transaction
+  Callbacks"). Reading it from the body would reject every real
+  Paymob webhook; the router therefore passes the query parameter
+  and the body value is only a backwards-compatible fallback.
+- Server-to-server verification (Phase 17 Step 4): a webhook is a
+  CLAIM from outside the system, so the handler never records money
+  on the webhook alone — it re-asks Paymob for the transaction
+  (``GET /api/acceptance/transactions/{id}``, auth token in the
+  Authorization header, per Paymob's "Transaction Inquiry" docs)
+  and only proceeds when Paymob's own records agree with the
+  webhook. The same rule covers the customer redirect: there is no
+  endpoint that marks a fee paid from a frontend claim, ever.
+- Refund (Phase 17 Step 4): ``PaymobGateway.refund_transaction``
+  calls Paymob's documented refund endpoint
+  (``POST /api/acceptance/void_refund/refund``, auth token in the
+  body, full refund when amount_cents is omitted). It is
+  implemented against the published docs and tested against a fake
+  transport ONLY — it has NEVER run against a live Paymob account,
+  so no API endpoint or UI exposes refunds yet; a refund today is
+  still a manual reversal row (see docs/PHASE17_STEP4_PAYMOB.md).
 - Two gateways ship here:
   - ``LogOnlyGateway`` (the default): records the checkout intent
     in the log and returns a fake payment URL. Used when Paymob is
@@ -132,9 +154,38 @@ class PaymentGateway:
     def parse_webhook(self, payload: dict) -> dict:
         """Normalize a verified webhook payload to:
         ``{"gateway_order_id", "gateway_transaction_id",
-        "amount_piasters", "currency", "success", "pending"}``.
+        "amount_piasters", "currency", "success", "pending",
+        "is_refunded", "is_voided"}``.
         Raises ``GatewayError`` when the payload is malformed."""
         raise NotImplementedError
+
+    async def verify_transaction(
+        self, transaction_id: str
+    ) -> dict | None:
+        """Ask the gateway, server-to-server, what really happened
+        to one transaction. Returns the normalized transaction
+        (same shape as ``parse_webhook``), or None when the gateway
+        has no such transaction. Raises ``GatewayError`` when the
+        check itself fails (bad credentials, network failure) — the
+        caller must then HOLD the payment (never record it, never
+        mark it failed) so a redelivery can retry. The default
+        fails closed: a gateway that cannot verify never confirms
+        a payment."""
+        raise GatewayError(
+            "this gateway cannot verify transactions server-side"
+        )
+
+    async def refund_transaction(
+        self,
+        transaction_id: str,
+        amount_cents: int | None = None,
+    ) -> dict:
+        """Ask the gateway to refund a transaction (full refund when
+        ``amount_cents`` is None, partial otherwise). Returns the
+        normalized refund result. Raises ``GatewayError`` when the
+        refund is refused. The default refuses: a gateway that does
+        not implement refunds never pretends one happened."""
+        raise GatewayError("this gateway does not support refunds")
 
 
 class LogOnlyGateway(PaymentGateway):
@@ -201,6 +252,25 @@ class PaymobGateway(PaymentGateway):
         finally:
             if self._client is None:
                 await client.aclose()
+        if response.status_code >= 400:
+            raise GatewayError(
+                f"Paymob {path} refused "
+                f"(HTTP {response.status_code}): {response.text[:300]}"
+            )
+        return response.json()
+
+    async def _get(self, path: str, *, token: str):
+        client = self._client or httpx.AsyncClient(timeout=30)
+        try:
+            response = await client.get(
+                f"{PAYMOB_API_BASE}{path}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        finally:
+            if self._client is None:
+                await client.aclose()
+        if response.status_code == 404:
+            return None
         if response.status_code >= 400:
             raise GatewayError(
                 f"Paymob {path} refused "
@@ -302,13 +372,91 @@ class PaymobGateway(PaymentGateway):
             amount = int(obj.get("amount_cents"))
         except (TypeError, ValueError) as exc:
             raise GatewayError("webhook obj has no amount_cents") from exc
+        transaction_id = obj.get("id")
+        if transaction_id is None:
+            raise GatewayError("webhook obj has no transaction id")
         return {
             "gateway_order_id": str(order.get("id", "")),
-            "gateway_transaction_id": str(obj.get("id", "")),
+            "gateway_transaction_id": str(transaction_id),
             "amount_piasters": amount,
             "currency": str(obj.get("currency", "")),
             "success": bool(obj.get("success")),
             "pending": bool(obj.get("pending")),
+            "is_refunded": bool(obj.get("is_refunded")),
+            "is_voided": bool(obj.get("is_voided")),
+        }
+
+    async def verify_transaction(
+        self, transaction_id: str
+    ) -> dict | None:
+        """Re-ask Paymob for one transaction, server-to-server
+        (Paymob docs, "Transaction Inquiry — By Transaction ID":
+        GET /api/acceptance/transactions/{id} with the auth token
+        in the Authorization header). Returns the normalized
+        transaction, or None when Paymob answers 404 (no such
+        transaction). Raises GatewayError on any other failure, so
+        the caller holds the payment for redelivery instead of
+        guessing. The returned shape is the same as parse_webhook's,
+        so the handler can compare webhook claim vs gateway truth
+        field by field."""
+        token = await self._auth_token()
+        body = await self._get(
+            f"/acceptance/transactions/{transaction_id}", token=token
+        )
+        if body is None:
+            return None
+        try:
+            amount = int(body.get("amount_cents"))
+        except (TypeError, ValueError) as exc:
+            raise GatewayError(
+                "Paymob inquiry returned no amount_cents"
+            ) from exc
+        order = body.get("order") or {}
+        return {
+            "gateway_order_id": str(order.get("id", "")),
+            "gateway_transaction_id": str(body.get("id", "")),
+            "amount_piasters": amount,
+            "currency": str(body.get("currency", "")),
+            "success": bool(body.get("success")),
+            "pending": bool(body.get("pending")),
+            "is_refunded": bool(body.get("is_refunded")),
+            "is_voided": bool(body.get("is_voided")),
+        }
+
+    async def refund_transaction(
+        self,
+        transaction_id: str,
+        amount_cents: int | None = None,
+    ) -> dict:
+        """Refund a transaction at Paymob (Paymob docs, "Refund":
+        POST /api/acceptance/void_refund/refund, auth token in the
+        body, transaction_id + amount_cents; amount_cents omitted
+        means a FULL refund, present means a PARTIAL refund).
+        Implemented against the published docs and tested against
+        a fake transport ONLY — never run against a live Paymob
+        account. No API endpoint or UI calls this yet."""
+        if amount_cents is not None and amount_cents <= 0:
+            raise GatewayError("refund amount_cents must be positive")
+        token = await self._auth_token()
+        body: dict = {
+            "auth_token": token,
+            "transaction_id": transaction_id,
+        }
+        if amount_cents is not None:
+            body["amount_cents"] = amount_cents
+        result = await self._post(
+            "/acceptance/void_refund/refund", body, token=token
+        )
+        try:
+            refunded = int(result.get("refunded_amount_cents") or 0)
+        except (TypeError, ValueError):
+            refunded = 0
+        return {
+            "gateway_transaction_id": str(result.get("id", "")),
+            "success": bool(result.get("success")),
+            "is_refunded": bool(result.get("is_refunded")),
+            "refunded_amount_cents": refunded,
+            "amount_cents": result.get("amount_cents"),
         }
 
 
