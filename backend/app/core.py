@@ -64,7 +64,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,6 +82,7 @@ from app.models import (
     Fee,
     Group,
     GroupEnrollment,
+    GroupSchedule,
     GuardianLink,
     Homework,
     HomeworkSubmission,
@@ -105,7 +106,12 @@ from app.subscriptions import (
     require_growth_allowed,
     require_writes_allowed,
 )
-from app.tenancy import load_org_row, require_org_member, scoped_select
+from app.tenancy import (
+    ASSISTANT_JOBS,
+    load_org_row,
+    require_org_member,
+    scoped_select,
+)
 
 logger = logging.getLogger("bebrand.core")
 
@@ -145,6 +151,27 @@ async def _resolve_role(
         )
     membership = await require_org_member(session, user.id, organization_id)
     return membership.role
+
+
+async def _assistant_job(
+    session: AsyncSession, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> str | None:
+    """Phase 18: the ONE job an assistant account is allowed to do
+    ('attendance' / 'grades' / 'fees' / 'all'). Returns None when the
+    caller is not an assistant in this org, or when their membership
+    has no job assigned yet. Pre-Phase-18 assistants (NULL job) keep
+    the old behavior — attendance only — until the teacher assigns
+    them a job; the attendance scope treats NULL as 'attendance'."""
+    row = (
+        await session.execute(
+            select(OrganizationMembership.assistant_job).where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.user_id == user_id,
+                OrganizationMembership.role == "ASSISTANT",
+            )
+        )
+    ).scalar_one_or_none()
+    return row
 
 
 async def _teacher_group_ids(
@@ -248,6 +275,42 @@ def _validate_name(value: str, field: str = "full_name") -> str:
     if not name:
         raise ApiError(422, "validation_error", f"{field} must not be empty.")
     return name
+
+
+def _validate_student_code(value: str) -> str:
+    """Phase 18: the teacher-assigned student code. Any short token
+    without whitespace (usually a number like 42 or 1107), 1-20 chars."""
+    code = value.strip()
+    if not code or len(code) > 20 or any(ch.isspace() for ch in code):
+        raise ApiError(
+            422,
+            "validation_error",
+            "code must be 1-20 characters with no spaces.",
+        )
+    return code
+
+
+async def _check_student_code_unique(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    code: str,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    """Phase 18: one student per code per organization (the partial
+    unique index is the backstop; this gives a clean 409 first)."""
+    stmt = select(Student.id).where(
+        Student.organization_id == organization_id,
+        Student.code == code,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Student.id != exclude_id)
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is not None:
+        raise ApiError(
+            409,
+            "conflict",
+            "This student code is already in use in this organization.",
+        )
 
 
 def _check_not_deleted(row, what: str):
@@ -380,12 +443,16 @@ def _student_out(student: Student) -> dict:
         "parent_whatsapp_opted_in": student.parent_whatsapp_opted_in,
         "grade_level": student.grade_level,
         "notes": student.notes,
+        # Phase 18: the teacher-assigned student code (unique per org).
+        "code": student.code,
         "created_at": student.created_at,
         "updated_at": student.updated_at,
     }
 
 
-def _group_out(group: Group, student_count: int = 0) -> dict:
+def _group_out(
+    group: Group, student_count: int = 0, schedules: list[dict] | None = None
+) -> dict:
     return {
         "id": group.id,
         "organization_id": group.organization_id,
@@ -395,9 +462,130 @@ def _group_out(group: Group, student_count: int = 0) -> dict:
         "grade_level": group.grade_level,
         "schedule_note": group.schedule_note,
         "student_count": student_count,
+        # Phase 18: the real weekly schedule (weekday 0=Sunday..6,
+        # start/end "HH:MM"); [] when the group has no schedule rows.
+        "schedules": schedules or [],
         "created_at": group.created_at,
         "updated_at": group.updated_at,
     }
+
+
+def _validate_schedules(raw: list | None) -> list[tuple[int, time, time | None]]:
+    """Phase 18: validate a group's weekly schedule. Each entry is
+    {weekday 0-6 (JS getDay: 0=Sunday), start_time "HH:MM",
+    end_time "HH:MM" optional}. Returns (weekday, start, end) tuples."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ApiError(422, "validation_error", "schedules must be a list.")
+    parsed: list[tuple[int, time, time | None]] = []
+    seen: set[tuple[int, time]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ApiError(
+                422, "validation_error", "each schedule must be an object."
+            )
+        weekday = entry.get("weekday")
+        if not isinstance(weekday, int) or weekday < 0 or weekday > 6:
+            raise ApiError(
+                422, "validation_error", "weekday must be 0-6."
+            )
+        try:
+            start = datetime.strptime(str(entry.get("start_time")), "%H:%M").time()
+        except (ValueError, TypeError):
+            raise ApiError(
+                422,
+                "validation_error",
+                'start_time must be "HH:MM".',
+            )
+        end_raw = entry.get("end_time")
+        end: time | None = None
+        if end_raw is not None:
+            try:
+                end = datetime.strptime(str(end_raw), "%H:%M").time()
+            except (ValueError, TypeError):
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    'end_time must be "HH:MM".',
+                )
+            if end <= start:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "end_time must be after start_time.",
+                )
+        if (weekday, start) in seen:
+            raise ApiError(
+                422,
+                "validation_error",
+                "duplicate schedule for the same weekday and start time.",
+            )
+        seen.add((weekday, start))
+        parsed.append((weekday, start, end))
+    return parsed
+
+
+async def _replace_group_schedules(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    schedules: list[tuple[int, time, time | None]],
+) -> None:
+    """Phase 18: replace a group's whole weekly schedule (delete +
+    insert in one flush). Called inside create/update, before commit."""
+    await session.execute(
+        delete(GroupSchedule).where(
+            GroupSchedule.organization_id == organization_id,
+            GroupSchedule.group_id == group_id,
+        )
+    )
+    for weekday, start, end in schedules:
+        session.add(
+            GroupSchedule(
+                organization_id=organization_id,
+                group_id=group_id,
+                weekday=weekday,
+                start_time=start,
+                end_time=end,
+            )
+        )
+    await session.flush()
+
+
+async def _group_schedules_map(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    group_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, list[dict]]:
+    """Phase 18: one query for a page of groups' schedules, ordered
+    by weekday then start time. Times come back as "HH:MM" strings."""
+    if not group_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(GroupSchedule)
+            .where(
+                GroupSchedule.organization_id == organization_id,
+                GroupSchedule.group_id.in_(group_ids),
+            )
+            .order_by(GroupSchedule.weekday, GroupSchedule.start_time)
+        )
+    ).scalars().all()
+    out: dict[uuid.UUID, list[dict]] = {gid: [] for gid in group_ids}
+    for row in rows:
+        out[row.group_id].append(
+            {
+                "weekday": row.weekday,
+                "start_time": row.start_time.strftime("%H:%M"),
+                "end_time": (
+                    row.end_time.strftime("%H:%M")
+                    if row.end_time is not None
+                    else None
+                ),
+            }
+        )
+    return out
 
 
 # --- students --------------------------------------------------------------
@@ -416,6 +604,8 @@ async def create_student(
     # Phase 17 Step 3: consent for WhatsApp to parent_phone (the
     # bare number on the student row belongs to no user account).
     parent_whatsapp_opted_in: bool = False,
+    # Phase 18: teacher-assigned student code (unique per org).
+    code: str | None = None,
 ) -> Student:
     """ORG_OWNER / ADMIN / TEACHER (matrix). A teacher's created student is
     readable by them only once enrolled in one of their groups.
@@ -435,6 +625,13 @@ async def create_student(
     resolved_branch_id = await resolve_branch_id(
         session, organization_id, branch_id
     )
+    validated_code = (
+        _validate_student_code(code) if code is not None else None
+    )
+    if validated_code is not None:
+        await _check_student_code_unique(
+            session, organization_id, validated_code
+        )
     student = Student(
         organization_id=organization_id,
         branch_id=resolved_branch_id,
@@ -444,6 +641,7 @@ async def create_student(
         parent_phone=parent_phone.strip() if parent_phone else None,
         parent_whatsapp_opted_in=bool(parent_whatsapp_opted_in),
         notes=notes.strip() if notes else None,
+        code=validated_code,
     )
     session.add(student)
     await session.flush()
@@ -485,7 +683,16 @@ async def list_students(
     if grade_level is not None:
         stmt = stmt.where(Student.grade_level == _validate_grade(grade_level))
     if q:
-        stmt = stmt.where(Student.full_name.ilike(f"%{q.strip()}%"))
+        # Phase 18: the search box matches the student name OR the
+        # teacher-assigned code, so a code typed in attendance finds
+        # the student instantly instead of scrolling names.
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Student.full_name.ilike(needle),
+                Student.code.ilike(needle),
+            )
+        )
     if branch_id is not None:
         # The filter branch must belong to this org (403 otherwise).
         await load_org_row(session, Branch, branch_id, organization_id)
@@ -564,6 +771,8 @@ async def update_student(
     branch_id: uuid.UUID | None = None,
     # Phase 17 Step 3: None = no change (like the other fields).
     parent_whatsapp_opted_in: bool | None = None,
+    # Phase 18: None = no change; "" clears the code.
+    code: str | None = None,
 ) -> Student:
     """ORG_OWNER / ADMIN / TEACHER (own groups only). Phase 17 Step 2:
     `branch_id` moves the student to another branch of the same org
@@ -595,6 +804,17 @@ async def update_student(
         student.grade_level = _validate_grade(grade_level)
     if notes is not None:
         student.notes = notes.strip() or None
+    if code is not None:
+        # Phase 18: "" clears the code; anything else is validated
+        # and must be unique in this org (409 on conflict).
+        if code.strip() == "":
+            student.code = None
+        else:
+            validated_code = _validate_student_code(code)
+            await _check_student_code_unique(
+                session, organization_id, validated_code, exclude_id=student.id
+            )
+            student.code = validated_code
     if branch_id is not None and branch_id != student.branch_id:
         # Branch moves are OWNER/ADMIN only (same rule as moving a
         # group): a teacher updates a student's details, not which
@@ -822,6 +1042,8 @@ async def create_group(
     teacher_user_id: uuid.UUID | None = None,
     schedule_note: str | None = None,
     branch_id: uuid.UUID | None = None,
+    # Phase 18: real weekly schedule [{weekday, start_time, end_time}].
+    schedules: list | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER. A teacher creates only their own
     groups (teacher_user_id is forced to the caller); OWNER/ADMIN may
@@ -879,6 +1101,10 @@ async def create_group(
     )
     session.add(group)
     await session.flush()
+    validated_schedules = _validate_schedules(schedules)
+    await _replace_group_schedules(
+        session, organization_id, group.id, validated_schedules
+    )
     await log_audit(
         session,
         action="group.created",
@@ -890,7 +1116,10 @@ async def create_group(
     )
     await session.commit()
     await session.refresh(group)
-    return _group_out(group, 0)
+    schedule_map = await _group_schedules_map(
+        session, organization_id, [group.id]
+    )
+    return _group_out(group, 0, schedule_map.get(group.id, []))
 
 
 async def list_groups(
@@ -964,7 +1193,13 @@ async def list_groups(
     counts = await _group_student_counts(
         session, organization_id, [g.id for g in groups]
     )
-    return [_group_out(g, counts.get(g.id, 0)) for g in groups], total
+    schedules = await _group_schedules_map(
+        session, organization_id, [g.id for g in groups]
+    )
+    return [
+        _group_out(g, counts.get(g.id, 0), schedules.get(g.id, []))
+        for g in groups
+    ], total
 
 
 async def get_group(
@@ -980,7 +1215,10 @@ async def get_group(
         session, user=user, organization_id=organization_id, group=group
     )
     counts = await _group_student_counts(session, organization_id, [group.id])
-    return _group_out(group, counts.get(group.id, 0))
+    schedules = await _group_schedules_map(
+        session, organization_id, [group.id]
+    )
+    return _group_out(group, counts.get(group.id, 0), schedules.get(group.id, []))
 
 
 async def update_group(
@@ -994,6 +1232,8 @@ async def update_group(
     teacher_user_id: uuid.UUID | None = None,
     schedule_note: str | None = None,
     branch_id: uuid.UUID | None = None,
+    # Phase 18: None = no change; [] clears the weekly schedule.
+    schedules: list | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER (own groups). Only OWNER/ADMIN may
     reassign the teacher; a teacher updates name/grade/schedule only.
@@ -1065,6 +1305,15 @@ async def update_group(
         group.branch_id = await resolve_branch_id(
             session, organization_id, branch_id
         )
+    if schedules is not None:
+        # Phase 18: replacing the weekly schedule is part of the same
+        # update — the teacher edits the group's days/times in place.
+        await _replace_group_schedules(
+            session,
+            organization_id,
+            group.id,
+            _validate_schedules(schedules),
+        )
     await log_audit(
         session,
         action="group.updated",
@@ -1077,7 +1326,10 @@ async def update_group(
     await session.commit()
     await session.refresh(group)
     counts = await _group_student_counts(session, organization_id, [group.id])
-    return _group_out(group, counts.get(group.id, 0))
+    schedule_map = await _group_schedules_map(
+        session, organization_id, [group.id]
+    )
+    return _group_out(group, counts.get(group.id, 0), schedule_map.get(group.id, []))
 
 
 async def delete_group(
@@ -1544,7 +1796,14 @@ async def export_students_csv(
     if grade_level is not None:
         stmt = stmt.where(Student.grade_level == _validate_grade(grade_level))
     if q:
-        stmt = stmt.where(Student.full_name.ilike(f"%{q.strip()}%"))
+        # Phase 18: same name-or-code search as the list endpoint.
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Student.full_name.ilike(needle),
+                Student.code.ilike(needle),
+            )
+        )
     if group_id is not None:
         await load_org_row(session, Group, group_id, organization_id)
         stmt = stmt.join(
@@ -1637,8 +1896,10 @@ async def _check_record_scope(
     group: Group,
 ) -> None:
     """Who may record attendance for a group: OWNER/ADMIN, the group's
-    own teacher, or an assistant (org-scoped, documented scope
-    clarification from Phase 6)."""
+    own teacher, or an assistant whose ONE job is attendance (or all)
+    — Phase 18: an assistant with a grades/fees job sees only that
+    one thing and may not record attendance. Assistants created
+    before Phase 18 (NULL job) keep the old attendance behavior."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
         return
@@ -1646,7 +1907,9 @@ async def _check_record_scope(
         if group.teacher_user_id == user.id:
             return
     elif role == "ASSISTANT":
-        return
+        job = await _assistant_job(session, organization_id, user.id)
+        if job is None or job in ("attendance", "all"):
+            return
     raise ApiError(
         403,
         "forbidden",
@@ -2408,15 +2671,20 @@ async def _exam_write_scope(
 ) -> None:
     """Who may create exams and enter/edit grades (API_SPECIFICATION.md
     §2 Exams & grades; RBAC_MATRIX.md): OWNER/ADMIN, or the group's own
-    teacher. ASSISTANT may record attendance but may NOT enter grades
-    (matrix row 'Enter / edit grades' has no assistant tick).
-    An organization-wide exam (group None) belongs to no teacher, so
-    only OWNER/ADMIN may create or grade it."""
+    teacher. Phase 18: an assistant whose ONE job is grades (or all)
+    may enter grades org-wide (no assistant↔group link exists). An
+    organization-wide exam (group None) belongs to no teacher, so
+    only OWNER/ADMIN — or a grades-job assistant — may create or
+    grade it."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
         return
     if role == "TEACHER" and group is not None:
         if group.teacher_user_id == user.id:
+            return
+    if role == "ASSISTANT":
+        job = await _assistant_job(session, organization_id, user.id)
+        if job in ("grades", "all"):
             return
     raise ApiError(
         403,
@@ -4097,15 +4365,21 @@ async def _finance_scope(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
 ) -> None:
     """Finance WRITES (create fee / record payment) are OWNER/ADMIN
-    only (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance).
+    only (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance) —
+    plus, Phase 18, an assistant whose ONE job is fees (or all).
     Reads use `_finance_read_scope` (Phase 13)."""
     role = await _resolve_role(session, user, organization_id)
-    if role not in _MANAGE_ROLES:
-        raise ApiError(
-            403,
-            "forbidden",
-            "You do not have permission to access financial data.",
-        )
+    if role in _MANAGE_ROLES:
+        return
+    if role == "ASSISTANT":
+        job = await _assistant_job(session, organization_id, user.id)
+        if job in ("fees", "all"):
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to access financial data.",
+    )
 
 
 async def _finance_read_scope(
@@ -4117,11 +4391,18 @@ async def _finance_read_scope(
     record's fees; a PARENT sees only their linked children's fees
     (returns the allowed student-id set; an empty set means 'sees
     nothing' — lists come back empty, single reads of other students'
-    fees are 403). Teachers and assistants still get no finance access
-    at all. Writes still use `_finance_scope` (OWNER/ADMIN only)."""
+    fees are 403). Phase 18: an assistant whose ONE job is fees (or
+    all) reads finance org-wide. Teachers and other assistants still
+    get no finance access at all. Writes use `_finance_scope`."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
         return None
+    if role == "ASSISTANT":
+        # Phase 18: a fees-job (or all-job) assistant reads finance
+        # org-wide — otherwise they could not do the job assigned.
+        job = await _assistant_job(session, organization_id, user.id)
+        if job in ("fees", "all"):
+            return None
     if role == "STUDENT":
         linked = await _linked_student_id(session, organization_id, user.id)
         return {linked} if linked is not None else set()
