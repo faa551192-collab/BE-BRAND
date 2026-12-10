@@ -75,6 +75,12 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/__tests__/setup.ts'],
+    // Phase 17 Step 8: every test mounts the app, and the mount now
+    // probes the session over the network (GET /auth/me, then one
+    // silent refresh on 401) before the login form appears — under
+    // full-suite parallelism the 5s default was too tight for the
+    // heaviest UI tests (two proved timeouts at 5s, both pass alone).
+    testTimeout: 10000,
     // Unit tests live under src/ only. The Playwright end-to-end specs
     // in e2e/ use Playwright's own test() runner — Vitest must NOT try
     // to collect them (CI run #315 failed exactly on that: "Playwright
