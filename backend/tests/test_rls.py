@@ -79,6 +79,9 @@ TENANT_TABLES = [
     "student_notes",
     "student_invites",
     "group_schedules",
+    # Phase 19: built-in MCQ exam tables (questions, answers).
+    "exam_questions",
+    "exam_answers",
 ]
 
 
