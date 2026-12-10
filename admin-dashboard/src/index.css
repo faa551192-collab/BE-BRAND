@@ -102,6 +102,15 @@ body {
     background: #fff;
     color: #111;
   }
+  /* Phase 19: one QR card per printed page. */
+  .qr-card {
+    page-break-after: always;
+    break-after: page;
+  }
+  .qr-card:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }
 
 /* Thin, unobtrusive scrollbars for the sidebar. */
