@@ -16,6 +16,9 @@ export type Role =
 export interface Membership {
   organization_id: string
   role: Role
+  /** Phase 18: the ONE job an assistant account may do
+   *  ('attendance' / 'grades' / 'fees' / 'all'); null otherwise. */
+  assistant_job?: string | null
 }
 
 export interface Me {
@@ -50,6 +53,8 @@ export interface Member {
   email: string
   full_name: string
   role: Role
+  /** Phase 18: the assistant's ONE job (null for other roles). */
+  assistant_job?: string | null
   joined_at: string | null
 }
 
@@ -81,8 +86,12 @@ export interface Student {
   full_name: string
   phone: string | null
   parent_phone: string | null
+  /** Phase 17 Step 3: consent for WhatsApp to parent_phone. */
+  parent_whatsapp_opted_in?: boolean | null
   grade_level: string
   notes: string | null
+  /** Phase 18: the teacher-assigned student code (unique per org). */
+  code?: string | null
   created_at: string
   updated_at: string
 }
