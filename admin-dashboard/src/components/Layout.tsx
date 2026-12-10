@@ -143,7 +143,7 @@ function NotificationBell() {
     <DropdownMenu onOpenChange={(open) => open && void loadItems()}>
       <DropdownMenuTrigger asChild>
         <button
-          className="relative rounded-xl border border-border bg-surface p-2 text-text hover:bg-surface-muted"
+          className="relative shrink-0 rounded-xl border border-border bg-surface p-2 text-text hover:bg-surface-muted"
           aria-label={t.notifications}
         >
           <Bell className="h-5 w-5" />
@@ -316,16 +316,21 @@ function BottomNav() {
     >
       {items.map((item) => {
         const Icon = item.icon
+        // Mobile (360px): the longest bottom-nav label was "الامتحانات
+        // والدرجات" — it crowded the row and got cut off. The short
+        // label is used here only; the sidebar keeps the full label.
         const label =
-          item.labelKey === 'dashboard'
-            ? isStudent
-              ? t.studentHome
-              : isParent
-                ? t.parentHome
-                : isTeacher
-                  ? t.teacherHome
-                  : t[item.labelKey]
-            : t[item.labelKey]
+          item.labelKey === 'exams'
+            ? t.examsShort
+            : item.labelKey === 'dashboard'
+              ? isStudent
+                ? t.studentHome
+                : isParent
+                  ? t.parentHome
+                  : isTeacher
+                    ? t.teacherHome
+                    : t[item.labelKey]
+              : t[item.labelKey]
         return (
           <NavLink
             key={item.to}
@@ -338,7 +343,7 @@ function BottomNav() {
             }
           >
             <Icon className="h-5 w-5 shrink-0" />
-            <span className="truncate">{label}</span>
+            <span className="max-w-full truncate">{label}</span>
           </NavLink>
         )
       })}
@@ -418,11 +423,12 @@ export default function Layout({ children }: { children?: ReactNode }) {
   // Student cinema (redesign): STUDENT/PARENT roles live in the dark
   // cinematic world — the `student-cinema` token scope flips the whole
   // shell (sidebar, header, bottom nav, pages) to near-black + Be
-  // Brand red. Admin/teacher roles keep the normal theme.
+  // Brand red. Admin/teacher roles get the Swiss Daylight scope
+  // (Phase 20B: cream + red + roomier spacing, see index.css).
   const cinema = isStudent || isParent
 
   return (
-    <div className={`flex min-h-screen bg-background ${cinema ? 'student-cinema' : ''}`}>
+    <div className={`flex min-h-screen overflow-x-clip bg-background ${cinema ? 'student-cinema' : 'admin-daylight'}`}>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
@@ -451,7 +457,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-surface/90 px-4 py-3 backdrop-blur">
           <button
-            className="rounded-lg p-2 text-muted hover:bg-surface-muted lg:hidden"
+            className="shrink-0 rounded-lg p-2 text-muted hover:bg-surface-muted lg:hidden"
             onClick={() => setMenuOpen(true)}
             aria-label={t.openMenu}
           >
@@ -462,7 +468,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <select
               value={org.organizationId}
               onChange={(e) => setOrg(e.target.value)}
-              className="max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent"
+              className="min-w-0 max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent"
               aria-label={t.organization}
             >
               {orgs.map((o) => (
@@ -473,16 +479,23 @@ export default function Layout({ children }: { children?: ReactNode }) {
             </select>
           )}
           {orgs.length === 1 && (
-            <span className="truncate text-sm font-semibold text-text">{orgs[0].name}</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-text">{orgs[0].name}</span>
           )}
           {orgError && orgs.length === 0 && (
             <span className="text-sm text-faint">{t.organization}</span>
           )}
 
-          <div className="ms-auto flex items-center gap-2">
+          {/* Mobile (360px): this row used to overflow — hamburger +
+              search + bell + theme + language + full "تسجيل الخروج"
+              text was wider than the viewport, so the whole page
+              scrolled sideways. On mobile the logout is icon-only
+              (aria-label keeps the name), the buttons use compact
+              padding, and min-w-0 lets the row shrink instead of
+              forcing overflow. Desktop is unchanged. */}
+          <div className="ms-auto flex min-w-0 items-center gap-2">
             <button
               onClick={() => setPaletteOpen(true)}
-              className="flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-muted hover:bg-surface-muted"
+              className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:px-3"
               aria-label={t.quickSearchHint}
             >
               <Search className="h-4 w-4" />
@@ -494,7 +507,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <NotificationBell />
             <button
               onClick={toggleTheme}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
+              className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
               aria-label={resolved === 'dark' ? t.lightMode : t.darkMode}
               title={resolved === 'dark' ? t.lightMode : t.darkMode}
             >
@@ -502,17 +515,18 @@ export default function Layout({ children }: { children?: ReactNode }) {
             </button>
             <button
               onClick={toggle}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
+              className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-xs font-medium text-text hover:bg-surface-muted sm:px-3 sm:text-sm"
             >
               {t.language}
             </button>
             <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
             <button
               onClick={handleLogout}
-              className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
+              aria-label={t.logout}
+              className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
             >
               <LogOut className="h-4 w-4" />
-              {t.logout}
+              <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
         </header>
