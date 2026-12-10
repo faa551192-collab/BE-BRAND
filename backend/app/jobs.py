@@ -13,6 +13,16 @@
   its row is marked ``failed`` with the error kept on it, so an
   operator can see exactly what went wrong instead of the failure
   vanishing silently.
+- Recovery (الاسترداد, Phase 17 Step 5): a worker that dies
+  mid-run used to leave its job stuck in ``running`` forever. Now
+  every run holds a **lease** (إيجار — a deadline the worker
+  renews with a **heartbeat** (نبضة — a periodic "I'm still
+  alive" update) every 30s; a lease that expires means the worker
+  is dead, and the **reaper** (``reap_stuck_jobs`` — a sweeper
+  that runs every 5 minutes, plus an admin endpoint) recovers the
+  job: it first checks whether the job's effect already happened
+  (never blindly re-run work that may have completed), then
+  re-queues it, or dead-letters it when its retries are spent.
 - The queue is single-process Redis for now; a hosted Redis is the
   Phase 16 decision (``REDIS_URL`` env var).
 
@@ -31,19 +41,27 @@ import logging
 import re
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from arq import Retry, create_pool, cron
+from arq import func as arq_func
 from arq.connections import RedisSettings
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
+from app.core import _parse_csv, _parse_xlsx, _validate_import_rows
 from app.config import settings
+from app.contacts import (
+    ContactResolutionError,
+    resolve_whatsapp_contact,
+)
 from app.db import AsyncSessionLocal, engine
 from app.messaging import (
     ProviderError,
+    ProviderMisconfigured,
     get_provider,
     template_for_notification_type,
 )
@@ -71,6 +89,34 @@ logger = logging.getLogger("bebrand.jobs")
 MAX_TRIES = 3
 # Base delay (seconds) before a retry; attempt N waits 10 * N seconds.
 _RETRY_BASE_SECONDS = 10
+
+# --- Phase 17 Step 5: recovery (lease / heartbeat / reaper) --------
+# Lease (إيجار): how long a worker's claim on a ``running`` job
+# lasts without a heartbeat. The worker renews it every
+# JOB_HEARTBEAT_INTERVAL_SECONDS while it runs, so 120s is four
+# missed heartbeats — a slow job or one slow heartbeat never trips
+# recovery, but a dead worker is detected within ~2 minutes.
+JOB_LEASE_SECONDS = 120
+# Heartbeat (نبضة): how often a running worker says "I'm still
+# alive" by renewing the lease. 30s keeps the write load trivial
+# (one tiny UPDATE per job per 30s) while the lease stays fresh.
+JOB_HEARTBEAT_INTERVAL_SECONDS = 30
+# Legacy rows (created before the Step 5 migration) have no lease.
+# A ``running`` row that old, by ``updated_at``, is treated as stuck.
+JOB_STUCK_AFTER_SECONDS = 600  # 10 minutes
+# Timeout (مهلة): the longest one attempt of a job may run, per job
+# type (arq enforces it — the attempt is cancelled past this, which
+# the wrapper turns into a retry / dead-letter). Imports and reports
+# may legitimately take minutes on big files; a single WhatsApp send
+# never should, so its timeout is short and a stuck provider call
+# fails fast instead of holding the worker.
+JOB_TIMEOUTS = {
+    "import_students_job": 300,  # 5 minutes
+    "export_group_report_job": 300,  # 5 minutes
+    "deliver_notification_job": 120,  # 2 minutes
+}
+# How often the reaper cron runs (arq cron minute set = every 5 min).
+_REAPER_CRON_MINUTES = {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
 
 
 class QueueUnavailable(Exception):
@@ -171,6 +217,11 @@ async def _mark(
     error: str | None = None,
 ) -> None:
     row.status = status
+    # The lease only matters while the job is running — a job that
+    # leaves ``running`` (succeeded, failed, or back to queued for
+    # a retry) holds no lease, so the reaper never mistakes it for
+    # a stuck run.
+    row.lease_expires_at = None
     if result is not None:
         row.result = result
     if error is not None:
@@ -178,48 +229,549 @@ async def _mark(
     await session.commit()
 
 
+def _advisory_lock_key(job_id: uuid.UUID) -> int:
+    """One bigint per job row, for the Postgres advisory lock that
+    serializes concurrent runs of the SAME job (see ``_run_job``).
+    ``uuid.int % 2**63`` is deterministic and always fits a bigint."""
+    return job_id.int % (2**63)
+
+
+async def _acquire_job_lock(session: AsyncSession, job_id: uuid.UUID) -> None:
+    await session.execute(
+        text("SELECT pg_advisory_lock(:key)"),
+        {"key": _advisory_lock_key(job_id)},
+    )
+
+
+async def _release_job_lock(session: AsyncSession, job_id: uuid.UUID) -> None:
+    try:
+        # A failed transaction aborts every later statement on this
+        # session — roll it back first so the unlock itself can run.
+        # At this point all real work is already committed (or
+        # failed), so the rollback discards nothing.
+        await session.rollback()
+        await session.execute(
+            text("SELECT pg_advisory_unlock(:key)"),
+            {"key": _advisory_lock_key(job_id)},
+        )
+    except Exception:
+        # Best-effort: the lock dies with the connection anyway if
+        # the process crashes, and never blocks a different job.
+        pass
+
+
+async def _heartbeat_loop(
+    job_id: uuid.UUID,
+    organization_id: uuid.UUID | None,
+    stop: asyncio.Event,
+) -> None:
+    """Renew the job's lease every ``JOB_HEARTBEAT_INTERVAL_SECONDS``
+    until ``stop`` is set or the row is no longer ``running``. Runs
+    on its own DB session so it never interferes with the work
+    session's transaction. A heartbeat failure is logged, never
+    fatal to the job — the worst case is a lease that expires and
+    the reaper recovering a job that is actually still alive, which
+    the advisory lock + already-applied checks make safe."""
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(
+                stop.wait(), timeout=JOB_HEARTBEAT_INTERVAL_SECONDS
+            )
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            async with job_session(organization_id) as session:
+                row = await _load_job_row(session, job_id)
+                if row is None or row.status != "running":
+                    return
+                now = datetime.now(timezone.utc)
+                row.lease_expires_at = now + timedelta(
+                    seconds=JOB_LEASE_SECONDS
+                )
+                row.last_heartbeat_at = now
+                await session.commit()
+        except Exception as exc:
+            logger.warning(
+                "job heartbeat failed",
+                extra={"job_id": str(job_id), "error": str(exc)},
+            )
+
+
 async def _run_job(
     job_id: uuid.UUID,
     organization_id: uuid.UUID | None,
     work,
 ) -> dict | None:
-    """Shared wrapper for every job function: mark the row running,
-    run ``work(session, user)``, mark succeeded with the result — or,
-    on error, retry (``arq.Retry``) until ``MAX_TRIES``, then mark the
-    row ``failed`` (dead-letter) and stop. Returns the result dict
-    on success, None on final failure."""
+    """Shared wrapper for every job function: claim the row (under a
+    per-job advisory lock, so two concurrent runs of the SAME job —
+    e.g. arq re-picking a job up after a worker death while the
+    reaper also re-queued it — are serialized, never run in
+    parallel), mark it running with a fresh lease, run
+    ``work(session, user)``, mark succeeded with the result — or,
+    on error, retry (``arq.Retry``) until ``MAX_TRIES``, then mark
+    the row ``failed`` (dead-letter) and stop. Returns the result
+    dict on success, None on final failure.
+
+    Idempotency (منع التكرار — a retried job must not apply its
+    effect twice): a run that finds the row already ``succeeded``
+    returns the stored result without running the work again, and
+    a retried run (attempt >= 2) first asks
+    ``_effect_already_applied`` whether the previous attempt's
+    effect already happened (e.g. the import committed, then the
+    worker died before marking the job succeeded) — if it did, the
+    stored effect is returned instead of re-applying it. NEVER
+    blindly retry an operation that may already have completed.
+    """
     async with job_session(organization_id) as session:
-        row = await _load_job_row(session, job_id)
-        if row is None:
-            logger.error("job row missing", extra={"job_id": str(job_id)})
-            return None
-        row.status = "running"
-        row.attempts = (row.attempts or 0) + 1
-        await session.commit()
-        attempt = row.attempts
+        await _acquire_job_lock(session, job_id)
         try:
-            result = await work(session)
-        except Exception as exc:
-            logger.error(
-                "job failed",
+            row = await _load_job_row(session, job_id)
+            if row is None:
+                logger.error("job row missing", extra={"job_id": str(job_id)})
+                return None
+            if row.status == "succeeded" and row.result is not None:
+                # A previous attempt finished and recorded its
+                # result, but the run was repeated anyway (arq
+                # re-pickup / reaper re-queue racing). The effect
+                # already happened — return it, do not run again.
+                logger.info(
+                    "job already succeeded, skipping duplicate run",
+                    extra={"job_id": str(job_id), "job_name": row.job_name},
+                )
+                return row.result
+            if row.status == "failed":
+                # Dead-lettered already: a retry must never resurrect
+                # a job an operator (or the retry cap) killed.
+                logger.info(
+                    "job already dead-lettered, not rerunning",
+                    extra={"job_id": str(job_id), "job_name": row.job_name},
+                )
+                return None
+            now = datetime.now(timezone.utc)
+            row.status = "running"
+            row.attempts = (row.attempts or 0) + 1
+            row.lease_expires_at = now + timedelta(seconds=JOB_LEASE_SECONDS)
+            row.last_heartbeat_at = now
+            row.error = None
+            await session.commit()
+            attempt = row.attempts
+            stop_heartbeat = asyncio.Event()
+            heartbeat_task = asyncio.create_task(
+                _heartbeat_loop(job_id, organization_id, stop_heartbeat)
+            )
+            try:
+                if attempt >= 2:
+                    # Retry / recovery: the previous attempt may have
+                    # applied its effect and then died before marking
+                    # the row succeeded. Check FIRST, run second.
+                    already = await _effect_already_applied(session, row)
+                    if already is not None:
+                        await _mark(
+                            session, row, status="succeeded", result=already
+                        )
+                        return already
+                result = await work(session)
+            except Exception as exc:
+                logger.error(
+                    "job failed",
+                    extra={
+                        "job_id": str(job_id),
+                        "job_name": row.job_name,
+                        "attempt": attempt,
+                        "error": str(exc),
+                    },
+                )
+                if attempt >= MAX_TRIES:
+                    # Dead letter: all retries exhausted — keep the
+                    # error on the row and stop retrying.
+                    logger.error(
+                        "job dead-lettered",
+                        extra={
+                            "job_id": str(job_id),
+                            "job_name": row.job_name,
+                            "attempt": attempt,
+                            "error": str(exc),
+                        },
+                    )
+                    await _mark(
+                        session, row, status="failed", error=str(exc)
+                    )
+                    return None
+                await _mark(session, row, status="queued", error=str(exc))
+                raise Retry(defer=_RETRY_BASE_SECONDS * attempt) from exc
+            finally:
+                stop_heartbeat.set()
+                try:
+                    await asyncio.wait_for(heartbeat_task, timeout=10)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    heartbeat_task.cancel()
+            await _mark(session, row, status="succeeded", result=result)
+            return result
+        finally:
+            await _release_job_lock(session, job_id)
+
+
+async def _import_effect_applied(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    job_id: uuid.UUID,
+    filename: str,
+) -> dict | None:
+    """Check-before-apply for a retried/recovered student import.
+    The import is atomic (one commit in ``core.import_students``),
+    so a crashed attempt left either NO rows from the file (it
+    never committed — safe to run the import) or ALL of them (it
+    committed, then the worker died before marking the job
+    succeeded — running it again would duplicate every student).
+    Returns the would-be result when every row already exists,
+    else None. A missing/unreadable staged file returns None too:
+    the import then runs and fails loudly instead of guessing."""
+    staged = staging_dir(job_id) / filename
+    try:
+        data = staged.read_bytes()
+    except OSError:
+        return None
+    name = (filename or "").strip().lower()
+    try:
+        if name.endswith(".csv"):
+            rows = _parse_csv(data)
+        elif name.endswith((".xlsx", ".xls")):
+            rows = _parse_xlsx(data)
+        else:
+            return None
+        cleaned = _validate_import_rows(rows)
+    except Exception:
+        return None
+    matched_ids: list[str] = []
+    for item in cleaned:
+        existing = (
+            await session.execute(
+                select(Student.id).where(
+                    Student.organization_id == organization_id,
+                    Student.full_name == item["full_name"],
+                    Student.grade_level == item["grade_level"],
+                    Student.phone == item["phone"],
+                )
+            )
+        ).scalars().first()
+        if existing is None:
+            return None
+        matched_ids.append(str(existing))
+    logger.info(
+        "import effect already applied, skipping duplicate run",
+        extra={
+            "job_id": str(job_id),
+            "students": len(matched_ids),
+        },
+    )
+    return {
+        "created": len(cleaned),
+        "student_ids": matched_ids,
+        "already_applied": True,
+    }
+
+
+async def _effect_already_applied(
+    session: AsyncSession, row: BackgroundJob
+) -> dict | None:
+    """Did this job's effect already happen, even though its row
+    never reached ``succeeded``? Returns the result to record when
+    it did, else None (safe to run the work). Per job type:
+    - import: the atomic-import fingerprint above;
+    - WhatsApp delivery: the delivery row already ``sent`` (the
+      provider was already called — never send twice);
+    - report: read-only, no effect to duplicate — always None.
+    """
+    payload = row.payload or {}
+    if row.job_name == "import_students_job":
+        filename = payload.get("filename")
+        if not filename or row.organization_id is None:
+            return None
+        return await _import_effect_applied(
+            session, row.organization_id, row.id, filename
+        )
+    if row.job_name == "deliver_notification_job":
+        notification_id = payload.get("notification_id")
+        if not notification_id:
+            return None
+        delivery = (
+            await session.execute(
+                select(NotificationDelivery).where(
+                    NotificationDelivery.notification_id
+                    == uuid.UUID(notification_id),
+                    NotificationDelivery.channel == "whatsapp",
+                )
+            )
+        ).scalars().first()
+        if delivery is not None and delivery.status == "sent":
+            return {
+                "status": "already_sent",
+                "provider_message_id": delivery.provider_message_id,
+            }
+        return None
+    return None
+
+
+def _recovery_enqueue_args(row: BackgroundJob) -> dict | None:
+    """The original arq arguments for a job row, rebuilt from the
+    row + payload so the reaper can re-queue it. Returns None when
+    the row does not carry enough to re-run (unknown job type, or a
+    missing user/file/group id) — the reaper dead-letters those
+    instead of guessing arguments."""
+    payload = row.payload or {}
+    org = str(row.organization_id) if row.organization_id else None
+    user = (
+        str(row.requested_by_user_id)
+        if row.requested_by_user_id
+        else None
+    )
+    if row.job_name == "import_students_job":
+        if org is None or user is None or not payload.get("filename"):
+            return None
+        return {
+            "organization_id": org,
+            "user_id": user,
+            "filename": payload["filename"],
+        }
+    if row.job_name == "export_group_report_job":
+        if org is None or user is None or not payload.get("group_id"):
+            return None
+        return {
+            "organization_id": org,
+            "user_id": user,
+            "group_id": payload["group_id"],
+        }
+    if row.job_name == "deliver_notification_job":
+        if org is None or not payload.get("notification_id"):
+            return None
+        return {
+            "organization_id": org,
+            "notification_id": payload["notification_id"],
+        }
+    return None
+
+
+def _stuck_condition(now: datetime):
+    """Rows the reaper may recover: ``running`` with an expired
+    lease, OR ``running`` with no lease at all (pre-Step-5 rows)
+    and untouched for ``JOB_STUCK_AFTER_SECONDS``."""
+    legacy_cutoff = now - timedelta(seconds=JOB_STUCK_AFTER_SECONDS)
+    return or_(
+        BackgroundJob.lease_expires_at.is_not(None)
+        & (BackgroundJob.lease_expires_at < now),
+        BackgroundJob.lease_expires_at.is_(None)
+        & (BackgroundJob.updated_at < legacy_cutoff),
+    )
+
+
+async def reap_stuck_jobs(
+    session: AsyncSession,
+    *,
+    pool=None,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Recover jobs stuck in ``running`` (the worker died mid-run
+    and its lease expired). For each stuck row, in order:
+    1. Claim it atomically (one UPDATE with the stuck condition in
+       the WHERE — two reapers racing claim the same row only once;
+       ``rowcount`` says who won).
+    2. Check whether the effect already happened
+       (``_effect_already_applied``) — if it did, mark the row
+       ``succeeded`` with that result and never re-run the work.
+    3. If its retries are spent (attempts >= ``MAX_TRIES``),
+       dead-letter it: ``failed`` with the reason kept on the row.
+    4. Otherwise re-queue it in Redis with its original arguments
+       (the next run counts as the next attempt and is still
+       bounded by ``MAX_TRIES``). If Redis is unreachable the row
+       goes back to ``running`` with a fresh lease, so a later
+       reaper run retries the recovery instead of losing the job.
+    Every outcome is logged with job id/type/attempt, and returned
+    as a list of ``{job_id, job_name, action, attempts}`` so the
+    admin endpoint and the cron log can show exactly what happened.
+    The caller's session decides the scope: the cron runs under the
+    platform sentinel (all orgs); the admin endpoint runs under
+    one org's context (that org only)."""
+    now = now or datetime.now(timezone.utc)
+    stuck = (
+        await session.execute(
+            select(BackgroundJob)
+            .where(
+                BackgroundJob.status == "running",
+                _stuck_condition(now),
+            )
+            .order_by(BackgroundJob.updated_at.asc())
+        )
+    ).scalars().all()
+    outcomes: list[dict] = []
+    for row in stuck:
+        job_id, job_name = str(row.id), row.job_name
+        # Plain values NOW: session.expire(row) below expires the ORM
+        # object, and touching row.id afterwards raises
+        # MissingGreenlet (a sync attribute access on an expired
+        # async object — the same trap Phase D hit). The previous
+        # error is captured for the same reason: the claim below
+        # overwrites it, and the dead-letter branch needs the
+        # ORIGINAL last error.
+        row_uuid = row.id
+        previous_error = row.error
+        claimed = await session.execute(
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.id == row.id,
+                BackgroundJob.status == "running",
+                _stuck_condition(now),
+            )
+            .values(
+                status="queued",
+                lease_expires_at=None,
+                error=f"recovered by reaper at {now.isoformat()}",
+            )
+        )
+        await session.commit()
+        if claimed.rowcount != 1:
+            # Another reaper claimed it first — skip, it is handled.
+            continue
+        session.expire(row)
+        row = await _load_job_row(session, row_uuid)
+        attempts = row.attempts or 0
+        already = await _effect_already_applied(session, row)
+        if already is not None:
+            # The recovery note from the claim is stale now that
+            # the job succeeded — clear it.
+            row.error = None
+            await _mark(session, row, status="succeeded", result=already)
+            logger.info(
+                "reaper recovered already-applied job",
                 extra={
-                    "job_id": str(job_id),
-                    "job_name": row.job_name,
-                    "attempt": attempt,
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "attempt": attempts,
+                },
+            )
+            outcomes.append(
+                {
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "action": "already_applied",
+                    "attempts": attempts,
+                }
+            )
+            continue
+        if attempts >= MAX_TRIES:
+            error = (
+                f"recovered after worker crash; max attempts "
+                f"({MAX_TRIES}) reached; last error: "
+                f"{previous_error or 'unknown'}"
+            )
+            await _mark(session, row, status="failed", error=error)
+            logger.error(
+                "reaper dead-lettered stuck job",
+                extra={
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "attempt": attempts,
+                    "error": error,
+                },
+            )
+            outcomes.append(
+                {
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "action": "dead_lettered",
+                    "attempts": attempts,
+                }
+            )
+            continue
+        args = _recovery_enqueue_args(row)
+        if args is None:
+            error = (
+                "recovered after worker crash; cannot re-queue: "
+                "unknown job type or missing recovery arguments"
+            )
+            await _mark(session, row, status="failed", error=error)
+            logger.error(
+                "reaper dead-lettered unrecoverable job",
+                extra={
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "attempt": attempts,
+                    "error": error,
+                },
+            )
+            outcomes.append(
+                {
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "action": "dead_lettered",
+                    "attempts": attempts,
+                }
+            )
+            continue
+        try:
+            await enqueue_job(job_name, row.id, pool=pool, **args)
+        except QueueUnavailable as exc:
+            # Redis is down: put the row back to ``running`` with a
+            # fresh lease so the next reaper run retries — the job
+            # is not lost and not marked failed for an outage that
+            # is not its fault.
+            row.status = "running"
+            row.lease_expires_at = now + timedelta(
+                seconds=JOB_LEASE_SECONDS
+            )
+            row.last_heartbeat_at = now
+            row.error = f"recovery re-enqueue failed: {exc}"
+            await session.commit()
+            logger.error(
+                "reaper could not re-queue stuck job",
+                extra={
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "attempt": attempts,
                     "error": str(exc),
                 },
             )
-            if attempt >= MAX_TRIES:
-                # Dead letter: all retries exhausted — keep the error
-                # on the row and stop retrying.
-                await _mark(
-                    session, row, status="failed", error=str(exc)
-                )
-                return None
-            await _mark(session, row, status="queued", error=str(exc))
-            raise Retry(defer=_RETRY_BASE_SECONDS * attempt) from exc
-        await _mark(session, row, status="succeeded", result=result)
-        return result
+            outcomes.append(
+                {
+                    "job_id": job_id,
+                    "job_name": job_name,
+                    "action": "queue_unavailable",
+                    "attempts": attempts,
+                }
+            )
+            continue
+        logger.info(
+            "reaper re-queued stuck job",
+            extra={
+                "job_id": job_id,
+                "job_name": job_name,
+                "attempt": attempts,
+            },
+        )
+        outcomes.append(
+            {
+                "job_id": job_id,
+                "job_name": job_name,
+                "action": "requeued",
+                "attempts": attempts,
+            }
+        )
+    return outcomes
+
+
+async def reap_stuck_jobs_job(ctx) -> None:
+    """Cron job (every 5 minutes): recover jobs stuck in ``running``
+    after a worker crash. Runs under the platform sentinel so it
+    sees every org's jobs; enqueueing uses the worker's own Redis
+    pool (``ctx['redis']``)."""
+    pool = ctx.get("redis")
+    async with job_session(None) as session:
+        recovered = await reap_stuck_jobs(session, pool=pool)
+        if recovered:
+            logger.info(
+                "reaper recovered stuck jobs",
+                extra={"recovered": recovered},
+            )
 
 
 async def _load_user(
@@ -301,15 +853,39 @@ async def export_group_report_job(
 # skipped.
 _TEMPLATED_TYPES = {"absence", "fee_due", "grade_posted"}
 
+# Phase 17 Step 3: a delivery is attempted at most this many times
+# in total (across arq retries AND cron re-enqueues). After the cap
+# the delivery stays ``failed`` with the error kept — an operator
+# sees it instead of the message being retried forever.
+MAX_DELIVERY_ATTEMPTS = 3
+
+
+def _idempotency_key(notification_id: uuid.UUID) -> str:
+    """The idempotency key (مفتاح منع التكرار) for one notification
+    on the WhatsApp channel: deterministic, so a retried job finds
+    the same key and recognises a send that already happened."""
+    return f"whatsapp:{notification_id}"
+
 
 async def find_pending_whatsapp_notifications(
     session: AsyncSession,
 ) -> list[Notification]:
     """Notifications that still need a WhatsApp attempt: a templated
-    type with NO delivery row yet for channel 'whatsapp'. Called by
-    the cron job (and directly by tests)."""
+    type with NO delivery row yet, OR a delivery row that ``failed``
+    with attempts still left (Phase 17 Step 3 — a failed message is
+    retried by the cron, with the 15-minute cron spacing as its
+    backoff, until ``MAX_DELIVERY_ATTEMPTS``). Already-sent,
+    skipped, queued, delivered, and capped-failed notifications are
+    never re-enqueued. Called by the cron job (and directly by
+    tests)."""
+    failed_retryable = select(NotificationDelivery.notification_id).where(
+        NotificationDelivery.channel == "whatsapp",
+        NotificationDelivery.status == "failed",
+        NotificationDelivery.attempts < MAX_DELIVERY_ATTEMPTS,
+    )
     delivered = select(NotificationDelivery.notification_id).where(
-        NotificationDelivery.channel == "whatsapp"
+        NotificationDelivery.channel == "whatsapp",
+        NotificationDelivery.notification_id.not_in(failed_retryable),
     )
     rows = (
         await session.execute(
@@ -342,9 +918,46 @@ async def _delivery_row(
             notification_id=notification.id,
             channel="whatsapp",
             status="pending",
+            # Phase 17 Step 3: the idempotency key is fixed at
+            # creation, so every later attempt finds the same key.
+            idempotency_key=_idempotency_key(notification.id),
+            attempts=0,
         )
         session.add(row)
         await session.flush()
+    elif row.idempotency_key is None:
+        # Rows created before the Step 3 migration.
+        row.idempotency_key = _idempotency_key(notification.id)
+        await session.flush()
+    return row
+
+
+async def mark_notification_delivered(
+    session: AsyncSession,
+    notification_id: uuid.UUID,
+    *,
+    provider_message_id: str | None = None,
+) -> NotificationDelivery | None:
+    """Mark a ``sent`` delivery as ``delivered`` (Phase 17 Step 3,
+    reserved for the future WhatsApp delivery webhook: Meta calls
+    back when a message is actually delivered to the phone. The
+    webhook itself is NOT built — there is no real WhatsApp setup
+    yet — this is the hook it will call. Only a ``sent`` row moves;
+    anything else is left untouched and returned as-is)."""
+    row = (
+        await session.execute(
+            select(NotificationDelivery).where(
+                NotificationDelivery.notification_id == notification_id,
+                NotificationDelivery.channel == "whatsapp",
+            )
+        )
+    ).scalars().first()
+    if row is None or row.status != "sent":
+        return row
+    row.status = "delivered"
+    if provider_message_id is not None:
+        row.provider_message_id = provider_message_id
+    await session.commit()
     return row
 
 
@@ -448,17 +1061,36 @@ async def deliver_notification(
     *,
     provider=None,
 ) -> dict:
-    """Deliver ONE in-app notification over WhatsApp (Phase E).
+    """Deliver ONE in-app notification over WhatsApp (Phase E, with
+    Phase 17 Step 3 contact resolution + delivery integrity).
     Directly testable — the arq wrapper (``deliver_notification_job``)
     only adds the job-row bookkeeping. ``provider`` is for tests
-    (a fake that records sends); production uses ``get_provider()``.
+    ONLY (a fake that records sends); production always uses
+    ``get_provider()`` — a fake provider is never reachable from
+    production config.
 
-    Enforcement, in order: the type must have a template; the
-    recipient must have a phone number; the recipient must have
-    opted in to WhatsApp for this org. Any failure to meet those is
-    recorded as ``skipped`` on the delivery row — never silently
-    dropped. A provider refusal is recorded as ``failed`` and
-    re-raised so the arq wrapper retries / dead-letters it.
+    Enforcement, in order:
+    1. the type must have a template;
+    2. the notification must name a student;
+    3. IDEMPOTENCY: a delivery already ``sent`` is returned as
+       ``already_sent`` — the provider is NOT called again;
+    4. RETRY CAP: a ``failed`` delivery at ``MAX_DELIVERY_ATTEMPTS``
+       is not attempted again;
+    5. the contact is resolved by the single policy in
+       ``app.contacts.resolve_whatsapp_contact`` (parent account
+       phone → linked guardian phone → student ``parent_phone``,
+       all normalized to E.164; unresolvable/ambiguous = ``skipped``
+       with the reason, never guessed);
+    6. OPT-IN is checked at send time against the owner of the
+       resolved number (that user's preference row, or the student
+       row's ``parent_whatsapp_opted_in`` flag for ``parent_phone``)
+       — no opt-in = ``skipped`` ("skipped-opt-out"), never sent.
+    A provider refusal is recorded as ``failed`` (attempt counted)
+    and re-raised so the arq wrapper retries / dead-letters it. A
+    misconfigured provider (``ProviderMisconfigured`` — e.g. no
+    WhatsApp credentials outside development) is recorded as
+    ``failed`` with the loud error and re-raised: sending fails
+    loudly, it is never recorded as delivered.
     """
     notification = (
         await session.execute(
@@ -498,39 +1130,111 @@ async def deliver_notification(
             error="student not found",
         )
         return {"status": "skipped"}
-    user = await _load_user(session, notification.user_id)
-    if user is None or not (user.phone or "").strip():
+    # Idempotency: already sent = return, never send twice.
+    if delivery.status == "sent":
+        logger.info(
+            "notification already sent, skipping duplicate",
+            extra={
+                "notification_id": str(notification.id),
+                "provider_message_id": delivery.provider_message_id,
+            },
+        )
+        return {
+            "status": "already_sent",
+            "provider_message_id": delivery.provider_message_id,
+        }
+    # Retry cap: a failed delivery that used all its attempts stays
+    # failed — it is not attempted again (the cron never re-enqueues
+    # it either; see find_pending_whatsapp_notifications).
+    if delivery.status == "failed" and (
+        delivery.attempts or 0
+    ) >= MAX_DELIVERY_ATTEMPTS:
         await _mark_delivery(
             session,
             delivery,
-            status="skipped",
-            error="recipient has no phone number",
+            status="failed",
+            error=(
+                f"max delivery attempts ({MAX_DELIVERY_ATTEMPTS}) "
+                f"reached; last error: {delivery.error or 'unknown'}"
+            ),
         )
-        return {"status": "skipped"}
-    preference = (
-        await session.execute(
-            select(NotificationPreference).where(
-                NotificationPreference.organization_id
-                == notification.organization_id,
-                NotificationPreference.user_id == notification.user_id,
-                NotificationPreference.channel == "whatsapp",
-            )
-        )
-    ).scalars().first()
-    if preference is None or not preference.opted_in:
-        await _mark_delivery(
-            session,
-            delivery,
-            status="skipped",
-            error="no WhatsApp opt-in for this recipient",
-        )
-        return {"status": "skipped"}
-    params = await _template_params(session, notification, student)
-    chosen = provider if provider is not None else get_provider()
+        return {"status": "max_attempts_reached"}
+    # Contact resolution: the single validated policy (app/contacts).
     try:
-        result = await chosen.send(
-            to=user.phone, template=template, params=params
+        contact = await resolve_whatsapp_contact(
+            session, notification, student
         )
+    except ContactResolutionError as exc:
+        await _mark_delivery(
+            session,
+            delivery,
+            status="skipped",
+            error=str(exc),
+        )
+        return {"status": "skipped"}
+    # Opt-in at send time, against the owner of the resolved number.
+    if contact.opt_in_via_student_flag:
+        if not student.parent_whatsapp_opted_in:
+            await _mark_delivery(
+                session,
+                delivery,
+                status="skipped",
+                error=(
+                    "no WhatsApp opt-in for the parent phone on file "
+                    "(parent_whatsapp_opted_in is false) — record the "
+                    "parent's consent on the student record first"
+                ),
+            )
+            return {"status": "skipped"}
+    else:
+        preference = (
+            await session.execute(
+                select(NotificationPreference).where(
+                    NotificationPreference.organization_id
+                    == notification.organization_id,
+                    NotificationPreference.user_id
+                    == contact.opt_in_user_id,
+                    NotificationPreference.channel == "whatsapp",
+                )
+            )
+        ).scalars().first()
+        if preference is None or not preference.opted_in:
+            await _mark_delivery(
+                session,
+                delivery,
+                status="skipped",
+                error="no WhatsApp opt-in for this recipient",
+            )
+            return {"status": "skipped"}
+    params = await _template_params(session, notification, student)
+    # Count the attempt BEFORE sending, so a crash mid-send still
+    # counts toward the cap — and a retried job can see it.
+    delivery.attempts = (delivery.attempts or 0) + 1
+    delivery.last_attempt_at = datetime.now(timezone.utc)
+    await session.commit()
+    try:
+        # get_provider() is inside the try on purpose: a
+        # misconfigured provider (no WhatsApp credentials outside
+        # development) must be RECORDED as failed, not escape
+        # unrecorded.
+        chosen = provider if provider is not None else get_provider()
+        result = await chosen.send(
+            to=contact.phone, template=template, params=params
+        )
+    except ProviderMisconfigured as exc:
+        # Loud config failure: record it, then re-raise so the job
+        # dead-letters and the admin sees it — never "sent".
+        logger.error(
+            "WhatsApp provider misconfigured, send refused",
+            extra={
+                "notification_id": str(notification.id),
+                "error": str(exc),
+            },
+        )
+        await _mark_delivery(
+            session, delivery, status="failed", error=str(exc)
+        )
+        raise
     except ProviderError as exc:
         await _mark_delivery(
             session, delivery, status="failed", error=str(exc)
@@ -578,6 +1282,16 @@ async def deliver_pending_whatsapp_job(ctx) -> None:
                 requested_by_user_id=notification.user_id,
                 payload={"notification_id": str(notification.id)},
             )
+            # Phase 17 Step 3: the delivery row exists from here on
+            # and reads "queued" while its job waits in Redis — the
+            # finder never re-enqueues a queued delivery, so one
+            # notification gets exactly one job.
+            delivery = await _delivery_row(session, notification)
+            delivery_created = delivery.status == "pending" and (
+                delivery.attempts or 0
+            ) == 0
+            previous_status = delivery.status
+            delivery.status = "queued"
             await session.commit()
             try:
                 await enqueue_job(
@@ -596,6 +1310,14 @@ async def deliver_pending_whatsapp_job(ctx) -> None:
                     },
                 )
                 await session.delete(row)
+                if delivery_created:
+                    # Never attempted: remove the row so the next
+                    # cron run finds this notification pending again.
+                    await session.delete(delivery)
+                else:
+                    # A failed delivery being retried: back to
+                    # "failed" so the next cron run can retry it.
+                    delivery.status = previous_status
                 await session.commit()
 
 
@@ -604,13 +1326,38 @@ class WorkerSettings:
     (or ``python -m backend.worker``)."""
 
     functions = [
-        import_students_job,
-        export_group_report_job,
-        deliver_notification_job,
+        arq_func(
+            import_students_job,
+            timeout=JOB_TIMEOUTS["import_students_job"],
+        ),
+        arq_func(
+            export_group_report_job,
+            timeout=JOB_TIMEOUTS["export_group_report_job"],
+        ),
+        arq_func(
+            deliver_notification_job,
+            timeout=JOB_TIMEOUTS["deliver_notification_job"],
+        ),
     ]
     # Every 15 minutes: enqueue WhatsApp deliveries for notifications
     # that still need an attempt.
-    cron_jobs = [cron(deliver_pending_whatsapp_job, minute={0, 15, 30, 45})]
+    # Every 5 minutes: recover jobs stuck in ``running`` after a
+    # worker crash (Phase 17 Step 5 — the reaper).
+    cron_jobs = [
+        cron(deliver_pending_whatsapp_job, minute={0, 15, 30, 45}),
+        cron(reap_stuck_jobs_job, minute=_REAPER_CRON_MINUTES),
+    ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_tries = MAX_TRIES
-    job_timeout = 300  # 5 minutes per job attempt
+    job_timeout = 300  # 5 minutes per job attempt (backstop; the
+    # per-function timeouts above are what actually apply)
+    # Phase 17 Step 5 — poll_delay=10, NOT arq's 0.5s default.
+    # arq polls Redis once per poll_delay even when the queue is
+    # idle, so the default burns 2 polls/s = 172,800/day ≈ 5.18M
+    # commands/month — over 10x the Upstash free tier (500K
+    # commands/month). At 10s it is 0.1 polls/s = 8,640/day ≈
+    # 260K/month, inside the free tier with ~240K/month left for
+    # real job traffic. Do NOT "fix" this back to 0.5s: the only
+    # cost is up to 10s of extra latency before a worker picks a
+    # newly enqueued job up.
+    poll_delay = 10
