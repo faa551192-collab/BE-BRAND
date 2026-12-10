@@ -82,6 +82,8 @@ TENANT_TABLES = [
     # Phase 19: built-in MCQ exam tables (questions, answers).
     "exam_questions",
     "exam_answers",
+    # Phase 20C: real watch segments per student per lesson.
+    "lesson_watch_segments",
 ]
 
 
