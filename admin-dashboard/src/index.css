@@ -82,6 +82,28 @@ body {
   unicode-bidi: embed;
 }
 
+/*
+ * Print sheet (Phase 18): when the teacher prints a group sheet,
+ * only the sheet itself prints — the sidebar, header, dialog chrome
+ * and buttons stay on screen.
+ */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-sheet,
+  .print-sheet * {
+    visibility: visible;
+  }
+  .print-sheet {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    background: #fff;
+    color: #111;
+  }
+}
+
 /* Thin, unobtrusive scrollbars for the sidebar. */
 *::-webkit-scrollbar {
   width: 8px;
