@@ -24,13 +24,6 @@ const ME_OWNER = {
   memberships: [{ organization_id: ORG_ID, role: 'ORGANIZATION_OWNER' }],
 }
 
-const TOKENS = {
-  access_token: 'access',
-  refresh_token: 'refresh',
-  token_type: 'bearer',
-  expires_in: 900,
-}
-
 const ORG = {
   id: ORG_ID,
   name: 'مركز النور',
@@ -93,11 +86,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function installFetch() {
   const calls: string[] = []
+  let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     calls.push(`${init?.method ?? 'GET'} ${url}`)
-    if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
-    if (url.endsWith('/auth/me')) return jsonResponse(ME_OWNER)
+    if (url.endsWith('/auth/login')) { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
+    if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(ME_OWNER) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
     if (url.includes(`/organizations/${ORG_ID}`)) return jsonResponse(ORG)
     if (url.includes('/notifications/unread-count')) {
       return jsonResponse({ unread_count: 1 })
@@ -111,7 +105,7 @@ function installFetch() {
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+  await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
   await screen.findByRole('link', { name: 'التقارير' })
