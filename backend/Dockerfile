@@ -12,6 +12,12 @@
 
 FROM python:3.12-slim
 
+# ffmpeg: the burned-in video watermark (Phase 17 Step 6) runs
+# ffmpeg/ffprobe at upload time. Without it every upload fails
+# loudly (503) instead of storing an un-watermarked video.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
