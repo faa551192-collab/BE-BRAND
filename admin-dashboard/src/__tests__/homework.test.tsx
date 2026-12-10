@@ -163,6 +163,43 @@ function installFetch(me: typeof ME_TEACHER | typeof ME_STUDENT) {
     if (url.includes('/members')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
+    // Phase 18: the teacher home is one GET /teacher/hub call now.
+    if (url.includes('/teacher/hub')) {
+      return jsonResponse({
+        business: {
+          expected_piasters: 0,
+          collected_piasters: 0,
+          remaining_piasters: 0,
+          paid_students: 0,
+          unpaid_students: 0,
+          per_group: [],
+          top_unpaid: [],
+        },
+        today_sessions: [
+          {
+            group_id: 'g1',
+            name: 'مجموعة أ',
+            grade_level: 'prep1',
+            start_time: '16:00',
+            end_time: '17:00',
+            student_count: 2,
+            recorded: false,
+          },
+        ],
+        unscheduled_groups: [],
+        alerts: { late_payers: [], many_absences: [] },
+        needs_follow_up: [],
+        pending_homework: { count: 0, items: [] },
+        week_summary: {
+          week_start: '2026-12-05',
+          week_end: '2026-12-11',
+          sessions: 1,
+          attendance_rate_pct: null,
+          collected_piasters: 0,
+        },
+        assistants: [],
+      })
+    }
     if (url.includes('/homework/') && url.includes('/submissions')) {
       if ((init?.method ?? 'GET') === 'POST') {
         return jsonResponse(
