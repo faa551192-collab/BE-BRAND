@@ -58,6 +58,7 @@ import asyncio
 import csv
 import io
 import logging
+import re
 import shutil
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -91,6 +92,7 @@ from app.models import (
     Homework,
     HomeworkSubmission,
     LearningMaterial,
+    LessonWatchSegment,
     Notification,
     NotificationPreference,
     Organization,
@@ -419,7 +421,8 @@ async def _group_student_counts(
     organization_id: uuid.UUID,
     group_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, int]:
-    """Active (non-deleted) students per group — one query for a page."""
+    """Active (non-deleted, non-archived) students per group — one
+    query for a page."""
     if not group_ids:
         return {}
     rows = (
@@ -431,11 +434,23 @@ async def _group_student_counts(
                 GroupEnrollment.group_id.in_(group_ids),
                 GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
+                # Phase 20A: archived students do not count toward
+                # the group's size (or its capacity).
+                Student.archived_at.is_(None),
             )
             .group_by(GroupEnrollment.group_id)
         )
     ).all()
     return {group_id: count for group_id, count in rows}
+
+
+def _photo_url(student: Student) -> str | None:
+    """Phase 20A: the authenticated photo endpoint for a student
+    with a photo, else None. The frontend resolves it against the
+    API origin; the endpoint checks membership + student access."""
+    if student.photo_path is None:
+        return None
+    return f"/students/{student.id}/photo"
 
 
 def _student_out(student: Student) -> dict:
@@ -452,13 +467,63 @@ def _student_out(student: Student) -> dict:
         "notes": student.notes,
         # Phase 18: the teacher-assigned student code (unique per org).
         "code": student.code,
+        # Phase 20A: photo + archive state.
+        "photo_url": _photo_url(student),
+        "archived_at": student.archived_at,
         "created_at": student.created_at,
         "updated_at": student.updated_at,
     }
 
 
+async def _group_effective_price(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> int | None:
+    """Phase 20A: the per-student price a group actually charges.
+    The group's own price wins; otherwise the org's per-grade price
+    (Phase 17 Step 1b); grades outside prep1/2/3 have no derived
+    price, so the answer is None."""
+    if group.price_piasters is not None:
+        return group.price_piasters
+    if group.grade_level not in GRADE_LEVELS:
+        return None
+    amount, _source = await org_grade_price_piasters(
+        session, organization_id, group.grade_level
+    )
+    return amount
+
+
+async def _group_effective_prices(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    groups: list[Group],
+) -> dict[uuid.UUID, int | None]:
+    """One derived-price lookup per distinct grade for a page of
+    groups (the org-grade lookup is per grade, not per group)."""
+    out: dict[uuid.UUID, int | None] = {}
+    by_grade: dict[str, int | None] = {}
+    for group in groups:
+        if group.price_piasters is not None:
+            out[group.id] = group.price_piasters
+            continue
+        if group.grade_level not in by_grade:
+            if group.grade_level not in GRADE_LEVELS:
+                by_grade[group.grade_level] = None
+            else:
+                amount, _source = await org_grade_price_piasters(
+                    session, organization_id, group.grade_level
+                )
+                by_grade[group.grade_level] = amount
+        out[group.id] = by_grade[group.grade_level]
+    return out
+
+
 def _group_out(
-    group: Group, student_count: int = 0, schedules: list[dict] | None = None
+    group: Group,
+    student_count: int = 0,
+    schedules: list[dict] | None = None,
+    effective_price_piasters: int | None = None,
 ) -> dict:
     return {
         "id": group.id,
@@ -472,6 +537,12 @@ def _group_out(
         # Phase 18: the real weekly schedule (weekday 0=Sunday..6,
         # start/end "HH:MM"); [] when the group has no schedule rows.
         "schedules": schedules or [],
+        # Phase 20A: the group's own price override (NULL = org
+        # grade price), capacity (NULL = unlimited), and the
+        # resolved per-student price the group actually charges.
+        "price_piasters": group.price_piasters,
+        "capacity": group.capacity,
+        "effective_price_piasters": effective_price_piasters,
         "created_at": group.created_at,
         "updated_at": group.updated_at,
     }
@@ -531,6 +602,35 @@ def _validate_schedules(raw: list | None) -> list[tuple[int, time, time | None]]
         seen.add((weekday, start))
         parsed.append((weekday, start, end))
     return parsed
+
+
+def _validate_group_price(value: int | None) -> int | None:
+    """Phase 20A: a group's own per-student price in piasters.
+    NULL = use the org's per-grade price; a set price must be a
+    positive integer."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "price_piasters must be a positive integer (piasters).",
+        )
+    return value
+
+
+def _validate_group_capacity(value: int | None) -> int | None:
+    """Phase 20A: max students in the group. NULL = unlimited; a
+    set capacity must be a positive integer."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "capacity must be a positive integer.",
+        )
+    return value
 
 
 async def _replace_group_schedules(
@@ -666,6 +766,92 @@ async def create_student(
     return student
 
 
+async def _student_fee_totals(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    student_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, dict]:
+    """Phase 20A: per-student fee totals for a page of students —
+    ONE query (fees grouped by student, joined to their payment
+    sums), never one query per student. Returns
+    {student_id: {total_fees, total_paid, remaining, status}} where
+    status is 'paid' / 'partial' / 'unpaid' / 'none' (no fees at
+    all). Overpayment counts as paid with a negative remaining
+    (kept, so the UI can show a credit)."""
+    if not student_ids:
+        return {}
+    paid_sub = (
+        select(
+            Payment.fee_id,
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method != "waiver", Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("paid"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method == "waiver", -Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("waived"),
+        )
+        .where(Payment.organization_id == organization_id)
+        .group_by(Payment.fee_id)
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(
+                Fee.student_id,
+                func.coalesce(func.sum(Fee.amount), 0),
+                func.coalesce(
+                    func.sum(func.coalesce(paid_sub.c.paid, 0)), 0
+                ),
+                func.coalesce(
+                    func.sum(func.coalesce(paid_sub.c.waived, 0)), 0
+                ),
+            )
+            .outerjoin(paid_sub, paid_sub.c.fee_id == Fee.id)
+            .where(
+                Fee.organization_id == organization_id,
+                Fee.student_id.in_(student_ids),
+            )
+            .group_by(Fee.student_id)
+        )
+    ).all()
+    out: dict[uuid.UUID, dict] = {}
+    for student_id, total_fees, total_paid, total_waived in rows:
+        total_fees = int(total_fees)
+        total_paid = int(total_paid)
+        total_waived = int(total_waived)
+        # Phase 20A: the balance subtracts waivers too — a waived
+        # fee is settled, not "more owed".
+        remaining = total_fees - total_paid - total_waived
+        if total_fees <= 0:
+            status = "none"
+        elif remaining <= 0:
+            status = "paid"
+        elif total_paid + total_waived > 0:
+            status = "partial"
+        else:
+            status = "unpaid"
+        out[student_id] = {
+            "total_fees": total_fees,
+            "total_paid": total_paid,
+            "waived": total_waived,
+            "remaining": remaining,
+            "status": status,
+        }
+    return out
+
+
 async def list_students(
     session: AsyncSession,
     *,
@@ -675,9 +861,11 @@ async def list_students(
     grade_level: str | None = None,
     group_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    include_archived: bool = False,
+    archived_only: bool = False,
     page: int = 1,
     per_page: int = 20,
-) -> tuple[list[Student], int]:
+) -> tuple[list[dict], int]:
     """Search / filter / paginate. The result set is scoped by role:
     OWNER/ADMIN see all; TEACHER sees own-group students; ASSISTANT sees
     the org (documented scope clarification); PARENT sees only their
@@ -704,6 +892,14 @@ async def list_students(
         # The filter branch must belong to this org (403 otherwise).
         await load_org_row(session, Branch, branch_id, organization_id)
         stmt = stmt.where(Student.branch_id == branch_id)
+    if archived_only:
+        # Phase 20A: the "Archived" view lists only archived students.
+        stmt = stmt.where(Student.archived_at.is_not(None))
+    elif not include_archived:
+        # Phase 20A: archived students are hidden from the active
+        # list; pass include_archived=true to see (and unarchive)
+        # them. The total counts the same filtered set.
+        stmt = stmt.where(Student.archived_at.is_(None))
     if group_id is not None:
         # The filter group must belong to this org (403 otherwise).
         await load_org_row(session, Group, group_id, organization_id)
@@ -749,7 +945,59 @@ async def list_students(
             .limit(per_page)
         )
     ).scalars().all()
-    return list(rows), total
+    students = list(rows)
+    # Phase 20A: the fee-status column, in ONE extra query for the
+    # whole page (see _student_fee_totals). Money is shown only to
+    # callers who may see this student's finance (Phase 13):
+    # OWNER/ADMIN and a fees-job assistant see every row; a STUDENT
+    # or PARENT sees only their own rows (the list is already scoped
+    # to those); TEACHERS and other assistants get nulls — they see
+    # no financial data at all.
+    show_fees = role in _MANAGE_ROLES or role in ("STUDENT", "PARENT")
+    if role == "ASSISTANT":
+        job = await _assistant_job(session, organization_id, user.id)
+        show_fees = job in ("fees", "all")
+    fee_totals: dict[uuid.UUID, dict] = {}
+    if show_fees:
+        fee_totals = await _student_fee_totals(
+            session, organization_id, [s.id for s in students]
+        )
+    items = []
+    for student in students:
+        row = _student_out(student)
+        totals = fee_totals.get(student.id)
+        if totals is None:
+            if show_fees:
+                # No fees at all for this student — "none", not
+                # hidden (nulls mean "you may not see money").
+                row.update(
+                    {
+                        "fee_total_piasters": 0,
+                        "fee_paid_piasters": 0,
+                        "fee_remaining_piasters": 0,
+                        "fee_status": "none",
+                    }
+                )
+            else:
+                row.update(
+                    {
+                        "fee_total_piasters": None,
+                        "fee_paid_piasters": None,
+                        "fee_remaining_piasters": None,
+                        "fee_status": None,
+                    }
+                )
+        else:
+            row.update(
+                {
+                    "fee_total_piasters": totals["total_fees"],
+                    "fee_paid_piasters": totals["total_paid"],
+                    "fee_remaining_piasters": totals["remaining"],
+                    "fee_status": totals["status"],
+                }
+            )
+        items.append(row)
+    return items, total
 
 
 async def get_student(
@@ -886,6 +1134,452 @@ async def delete_student(
         details={},
     )
     await session.commit()
+
+
+# --- Phase 20A: archive, bulk actions, photos ---------------------------
+
+async def archive_student(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> Student:
+    """Phase 20A: archive instead of delete (ORG_OWNER / ADMIN
+    only). The student disappears from the active list, rosters and
+    counts, but every record — attendance, grades, fees, homework —
+    stays in the database and the student can be unarchived. An
+    already-archived student is a no-op (still 200); a soft-deleted
+    student is 404, as everywhere else."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to archive students.",
+        )
+    await require_writes_allowed(session, organization_id)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    if student.archived_at is None:
+        student.archived_at = datetime.now(timezone.utc)
+        await log_audit(
+            session,
+            action="student.archived",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="student",
+            target_id=student.id,
+            details={},
+        )
+        await session.commit()
+        await session.refresh(student)
+    return student
+
+
+async def unarchive_student(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> Student:
+    """Phase 20A: restore an archived student to the active list
+    (ORG_OWNER / ADMIN only). A student who was never archived is a
+    no-op (still 200)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to unarchive students.",
+        )
+    await require_writes_allowed(session, organization_id)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    if student.archived_at is not None:
+        student.archived_at = None
+        await log_audit(
+            session,
+            action="student.unarchived",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="student",
+            target_id=student.id,
+            details={},
+        )
+        await session.commit()
+        await session.refresh(student)
+    return student
+
+
+async def bulk_students(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_ids: list[uuid.UUID],
+    action: str,
+    group_id: uuid.UUID | None = None,
+) -> dict:
+    """Phase 20A: one action over many students (OWNER/ADMIN, or a
+    teacher for move_group into their own group — the same scope as
+    a single enrollment change).
+
+    - ``move_group``: enroll every listed student in ``group_id``
+      (students already enrolled there are skipped, not errors; an
+      archived or deleted student is skipped with a reason).
+    - ``archive``: archive every listed student.
+    Returns {action, moved/archived: [ids], skipped: [{student_id,
+    reason}]} — partial success is normal, never a 500.
+    The WhatsApp reminder is NOT a bulk endpoint: WhatsApp is not
+    built as a notification channel, so the reminder is a wa.me deep
+    link the teacher taps per student in the UI (see
+    docs/PHASE20A_DAILY_OPS.md)."""
+    if not student_ids:
+        raise ApiError(
+            422, "validation_error", "student_ids must not be empty."
+        )
+    if len(student_ids) > 100:
+        raise ApiError(
+            422,
+            "validation_error",
+            "At most 100 students per bulk action.",
+        )
+    if len(set(student_ids)) != len(student_ids):
+        raise ApiError(
+            422, "validation_error", "student_ids must not repeat."
+        )
+    if action not in ("move_group", "archive"):
+        raise ApiError(
+            422,
+            "validation_error",
+            "action must be 'move_group' or 'archive'.",
+        )
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for bulk student actions.",
+        )
+    await require_writes_allowed(session, organization_id)
+    group = None
+    if action == "move_group":
+        if group_id is None:
+            raise ApiError(
+                422,
+                "validation_error",
+                "group_id is required for move_group.",
+            )
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        if role == "TEACHER":
+            await _check_enrollment_scope(
+                session, user=user, organization_id=organization_id,
+                group=group,
+            )
+        # Capacity: the move is refused (not partially applied) when
+        # the group cannot hold all the new enrollments.
+        if group.capacity is not None:
+            counts = await _group_student_counts(
+                session, organization_id, [group.id]
+            )
+            already = (
+                await session.execute(
+                    select(GroupEnrollment.student_id).where(
+                        GroupEnrollment.organization_id == organization_id,
+                        GroupEnrollment.group_id == group.id,
+                        GroupEnrollment.student_id.in_(student_ids),
+                        GroupEnrollment.ended_at.is_(None),
+                    )
+                )
+            ).scalars().all()
+            new_count = len(
+                [sid for sid in student_ids if sid not in set(already)]
+            )
+            if counts.get(group.id, 0) + new_count > group.capacity:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    "The group does not have room for all these students.",
+                )
+    done: list[str] = []
+    skipped: list[dict] = []
+    for student_id in student_ids:
+        student = await session.get(Student, student_id)
+        if (
+            student is None
+            or student.organization_id != organization_id
+        ):
+            skipped.append(
+                {"student_id": str(student_id), "reason": "not_found"}
+            )
+            continue
+        if student.deleted_at is not None:
+            skipped.append(
+                {"student_id": str(student_id), "reason": "deleted"}
+            )
+            continue
+        if action == "archive":
+            if student.archived_at is None:
+                student.archived_at = datetime.now(timezone.utc)
+            done.append(str(student_id))
+            continue
+        # move_group
+        if student.archived_at is not None:
+            skipped.append(
+                {"student_id": str(student_id), "reason": "archived"}
+            )
+            continue
+        existing = (
+            await session.execute(
+                select(GroupEnrollment).where(
+                    GroupEnrollment.group_id == group.id,
+                    GroupEnrollment.student_id == student_id,
+                    GroupEnrollment.ended_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            skipped.append(
+                {
+                    "student_id": str(student_id),
+                    "reason": "already_enrolled",
+                }
+            )
+            continue
+        session.add(
+            GroupEnrollment(
+                organization_id=organization_id,
+                group_id=group.id,
+                student_id=student_id,
+            )
+        )
+        done.append(str(student_id))
+    await log_audit(
+        session,
+        action=(
+            "students.bulk_moved"
+            if action == "move_group"
+            else "students.bulk_archived"
+        ),
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="student",
+        target_id=None,
+        details={
+            "student_ids": done,
+            "group_id": str(group_id) if group_id else None,
+        },
+    )
+    await session.commit()
+    key = "moved" if action == "move_group" else "archived"
+    return {"action": action, key: done, "skipped": skipped}
+
+
+# --- Phase 20A: student photos -------------------------------------------
+
+_PHOTO_MIME_TYPES = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+_PHOTO_MAX_BYTES = 2 * 1024 * 1024  # 2 MB — a phone photo, resized by the client
+_PHOTO_MAGIC = {
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/webp": b"RIFF",
+}
+
+
+def _photo_storage_dir(organization_id: uuid.UUID) -> Path:
+    """backend/storage/student_photos/<org_id>/ — same storage root
+    as learning materials (see _storage_root). HONEST LIMIT: this is
+    the container's ephemeral disk; a redeploy wipes the photos,
+    exactly like video uploads today."""
+    directory = _storage_root() / "student_photos" / str(organization_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+async def upload_student_photo(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    filename: str,
+    mime_type: str,
+    data: bytes,
+) -> Student:
+    """Phase 20A: upload a student's photo from the phone gallery or
+    camera (student or teacher uploads). OWNER/ADMIN, the student's
+    own teacher, or the linked STUDENT themself (their own photo).
+    Validated by MIME type AND magic bytes (a renamed .exe is
+    rejected); max 2 MB. Replaces any previous photo (old file
+    deleted). The file is stored under
+    backend/storage/student_photos/<org_id>/<student_id>.<ext> and
+    the DB keeps only the relative path."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    role = await _resolve_role(session, user, organization_id)
+    allowed = role in _MANAGE_ROLES
+    if not allowed and role == "TEACHER":
+        teacher_ids = await _teacher_student_ids(
+            session, organization_id, user.id
+        )
+        allowed = student.id in teacher_ids
+    if not allowed and role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        allowed = linked is not None and student.id == linked
+    if not allowed:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to upload this student's photo.",
+        )
+    await require_writes_allowed(session, organization_id)
+    mime = (mime_type or "").strip().lower()
+    if mime not in _PHOTO_MIME_TYPES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only JPEG, PNG or WebP photos are accepted.",
+        )
+    if not data:
+        raise ApiError(422, "validation_error", "The photo is empty.")
+    if len(data) > _PHOTO_MAX_BYTES:
+        raise ApiError(
+            422, "validation_error", "Photo is too large (max 2 MB)."
+        )
+    magic = _PHOTO_MAGIC[mime]
+    if mime == "image/webp":
+        if not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            raise ApiError(
+                422,
+                "validation_error",
+                "The file is not a valid WebP image.",
+            )
+    elif not data.startswith(magic):
+        raise ApiError(
+            422,
+            "validation_error",
+            "The file does not look like the image type it claims.",
+        )
+    ext = _PHOTO_MIME_TYPES[mime]
+    directory = _photo_storage_dir(organization_id)
+    new_path = directory / f"{student.id}.{ext}"
+    # Write the new file first, then swap the DB reference, then
+    # remove the old file — a failed write never leaves the DB
+    # pointing at a missing photo.
+    new_path.write_bytes(data)
+    old_path = (
+        _storage_root() / student.photo_path
+        if student.photo_path
+        else None
+    )
+    student.photo_path = f"student_photos/{organization_id}/{student.id}.{ext}"
+    await log_audit(
+        session,
+        action="student.photo_uploaded",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="student",
+        target_id=student.id,
+        details={"mime_type": mime},
+    )
+    await session.commit()
+    await session.refresh(student)
+    if old_path is not None and old_path != new_path and old_path.is_file():
+        old_path.unlink(missing_ok=True)
+    return student
+
+
+async def delete_student_photo(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> Student:
+    """Phase 20A: remove a student's photo (same writers as upload).
+    No photo yet is a no-op (still 200)."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    role = await _resolve_role(session, user, organization_id)
+    allowed = role in _MANAGE_ROLES
+    if not allowed and role == "TEACHER":
+        teacher_ids = await _teacher_student_ids(
+            session, organization_id, user.id
+        )
+        allowed = student.id in teacher_ids
+    if not allowed and role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        allowed = linked is not None and student.id == linked
+    if not allowed:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to remove this student's photo.",
+        )
+    await require_writes_allowed(session, organization_id)
+    if student.photo_path is not None:
+        path = _storage_root() / student.photo_path
+        student.photo_path = None
+        await log_audit(
+            session,
+            action="student.photo_deleted",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="student",
+            target_id=student.id,
+            details={},
+        )
+        await session.commit()
+        await session.refresh(student)
+        if path.is_file():
+            path.unlink(missing_ok=True)
+    return student
+
+
+async def get_student_photo(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> tuple[Student, Path, str]:
+    """Phase 20A: resolve a student's photo for serving. Read scope
+    follows _student_access (owner, own teacher, assistant read,
+    parent of the student, the student themself). Returns
+    (student, absolute path, mime type). A missing file on disk
+    (redeploy wiped it) is a 404, not a 500."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    await _student_access(
+        session, user=user, organization_id=organization_id, student=student
+    )
+    if student.photo_path is None:
+        raise ApiError(404, "not_found", "This student has no photo.")
+    path = _storage_root() / student.photo_path
+    # The stored path must stay inside the storage root — a
+    # tampered photo_path can never escape it.
+    root = _storage_root().resolve()
+    if root not in path.resolve().parents and path.resolve() != root:
+        raise ApiError(404, "not_found", "This student has no photo.")
+    if not path.is_file():
+        raise ApiError(
+            404,
+            "not_found",
+            "The photo file is no longer on disk.",
+        )
+    ext = path.suffix.lower().lstrip(".")
+    mime = next(
+        (m for m, e in _PHOTO_MIME_TYPES.items() if e == ext),
+        "application/octet-stream",
+    )
+    return student, path, mime
 
 
 # --- guardian links (RBAC rule 2: parents see only their children) --------
@@ -1054,6 +1748,10 @@ async def create_group(
     branch_id: uuid.UUID | None = None,
     # Phase 18: real weekly schedule [{weekday, start_time, end_time}].
     schedules: list | None = None,
+    # Phase 20A: the group's own per-student price (NULL = org
+    # grade price) and max students (NULL = unlimited).
+    price_piasters: int | None = None,
+    capacity: int | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER. A teacher creates only their own
     groups (teacher_user_id is forced to the caller); OWNER/ADMIN may
@@ -1108,6 +1806,8 @@ async def create_group(
         name=_validate_name(name, "name"),
         grade_level=_validate_grade(grade_level),
         schedule_note=schedule_note.strip() if schedule_note else None,
+        price_piasters=_validate_group_price(price_piasters),
+        capacity=_validate_group_capacity(capacity),
     )
     session.add(group)
     await session.flush()
@@ -1129,7 +1829,12 @@ async def create_group(
     schedule_map = await _group_schedules_map(
         session, organization_id, [group.id]
     )
-    return _group_out(group, 0, schedule_map.get(group.id, []))
+    effective = await _group_effective_price(
+        session, organization_id, group
+    )
+    return _group_out(
+        group, 0, schedule_map.get(group.id, []), effective
+    )
 
 
 async def list_groups(
@@ -1206,8 +1911,16 @@ async def list_groups(
     schedules = await _group_schedules_map(
         session, organization_id, [g.id for g in groups]
     )
+    # Phase 20A: the resolved per-student price per group (one
+    # derived-price lookup per distinct grade, not per group).
+    prices = await _group_effective_prices(
+        session, organization_id, groups
+    )
     return [
-        _group_out(g, counts.get(g.id, 0), schedules.get(g.id, []))
+        _group_out(
+            g, counts.get(g.id, 0), schedules.get(g.id, []),
+            prices.get(g.id),
+        )
         for g in groups
     ], total
 
@@ -1228,7 +1941,13 @@ async def get_group(
     schedules = await _group_schedules_map(
         session, organization_id, [group.id]
     )
-    return _group_out(group, counts.get(group.id, 0), schedules.get(group.id, []))
+    effective = await _group_effective_price(
+        session, organization_id, group
+    )
+    return _group_out(
+        group, counts.get(group.id, 0), schedules.get(group.id, []),
+        effective,
+    )
 
 
 async def update_group(
@@ -1244,6 +1963,10 @@ async def update_group(
     branch_id: uuid.UUID | None = None,
     # Phase 18: None = no change; [] clears the weekly schedule.
     schedules: list | None = None,
+    # Phase 20A: None = no change; 0 clears the override/capacity
+    # (back to org grade price / unlimited).
+    price_piasters: int | None = None,
+    capacity: int | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER (own groups). Only OWNER/ADMIN may
     reassign the teacher; a teacher updates name/grade/schedule only.
@@ -1324,6 +2047,32 @@ async def update_group(
             group.id,
             _validate_schedules(schedules),
         )
+    if price_piasters is not None:
+        # Phase 20A: 0 clears the override (back to the org grade
+        # price); any other value must be a positive price.
+        if price_piasters == 0:
+            group.price_piasters = None
+        else:
+            group.price_piasters = _validate_group_price(price_piasters)
+    if capacity is not None:
+        # Phase 20A: 0 clears the capacity (unlimited). A capacity
+        # below the current enrollment is a 409 — shrinking under
+        # the students already in the group would lie about the
+        # group being full.
+        if capacity == 0:
+            group.capacity = None
+        else:
+            new_capacity = _validate_group_capacity(capacity)
+            counts = await _group_student_counts(
+                session, organization_id, [group.id]
+            )
+            if counts.get(group.id, 0) > new_capacity:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    "capacity is below the students already enrolled.",
+                )
+            group.capacity = new_capacity
     await log_audit(
         session,
         action="group.updated",
@@ -1339,7 +2088,13 @@ async def update_group(
     schedule_map = await _group_schedules_map(
         session, organization_id, [group.id]
     )
-    return _group_out(group, counts.get(group.id, 0), schedule_map.get(group.id, []))
+    effective = await _group_effective_price(
+        session, organization_id, group
+    )
+    return _group_out(
+        group, counts.get(group.id, 0), schedule_map.get(group.id, []),
+        effective,
+    )
 
 
 async def delete_group(
@@ -1443,6 +2198,8 @@ async def list_enrollments(
             GroupEnrollment.group_id == group_id,
             GroupEnrollment.ended_at.is_(None),
             Student.deleted_at.is_(None),
+            # Phase 20A: archived students are not on the roster.
+            Student.archived_at.is_(None),
         )
     )
     if role == "STUDENT":
@@ -1498,6 +2255,20 @@ async def add_enrollment(
         raise ApiError(
             409, "conflict", "This student is already enrolled in the group."
         )
+    # Phase 20A: capacity is a hard block, not a warning — a full
+    # group refuses the enrollment (409) so two concurrent adds can
+    # never over-enroll it. (The UI shows the full badge and disables
+    # the add button; the server is the real guard.)
+    if group.capacity is not None:
+        counts = await _group_student_counts(
+            session, organization_id, [group.id]
+        )
+        if counts.get(group.id, 0) >= group.capacity:
+            raise ApiError(
+                409,
+                "conflict",
+                "This group is full (capacity reached).",
+            )
     enrollment = GroupEnrollment(
         organization_id=organization_id,
         group_id=group_id,
@@ -1566,6 +2337,245 @@ async def remove_enrollment(
         details={"student_id": str(student_id)},
     )
     await session.commit()
+
+
+# --- Phase 20A: bulk enroll + group summary ------------------------------
+
+async def bulk_add_enrollments(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    student_ids: list[uuid.UUID],
+) -> dict:
+    """Phase 20A: add many students to a group in one call (same
+    scope as a single enrollment change). Returns
+    {added: [student_ids], skipped: [{student_id, reason}]} —
+    partial success is normal: already-enrolled, archived, deleted
+    or cross-org students are skipped with a reason, and when the
+    group fills up mid-batch the rest are skipped as 'group_full'
+    (capacity is a hard block, never silently exceeded)."""
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _check_enrollment_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    if not student_ids:
+        raise ApiError(
+            422, "validation_error", "student_ids must not be empty."
+        )
+    if len(student_ids) > 100:
+        raise ApiError(
+            422,
+            "validation_error",
+            "At most 100 students per bulk add.",
+        )
+    if len(set(student_ids)) != len(student_ids):
+        raise ApiError(
+            422, "validation_error", "student_ids must not repeat."
+        )
+    counts = await _group_student_counts(
+        session, organization_id, [group.id]
+    )
+    enrolled_now = counts.get(group.id, 0)
+    added: list[str] = []
+    skipped: list[dict] = []
+    for student_id in student_ids:
+        student = await session.get(Student, student_id)
+        if student is None or student.organization_id != organization_id:
+            skipped.append(
+                {"student_id": str(student_id), "reason": "not_found"}
+            )
+            continue
+        if student.deleted_at is not None:
+            skipped.append(
+                {"student_id": str(student_id), "reason": "deleted"}
+            )
+            continue
+        if student.archived_at is not None:
+            skipped.append(
+                {"student_id": str(student_id), "reason": "archived"}
+            )
+            continue
+        existing = (
+            await session.execute(
+                select(GroupEnrollment).where(
+                    GroupEnrollment.group_id == group.id,
+                    GroupEnrollment.student_id == student_id,
+                    GroupEnrollment.ended_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            skipped.append(
+                {
+                    "student_id": str(student_id),
+                    "reason": "already_enrolled",
+                }
+            )
+            continue
+        if (
+            group.capacity is not None
+            and enrolled_now + len(added) >= group.capacity
+        ):
+            skipped.append(
+                {"student_id": str(student_id), "reason": "group_full"}
+            )
+            continue
+        session.add(
+            GroupEnrollment(
+                organization_id=organization_id,
+                group_id=group.id,
+                student_id=student_id,
+            )
+        )
+        added.append(str(student_id))
+    await log_audit(
+        session,
+        action="enrollment.bulk_added",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="group",
+        target_id=group.id,
+        details={"student_ids": added},
+    )
+    await session.commit()
+    return {"added": added, "skipped": skipped}
+
+
+async def group_summary(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> dict:
+    """Phase 20A: the group on one click — attendance rate, average
+    grade, and money for THIS group only (its currently enrolled
+    students), plus who paid and who did not. Scope follows
+    _group_access; the money section is OWNER/ADMIN only (Phase 13:
+    teachers see no financial data), so a teacher gets the same
+    summary with money=null. Per-student money attributes a
+    student's fees to the group they are currently enrolled in (the
+    same documented rule as the teacher hub's per-group rollup)."""
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _group_access(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    role = await _resolve_role(session, user, organization_id)
+    enrolled = await _enrolled_student_ids(
+        session, organization_id, group.id
+    )
+    counts = await _group_student_counts(session, organization_id, [group.id])
+    schedules = await _group_schedules_map(
+        session, organization_id, [group.id]
+    )
+    effective = await _group_effective_price(
+        session, organization_id, group
+    )
+    attendance_rate: float | None = None
+    attendance_total = 0
+    present = 0
+    absent = 0
+    late = 0
+    average_percentage: float | None = None
+    exams_taken = 0
+    if enrolled:
+        att_rows, _ = await attendance_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id,
+        )
+        # attendance_summary is per student; the group rate is the
+        # mean of the per-student rates, weighted by sessions.
+        total_sessions = sum(r["total"] for r in att_rows)
+        total_present = sum(r["present"] for r in att_rows)
+        total_late = sum(r["late"] for r in att_rows)
+        total_absent = sum(r["absent"] for r in att_rows)
+        if total_sessions > 0:
+            attendance_rate = round(
+                100 * (total_present + total_late) / total_sessions, 1
+            )
+        attendance_total = total_sessions
+        present = total_present
+        absent = total_absent
+        late = total_late
+        grade_rows, _ = await grades_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id,
+        )
+        obtained = sum(
+            float(r["total_obtained"]) for r in grade_rows
+        )
+        marks = sum(float(r["total_marks"]) for r in grade_rows)
+        exams_taken = sum(r["exams_taken"] for r in grade_rows)
+        if marks > 0:
+            average_percentage = round(100 * obtained / marks, 1)
+    money = None
+    if role in _MANAGE_ROLES:
+        totals = await _student_finance_totals(
+            session, organization_id=organization_id,
+            student_ids=set(enrolled),
+        )
+        per_student: list[dict] = []
+        if enrolled:
+            fee_totals = await _student_fee_totals(
+                session, organization_id, sorted(enrolled)
+            )
+            names = await _student_names(
+                session, organization_id, set(enrolled)
+            )
+            for sid in sorted(enrolled):
+                ft = fee_totals.get(
+                    sid,
+                    {
+                        "total_fees": 0,
+                        "total_paid": 0,
+                        "remaining": 0,
+                        "status": "none",
+                    },
+                )
+                per_student.append(
+                    {
+                        "student_id": sid,
+                        "full_name": names.get(sid),
+                        "total_fees": ft["total_fees"],
+                        "paid": ft["total_paid"],
+                        "remaining": ft["remaining"],
+                        "status": ft["status"],
+                    }
+                )
+        money = {
+            "expected_piasters": totals["total_fees"],
+            "collected_piasters": totals["total_paid"],
+            "remaining_piasters": totals["total_outstanding"],
+            "paid_students": sum(
+                1 for p in per_student
+                if p["total_fees"] > 0 and p["remaining"] <= 0
+            ),
+            "unpaid_students": sum(
+                1 for p in per_student
+                if p["status"] in ("partial", "unpaid")
+            ),
+            "students": per_student,
+        }
+    return {
+        "group": _group_out(
+            group, counts.get(group.id, 0), schedules.get(group.id, []),
+            effective,
+        ),
+        "student_count": counts.get(group.id, 0),
+        "attendance_rate_pct": attendance_rate,
+        "attendance_total": attendance_total,
+        "present": present,
+        "absent": absent,
+        "late": late,
+        "average_percentage": average_percentage,
+        "exams_taken": exams_taken,
+        "money": money,
+    }
 
 
 async def transfer_student(
@@ -2197,7 +3207,7 @@ async def _enrolled_student_ids(
     organization_id: uuid.UUID,
     group_id: uuid.UUID,
 ) -> set[uuid.UUID]:
-    """Non-deleted students enrolled in one group."""
+    """Non-deleted, non-archived students enrolled in one group."""
     rows = (
         await session.execute(
             select(GroupEnrollment.student_id)
@@ -2207,6 +3217,8 @@ async def _enrolled_student_ids(
                 GroupEnrollment.group_id == group_id,
                 GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
+                # Phase 20A: archived students are not in the group.
+                Student.archived_at.is_(None),
             )
         )
     ).scalars().all()
@@ -4615,6 +5627,31 @@ _HOMEWORK_STATUSES = {"pending", "submitted", "graded"}
 _MAX_HOMEWORK_TEXT = 10000
 _MAX_HOMEWORK_DESCRIPTION = 5000
 
+# Phase 20C: homework file uploads — photos of handwritten homework
+# (JPEG/PNG/WebP) and PDF only, max 10 MB (settings).
+_HW_FILE_MIME_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+}
+# Watch tracking (Phase 20C): playback above this rate is flagged.
+_HIGH_SPEED_RATE = 1.5
+# A single reported segment may cover at most 1 hour of play, and a
+# single report at most 200 segments — the player heartbeats every
+# few seconds, so a larger batch is a broken or abusive client.
+_MAX_WATCH_SEGMENTS_PER_REPORT = 200
+_MAX_WATCH_SEGMENT_SECONDS = 3600.0
+
+
+def _homework_storage_root() -> Path:
+    """Local store for homework file submissions, under the same
+    storage root as videos. Never served directly — only through the
+    auth-checked download endpoint."""
+    root = _storage_root() / "homework_submissions"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
 
 def _validate_homework_due_date(due_date: date | None) -> date | None:
     """A due date, when given, must be today or later — a homework
@@ -4809,6 +5846,13 @@ def _submission_out(
         "feedback": row.feedback,
         "graded_by": row.graded_by,
         "graded_at": row.graded_at,
+        # Phase 20C: file submission (photo/PDF). The storage key is
+        # internal and never exposed; file_available tells the client
+        # a file exists and the download endpoint serves it.
+        "file_available": row.file_storage_key is not None,
+        "file_mime_type": row.file_mime_type,
+        "file_original_name": row.file_original_name,
+        "file_size_bytes": row.file_size_bytes,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -5102,6 +6146,13 @@ async def delete_homework(
             )
         )
     ).scalars().all()
+    # Phase 20C: remember uploaded file keys before the rows go —
+    # the bytes are deleted from disk after the commit.
+    file_keys = [
+        row.file_storage_key
+        for row in submissions
+        if row.file_storage_key is not None
+    ]
     for row in submissions:
         await session.delete(row)
     # Flush the submission deletes before deleting the homework: the
@@ -5123,6 +6174,11 @@ async def delete_homework(
     )
     await session.delete(homework)
     await session.commit()
+    for key in file_keys:
+        try:
+            (_homework_storage_root() / key).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 async def submit_homework(
@@ -5209,6 +6265,208 @@ async def submit_homework(
     await session.refresh(row)
     student = await load_org_row(session, Student, linked, organization_id)
     return _submission_out(row, student.full_name)
+
+
+async def submit_homework_file(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    filename: str,
+    mime_type: str,
+    data: bytes,
+) -> dict:
+    """Submit (or re-submit) a homework FILE — a photo of handwritten
+    homework (JPEG/PNG/WebP) or a PDF (POST
+    /homework/{id}/submissions/file). Same rules as the text submit:
+    STUDENT only, own linked record, enrolled in the homework's
+    group; a graded submission is final (422). The text answer is
+    kept if one was already submitted — a file ADDS to the
+    submission, it does not erase the text. Re-uploading replaces
+    the previous file (the old bytes are deleted). Type and size
+    are validated before anything is stored; the file is written
+    under backend/storage/homework_submissions/<org>/<uuid><ext>
+    and the row only stores the internal key — never the path.
+
+    HONEST LIMIT: the file lives on ephemeral container disk and
+    vanishes on redeploy, exactly like video uploads.
+    """
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only students submit homework.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Your account is not linked to a student record.",
+        )
+    ext = _HW_FILE_MIME_TYPES.get((mime_type or "").lower())
+    if ext is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only photos (JPEG, PNG, WebP) and PDF files are accepted.",
+        )
+    if not data:
+        raise ApiError(422, "validation_error", "The file is empty.")
+    if len(data) > settings.homework_max_upload_bytes:
+        raise ApiError(
+            422,
+            "validation_error",
+            "File is too large (max 10 MB).",
+        )
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == linked,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is not None and row.status == "graded":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This homework has already been graded and cannot be resubmitted.",
+        )
+    file_id = uuid.uuid4()
+    storage_key = f"{organization_id}/{file_id}{ext}"
+    path = _homework_storage_root() / storage_key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old_key = row.file_storage_key if row is not None else None
+    try:
+        path.write_bytes(data)
+    except OSError as exc:
+        raise ApiError(
+            500, "storage_error", "Could not store the homework file."
+        ) from exc
+    try:
+        if row is None:
+            row = HomeworkSubmission(
+                organization_id=organization_id,
+                homework_id=homework.id,
+                student_id=linked,
+                status="submitted",
+            )
+            session.add(row)
+        row.file_storage_key = storage_key
+        row.file_mime_type = mime_type.lower()
+        # Keep only the bare filename the student sent (no path).
+        row.file_original_name = Path(filename or "homework").name[:200]
+        row.file_size_bytes = len(data)
+        row.status = "submitted"
+        await session.flush()
+        await log_audit(
+            session,
+            action="homework.submitted",
+            actor_user_id=user.id,
+            organization_id=organization_id,
+            target_type="homework_submission",
+            target_id=row.id,
+            details={
+                "homework_id": str(homework.id),
+                "file_mime_type": mime_type.lower(),
+            },
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    if old_key and old_key != storage_key:
+        try:
+            (_homework_storage_root() / old_key).unlink(missing_ok=True)
+        except OSError:
+            pass
+    await session.refresh(row)
+    student = await load_org_row(session, Student, linked, organization_id)
+    return _submission_out(row, student.full_name)
+
+
+async def get_submission_file(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> tuple[HomeworkSubmission, Path]:
+    """Resolve one submission's uploaded file for download (GET
+    /homework/{id}/submissions/{student_id}/file). The teacher opens
+    the image/PDF and grades it from the same submission row — the
+    grade is still recorded by PATCH .../submissions/{student_id}
+    and is final. Scope: staff read any submission in the group;
+    a parent reads only a linked child's file; a student reads only
+    their own. The file bytes are never served from a public path.
+    """
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    role = await _resolve_role(session, user, organization_id)
+    if role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if student_id not in allowed:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to read homework.",
+            )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None or linked != student_id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to read homework.",
+            )
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or row.file_storage_key is None:
+        raise ApiError(404, "not_found", "No file submitted.")
+    path = _homework_storage_root() / row.file_storage_key
+    if not path.is_file():
+        raise ApiError(404, "not_found", "The file is not available.")
+    return row, path
 
 
 async def list_submissions(
@@ -5429,12 +6687,17 @@ async def _finance_read_scope(
     )
 
 
-def _derive_fee_status(amount: int, paid: int) -> str:
+def _derive_fee_status(amount: int, paid: int, waived: int = 0) -> str:
     """A fee's status is derived from the sum of its payments, never
-    stored as a mutable field (DATABASE_SCHEMA.md, fees/payments)."""
-    if paid <= 0:
+    stored as a mutable field (DATABASE_SCHEMA.md, fees/payments).
+    Phase 20A: a waiver (method='waiver') reduces what is OWED, not
+    what was paid — so the settled amount is paid + waived. A fee
+    fully waived is 'paid'; partly waived or partly paid is
+    'partial'."""
+    settled = paid + waived
+    if settled <= 0:
         return "unpaid"
-    if paid < amount:
+    if settled < amount:
         return "partial"
     return "paid"
 
@@ -5514,15 +6777,36 @@ async def _fee_paid_map(
     session: AsyncSession,
     organization_id: uuid.UUID,
     fee_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, int]:
-    """Sum of payment amounts per fee — one query for a page."""
+) -> dict[uuid.UUID, dict]:
+    """{fee_id: {"paid": int, "waived": int}} — one query for a page.
+    ``paid`` is the sum of real money rows (reversals count negative);
+    ``waived`` is the sum of waiver rows (method='waiver', stored
+    negative, returned positive) — a waiver reduces what is owed,
+    never what was paid (Phase 20A)."""
     if not fee_ids:
         return {}
     rows = (
         await session.execute(
             select(
                 Payment.fee_id,
-                func.coalesce(func.sum(Payment.amount), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Payment.method != "waiver", Payment.amount),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Payment.method == "waiver", -Payment.amount),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
             )
             .where(
                 Payment.organization_id == organization_id,
@@ -5531,35 +6815,64 @@ async def _fee_paid_map(
             .group_by(Payment.fee_id)
         )
     ).all()
-    return {fee_id: int(paid) for fee_id, paid in rows}
+    return {
+        fee_id: {"paid": int(paid), "waived": int(waived)}
+        for fee_id, paid, waived in rows
+    }
 
 
 def _fees_paid_query(organization_id: uuid.UUID):
     """Base select of fees joined with their payment sums.
 
-    Returns (query, paid_col) where paid_col is the per-fee paid sum
-    (0 when a fee has no payments). Shared by list_fees (status
-    filter) and arrears (balance > 0)."""
+    Returns (query, paid_col, waived_col) where paid_col is the
+    per-fee sum of real money rows (0 when a fee has no payments)
+    and waived_col is the per-fee waived amount (0 when nothing was
+    waived). Shared by list_fees (status filter), arrears
+    (balance > 0) and the teacher hub. A waiver is NOT part of
+    ``paid``: it reduces the balance, it is not money collected
+    (Phase 20A)."""
     paid_sub = (
         select(
             Payment.fee_id,
-            func.coalesce(func.sum(Payment.amount), 0).label("paid"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method != "waiver", Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("paid"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method == "waiver", -Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("waived"),
         )
         .where(Payment.organization_id == organization_id)
         .group_by(Payment.fee_id)
         .subquery()
     )
     paid_col = func.coalesce(paid_sub.c.paid, 0)
+    waived_col = func.coalesce(paid_sub.c.waived, 0)
     base = (
-        select(Fee, paid_col.label("paid"))
+        select(
+            Fee,
+            paid_col.label("paid"),
+            waived_col.label("waived"),
+        )
         .outerjoin(paid_sub, paid_sub.c.fee_id == Fee.id)
         .where(Fee.organization_id == organization_id)
     )
-    return base, paid_col
+    return base, paid_col, waived_col
 
 
 def _fee_out(
-    fee: Fee, paid: int, student_name: str | None = None
+    fee: Fee, paid: int, student_name: str | None = None, waived: int = 0
 ) -> dict:
     return {
         "id": fee.id,
@@ -5570,9 +6883,12 @@ def _fee_out(
         "currency": fee.currency,
         "due_date": fee.due_date,
         "description": fee.description,
-        "status": _derive_fee_status(fee.amount, paid),
+        "status": _derive_fee_status(fee.amount, paid, waived),
         "paid": paid,
-        "balance": fee.amount - paid,
+        # Phase 20A: what was forgiven (waiver rows). The balance is
+        # what is still owed: amount - paid - waived.
+        "waived": waived,
+        "balance": fee.amount - paid - waived,
         "created_at": fee.created_at,
         "updated_at": fee.updated_at,
     }
@@ -5735,15 +7051,17 @@ async def list_fees(
             )
     if allowed is not None and not allowed:
         return [], 0
-    base, paid_col = _fees_paid_query(organization_id)
+    base, paid_col, waived_col = _fees_paid_query(organization_id)
     if allowed is not None:
         base = base.where(Fee.student_id.in_(allowed))
     if student_id is not None:
         base = base.where(Fee.student_id == student_id)
     if status is not None:
+        # Phase 20A: settled = paid + waived (a waived fee is paid).
+        settled_col = paid_col + waived_col
         status_expr = case(
-            (paid_col >= Fee.amount, "paid"),
-            (paid_col > 0, "partial"),
+            (settled_col >= Fee.amount, "paid"),
+            (settled_col > 0, "partial"),
             else_="unpaid",
         )
         base = base.where(status_expr == status)
@@ -5765,8 +7083,10 @@ async def list_fees(
     )
     return (
         [
-            _fee_out(fee, int(paid), names.get(fee.student_id))
-            for fee, paid in rows
+            _fee_out(
+                fee, int(paid), names.get(fee.student_id), int(waived)
+            )
+            for fee, paid, waived in rows
         ],
         total,
     )
@@ -5794,8 +7114,9 @@ async def get_fee(
         )
     paid_map = await _fee_paid_map(session, organization_id, [fee.id])
     names = await _student_names(session, organization_id, {fee.student_id})
+    sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
     return _fee_out(
-        fee, paid_map.get(fee.id, 0), names.get(fee.student_id)
+        fee, sums["paid"], names.get(fee.student_id), sums["waived"]
     )
 
 
@@ -6657,10 +7978,10 @@ async def arrears(
     )
     if allowed is not None and not allowed:
         return [], 0, 0
-    base, paid_col = _fees_paid_query(organization_id)
+    base, paid_col, waived_col = _fees_paid_query(organization_id)
     if allowed is not None:
         base = base.where(Fee.student_id.in_(allowed))
-    balance_col = Fee.amount - paid_col
+    balance_col = Fee.amount - paid_col - waived_col
     base = base.where(balance_col > 0)
     total = (
         await session.execute(
@@ -6670,7 +7991,11 @@ async def arrears(
     sub = base.subquery()
     total_outstanding = (
         await session.execute(
-            select(func.coalesce(func.sum(sub.c.amount - sub.c.paid), 0))
+            select(
+                func.coalesce(
+                    func.sum(sub.c.amount - sub.c.paid - sub.c.waived), 0
+                )
+            )
         )
     ).scalar_one()
     rows = (
@@ -6686,27 +8011,65 @@ async def arrears(
     names = await _student_names(
         session, organization_id, {f.student_id for f in fees}
     )
+    # Phase 20A: the parent's number + WhatsApp opt-in, so the
+    # arrears list can offer a one-tap WhatsApp reminder per late
+    # payer (a wa.me deep link — WhatsApp is not built as a
+    # notification channel, so the reminder is a manual tap).
+    contacts = await _student_parent_contacts(
+        session, organization_id, {f.student_id for f in fees}
+    )
     today = date.today()
     items = []
-    for fee, paid in rows:
+    for fee, paid, waived in rows:
         paid = int(paid)
+        waived = int(waived)
         days_overdue = None
         if fee.due_date is not None:
             days_overdue = max(0, (today - fee.due_date).days)
+        parent_phone, opted_in = contacts.get(
+            fee.student_id, (None, False)
+        )
         items.append(
             {
                 "fee_id": fee.id,
                 "student_id": fee.student_id,
                 "student_name": names.get(fee.student_id),
+                "parent_phone": parent_phone,
+                "parent_whatsapp_opted_in": opted_in,
                 "amount": fee.amount,
                 "paid": paid,
-                "balance": fee.amount - paid,
+                "waived": waived,
+                "balance": fee.amount - paid - waived,
                 "due_date": fee.due_date,
                 "days_overdue": days_overdue,
-                "status": _derive_fee_status(fee.amount, paid),
+                "status": _derive_fee_status(fee.amount, paid, waived),
             }
         )
     return items, total, int(total_outstanding)
+
+
+async def _student_parent_contacts(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    student_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, tuple[str | None, bool]]:
+    """Phase 20A: (parent_phone, parent_whatsapp_opted_in) per
+    student — one query for a page of arrears rows."""
+    if not student_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                Student.id,
+                Student.parent_phone,
+                Student.parent_whatsapp_opted_in,
+            ).where(
+                Student.organization_id == organization_id,
+                Student.id.in_(student_ids),
+            )
+        )
+    ).all()
+    return {row[0]: (row[1], bool(row[2])) for row in rows}
 
 
 async def collection_history(
@@ -6725,9 +8088,10 @@ async def collection_history(
     (GET /finance/collection-history). OWNER/ADMIN see all; STUDENT
     sees only their own payments, PARENT only their linked children's
     (Phase 13 rule 4 change). Returns (items, total, total_collected)
-    where total_collected is the sum of payment amounts (piasters) in
-    the filtered set — reversals count negative, so it is the net
-    collected amount, scoped to the caller."""
+    where total_collected is the sum of real-money payment amounts
+    (piasters) in the filtered set — reversals count negative, so it
+    is the net collected amount, scoped to the caller; waiver rows
+    are excluded (a waiver is not money in — Phase 20A)."""
     allowed = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
@@ -6770,7 +8134,11 @@ async def collection_history(
             select(func.count()).select_from(base.subquery())
         )
     ).scalar_one()
-    sub = base.subquery()
+    # Phase 20A: the net collected amount counts real money only —
+    # waiver rows are not money in (they reduce what is owed, they
+    # are not collected). The items list still shows them.
+    collected_base = base.where(Payment.method != "waiver")
+    sub = collected_base.subquery()
     total_collected = (
         await session.execute(
             select(func.coalesce(func.sum(sub.c.amount), 0))
@@ -6793,6 +8161,281 @@ async def collection_history(
         total,
         int(total_collected),
     )
+
+
+# --- Phase 20A: waive, receipt, monthly summary --------------------------
+
+async def waive_fee(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+    amount: int | None = None,
+    reason: str,
+) -> dict:
+    """Phase 20A: discount / waive a fee (e.g. a free month).
+    Append-only, like every other money correction: the waiver is a
+    NEGATIVE payment row (method='waiver', amount=-waived) — the fee
+    row is never edited and never deleted. A waiver is NOT a
+    reversal: it does not point at an earlier payment
+    (reversal_of stays NULL), so record_payment's "negative needs
+    reversal_of" rule does not apply here; this function writes the
+    row directly and validates its own rules instead.
+
+    - ``amount`` omitted = waive the whole remaining balance.
+    - ``amount`` must be > 0 and <= the fee's remaining balance
+      (waiving more than is owed is a 422).
+    - ``reason`` is required (a free month needs a reason on the
+      record) and is kept in the audit log.
+    Returns the waiver payment row (via _payment_out)."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    await require_writes_allowed(session, organization_id)
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ApiError(
+            422, "validation_error", "reason is required for a waiver."
+        )
+    if len(clean_reason) > 200:
+        raise ApiError(
+            422,
+            "validation_error",
+            "reason must be at most 200 characters.",
+        )
+    paid_map = await _fee_paid_map(session, organization_id, [fee.id])
+    sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
+    paid = sums["paid"]
+    waived = sums["waived"]
+    balance = fee.amount - paid - waived
+    if balance <= 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This fee has no remaining balance to waive.",
+        )
+    waive_amount = balance if amount is None else amount
+    if isinstance(waive_amount, bool) or not isinstance(waive_amount, int):
+        raise ApiError(
+            422,
+            "validation_error",
+            "amount must be an integer number of piasters.",
+        )
+    if waive_amount <= 0 or waive_amount > balance:
+        raise ApiError(
+            422,
+            "validation_error",
+            "amount must be greater than 0 and at most the remaining balance.",
+        )
+    # Lock the fee row before writing (same rule as record_payment).
+    await session.execute(
+        select(Fee)
+        .where(Fee.id == fee.id, Fee.organization_id == organization_id)
+        .with_for_update()
+    )
+    waiver = Payment(
+        organization_id=organization_id,
+        fee_id=fee.id,
+        student_id=fee.student_id,
+        amount=-waive_amount,
+        currency=fee.currency,
+        method="waiver",
+        received_by=user.id,
+        reversal_of=None,
+    )
+    session.add(waiver)
+    await session.flush()
+    await log_audit(
+        session,
+        action="fees.waived",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="fee",
+        target_id=fee.id,
+        details={
+            "student_id": str(fee.student_id),
+            "amount": waive_amount,
+            "reason": clean_reason,
+            "payment_id": str(waiver.id),
+        },
+    )
+    await session.commit()
+    await session.refresh(waiver)
+    names = await _student_names(
+        session, organization_id, {waiver.student_id}
+    )
+    return _payment_out(waiver, names.get(waiver.student_id))
+
+
+async def fee_receipt(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+) -> dict:
+    """Phase 20A: the data for a payment receipt (printable in the
+    UI, or sent to the parent on WhatsApp as text). The receipt
+    lists the fee, every payment on it (waivers included, shown by
+    method), and the remaining balance. Read scope follows the
+    finance reads (OWNER/ADMIN, fees assistant, or the student /
+    parent the fee belongs to)."""
+    allowed = await _finance_read_scope(
+        session, user=user, organization_id=organization_id
+    )
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    if allowed is not None and fee.student_id not in allowed:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
+    org = await session.get(Organization, organization_id)
+    student = await load_org_row(
+        session, Student, fee.student_id, organization_id
+    )
+    paid_map = await _fee_paid_map(session, organization_id, [fee.id])
+    sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
+    paid = sums["paid"]
+    waived = sums["waived"]
+    payments, _ = await list_payments(
+        session, user=user, organization_id=organization_id,
+        fee_id=fee.id, page=1, per_page=100,
+    )
+    return {
+        "organization_name": org.name if org else None,
+        "organization_phone": org.phone if org else None,
+        "student_id": student.id,
+        "student_name": student.full_name,
+        "parent_phone": student.parent_phone,
+        "parent_whatsapp_opted_in": student.parent_whatsapp_opted_in,
+        "fee": _fee_out(fee, paid, student.full_name, waived),
+        "payments": payments,
+        "issued_at": datetime.now(timezone.utc),
+    }
+
+
+async def monthly_summary(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    year: int,
+    month: int,
+) -> dict:
+    """Phase 20A: income this month + per-group money. OWNER/ADMIN
+    (or a fees/all assistant) only — org-level aggregates have no
+    per-student scope, so students/parents/teachers get 403.
+
+    - ``income_piasters``: NET payments received in the month
+      (reversals and waivers count negative, so it is the real
+      money in, not the gross).
+    - per group: collected in the month + the group's overall
+      expected / collected / remaining (its currently enrolled
+      students, same attribution rule as the teacher hub).
+    - ``year``/``month`` are validated (month 1-12); the month is
+      the calendar month in UTC."""
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    if month < 1 or month > 12:
+        raise ApiError(
+            422, "validation_error", "month must be between 1 and 12."
+        )
+    if year < 2000 or year > 2100:
+        raise ApiError(
+            422, "validation_error", "year must be between 2000 and 2100."
+        )
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    if month == 12:
+        end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        end = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    # Phase 20A: income is real money in — waiver rows are not
+    # money, so they are excluded (a waived month is not income).
+    income = (
+        await session.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                Payment.organization_id == organization_id,
+                Payment.method != "waiver",
+                Payment.received_at >= start,
+                Payment.received_at < end,
+            )
+        )
+    ).scalar_one()
+    # Per-group: fees of currently-enrolled students, attributed to
+    # every group they are in (same rule as the teacher hub).
+    groups = (
+        await session.execute(
+            scoped_select(Group, organization_id).where(
+                Group.deleted_at.is_(None)
+            )
+        )
+    ).scalars().all()
+    base, _paid_col, _waived_col = _fees_paid_query(organization_id)
+    fee_rows = (await session.execute(base)).all()
+    balances = [
+        (row[0], int(row[1]), int(row[2])) for row in fee_rows
+    ]
+    per_group: list[dict] = []
+    for group in groups:
+        enrolled = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+        if not enrolled:
+            per_group.append(
+                {
+                    "group_id": group.id,
+                    "group_name": group.name,
+                    "collected_this_month_piasters": 0,
+                    "expected_piasters": 0,
+                    "collected_piasters": 0,
+                    "remaining_piasters": 0,
+                }
+            )
+            continue
+        g_expected = sum(
+            f.amount for f, _, _ in balances if f.student_id in enrolled
+        )
+        g_collected = sum(
+            p for f, p, _ in balances if f.student_id in enrolled
+        )
+        g_remaining = sum(
+            max(f.amount - p - w, 0)
+            for f, p, w in balances
+            if f.student_id in enrolled
+        )
+        collected_month = (
+            await session.execute(
+                select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                    Payment.organization_id == organization_id,
+                    Payment.method != "waiver",
+                    Payment.student_id.in_(enrolled),
+                    Payment.received_at >= start,
+                    Payment.received_at < end,
+                )
+            )
+        ).scalar_one()
+        per_group.append(
+            {
+                "group_id": group.id,
+                "group_name": group.name,
+                "collected_this_month_piasters": int(collected_month),
+                "expected_piasters": g_expected,
+                "collected_piasters": g_collected,
+                "remaining_piasters": g_remaining,
+            }
+        )
+    total_expected = sum(g["expected_piasters"] for g in per_group)
+    total_collected = sum(g["collected_piasters"] for g in per_group)
+    total_remaining = sum(g["remaining_piasters"] for g in per_group)
+    return {
+        "year": year,
+        "month": month,
+        "income_piasters": int(income),
+        "total_expected_piasters": total_expected,
+        "total_collected_piasters": total_collected,
+        "total_remaining_piasters": total_remaining,
+        "per_group": per_group,
+    }
 
 
 # --- student links & self-service (Phase 12) --------------------------------
@@ -7026,6 +8669,86 @@ def _storage_root() -> Path:
     return root
 
 
+def _embed_url_for(source_type: str, source_url: str | None) -> str | None:
+    """The in-app embed URL for a link material, or None for uploads
+    (uploads play through the signed /stream URL instead). Drive
+    uses the /preview player; YouTube uses the youtube-nocookie
+    embed with rel=0 + modestbranding=1, so the player shows no
+    related-video wall and no youtube.com chrome. This does NOT
+    fully block click-through to YouTube — the honest limit is
+    stated in docs/PHASE20C_HOMEWORK_VIDEOS.md and in the UI copy:
+    a lesson that must not leak should be an upload."""
+    if source_url is None:
+        return None
+    if source_type == "drive":
+        file_id = _parse_drive_url(source_url)
+        return (
+            f"https://drive.google.com/file/d/{file_id}/preview"
+            if file_id
+            else None
+        )
+    if source_type == "youtube":
+        video_id = _parse_youtube_url(source_url)
+        return (
+            "https://www.youtube-nocookie.com/embed/"
+            f"{video_id}?rel=0&modestbranding=1"
+            if video_id
+            else None
+        )
+    return None
+
+
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _parse_youtube_url(url: str) -> str | None:
+    """Extract the 11-char video id from a YouTube URL (watch,
+    youtu.be, embed, shorts), or None when it is not one."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host == "youtu.be":
+        candidate = parsed.path.strip("/").split("/")[0]
+        return candidate if _YOUTUBE_ID_RE.match(candidate) else None
+    if host in ("youtube.com", "m.youtube.com", "youtube-nocookie.com"):
+        if parsed.path.startswith("/embed/"):
+            candidate = parsed.path.split("/")[2] if len(parsed.path.split("/")) > 2 else ""
+            return candidate if _YOUTUBE_ID_RE.match(candidate) else None
+        if parsed.path.startswith("/shorts/"):
+            candidate = parsed.path.split("/")[2] if len(parsed.path.split("/")) > 2 else ""
+            return candidate if _YOUTUBE_ID_RE.match(candidate) else None
+        if parsed.path == "/watch":
+            from urllib.parse import parse_qs
+
+            values = parse_qs(parsed.query).get("v", [])
+            if values and _YOUTUBE_ID_RE.match(values[0]):
+                return values[0]
+    return None
+
+
+def _parse_drive_url(url: str) -> str | None:
+    """Extract the file id from a Google Drive link (/file/d/<id>/,
+    open?id=<id>, or /uc?id=<id>), or None when it is not one."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host not in ("drive.google.com", "docs.google.com"):
+        return None
+    match = re.search(r"/file/d/([A-Za-z0-9_-]+)", parsed.path)
+    if match:
+        return match.group(1)
+    from urllib.parse import parse_qs
+
+    values = parse_qs(parsed.query).get("id", [])
+    if values and re.match(r"^[A-Za-z0-9_-]+$", values[0]):
+        return values[0]
+    return None
+
+
 def _material_out(material: LearningMaterial, group_name: str | None = None) -> dict:
     return {
         "id": material.id,
@@ -7033,6 +8756,11 @@ def _material_out(material: LearningMaterial, group_name: str | None = None) -> 
         "group_id": material.group_id,
         "group_name": group_name,
         "title": material.title,
+        # Phase 20C: three sources. Link materials have no file:
+        # mime_type / file_size_bytes are NULL for them.
+        "source_type": material.source_type,
+        "source_url": material.source_url,
+        "embed_url": _embed_url_for(material.source_type, material.source_url),
         "mime_type": material.mime_type,
         "file_size_bytes": material.file_size_bytes,
         "duration_seconds": material.duration_seconds,
@@ -7270,6 +8998,107 @@ async def upload_material(
     return _material_out(material, group_names.get(material.group_id))
 
 
+async def create_material_link(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    title: str,
+    source_type: str,
+    source_url: str,
+) -> dict:
+    """Create a lesson from a Google Drive or YouTube link (Phase
+    20C, sources 2 and 3). Same writers as uploads: OWNER/ADMIN or
+    the group's own teacher; the link counts against the plan's
+    video-lesson limit like an upload. The URL is parsed and
+    validated (a Drive file id / an 11-char YouTube id must be
+    extractable) and the canonical embed URL is derived at read
+    time — the raw pasted URL is stored as-is for the teacher to
+    see. No file is stored, so there is nothing to watermark: the
+    student-name overlay in the player is the only traceability
+    for link lessons, and the honest limits (YouTube click-through
+    cannot be fully blocked; screenshots/screen recording cannot
+    be fully blocked) are stated in the docs and the UI copy.
+    """
+    if source_type not in ("drive", "youtube"):
+        raise ApiError(
+            422,
+            "validation_error",
+            "source_type must be 'drive' or 'youtube'.",
+        )
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to add learning materials.",
+        )
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        if role == "TEACHER" and group.teacher_user_id != user.id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Teachers can only add lessons to their own groups.",
+            )
+    await require_growth_allowed(session, organization_id)
+    await check_limit(session, organization_id, "video_lessons")
+    clean_title = title.strip()
+    if not clean_title:
+        raise ApiError(422, "validation_error", "title must not be empty.")
+    clean_url = (source_url or "").strip()
+    if source_type == "drive":
+        if _parse_drive_url(clean_url) is None:
+            raise ApiError(
+                422,
+                "validation_error",
+                "That is not a Google Drive file link "
+                "(expected drive.google.com/file/d/<id>/… or open?id=<id>).",
+            )
+    else:
+        if _parse_youtube_url(clean_url) is None:
+            raise ApiError(
+                422,
+                "validation_error",
+                "That is not a YouTube video link "
+                "(expected youtube.com/watch?v=<id> or youtu.be/<id>).",
+            )
+    material = LearningMaterial(
+        organization_id=organization_id,
+        group_id=group_id,
+        title=clean_title,
+        source_type=source_type,
+        source_url=clean_url,
+        storage_key=None,
+        mime_type=None,
+        file_size_bytes=None,
+        duration_seconds=None,
+        created_by=user.id,
+    )
+    session.add(material)
+    await session.flush()
+    await log_audit(
+        session,
+        action="material.link_created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="learning_material",
+        target_id=material.id,
+        details={
+            "title": clean_title,
+            "source_type": source_type,
+            "group_id": str(group_id),
+        },
+    )
+    await session.commit()
+    await session.refresh(material)
+    group_names = {group.id: group.name} if group is not None else {}
+    return _material_out(material, group_names.get(material.group_id))
+
+
 async def list_materials(
     session: AsyncSession,
     *,
@@ -7381,7 +9210,20 @@ async def delete_material(
     )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
-    path = _storage_root() / material.storage_key
+    # Phase 20C: link lessons have no file on disk. Also delete the
+    # lesson's watch segments in the same transaction (they reference
+    # the material via a composite FK).
+    await session.execute(
+        delete(LessonWatchSegment).where(
+            LessonWatchSegment.organization_id == organization_id,
+            LessonWatchSegment.material_id == material.id,
+        )
+    )
+    path = (
+        _storage_root() / material.storage_key
+        if material.storage_key is not None
+        else None
+    )
     await session.delete(material)
     await log_audit(
         session,
@@ -7393,10 +9235,11 @@ async def delete_material(
         details={"title": material.title},
     )
     await session.commit()
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
+    if path is not None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 async def material_watch_url(
@@ -7417,6 +9260,16 @@ async def material_watch_url(
     await _material_access(
         session, user=user, organization_id=organization_id, material=material
     )
+    # Phase 20C: link lessons have no file to sign — the player uses
+    # the embed URL from the material itself. Minting a watch URL
+    # for one is a client bug, not a stream.
+    if material.source_type != "upload":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This lesson is a link, not an upload — "
+            "watch it through its embed URL.",
+        )
     path = _storage_root() / material.storage_key
     if not path.is_file():
         raise ApiError(
@@ -7473,10 +9326,241 @@ async def stream_material_file(
         organization_id=material.organization_id,
         material=material,
     )
+    if material.source_type != "upload" or material.storage_key is None:
+        raise ApiError(404, "not_found", "Video not found.")
     path = _storage_root() / material.storage_key
     if not path.is_file():
         raise ApiError(404, "not_found", "Video not found.")
     return material, path
+
+def _watch_union_seconds(segments: list[tuple[float, float]]) -> float:
+    """Total seconds covered by the UNION of [start, end) intervals.
+    Overlapping / repeated plays count once — re-watching a part
+    does not inflate the total, and skipped parts never appear."""
+    if not segments:
+        return 0.0
+    ordered = sorted(segments)
+    total = 0.0
+    cur_start, cur_end = ordered[0]
+    for start, end in ordered[1:]:
+        if start <= cur_end:
+            cur_end = max(cur_end, end)
+        else:
+            total += cur_end - cur_start
+            cur_start, cur_end = start, end
+    total += cur_end - cur_start
+    return total
+
+
+async def report_watch_segments(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+    segments: list[dict],
+) -> dict:
+    """Record actually-played intervals for the caller's own student
+    record (POST /learning-materials/{id}/watch-segments). STUDENT
+    only — a teacher or parent never accrues watch time for a
+    student. Each segment is validated (0 <= start < end, at most
+    one hour, playback rate 0.25–4); playbackRate > 1.5 is flagged
+    high speed. Segments are stored raw; watch % is computed
+    server-side from their union, so a client cannot claim time it
+    did not play. The duration cap uses the lesson's known duration
+    when the material has one (uploads); link lessons have no known
+    duration, so segments are capped at 24 h instead.
+    """
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only students report watch progress.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Your account is not linked to a student record.",
+        )
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session, user=user, organization_id=organization_id, material=material
+    )
+    if not segments:
+        raise ApiError(
+            422, "validation_error", "segments must not be empty."
+        )
+    if len(segments) > _MAX_WATCH_SEGMENTS_PER_REPORT:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"At most {_MAX_WATCH_SEGMENTS_PER_REPORT} segments per report.",
+        )
+    cap = (
+        float(material.duration_seconds)
+        if material.duration_seconds
+        else 24 * 3600.0
+    )
+    cleaned: list[tuple[float, float, float, bool]] = []
+    for seg in segments:
+        try:
+            start = float(seg["start"])
+            end = float(seg["end"])
+            rate = float(seg.get("playback_rate", 1.0))
+        except (KeyError, TypeError, ValueError):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Each segment needs numeric start, end and playback_rate.",
+            ) from None
+        if not (0 <= start < end):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Each segment needs 0 <= start < end.",
+            )
+        if end - start > _MAX_WATCH_SEGMENT_SECONDS:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A segment covers at most one hour of play.",
+            )
+        if end > cap:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A segment ends after the lesson ends.",
+            )
+        if not (0.25 <= rate <= 4.0):
+            raise ApiError(
+                422,
+                "validation_error",
+                "playback_rate must be between 0.25 and 4.",
+            )
+        cleaned.append((start, end, rate, rate > _HIGH_SPEED_RATE))
+    for start, end, rate, high_speed in cleaned:
+        session.add(
+            LessonWatchSegment(
+                organization_id=organization_id,
+                material_id=material.id,
+                student_id=linked,
+                segment_start_seconds=start,
+                segment_end_seconds=end,
+                playback_rate=rate,
+                high_speed=high_speed,
+            )
+        )
+    await session.flush()
+    await session.commit()
+    return await get_watch_progress(
+        session,
+        user=user,
+        organization_id=organization_id,
+        material_id=material.id,
+        student_id=linked,
+    )
+
+
+async def get_watch_progress(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+    student_id: uuid.UUID | None = None,
+) -> dict:
+    """Watch progress for one student on one lesson (GET
+    /learning-materials/{id}/watch-progress). A student sees only
+    their own progress; a parent only a linked child's; staff see
+    any student in the org. ``watch_pct`` is NULL when the lesson
+    has no known duration (Drive/YouTube links) — watched seconds
+    are still real. ``high_speed`` is true when any reported
+    segment was played above 1.5x."""
+    role = await _resolve_role(session, user, organization_id)
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session, user=user, organization_id=organization_id, material=material
+    )
+    if student_id is None:
+        if role == "STUDENT":
+            student_id = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if student_id is None:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "Your account is not linked to a student record.",
+                )
+        else:
+            raise ApiError(
+                422,
+                "validation_error",
+                "student_id is required.",
+            )
+    else:
+        if role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is None or linked != student_id:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You can only see your own watch progress.",
+                )
+        elif role == "PARENT":
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if student_id not in allowed:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission for this student.",
+                )
+    student = await load_org_row(
+        session, Student, student_id, organization_id
+    )
+    rows = (
+        await session.execute(
+            select(
+                LessonWatchSegment.segment_start_seconds,
+                LessonWatchSegment.segment_end_seconds,
+                LessonWatchSegment.high_speed,
+            ).where(
+                LessonWatchSegment.organization_id == organization_id,
+                LessonWatchSegment.material_id == material.id,
+                LessonWatchSegment.student_id == student.id,
+            )
+        )
+    ).all()
+    intervals = [(float(r[0]), float(r[1])) for r in rows]
+    watched = _watch_union_seconds(intervals)
+    duration = material.duration_seconds
+    pct = (
+        round(100.0 * watched / duration, 1)
+        if duration and duration > 0
+        else None
+    )
+    return {
+        "material_id": material.id,
+        "student_id": student.id,
+        "student_name": student.full_name,
+        "duration_seconds": duration,
+        "watched_seconds": round(watched, 1),
+        "watch_pct": pct,
+        "segments_count": len(rows),
+        "high_speed": any(bool(r[2]) for r in rows),
+    }
+
 
 # --- notifications & reports (Phase 13) -------------------------------------
 
@@ -7782,7 +9866,7 @@ async def _student_finance_totals(
     total outstanding balance — integer piasters."""
     if not student_ids:
         return {"total_fees": 0, "total_paid": 0, "total_outstanding": 0}
-    base, paid_col = _fees_paid_query(organization_id)
+    base, paid_col, waived_col = _fees_paid_query(organization_id)
     base = base.where(Fee.student_id.in_(student_ids))
     sub = base.subquery()
     row = (
@@ -7790,15 +9874,23 @@ async def _student_finance_totals(
             select(
                 func.coalesce(func.sum(sub.c.amount), 0),
                 func.coalesce(func.sum(sub.c.paid), 0),
+                # Phase 20A: what is still owed subtracts waivers too.
+                func.coalesce(
+                    func.sum(
+                        sub.c.amount - sub.c.paid - sub.c.waived
+                    ),
+                    0,
+                ),
             )
         )
     ).one()
     total_fees = int(row[0])
     total_paid = int(row[1])
+    total_outstanding = int(row[2])
     return {
         "total_fees": total_fees,
         "total_paid": total_paid,
-        "total_outstanding": total_fees - total_paid,
+        "total_outstanding": total_outstanding,
     }
 
 
