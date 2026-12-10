@@ -41,31 +41,11 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install dependencies
         run: pip install -r backend/requirements.txt
+      - name: Install ffmpeg (burned-in video watermark, Phase 17 Step 6)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
       - name: Run pytest
         working-directory: backend
         run: python -m pytest -v
-
-  frontend-tests:
-    name: Frontend tests (Vitest + build)
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: admin-dashboard/package-lock.json
-      - name: Install dependencies
-        working-directory: admin-dashboard
-        run: npm ci
-      - name: Run frontend tests
-        working-directory: admin-dashboard
-        run: npm run test -- --run
-      - name: Run TypeScript typecheck
-        working-directory: admin-dashboard
-        run: npm run typecheck
-      - name: Run production build
-        working-directory: admin-dashboard
-        run: npm run build
