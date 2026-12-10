@@ -93,9 +93,10 @@ _phone_counter = 0
 
 def _unique_phone() -> str:
     # Users.phone is UNIQUE — every test parent needs its own number.
+    # Valid Egyptian mobile in E.164: +20 + 10 + 8 digits.
     global _phone_counter
     _phone_counter += 1
-    return f"+20100{_phone_counter:08d}"
+    return f"+2010{_phone_counter:08d}"
 
 
 async def _parent_with_phone(session, org, phone="__generate__"):
