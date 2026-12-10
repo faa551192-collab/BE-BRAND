@@ -9,9 +9,20 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
+import { api, ApiError, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
 import { duplicateExam } from '../lib/teacherHub'
+import McqEditor from '../components/McqEditor'
+import {
+  blankQuestion,
+  getExamQuestions,
+  isFormsUrl,
+  replaceExamQuestions,
+  validateMcqQuestions,
+  type ExamMode,
+  type ExamQuestions,
+  type McqQuestionInput,
+} from '../lib/phase19'
 import type {
   Enrollment,
   Exam,
@@ -54,6 +65,18 @@ export default function Exams() {
   const [totalMarks, setTotalMarks] = useState('10')
   const [examDate, setExamDate] = useState('')
   const [examGroupId, setExamGroupId] = useState('')
+  // Phase 19: exam mode — manual (grade entry) / forms (Google Forms
+  // link) / mcq (built-in questions with correct answers).
+  const [examMode, setExamMode] = useState<ExamMode>('manual')
+  const [formsUrl, setFormsUrl] = useState('')
+  const [mcqQuestions, setMcqQuestions] = useState<McqQuestionInput[]>([blankQuestion()])
+
+  // Phase 19: an MCQ exam's questions WITH answers (teacher view).
+  const [questions, setQuestions] = useState<ExamQuestions | null>(null)
+  const [questionsLoading, setQuestionsLoading] = useState(false)
+  const [editingQuestions, setEditingQuestions] = useState(false)
+  const [editQuestions, setEditQuestions] = useState<McqQuestionInput[]>([])
+  const [questionsLocked, setQuestionsLocked] = useState(false)
 
   // Selected exam → results.
   const [selected, setSelected] = useState<Exam | null>(null)
@@ -155,16 +178,96 @@ export default function Exams() {
     [orgId],
   )
 
+  const loadQuestions = useCallback(
+    async (exam: Exam) => {
+      if (!orgId || exam.mode !== 'mcq') {
+        setQuestions(null)
+        return
+      }
+      setQuestionsLoading(true)
+      setQuestionsLocked(false)
+      try {
+        setQuestions(await getExamQuestions(orgId, exam.id))
+      } catch {
+        setQuestions(null)
+      } finally {
+        setQuestionsLoading(false)
+      }
+    },
+    [orgId],
+  )
+
   const openExam = (exam: Exam) => {
     setSelected(exam)
     setMarks({})
+    setEditingQuestions(false)
+    setEditQuestions([])
     void loadResults(exam)
+    void loadQuestions(exam)
+  }
+
+  const saveQuestions = async () => {
+    if (!orgId || !selected) return
+    const err = validateMcqQuestions(editQuestions)
+    if (err) {
+      setFormError(mcqErrorText(err))
+      return
+    }
+    setFormError(null)
+    try {
+      const saved = await replaceExamQuestions(orgId, selected.id, editQuestions)
+      setQuestions(saved)
+      setEditingQuestions(false)
+      toast.success(t.questionsSaved)
+    } catch (err) {
+      // 422 = locked: students have submitted (or results exist).
+      if (err instanceof ApiError && err.status === 422) {
+        setQuestionsLocked(true)
+        setEditingQuestions(false)
+        setFormError(t.questionsLocked)
+      } else {
+        setFormError(err instanceof Error ? err.message : t.unknownError)
+      }
+    }
+  }
+
+  const mcqErrorText = (err: NonNullable<ReturnType<typeof validateMcqQuestions>>): string => {
+    switch (err.kind) {
+      case 'no_questions':
+        return t.mcqNeedQuestion
+      case 'empty_text':
+        return fmt(t.mcqQuestionEmpty, { n: err.index + 1 })
+      case 'too_few_options':
+        return fmt(t.mcqOptionsFew, { n: err.index + 1 })
+      case 'empty_option':
+        return fmt(t.mcqOptionEmpty, { n: err.index + 1 })
+      case 'no_correct':
+        return fmt(t.mcqNoCorrect, { n: err.index + 1 })
+    }
+  }
+
+  const modeBadge = (mode?: string): string => {
+    if (mode === 'forms') return t.examModeBadgeForms
+    if (mode === 'mcq') return t.examModeBadgeMcq
+    return t.examModeBadgeManual
   }
 
   const createExam = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId) return
     setFormError(null)
+    // Phase 19: mode-specific validation before the request.
+    if (examMode === 'forms' && !isFormsUrl(formsUrl)) {
+      setFormError(t.mcqInvalidUrl)
+      return
+    }
+    if (examMode === 'mcq') {
+      const err = validateMcqQuestions(mcqQuestions)
+      if (err) {
+        setFormError(mcqErrorText(err))
+        return
+      }
+    }
     try {
       await api<Exam>(`/exams${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -173,12 +276,18 @@ export default function Exams() {
           total_marks: Number(totalMarks),
           exam_date: examDate || null,
           group_id: examGroupId || null,
+          mode: examMode,
+          forms_url: examMode === 'forms' ? formsUrl.trim() : null,
+          questions: examMode === 'mcq' ? mcqQuestions : null,
         },
       })
       setTitle('')
       setTotalMarks('10')
       setExamDate('')
       setExamGroupId('')
+      setExamMode('manual')
+      setFormsUrl('')
+      setMcqQuestions([blankQuestion()])
       setShowCreate(false)
       await loadExams()
     } catch (err) {
@@ -319,6 +428,39 @@ export default function Exams() {
                 ))}
               </Select>
             </Field>
+            <Field label={t.examMode}>
+              <Select
+                value={examMode}
+                onChange={(e) => setExamMode(e.target.value as ExamMode)}
+                className="sm:col-span-2"
+              >
+                <option value="manual">{t.examModeManual}</option>
+                <option value="forms">{t.examModeForms}</option>
+                <option value="mcq">{t.examModeMcq}</option>
+              </Select>
+            </Field>
+            {examMode === 'forms' && (
+              <div className="sm:col-span-2 lg:col-span-4">
+                <Field label={t.formsUrlLabel}>
+                  <Input
+                    type="url"
+                    value={formsUrl}
+                    onChange={(e) => setFormsUrl(e.target.value)}
+                    placeholder="https://forms.google.com/…"
+                    dir="ltr"
+                    className="ltr text-left"
+                    required
+                  />
+                </Field>
+                <p className="mt-1 text-xs text-muted">{t.formsUrlHint}</p>
+              </div>
+            )}
+            {examMode === 'mcq' && (
+              <div className="sm:col-span-2 lg:col-span-4">
+                <h3 className="mb-2 font-semibold text-text">{t.mcqQuestions}</h3>
+                <McqEditor value={mcqQuestions} onChange={setMcqQuestions} />
+              </div>
+            )}
             <div className="flex items-end gap-2">
               <Button type="submit">{t.saveExam}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
@@ -342,6 +484,7 @@ export default function Exams() {
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">{t.tableExam}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.examMode}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.totalMarks}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
@@ -355,6 +498,14 @@ export default function Exams() {
                         onClick={() => openExam(ex)}
                       >
                         <td className="px-4 py-3 font-medium text-text">{ex.title}</td>
+                        <td className="px-4 py-3 text-muted">
+                          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold">
+                            {modeBadge(ex.mode)}
+                            {ex.mode === 'mcq' && ex.question_count
+                              ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
+                              : ''}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-muted">{ex.group_name ?? t.general}</td>
                         <td className="px-4 py-3 text-muted">{ex.total_marks}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
@@ -442,6 +593,88 @@ export default function Exams() {
                 >
                   <Copy className="h-4 w-4" /> {t.duplicateExamBtn}
                 </Button>
+              </div>
+            )}
+
+            {/* Phase 19: forms exam — students take it on Google Forms,
+                grades are entered manually from the form's responses. */}
+            {selected.mode === 'forms' && selected.forms_url && (
+              <div className="rounded-xl border border-border bg-surface-muted/50 p-4">
+                <a
+                  href={selected.forms_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-accent hover:underline"
+                >
+                  {t.formsOpenLink} ↗
+                </a>
+                <p className="mt-1 text-sm text-muted">{t.formsGradesHint}</p>
+              </div>
+            )}
+
+            {/* Phase 19: MCQ questions with answers (teacher view) —
+                editable until submissions lock them (422). */}
+            {selected.mode === 'mcq' && (
+              <div className="rounded-xl border border-border p-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-text">
+                    {t.mcqQuestions}
+                    {questions ? ` (${questions.questions.length})` : ''}
+                  </h3>
+                  {canManageStudents && !editingQuestions && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setEditQuestions(
+                          (questions?.questions ?? []).map((q) => ({
+                            question_text: q.question_text,
+                            options: [...q.options],
+                            correct_option: q.correct_option,
+                          })),
+                        )
+                        setEditingQuestions(true)
+                      }}
+                    >
+                      {t.editQuestions}
+                    </Button>
+                  )}
+                </div>
+                {questionsLoading ? (
+                  <Spinner />
+                ) : editingQuestions ? (
+                  <div className="space-y-3">
+                    <McqEditor value={editQuestions} onChange={setEditQuestions} />
+                    <div className="flex gap-2">
+                      <Button onClick={() => void saveQuestions()}>{t.save}</Button>
+                      <Button variant="secondary" onClick={() => setEditingQuestions(false)}>
+                        {t.cancel}
+                      </Button>
+                    </div>
+                  </div>
+                ) : questionsLocked ? (
+                  <p className="text-sm text-muted">{t.questionsLocked}</p>
+                ) : questions && questions.questions.length > 0 ? (
+                  <ol className="list-decimal space-y-3 ps-5 text-sm">
+                    {questions.questions.map((q) => (
+                      <li key={q.id}>
+                        <p className="font-medium text-text">{q.question_text}</p>
+                        <ul className="mt-1 space-y-0.5">
+                          {q.options.map((opt, oi) => (
+                            <li
+                              key={oi}
+                              className={oi === q.correct_option ? 'font-semibold text-emerald-600' : 'text-muted'}
+                            >
+                              {oi === q.correct_option ? '✓ ' : ''}
+                              {opt}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-sm text-faint">{t.noResultsYet}</p>
+                )}
               </div>
             )}
 
