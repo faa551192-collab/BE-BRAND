@@ -8,7 +8,7 @@ membership, never from the request (SEC-AUTHZ-03).
 
 import uuid
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,14 @@ from app import auth as auth_service
 from app.audit import log_audit
 from app.auth import get_current_user, require_super_admin
 from app.config import settings
+from app.cookies import (
+    REFRESH_COOKIE,
+    ensure_csrf,
+    new_csrf_token,
+    set_auth_cookies,
+    set_csrf_cookie,
+    clear_auth_cookies,
+)
 from app.db import get_session
 from app.errors import ApiError
 from app.models import OrganizationMembership, User
@@ -57,7 +65,10 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    # Phase 17 Step 8 (D-03): the refresh token normally arrives in
+    # the httpOnly cookie now; the body form stays accepted (dual
+    # support) for non-browser clients that cannot store cookies.
+    refresh_token: str | None = None
 
 
 class PasswordResetRequest(BaseModel):
@@ -106,10 +117,13 @@ class MeOut(BaseModel):
     memberships: list[MembershipOut]
 
 
-class TokenOut(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
+class SessionOut(BaseModel):
+    """What login/refresh return now (Phase 17 Step 8, D-03): the
+    tokens themselves travel ONLY in httpOnly cookies and NEVER
+    appear in a JSON body — a response body is readable by any
+    JavaScript on the page, a httpOnly cookie is not."""
+
+    status: str = "ok"
     expires_in: int
 
 
@@ -155,10 +169,11 @@ async def register(
     return user
 
 
-@router.post("/login", response_model=TokenOut)
+@router.post("/login", response_model=SessionOut)
 async def login(
     payload: LoginRequest,
     request: Request,
+    response: Response,
     session: AsyncSession = Depends(get_session),
 ):
     email_key = f"email:{payload.email.strip().lower()}"
@@ -204,32 +219,97 @@ async def login(
         details={},
     )
     await session.commit()
-    return await auth_service.issue_tokens(session, user=user)
+    # Phase 17 Step 8 (D-03): tokens go into httpOnly cookies; the
+    # JSON body carries no token at all.
+    tokens = await auth_service.issue_tokens(session, user=user)
+    set_auth_cookies(
+        response,
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
+    )
+    return SessionOut(expires_in=tokens["expires_in"])
 
 
-@router.post("/refresh", response_model=TokenOut)
+@router.get("/csrf")
+async def csrf_token(request: Request, response: Response):
+    """Mint (or re-issue) the CSRF token: the frontend reads it from
+    the readable CSRF cookie and sends it back in the X-CSRF-Token
+    header on writes. A GET needs no CSRF token itself. The value is
+    also returned in the body so a client that cannot read cookies
+    (e.g. a test) can still use it."""
+    from app.cookies import CSRF_COOKIE
+
+    token = request.cookies.get(CSRF_COOKIE) or new_csrf_token()
+    set_csrf_cookie(response, token)
+    return {"csrf_token": token}
+
+
+@router.post("/refresh", response_model=SessionOut)
 async def refresh(
-    payload: RefreshRequest,
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = None,
     session: AsyncSession = Depends(get_session),
 ):
+    # Phase 17 Step 8 (D-03): the refresh token comes from the JSON
+    # body when the caller presents one (dual support — an explicit
+    # credential beats the ambient cookie), else from the httpOnly
+    # cookie. A token in the body is not ambient — an attacker cannot
+    # supply a value it does not know — so CSRF is required only for
+    # the cookie form, and checked BEFORE rotation (a failed CSRF
+    # check must not rotate anything).
+    raw = payload.refresh_token if payload is not None else None
+    via_cookie = False
+    if raw is None:
+        raw = request.cookies.get(REFRESH_COOKIE)
+        via_cookie = raw is not None
+    if raw is None:
+        raise ApiError(401, "unauthorized", "Invalid or expired refresh token.")
+    if via_cookie:
+        ensure_csrf(request)
     tokens = await auth_service.refresh_tokens(
-        session, raw_refresh_token=payload.refresh_token
+        session, raw_refresh_token=raw
     )
     if tokens is None:
         raise ApiError(401, "unauthorized", "Invalid or expired refresh token.")
-    return tokens
+    # Keep the existing CSRF token across rotation: minting a fresh
+    # one on every refresh would invalidate a second tab's in-flight
+    # write (it read the old token from its cookie a moment ago).
+    from app.cookies import CSRF_COOKIE
+
+    set_auth_cookies(
+        response,
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
+        csrf_token=request.cookies.get(CSRF_COOKIE),
+    )
+    return SessionOut(expires_in=tokens["expires_in"])
 
 
 @router.post("/logout")
 async def logout(
-    payload: RefreshRequest,
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = None,
     session: AsyncSession = Depends(get_session),
 ):
     # Always 200: the token is the caller's own, and the outcome must not
-    # reveal whether it existed.
-    await auth_service.revoke_refresh_token(
-        session, raw_refresh_token=payload.refresh_token
-    )
+    # reveal whether it existed. CSRF applies only when the token came
+    # from the cookie (same rule as /refresh); the cookies are cleared
+    # either way, so a stolen-cookie logout cannot keep a session alive.
+    # Like /refresh, an explicit body token beats the ambient cookie.
+    raw = payload.refresh_token if payload is not None else None
+    via_cookie = False
+    if raw is None:
+        raw = request.cookies.get(REFRESH_COOKIE)
+        via_cookie = raw is not None
+    if via_cookie:
+        ensure_csrf(request)
+    if raw is not None:
+        await auth_service.revoke_refresh_token(
+            session, raw_refresh_token=raw
+        )
+    clear_auth_cookies(response)
     return {"status": "ok"}
 
 
