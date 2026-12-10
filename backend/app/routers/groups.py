@@ -26,6 +26,19 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 
 # --- schemas ---------------------------------------------------------------
 
+class ScheduleIn(BaseModel):
+    # Phase 18: weekday follows JS Date.getDay(): 0=Sunday..6=Saturday.
+    weekday: int
+    start_time: str  # "HH:MM"
+    end_time: str | None = None  # "HH:MM"
+
+
+class ScheduleOut(BaseModel):
+    weekday: int
+    start_time: str
+    end_time: str | None
+
+
 class GroupCreateRequest(BaseModel):
     name: str
     grade_level: str
@@ -33,6 +46,8 @@ class GroupCreateRequest(BaseModel):
     schedule_note: str | None = None
     # Phase 17 Step 2: omitted = the org's default branch.
     branch_id: uuid.UUID | None = None
+    # Phase 18: real weekly schedule.
+    schedules: list[ScheduleIn] | None = None
 
 
 class GroupUpdateRequest(BaseModel):
@@ -42,6 +57,8 @@ class GroupUpdateRequest(BaseModel):
     schedule_note: str | None = None
     # Phase 17 Step 2: omitted = no change (OWNER/ADMIN only move).
     branch_id: uuid.UUID | None = None
+    # Phase 18: omitted = no change; [] clears the weekly schedule.
+    schedules: list[ScheduleIn] | None = None
 
 
 class GroupOut(BaseModel):
@@ -55,6 +72,8 @@ class GroupOut(BaseModel):
     grade_level: str
     schedule_note: str | None
     student_count: int = 0
+    # Phase 18: real weekly schedule.
+    schedules: list[ScheduleOut] = []
     created_at: datetime
     updated_at: datetime
 
@@ -96,6 +115,11 @@ async def create_group(
         teacher_user_id=payload.teacher_user_id,
         schedule_note=payload.schedule_note,
         branch_id=payload.branch_id,
+        schedules=(
+            [s.model_dump() for s in payload.schedules]
+            if payload.schedules is not None
+            else None
+        ),
     )
     return GroupOut(**group)
 
@@ -162,6 +186,11 @@ async def update_group(
         teacher_user_id=payload.teacher_user_id,
         schedule_note=payload.schedule_note,
         branch_id=payload.branch_id,
+        schedules=(
+            [s.model_dump() for s in payload.schedules]
+            if payload.schedules is not None
+            else None
+        ),
     )
     return GroupOut(**group)
 
