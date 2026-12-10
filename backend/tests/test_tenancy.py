@@ -23,6 +23,7 @@ from tests.helpers import (
     auth_headers,
     client,  # noqa: F401
     login,
+    make_branch,
     make_member,
     make_org,
     make_user,
@@ -40,10 +41,13 @@ async def _seed_org(session, *, name, owner_email, teacher_email):
     await make_member(session, org=org, user=owner, role="ORGANIZATION_OWNER")
     await make_member(session, org=org, user=admin, role="ADMIN")
     await make_member(session, org=org, user=teacher, role="TEACHER")
+    # Phase 17 Step 2: students/groups carry a NOT NULL branch_id.
+    branch = await make_branch(session, org=org)
     students = []
     for i in range(2):
         s = Student(
             organization_id=org.id,
+            branch_id=branch.id,
             full_name=f"{name} Student {i}",
             grade_level="prep1",
         )
@@ -51,6 +55,7 @@ async def _seed_org(session, *, name, owner_email, teacher_email):
         students.append(s)
     group = Group(
         organization_id=org.id,
+        branch_id=branch.id,
         teacher_user_id=teacher.id,
         name=f"{name} Group",
         grade_level="prep1",
