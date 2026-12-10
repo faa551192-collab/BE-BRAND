@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import PrintSheetDialog from '../components/PrintSheetDialog'
+import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
@@ -41,6 +42,7 @@ export default function Groups() {
   const [selected, setSelected] = useState<Group | null>(null)
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [printGroup, setPrintGroup] = useState<Group | null>(null)
+  const [printQrGroup, setPrintQrGroup] = useState<Group | null>(null)
   const [allStudents, setAllStudents] = useState<Student[]>([])
   const [enrollStudentId, setEnrollStudentId] = useState('')
 
@@ -408,6 +410,13 @@ export default function Groups() {
                 >
                   <Printer className="h-4 w-4" /> {t.printSheetBtn}
                 </Button>
+                <Button
+                  variant="secondary"
+                  type="button"
+                  onClick={() => setPrintQrGroup(selected)}
+                >
+                  <Printer className="h-4 w-4" /> {t.printAllQrCards}
+                </Button>
                 {canManageOrg && (
                   <Button variant="danger" type="button" onClick={() => void deleteGroup()}>
                     {t.deleteGroup}
@@ -469,6 +478,14 @@ export default function Groups() {
           groupId={printGroup.id}
           groupName={printGroup.name}
           onClose={() => setPrintGroup(null)}
+        />
+      )}
+      {printQrGroup && orgId && (
+        <QrCardsPrintDialog
+          orgId={orgId}
+          groupId={printQrGroup.id}
+          groupName={printQrGroup.name}
+          onClose={() => setPrintQrGroup(null)}
         />
       )}
     </div>
