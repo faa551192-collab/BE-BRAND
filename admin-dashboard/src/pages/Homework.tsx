@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
+import { API_URL, api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
 import type {
   Enrollment,
@@ -79,6 +79,59 @@ export default function HomeworkPage() {
   // Student submit: one answer box per homework (keyed by homework id).
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [mySubmissions, setMySubmissions] = useState<Record<string, HomeworkSubmission>>({})
+  // Phase 20C: one file picker per homework (photo/PDF).
+  const [hwFiles, setHwFiles] = useState<Record<string, File | null>>({})
+  const [uploadingFile, setUploadingFile] = useState(false)
+
+  /** Phase 20C: download one submission's uploaded file as a blob
+   * (cookie auth — the api() helper only parses JSON, so the fetch
+   * is done directly with credentials included). */
+  const downloadFile = async (hw: Homework, sub: HomeworkSubmission) => {
+    if (!orgId || !sub.file_available) return
+    setFormError(null)
+    try {
+      const res = await fetch(
+        `${API_URL}/homework/${hw.id}/submissions/${sub.student_id}/file${qs({ organization_id: orgId })}`,
+        { credentials: 'include' },
+      )
+      if (!res.ok) throw new Error(t.unknownError)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = sub.file_original_name ?? 'homework'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const submitFile = async (hw: Homework) => {
+    if (!orgId) return
+    const file = hwFiles[hw.id]
+    if (!file) return
+    setFormError(null)
+    setSuccess(null)
+    setUploadingFile(true)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const sub = await api<HomeworkSubmission>(
+        `/homework/${hw.id}/submissions/file${qs({ organization_id: orgId })}`,
+        { method: 'POST', formData: form },
+      )
+      setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
+      setHwFiles((m) => ({ ...m, [hw.id]: null }))
+      setSuccess(t.fileUploaded)
+      // Refresh the staff submissions list if it is open.
+      if (selected?.id === hw.id) await loadSubmissions(hw)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setUploadingFile(false)
+    }
+  }
 
   const orgId = org?.organizationId
 
@@ -464,6 +517,51 @@ export default function HomeworkPage() {
                         </Button>
                       </form>
                     )}
+                    {/* Phase 20C: file submission (photo/PDF) + open
+                        the attached file. A graded submission is final. */}
+                    {mine?.file_available && (
+                      <p className="mt-3 text-sm">
+                        {t.attachedFile}: {mine.file_original_name ?? '—'}{' '}
+                        <button
+                          type="button"
+                          className="font-medium text-accent hover:underline"
+                          onClick={() => void downloadFile(hw, mine)}
+                        >
+                          {t.openFile}
+                        </button>
+                      </p>
+                    )}
+                    {isStudent && mine?.status !== 'graded' && (
+                      <form
+                        className="mt-3"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void submitFile(hw)
+                        }}
+                      >
+                        <Field label={t.attachFileLabel}>
+                          <Input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
+                            onChange={(e) =>
+                              setHwFiles((m) => ({
+                                ...m,
+                                [hw.id]: e.target.files?.[0] ?? null,
+                              }))
+                            }
+                          />
+                        </Field>
+                        <p className="mt-1 text-xs text-muted">{t.homeworkFileNote}</p>
+                        <p className="mt-1 text-xs text-muted">{t.homeworkFileEphemeralNote}</p>
+                        <Button
+                          type="submit"
+                          className="mt-2"
+                          disabled={!hwFiles[hw.id] || uploadingFile}
+                        >
+                          {t.uploadFileBtn}
+                        </Button>
+                      </form>
+                    )}
                   </div>
                 )}
               </Card>
@@ -511,6 +609,24 @@ export default function HomeworkPage() {
                       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-text">
                         {s.content}
                       </p>
+                    )}
+                    {/* Phase 20C: open the student's uploaded photo/PDF
+                        and grade it below — the grade is final. */}
+                    {s.file_available ? (
+                      <p className="mt-2 text-sm">
+                        {t.attachedFile}: {s.file_original_name ?? '—'}{' '}
+                        <button
+                          type="button"
+                          className="font-medium text-accent hover:underline"
+                          onClick={() => {
+                            if (selected) void downloadFile(selected, s)
+                          }}
+                        >
+                          {t.openFile}
+                        </button>
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-xs text-muted">{t.noFileAttached}</p>
                     )}
                     {s.feedback && (
                       <p className="mt-2 text-sm text-muted">{t.yourNote} {s.feedback}</p>
