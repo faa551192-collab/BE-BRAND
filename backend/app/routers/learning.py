@@ -1,10 +1,13 @@
 """Learning-material (video) endpoints (Phase 12) — /api/v1/learning-materials.
 
 A video is never served from a direct file path. Teachers/owners upload
-a file (multipart); the bytes live under backend/storage/ and the only
-way to watch is a signed, expiring watch URL (GET .../watch) that the
-/stream endpoint validates. See app/signed_urls.py and docs/PHASE12_*
-for the protection model and its limits.
+a file (multipart); at upload the video is transcoded with ffmpeg to
+burn ``BE BRAND | <org-slug>`` into the pixels (Phase 17 Step 6,
+D-05) and only the watermarked MP4 is stored under backend/storage/;
+the only way to watch is a signed, expiring watch URL (GET .../watch)
+that the /stream endpoint validates. See app/signed_urls.py,
+app/video_watermark.py and docs/PHASE17_STEP6_WATERMARK.md for the
+protection model and its limits.
 
 Route order matters: /learning-materials/upload is registered before
 /learning-materials/{material_id}, so "upload" is never parsed as an id.
