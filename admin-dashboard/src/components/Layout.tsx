@@ -15,6 +15,7 @@ import {
   Menu,
   Moon,
   NotebookPen,
+  School,
   Sun,
   Users,
   Video,
@@ -40,6 +41,11 @@ import { useCallback, useEffect } from 'react'
 
 const NAV = [
   { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+  // Phase 18: the Teacher Hub. Teachers/assistants already land on it
+  // at /, so this item is only for owners/admins (requiresManageOrg)
+  // — otherwise the owner-teacher (Mostafa) could never reach his own
+  // hub, business overview, or assistants section.
+  { to: '/teacher', labelKey: 'teacherHome' as const, icon: School, requiresManageOrg: true },
   { to: '/platform', labelKey: 'platform' as const, icon: Crown, requiresSuperAdmin: true },
   { to: '/subscription', labelKey: 'mySubscription' as const, icon: CreditCard, requiresManageOrg: true },
   { to: '/organizations', labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
@@ -284,6 +290,9 @@ function BottomNav() {
   const { canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
   const items = [
     { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+    // Phase 18: Teacher Hub for owners/admins (teachers already land
+    // on it at /).
+    { to: '/teacher', labelKey: 'teacherHome' as const, icon: School },
     { to: '/students', labelKey: 'students' as const, icon: Users },
     { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
     { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
@@ -295,6 +304,7 @@ function BottomNav() {
     if (isStudent || isParent) {
       return item.labelKey === 'dashboard' || item.labelKey === 'reports'
     }
+    if (item.labelKey === 'teacherHome' && !canManageOrg) return false
     if (item.labelKey === 'reports') return false
     if (item.labelKey === 'students' && !canManageOrg && !isTeacher && !isSuperAdmin) return false
     return true
