@@ -53,7 +53,11 @@ finance_router = APIRouter(prefix="/finance", tags=["finance"])
 
 class FeeCreateRequest(BaseModel):
     student_id: uuid.UUID
-    amount: int = Field(gt=0)
+    # Phase 17 Step 1b: optional. When omitted, the amount is
+    # derived from the student's grade price in their org (org
+    # override, else platform default 130/150 EGP). An explicit
+    # amount still overrides the derivation for one student.
+    amount: int | None = Field(default=None, gt=0)
     currency: str | None = None
     due_date: date | None = None
     description: str | None = None
