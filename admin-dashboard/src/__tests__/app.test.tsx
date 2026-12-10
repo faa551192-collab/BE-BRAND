@@ -27,13 +27,6 @@ const ME_TEACHER = {
   memberships: [{ organization_id: ORG_ID, role: 'TEACHER' }],
 }
 
-const TOKENS = {
-  access_token: 'access-token',
-  refresh_token: 'refresh-token',
-  token_type: 'bearer',
-  expires_in: 900,
-}
-
 const STUDENTS_PAGE = {
   items: [
     {
@@ -83,6 +76,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function installFetch(me: typeof ME_OWNER | typeof ME_TEACHER, opts: { loginOk?: boolean } = {}) {
   const calls: string[] = []
+  let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     calls.push(`${init?.method ?? 'GET'} ${url}`)
@@ -93,9 +87,9 @@ function installFetch(me: typeof ME_OWNER | typeof ME_TEACHER, opts: { loginOk?:
           401,
         )
       }
-      return jsonResponse(TOKENS)
+      { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
     }
-    if (url.endsWith('/auth/me')) return jsonResponse(me)
+    if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(me) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
     if (url.includes(`/organizations/${ORG_ID}`) && !url.includes('/members')) {
       return jsonResponse(ORG)
     }
@@ -147,7 +141,7 @@ describe('login', () => {
     installFetch(ME_OWNER, { loginOk: false })
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'bad@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'bad@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'wrong')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     expect(await screen.findByText('بيانات الدخول غير صحيحة')).toBeInTheDocument()
@@ -157,7 +151,7 @@ describe('login', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Dashboard shows the org stats and the two mocked students.
@@ -171,7 +165,7 @@ describe('role gating', () => {
     installFetch(ME_TEACHER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'teacher@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'teacher@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Phase 11: a teacher lands on the teacher workspace (mocked groups are
@@ -186,7 +180,7 @@ describe('role gating', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByText('أحمد محمد')
@@ -200,7 +194,7 @@ describe('students page', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByText('أحمد محمد')
@@ -226,10 +220,11 @@ describe('students page', () => {
 
   it('shows the empty state when the API returns no students', async () => {
     const { fetchMock } = installFetch(ME_OWNER)
+    let loggedIn = false
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
-      if (url.endsWith('/auth/me')) return jsonResponse(ME_OWNER)
+      if (url.endsWith('/auth/login')) { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
+      if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(ME_OWNER) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
       if (url.includes(`/organizations/${ORG_ID}`)) return jsonResponse(ORG)
       if (url.includes('/students')) {
         return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
@@ -244,7 +239,7 @@ describe('students page', () => {
     })
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Phase H3: the bottom nav duplicates the sidebar links.
@@ -259,7 +254,7 @@ describe('api client', () => {
     const { calls } = installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(screen.getByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByText('أحمد محمد')
