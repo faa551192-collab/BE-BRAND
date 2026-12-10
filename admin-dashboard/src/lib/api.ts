@@ -144,7 +144,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 }
 
 /** Build a query string, skipping null/undefined/empty values. */
-export function qs(params: Record<string, string | number | null | undefined>): string {
+export function qs(params: Record<string, string | number | boolean | null | undefined>): string {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
     if (value === null || value === undefined || value === '') continue
