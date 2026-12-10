@@ -18,8 +18,8 @@ import {
   Spinner,
 } from '../components/ui'
 
-function formatSize(bytes: number): string {
-  if (bytes <= 0) return '—'
+function formatSize(bytes: number | null): string {
+  if (bytes === null || bytes <= 0) return '—'
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
@@ -61,6 +61,9 @@ export default function Lessons() {
   const [title, setTitle] = useState('')
   const [uploadGroupId, setUploadGroupId] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  // Phase 20C: three lesson sources — upload, Drive link, YouTube link.
+  const [sourceType, setSourceType] = useState<'upload' | 'drive' | 'youtube'>('upload')
+  const [linkUrl, setLinkUrl] = useState('')
 
   const orgId = org?.organizationId
 
@@ -99,24 +102,44 @@ export default function Lessons() {
 
   const uploadMaterial = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId || !file) return
+    if (!orgId) return
     setFormError(null)
     setSuccess(null)
     setUploading(true)
     try {
-      const form = new FormData()
-      form.append('file', file)
-      form.append('title', title)
-      if (uploadGroupId) form.append('group_id', uploadGroupId)
-      await api<LearningMaterial>(
-        `/learning-materials/upload${qs({ organization_id: orgId })}`,
-        { method: 'POST', formData: form },
-      )
+      if (sourceType !== 'upload') {
+        // Phase 20C: Drive / YouTube link lesson — no file, the
+        // backend validates the link and derives the embed URL.
+        await api<LearningMaterial>(
+          `/learning-materials/link${qs({ organization_id: orgId })}`,
+          {
+            method: 'POST',
+            body: {
+              title,
+              source_type: sourceType,
+              source_url: linkUrl,
+              group_id: uploadGroupId || null,
+            },
+          },
+        )
+        setSuccess(t.lessonLinkAdded)
+      } else {
+        if (!file) return
+        const form = new FormData()
+        form.append('file', file)
+        form.append('title', title)
+        if (uploadGroupId) form.append('group_id', uploadGroupId)
+        await api<LearningMaterial>(
+          `/learning-materials/upload${qs({ organization_id: orgId })}`,
+          { method: 'POST', formData: form },
+        )
+        setSuccess(t.lessonUploaded)
+      }
       setTitle('')
       setUploadGroupId('')
       setFile(null)
+      setLinkUrl('')
       setShowUpload(false)
-      setSuccess(t.lessonUploaded)
       await loadMaterials()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t.unknownError)
@@ -203,16 +226,52 @@ export default function Lessons() {
                 ))}
               </Select>
             </Field>
-            <Field label={t.videoFile}>
-              <Input
-                type="file"
-                accept="video/*"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
+            {/* Phase 20C: three lesson sources. */}
+            <Field label={t.lessonSource}>
+              <Select
+                value={sourceType}
+                onChange={(e) =>
+                  setSourceType(e.target.value as 'upload' | 'drive' | 'youtube')
+                }
+              >
+                <option value="upload">{t.sourceUpload}</option>
+                <option value="drive">{t.sourceDrive}</option>
+                <option value="youtube">{t.sourceYoutube}</option>
+              </Select>
             </Field>
+            {sourceType === 'upload' ? (
+              <Field label={t.videoFile}>
+                <Input
+                  type="file"
+                  accept="video/*"
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                />
+              </Field>
+            ) : (
+              <Field label={t.lessonLinkUrl}>
+                <Input
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="https://…"
+                  dir="ltr"
+                  className="ltr text-left"
+                  required
+                />
+              </Field>
+            )}
             <div className="flex items-end gap-2">
-              <Button type="submit" disabled={uploading || !file}>
-                {uploading ? t.uploading : t.uploadLessonBtn}
+              <Button
+                type="submit"
+                disabled={
+                  uploading ||
+                  (sourceType === 'upload' ? !file : !linkUrl.trim())
+                }
+              >
+                {uploading
+                  ? t.uploading
+                  : sourceType === 'upload'
+                    ? t.uploadLessonBtn
+                    : t.addLessonLink}
               </Button>
               <Button
                 variant="secondary"
@@ -225,8 +284,13 @@ export default function Lessons() {
             </div>
           </form>
           <p className="mt-3 text-xs text-muted">
-            {t.videoProcessingNote}
+            {sourceType === 'upload'
+              ? t.videoProcessingNote
+              : sourceType === 'drive'
+                ? t.lessonLinkHintDrive
+                : t.lessonLinkHintYoutube}
           </p>
+          <p className="mt-2 text-xs text-muted">{t.lessonSourceNote}</p>
         </Card>
       )}
 
@@ -250,7 +314,16 @@ export default function Lessons() {
               <tbody>
                 {materials.items.map((m) => (
                   <tr key={m.id} className="border-b border-border">
-                    <td className="px-4 py-3 font-medium text-text">{m.title}</td>
+                    <td className="px-4 py-3 font-medium text-text">
+                      {m.title}
+                      <span className="mt-1 block text-xs font-normal text-muted">
+                        {m.source_type === 'drive'
+                          ? t.sourceDrive
+                          : m.source_type === 'youtube'
+                            ? t.sourceYoutube
+                            : t.sourceUpload}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 text-muted">{m.group_name ?? t.general}</td>
                     <td className="px-4 py-3 text-muted ltr" dir="ltr">
                       {formatDuration(m.duration_seconds) ?? '—'}
