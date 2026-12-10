@@ -609,13 +609,34 @@ async def super_admin_has_support(
 async def get_current_user(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> User:
+    # Phase 17 Step 8 (D-03, dual support): the access token comes
+    # from the Authorization header when present (non-browser clients:
+    # tests, scripts — a header is not ambient, so a malicious site
+    # cannot forge it), otherwise from the httpOnly cookie (the
+    # browser). A cookie-authenticated WRITE must also carry a valid
+    # CSRF token (see app/cookies.py) — the cookie is sent
+    # automatically, so without that check any site could trigger an
+    # authenticated write. Reads need no CSRF token.
+    from app.cookies import ACCESS_COOKIE, WRITE_METHODS, ensure_csrf
+
     auth = request.headers.get("Authorization", "")
-    if not auth.lower().startswith("bearer "):
+    token: str | None = None
+    via_cookie = False
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    else:
+        cookie_token = request.cookies.get(ACCESS_COOKIE)
+        if cookie_token:
+            token = cookie_token
+            via_cookie = True
+    if not token:
         raise ApiError(401, "unauthorized", "Authentication required.")
+    if via_cookie and request.method in WRITE_METHODS:
+        ensure_csrf(request)
     payload = None
     from app.security import decode_access_token
 
-    payload = decode_access_token(auth[7:].strip())
+    payload = decode_access_token(token)
     if payload is None:
         raise ApiError(401, "unauthorized", "Invalid or expired token.")
     try:
