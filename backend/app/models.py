@@ -12,7 +12,7 @@ Rules implemented here (D-006, D-007, D-008):
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -27,6 +27,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    Time,
     UniqueConstraint,
     func,
     text,
@@ -312,6 +313,12 @@ class OrganizationMembership(Base, BaseMixin):
     )
     # ORGANIZATION_OWNER / ADMIN / TEACHER / ASSISTANT / STUDENT / PARENT
     role: Mapped[str] = mapped_column(Text, nullable=False)
+    # Phase 18: the ONE job an ASSISTANT account may do —
+    # 'attendance' / 'grades' / 'fees' / 'all'. NULL for every other
+    # role and for assistants created before this column (they keep
+    # the pre-Phase-18 behavior — attendance only — until the teacher
+    # assigns a job; see app/core.py _assistant_job).
+    assistant_job: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Student(Base, BaseMixin):
@@ -343,6 +350,11 @@ class Student(Base, BaseMixin):
     # its org's default branch); the column is nullable=False here
     # so the model and the schema agree.
     branch_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    # Phase 18: the teacher-assigned student code — unique per
+    # organization, fully manual (any number the teacher wants, no
+    # forced sequence). NULL until the teacher sets one; the partial
+    # unique index enforces one student per code per org.
+    code: Mapped[str | None] = mapped_column(Text, nullable=True)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str | None] = mapped_column(Text, nullable=True)
     parent_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -421,6 +433,78 @@ class StudentLink(Base, BaseMixin):
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
 
 
+class StudentNote(Base, BaseMixin):
+    """A teacher's note on a student (Phase 18). Shown in the student
+    file and while recording grades/attendance. The composite FK keeps
+    a note from ever pointing at another org's student."""
+
+    __tablename__ = "student_notes"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_student_notes_id_organization_id"
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    teacher_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StudentInvite(Base, BaseMixin):
+    """One unique invite link per student (Phase 18). The teacher
+    sends it via WhatsApp; the student opens it, registers their
+    data, and is auto-enrolled in the group the invite was created
+    from. ``student_id`` NULL means a group-level invite for a
+    student who has no record yet — redemption creates the record.
+    ``token`` is a random URL-safe string, never guessable."""
+
+    __tablename__ = "student_invites"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_student_invites_id_organization_id",
+        ),
+        UniqueConstraint("token", name="uq_student_invites_token"),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    student_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class Group(Base, BaseMixin):
     __tablename__ = "groups"
     __table_args__ = (
@@ -481,6 +565,43 @@ class GroupEnrollment(Base, BaseMixin):
     enrolled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class GroupSchedule(Base, BaseMixin):
+    """The real weekly schedule of a group (Phase 18) — one row per
+    weekday + start time. Powers "today's sessions in order".
+    ``weekday`` follows JS Date.getDay(): 0=Sunday .. 6=Saturday."""
+
+    __tablename__ = "group_schedules"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_group_schedules_id_organization_id",
+        ),
+        UniqueConstraint(
+            "group_id",
+            "weekday",
+            "start_time",
+            name="uq_group_schedules_group_weekday_start",
+        ),
+        CheckConstraint(
+            "weekday BETWEEN 0 AND 6",
+            name="ck_group_schedules_weekday_range",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    weekday: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
 
 
 class AttendanceRecord(Base, BaseMixin):
