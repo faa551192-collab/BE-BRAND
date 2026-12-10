@@ -544,8 +544,15 @@ class GroupEnrollment(Base, BaseMixin):
             "organization_id",
             name="uq_group_enrollments_id_organization_id",
         ),
-        UniqueConstraint(
-            "group_id", "student_id", name="uq_group_enrollments_group_student"
+        # Phase 19: one ACTIVE enrollment per (group, student) — the
+        # partial index (not a plain unique constraint) lets a student
+        # be re-enrolled in a group they left via transfer.
+        Index(
+            "uq_group_enrollments_group_student_active",
+            "group_id",
+            "student_id",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
         ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
@@ -564,6 +571,14 @@ class GroupEnrollment(Base, BaseMixin):
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     enrolled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Phase 19: a transfer ENDS the enrollment (sets ended_at) instead
+    # of deleting it — the student's history stays under the old group
+    # and they count in the new group only from the transfer date. An
+    # enrollment is active while ended_at IS NULL; the partial unique
+    # index enforces one ACTIVE enrollment per (group, student).
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 
@@ -667,6 +682,14 @@ class Exam(Base, BaseMixin):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     total_marks: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
     exam_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Phase 19: two modes alongside manual grade entry.
+    # 'manual' = teacher enters grades (Phase 8 behavior, unchanged);
+    # 'forms' = Google Forms link exam (forms_url required; grades are
+    # recorded through the existing bulk grade entry — the Forms
+    # import/manual-recording path); 'mcq' = built-in MCQ builder,
+    # auto-graded from exam_questions/exam_answers.
+    mode: Mapped[str] = mapped_column(Text, nullable=False, default="manual")
+    forms_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ExamResult(Base, BaseMixin):
@@ -698,6 +721,98 @@ class ExamResult(Base, BaseMixin):
     student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     # App enforces marks <= exam.total_marks (Phase 8).
     marks: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+
+
+class ExamQuestion(Base, BaseMixin):
+    """One MCQ question of a built-in ('mcq') exam (Phase 19).
+    ``options`` is a JSONB list of 2-6 answer strings;
+    ``correct_option`` is the 0-based index of the right one.
+    The correct answer is NEVER sent to students — the take endpoint
+    strips it; only the teacher/review endpoints include it."""
+
+    __tablename__ = "exam_questions"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_exam_questions_id_organization_id",
+        ),
+        UniqueConstraint(
+            "exam_id",
+            "position",
+            name="uq_exam_questions_exam_position",
+        ),
+        CheckConstraint(
+            "position >= 0",
+            name="ck_exam_questions_position_non_negative",
+        ),
+        CheckConstraint(
+            "correct_option >= 0",
+            name="ck_exam_questions_correct_option_non_negative",
+        ),
+        ForeignKeyConstraint(
+            ["exam_id", "organization_id"],
+            ["exams.id", "exams.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    exam_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    options: Mapped[list] = mapped_column(JSONB, nullable=False)
+    correct_option: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class ExamAnswer(Base, BaseMixin):
+    """One student's answer to one MCQ question (Phase 19).
+    ``is_correct`` is denormalized at submit time. The auto-graded
+    marks live on the ``exam_results`` row, computed as
+    correct/total * exam.total_marks."""
+
+    __tablename__ = "exam_answers"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_exam_answers_id_organization_id",
+        ),
+        UniqueConstraint(
+            "exam_id",
+            "student_id",
+            "question_id",
+            name="uq_exam_answers_exam_student_question",
+        ),
+        CheckConstraint(
+            "selected_option >= 0",
+            name="ck_exam_answers_selected_option_non_negative",
+        ),
+        ForeignKeyConstraint(
+            ["exam_id", "organization_id"],
+            ["exams.id", "exams.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["question_id", "organization_id"],
+            ["exam_questions.id", "exam_questions.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    exam_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    question_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    selected_option: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_correct: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
 
 
 class Homework(Base, BaseMixin):
