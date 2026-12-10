@@ -13,12 +13,16 @@ test('teacher records a session for the seeded group', async ({ page }, testInfo
   const seed = loadSeed()
   await loginAsOwner(page, lang)
 
-  const sidebar = page.getByRole('navigation', { name: 'القائمة الرئيسية' })
+  const sidebar = page.getByRole('navigation', { name: t.mainMenu })
   await sidebar.getByRole('link', { name: t.attendance }).click()
   await page.getByRole('button', { name: t.recordTab }).click()
 
-  // The seeded group is the only option; pick it by its label.
-  await page.getByLabel(t.group).selectOption({ label: /E2E Group/ })
+  // The seeded group is the only option (and the page auto-selects
+  // it), but select explicitly by the seeded id: selectOption's
+  // `label` is an exact match and the option reads
+  // "E2E Group · prep1", so selecting by label 'E2E Group' retries
+  // the full 30s and never matches.
+  await page.getByLabel(t.group).selectOption(seed.groupId)
   for (const name of seed.studentNames) {
     await expect(page.getByText(name).first()).toBeVisible()
   }
