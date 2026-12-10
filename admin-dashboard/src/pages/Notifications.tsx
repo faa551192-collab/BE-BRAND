@@ -60,7 +60,7 @@ export default function Notifications() {
     if (!orgId) return
     // Phase H4: transient Sonner confirmation for mark-all-read.
     markAllRead.mutate(undefined, {
-      onSuccess: () => toast.success('تم تعليم الكل كمقروء'),
+      onSuccess: () => toast.success(t.markedAllRead),
     })
   }
 
@@ -80,7 +80,7 @@ export default function Notifications() {
   if (isError)
     return (
       <ErrorBox
-        message={error instanceof Error ? error.message : 'خطأ غير معروف'}
+        message={error instanceof Error ? error.message : t.unknownError}
         onRetry={() => void refetch()}
       />
     )
