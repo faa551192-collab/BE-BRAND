@@ -13,7 +13,7 @@ test('owner records a manual cash payment on the seeded fee', async ({ page }, t
   const seed = loadSeed()
   await loginAsOwner(page, lang)
 
-  const sidebar = page.getByRole('navigation', { name: 'القائمة الرئيسية' })
+  const sidebar = page.getByRole('navigation', { name: t.mainMenu })
   await sidebar.getByRole('link', { name: t.finance }).click()
   await page.getByRole('button', { name: t.feesTab }).click()
 
