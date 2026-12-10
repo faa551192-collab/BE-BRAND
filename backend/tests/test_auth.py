@@ -23,6 +23,7 @@ from tests.helpers import (
     make_member,
     make_org,
     make_user,
+    tokens_from_response,
     unique_email,
     _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
@@ -308,7 +309,11 @@ async def test_refresh_rotation(client, session):
         json={"refresh_token": tokens["refresh_token"]},
     )
     assert rotated.status_code == 200, rotated.text
-    new_tokens = rotated.json()
+    # Phase 17 Step 8 (D-03): rotated tokens arrive in httpOnly
+    # cookies, never in the JSON body.
+    assert "access_token" not in rotated.json()
+    assert "refresh_token" not in rotated.json()
+    new_tokens = tokens_from_response(rotated)
     assert new_tokens["refresh_token"] != tokens["refresh_token"]
     assert new_tokens["access_token"] != tokens["access_token"]
 
@@ -322,7 +327,7 @@ async def test_refresh_rotation(client, session):
     )
     assert again.status_code == 200
     me = await client.get(
-        "/api/v1/auth/me", headers=auth_headers(again.json())
+        "/api/v1/auth/me", headers=auth_headers(tokens_from_response(again))
     )
     assert me.status_code == 200
 
@@ -337,7 +342,7 @@ async def test_refresh_reuse_revokes_whole_family(client, session):
         "/api/v1/auth/refresh", json={"refresh_token": first_refresh}
     )
     assert rotated.status_code == 200
-    second_refresh = rotated.json()["refresh_token"]
+    second_refresh = tokens_from_response(rotated)["refresh_token"]
 
     # Present the already-rotated token again: reuse.
     reuse = await client.post(
