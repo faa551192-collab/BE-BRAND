@@ -164,7 +164,11 @@ async def test_register_by_super_admin_and_org_owner(client, session):
     body = response.json()
     assert body["email"] == teacher_email
     assert body["memberships"] == [
-        {"organization_id": str(org.id), "role": "TEACHER"}
+        {
+            "organization_id": str(org.id),
+            "role": "TEACHER",
+            "assistant_job": None,  # Phase 18: /me carries the job (null here)
+        }
     ]
 
 
