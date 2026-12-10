@@ -26,6 +26,7 @@ from tests.helpers import (
     client,
     make_org,
     make_user,
+    tokens_from_response,
     unique_email,
 )
 
@@ -157,7 +158,9 @@ async def test_logs_never_contain_passwords_or_tokens(client, session):
         logger.setLevel(prev_level)
         logger.disabled = prev_disabled
     assert response.status_code == 200
-    token = response.json()["access_token"]
+    # Phase 17 Step 8 (D-03): the token travels in a httpOnly cookie
+    # now, never in the JSON body — read it from Set-Cookie.
+    token = tokens_from_response(response)["access_token"]
     blob = "\n".join(handler.lines)
     assert STRONG_PASSWORD not in blob
     assert token not in blob
