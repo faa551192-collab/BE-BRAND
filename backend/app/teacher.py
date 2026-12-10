@@ -32,6 +32,7 @@ from app.errors import ApiError
 from app.models import (
     AttendanceRecord,
     Exam,
+    ExamQuestion,
     ExamResult,
     Fee,
     Group,
@@ -551,6 +552,7 @@ async def _student_first_group_names(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.student_id.in_(student_ids),
+                GroupEnrollment.ended_at.is_(None),
                 Group.deleted_at.is_(None),
             )
             .order_by(GroupEnrollment.created_at)
@@ -797,6 +799,7 @@ async def get_student_file(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.student_id == student.id,
+                GroupEnrollment.ended_at.is_(None),
                 Group.deleted_at.is_(None),
             )
             .order_by(Group.created_at)
@@ -1457,6 +1460,7 @@ async def redeem_invite(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.group_id == group.id,
                 GroupEnrollment.student_id == student.id,
+                GroupEnrollment.ended_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -1565,7 +1569,10 @@ async def duplicate_exam(
 ) -> dict:
     """Copy an exam for the next term: same group/title/marks, NO
     results. Same write scope as creating an exam (OWNER/ADMIN, own
-    teacher, or a grades-job assistant)."""
+    teacher, or a grades-job assistant). Phase 19: the copy keeps
+    the exam's mode and Forms URL, and a built-in MCQ exam's
+    questions are copied too (no results — the copy is a fresh
+    exam)."""
     exam = await load_org_row(session, Exam, exam_id, organization_id)
     group = None
     if exam.group_id is not None:
@@ -1587,8 +1594,36 @@ async def duplicate_exam(
         title=core_service._validate_name(new_title, "title"),
         total_marks=exam.total_marks,
         exam_date=exam_date,
+        mode=exam.mode,
+        forms_url=exam.forms_url,
     )
     session.add(new_exam)
+    await session.flush()
+    question_count = 0
+    if exam.mode == "mcq":
+        source_questions = (
+            await session.execute(
+                select(ExamQuestion)
+                .where(
+                    ExamQuestion.organization_id == organization_id,
+                    ExamQuestion.exam_id == exam.id,
+                )
+                .order_by(ExamQuestion.position)
+            )
+        ).scalars().all()
+        for q in source_questions:
+            session.add(
+                ExamQuestion(
+                    organization_id=organization_id,
+                    exam_id=new_exam.id,
+                    position=q.position,
+                    question_text=q.question_text,
+                    options=list(q.options),
+                    correct_option=q.correct_option,
+                )
+            )
+        question_count = len(source_questions)
+        await session.flush()
     await log_audit(
         session,
         action="exam.duplicated",
@@ -1601,7 +1636,7 @@ async def duplicate_exam(
     await session.commit()
     await session.refresh(new_exam)
     return core_service._exam_out(
-        new_exam, group.name if group else None
+        new_exam, group.name if group else None, question_count
     )
 
 
