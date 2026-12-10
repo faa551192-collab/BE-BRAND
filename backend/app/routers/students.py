@@ -111,6 +111,29 @@ class GuardianOut(BaseModel):
     parent_full_name: str | None = None
 
 
+class StudentQrOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    code: str
+    payload: str
+    qr_svg: str
+
+
+class TransferRequest(BaseModel):
+    to_group_id: uuid.UUID
+    from_group_id: uuid.UUID | None = None
+
+
+class TransferOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    code: str | None
+    from_group_id: uuid.UUID
+    to_group_id: uuid.UUID
+    ended_at: datetime
+    enrolled_at: datetime
+
+
 def _to_out(student: Student) -> StudentOut:
     return StudentOut.model_validate(student)
 
@@ -337,6 +360,49 @@ async def delete_student(
         session, user=user, organization_id=organization_id, student_id=student_id
     )
     return {"status": "ok"}
+
+
+# --- QR card + transfer (Phase 19) -----------------------------------------
+
+@router.get("/{student_id}/qr", response_model=StudentQrOut)
+async def get_student_qr(
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """The student's QR attendance card: payload + printable SVG.
+    A student without a code yet gets a 422 (assign a code first)."""
+    qr = await core_service.get_student_qr(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+    )
+    return StudentQrOut(**qr)
+
+
+@router.post("/{student_id}/transfer", response_model=TransferOut)
+async def transfer_student(
+    student_id: uuid.UUID,
+    payload: TransferRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Move a student to another group in one action. The code, QR
+    card and file stay the same; old attendance stays under the old
+    group. ``from_group_id`` may be omitted when the student has
+    exactly one active enrollment."""
+    result = await core_service.transfer_student(
+        session,
+        user=user,
+        organization_id=organization_id,
+        student_id=student_id,
+        to_group_id=payload.to_group_id,
+        from_group_id=payload.from_group_id,
+    )
+    return TransferOut(**result)
 
 
 # --- guardian links (RBAC rule 2) ------------------------------------------
