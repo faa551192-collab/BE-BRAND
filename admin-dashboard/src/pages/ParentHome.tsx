@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarCheck, ChevronDown, GraduationCap, Users, Wallet } from 'lucide-react'
+import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
+import { fmt, useLang, type Strings } from '../lib/i18n'
 import type {
   AttendanceRecord,
   ExamResult,
   Fee,
   GradeSummaryRow,
+  Homework,
+  HomeworkSubmission,
   Page,
   Student,
 } from '../lib/types'
@@ -31,27 +34,74 @@ function pct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`
 }
 
-function gradeLabel(grade: string): string {
-  return grade === 'prep1' ? 'أولى إعدادي' : grade === 'prep2' ? 'تانية إعدادي' : 'تالتة إعدادي'
+// Grade codes ('prep1'… ) map to the localized grade names; the
+// raw code is never shown.
+function gradeLabel(grade: string, t: Strings): string {
+  return grade === 'prep1' ? t.gradePrep1 : grade === 'prep2' ? t.gradePrep2 : t.gradePrep3
 }
 
 /**
- * Parent home (Phase 12): one card per linked child, with that child's
- * attendance rate, grade average, and recent results. Everything comes
- * from the real API, scoped by the backend to the parent's linked
- * children (guardian_links) — a parent never sees another family's
- * children. Phase 13 adds each child's fees (what was paid and what
- * remains) — the owner-approved RBAC rule 4 change. Clicking a child
- * expands their recent results, attendance, and fees.
+ * Parent home (Phase 12, redesigned): one card per linked child, with
+ * that child's attendance rate, grade average, and recent results.
+ * Everything comes from the real API, scoped by the backend to the
+ * parent's linked children (guardian_links) — a parent never sees
+ * another family's children. Phase 13 adds each child's fees (what was
+ * paid and what remains) — the owner-approved RBAC rule 4 change.
+ * Clicking a child expands their recent results, attendance, and fees.
+ *
+ * Redesign: Be Brand cinema — near-black, Be Brand red, huge display
+ * type, progress bars for each child. An original design inspired by
+ * the HULK reference's level and direction, not a copy of it.
  */
+interface ChildHomeworkRow {
+  hw: Homework
+  sub: HomeworkSubmission | null
+}
+
 export default function ParentHome() {
   const { org, user } = useAuth()
+  const { t, lang } = useLang()
   const [children, setChildren] = useState<ChildData[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Phase 17 Step 7 (D-06): each child's homework, loaded lazily when
+  // the child's card expands (the backend scopes submissions to
+  // linked children, so a parent only ever sees their own children).
+  const [childHomework, setChildHomework] = useState<Record<string, ChildHomeworkRow[]>>({})
+  const [hwLoading, setHwLoading] = useState<Record<string, boolean>>({})
 
   const orgId = org?.organizationId
+
+  const loadChildHomework = useCallback(
+    async (childId: string) => {
+      if (!orgId || childHomework[childId] || hwLoading[childId]) return
+      setHwLoading((m) => ({ ...m, [childId]: true }))
+      try {
+        const hwPage = await api<Page<Homework>>(
+          `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
+        )
+        const rows: ChildHomeworkRow[] = []
+        for (const hw of hwPage.items) {
+          try {
+            const subs = await api<Page<HomeworkSubmission>>(
+              `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
+            )
+            const mine = subs.items.find((s) => s.student_id === childId) ?? null
+            rows.push({ hw, sub: mine })
+          } catch {
+            rows.push({ hw, sub: null })
+          }
+        }
+        setChildHomework((m) => ({ ...m, [childId]: rows }))
+      } catch {
+        setChildHomework((m) => ({ ...m, [childId]: [] }))
+      } finally {
+        setHwLoading((m) => ({ ...m, [childId]: false }))
+      }
+    },
+    [orgId, childHomework, hwLoading],
+  )
 
   const load = useCallback(async () => {
     if (!orgId) return
@@ -97,7 +147,7 @@ export default function ParentHome() {
       )
       setChildren(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -110,8 +160,8 @@ export default function ParentHome() {
   if (!orgId) {
     return (
       <PageHeader
-        title="أولادي"
-        subtitle="لا توجد منظمة مرتبطة بحسابك بعد — اطلب من مالك المنظمة إضافتك كعضو."
+        title={t.parentHome}
+        subtitle={t.noOrgMember}
       />
     )
   }
@@ -120,71 +170,122 @@ export default function ParentHome() {
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />
 
   return (
-    <div>
-      <PageHeader
-        title="أولادي"
-        subtitle={`أهلاً ${user?.full_name ?? ''} — متابعة حضور ودرجات أولادك في Be Brand`}
-      />
+    <div className="space-y-6">
+      {/* Cinema hero */}
+      <div className="animate-fade-up relative overflow-hidden rounded-3xl border border-border bg-[#101012] p-6 shadow-2xl sm:p-8">
+        <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[84px] leading-none sm:text-[120px]" aria-hidden="true">
+          BE BRAND
+        </span>
+        <div className="cinema-glow pointer-events-none absolute -top-24 end-0 h-72 w-72 rounded-full" aria-hidden="true" />
+        <div className="relative flex flex-wrap items-center gap-5">
+          <img
+            src="/brand/teacher.jpg"
+            alt={t.teacherName}
+            className="h-16 w-16 rounded-full object-cover ring-2 ring-accent sm:h-20 sm:w-20"
+          />
+          <div className="min-w-0">
+            <h1 className="text-4xl font-black leading-none text-white sm:text-5xl">
+              {t.parentHome}<span className="text-accent" aria-hidden="true">.</span>
+            </h1>
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
+              {fmt(t.parentSubtitle, { name: user?.full_name ?? '' })}
+            </p>
+          </div>
+        </div>
+      </div>
 
       {children.length === 0 ? (
-        <Card className="p-5">
-          <EmptyState message="لسه مفيش أولاد مرتبطين بحسابك — اطلب من مالك المنظمة يربط حسابك بسجل ابنك/بنتك، وهتظهر هنا متابعتهم." />
+        <Card className="p-6">
+          <EmptyState message={t.noChildren} />
         </Card>
       ) : (
-        <div className="space-y-4">
-          {children.map((child) => {
+        <div className="space-y-5">
+          {children.map((child, i) => {
             const open = expanded === child.student.id
+            const attPct =
+              child.attendanceRate === null ? 0 : Math.round(child.attendanceRate * 100)
             return (
-              <Card key={child.student.id} className="overflow-hidden">
+              <Card
+                key={child.student.id}
+                className="animate-fade-up overflow-hidden"
+                style={{ animationDelay: `${i * 70}ms` }}
+              >
                 <button
                   type="button"
-                  onClick={() => setExpanded(open ? null : child.student.id)}
-                  className="flex w-full flex-wrap items-center gap-4 p-5 text-start hover:bg-surface-muted"
+                  onClick={() => {
+                    const next = open ? null : child.student.id
+                    setExpanded(next)
+                    if (next) void loadChildHomework(next)
+                  }}
+                  className="flex w-full flex-wrap items-center gap-4 p-5 text-start transition hover:bg-surface-muted sm:p-6"
                 >
-                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-lg font-extrabold text-accent-soft-text">
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-xl font-black text-white ring-2 ring-accent/40">
                     {child.student.full_name.trim().charAt(0)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-lg font-bold text-text">
+                    <span className="block truncate text-xl font-extrabold text-text">
                       {child.student.full_name}
                     </span>
-                    <span className="block text-xs text-muted">
-                      {gradeLabel(child.student.grade_level)}
+                    <span className="mt-0.5 block text-xs font-medium text-muted">
+                      {gradeLabel(child.student.grade_level, t)}
                     </span>
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                  <span className="flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
                     <CalendarCheck className="h-4 w-4" />
-                    الحضور {pct(child.attendanceRate)}
+                    {t.attendanceLabel} {pct(child.attendanceRate)}
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700">
+                  <span className="flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300">
                     <GraduationCap className="h-4 w-4" />
-                    المتوسط {child.average === null ? '—' : `${child.average}%`}
+                    {t.averageLabel} {child.average === null ? '—' : `${child.average}%`}
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">
+                  <span className="flex items-center gap-2 rounded-full bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300">
                     <Wallet className="h-4 w-4" />
-                    المتبقي {formatEgp(child.feesBalance)}
+                    {t.remaining} {formatEgp(child.feesBalance, lang)}
                   </span>
                   <ChevronDown
                     className={`h-5 w-5 text-faint transition ${open ? 'rotate-180' : ''}`}
                   />
                 </button>
 
+                {/* Progress bars: real attendance + average */}
+                <div className="space-y-2 px-5 pb-1 sm:px-6">
+                  <div className="flex items-center gap-3 text-xs text-muted">
+                    <span className="w-14 shrink-0 font-medium">{t.attendanceLabel}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                      <div className="h-full rounded-full bg-accent" style={{ width: `${attPct}%` }} />
+                    </div>
+                    <span className="w-10 shrink-0 text-end font-bold text-text ltr" dir="ltr">{attPct}%</span>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-muted">
+                    <span className="w-14 shrink-0 font-medium">{t.gradesBar}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                      <div
+                        className="h-full rounded-full bg-emerald-500"
+                        style={{ width: `${child.average ?? 0}%` }}
+                      />
+                    </div>
+                    <span className="w-10 shrink-0 text-end font-bold text-text ltr" dir="ltr">
+                      {child.average === null ? '—' : `${child.average}%`}
+                    </span>
+                  </div>
+                </div>
+
                 {open && (
-                  <div className="border-t border-border p-5">
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="mt-4 border-t border-border p-5 sm:p-6">
+                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                       <div>
-                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
-                          <GraduationCap className="h-4 w-4 text-amber-500" />
-                          أحدث الدرجات ({child.examsTaken} امتحان)
+                        <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
+                          <GraduationCap className="h-4 w-4 text-amber-400" />
+                          {fmt(child.examsTaken === 1 ? t.latestGradesOne : t.latestGradesOther, { count: child.examsTaken })}
                         </h3>
                         {child.results.length === 0 ? (
-                          <p className="text-sm text-faint">لسه مفيش درجات.</p>
+                          <p className="text-sm text-faint">{t.noGradesYetShort}</p>
                         ) : (
-                          <ul className="space-y-2">
+                          <ul className="space-y-2.5">
                             {child.results.map((r) => (
                               <li
                                 key={r.id}
-                                className="flex items-center justify-between text-sm"
+                                className="flex items-center justify-between gap-2 text-sm"
                               >
                                 <span className="text-text">{r.exam_date ?? ''}</span>
                                 <span className="font-bold text-text ltr" dir="ltr">
@@ -197,36 +298,36 @@ export default function ParentHome() {
                         )}
                       </div>
                       <div>
-                        <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
-                          <CalendarCheck className="h-4 w-4 text-emerald-600" />
-                          الحضور الأخير ({child.present} / {child.total} جلسة)
+                        <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
+                          <CalendarCheck className="h-4 w-4 text-emerald-400" />
+                          {fmt(t.latestAttendance, { present: child.present, total: child.total })}
                         </h3>
                         {child.records.length === 0 ? (
-                          <p className="text-sm text-faint">لسه مفيش جلسات حضور مسجلة.</p>
+                          <p className="text-sm text-faint">{t.noAttendanceYetShort}</p>
                         ) : (
-                          <ul className="space-y-2">
+                          <ul className="space-y-2.5">
                             {child.records.map((r) => (
                               <li
                                 key={r.id}
-                                className="flex items-center justify-between text-sm"
+                                className="flex items-center justify-between gap-2 text-sm"
                               >
                                 <span className="text-text">
                                   {r.session_date} · {r.group_name ?? ''}
                                 </span>
                                 <span
-                                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
                                     r.status === 'present'
-                                      ? 'bg-emerald-50 text-emerald-700'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
                                       : r.status === 'late'
-                                        ? 'bg-amber-50 text-amber-700'
-                                        : 'bg-rose-50 text-rose-700'
+                                        ? 'bg-amber-500/15 text-amber-300'
+                                        : 'bg-rose-500/15 text-rose-300'
                                   }`}
                                 >
                                   {r.status === 'present'
-                                    ? 'حاضر'
+                                    ? t.statusPresent
                                     : r.status === 'late'
-                                      ? 'متأخر'
-                                      : 'غائب'}
+                                      ? t.statusLate
+                                      : t.statusAbsent}
                                 </span>
                               </li>
                             ))}
@@ -234,26 +335,66 @@ export default function ParentHome() {
                         )}
                       </div>
                     </div>
-                    <div className="mt-4 border-t border-border pt-4">
-                      <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-text">
+                    <div className="mt-5 border-t border-border pt-4">
+                      <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
+                        <NotebookPen className="h-4 w-4 text-accent" />
+                        {fmt(t.childHomeworkTitle, { name: child.student.full_name })}
+                      </h3>
+                      {hwLoading[child.student.id] ? (
+                        <p className="text-sm text-faint">{t.loading}</p>
+                      ) : (childHomework[child.student.id] ?? []).length === 0 ? (
+                        <p className="text-sm text-faint">{t.noHomeworkShort}</p>
+                      ) : (
+                        <ul className="space-y-2.5">
+                          {(childHomework[child.student.id] ?? []).map(({ hw, sub }) => (
+                            <li
+                              key={hw.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                            >
+                              <span className="text-text">
+                                {hw.title}
+                                {hw.due_date ? ` · ${fmt(t.dueBefore, { date: hw.due_date })}` : ''}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                  sub?.status === 'graded'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : sub
+                                      ? 'bg-amber-500/15 text-amber-300'
+                                      : 'bg-surface-muted text-muted'
+                                }`}
+                              >
+                                {sub?.status === 'graded'
+                                  ? fmt(t.gradedScore, { grade: sub.grade, total: hw.total_marks })
+                                  : sub
+                                    ? t.submittedPending
+                                    : t.notSubmittedYet}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="mt-5 border-t border-border pt-4">
+                      <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
                         <Wallet className="h-4 w-4 text-accent" />
-                        رسوم {child.student.full_name} — المتبقي {formatEgp(child.feesBalance)}
+                        {fmt(t.childFeesTitle, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) })}
                       </h3>
                       {child.fees.length === 0 ? (
-                        <p className="text-sm text-faint">لسه مفيش رسوم مسجلة.</p>
+                        <p className="text-sm text-faint">{t.noFeesShort}</p>
                       ) : (
-                        <ul className="space-y-2">
+                        <ul className="space-y-2.5">
                           {child.fees.map((f) => (
                             <li
                               key={f.id}
                               className="flex flex-wrap items-center justify-between gap-2 text-sm"
                             >
                               <span className="text-text">
-                                {f.description ?? 'رسوم'}
-                                {f.due_date ? ` · تستحق ${f.due_date}` : ''}
+                                {f.description ?? t.feeFallback}
+                                {f.due_date ? ` · ${fmt(t.feeDue, { date: f.due_date })}` : ''}
                               </span>
                               <span className="font-bold text-text ltr" dir="ltr">
-                                {formatEgp(f.amount)} · مدفوع {formatEgp(f.paid)} · متبقي {formatEgp(f.balance)}
+                                {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
                               </span>
                             </li>
                           ))}
@@ -268,9 +409,9 @@ export default function ParentHome() {
         </div>
       )}
 
-      <p className="mt-6 flex items-center gap-2 text-center text-xs text-faint">
+      <p className="flex items-center justify-center gap-2 pb-2 text-center text-xs text-faint">
         <Users className="h-4 w-4" />
-        بتشوف أولادك بس — كل عيلة ليها صفحتها الخاصة.
+        {t.parentFooter}
       </p>
     </div>
   )
