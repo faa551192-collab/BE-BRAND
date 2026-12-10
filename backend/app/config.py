@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # rejected at upload — the transcode would take too long and
     # the file would be too big to stream well on a phone.
     video_max_duration_seconds: int = 3600
+    # Phase 20C: largest single homework file upload (photo/PDF).
+    # 10 MB covers a phone photo of handwritten homework and a
+    # multi-page PDF without letting the ephemeral disk fill up.
+    homework_max_upload_bytes: int = 10 * 1024 * 1024
     # Longest one ffmpeg call (probe or transcode) may run. A
     # transcode that outlives this is killed and the upload is
     # rejected — the request never hangs forever.
