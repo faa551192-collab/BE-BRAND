@@ -160,6 +160,10 @@ export interface Exam {
   title: string
   total_marks: number
   exam_date: string | null
+  /** Phase 19: 'manual' (default) | 'forms' (Google Forms link) | 'mcq' (built-in MCQ). */
+  mode?: string
+  forms_url?: string | null
+  question_count?: number
   created_at: string
   updated_at: string
 }
