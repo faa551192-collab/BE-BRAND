@@ -15,6 +15,7 @@
 import { Component, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Card } from './ui'
+import { translateOutsideReact } from '../lib/i18n'
 
 interface ErrorBoundaryProps {
   children: ReactNode
@@ -52,18 +53,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             ⚠️
           </p>
           <h1 className="mt-3 text-lg font-bold text-text">
-            {this.props.title ?? 'حدث خطأ غير متوقع'}
+            {this.props.title ?? translateOutsideReact('unexpectedError')}
           </h1>
           <p className="mt-2 text-sm text-muted">
-            حدثت مشكلة أثناء عرض هذه الصفحة. جرّب إعادة المحاولة، أو ارجع إلى الصفحة الرئيسية.
+            {translateOutsideReact('errorPageBody')}
           </p>
           <p className="mt-3 break-words rounded-lg bg-surface-muted px-3 py-2 text-start font-mono text-xs text-danger" dir="ltr">
             {error.message}
           </p>
           <div className="mt-5 flex justify-center gap-2">
-            <Button onClick={this.reset}>إعادة المحاولة</Button>
+            <Button onClick={this.reset}>{translateOutsideReact('retry')}</Button>
             <Link to="/">
-              <Button variant="secondary">الصفحة الرئيسية</Button>
+              <Button variant="secondary">{translateOutsideReact('homePage')}</Button>
             </Link>
           </div>
         </Card>
