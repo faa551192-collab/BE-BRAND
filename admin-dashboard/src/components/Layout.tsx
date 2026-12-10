@@ -14,8 +14,10 @@ import {
   LogOut,
   Menu,
   Moon,
+  NotebookPen,
   Sun,
   Users,
+  Video,
   Wallet,
   X,
 } from 'lucide-react'
@@ -45,6 +47,11 @@ const NAV = [
   { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
   { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
   { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+  // Phase 17 Step 7 (D-06): homework + lesson uploads. Students and
+  // parents never see these items (sidebar filter below) — their
+  // homework lives on their home pages.
+  { to: '/homework', labelKey: 'homework' as const, icon: NotebookPen },
+  { to: '/lessons', labelKey: 'lessons' as const, icon: Video },
   { to: '/finance', labelKey: 'finance' as const, icon: Wallet },
   { to: '/reports', labelKey: 'reports' as const, icon: FileText },
 ] as const
@@ -202,7 +209,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <span className="block text-xs text-muted">{t.appSubtitle}</span>
         </span>
       </Link>
-      <nav className="flex-1 space-y-1 px-3" aria-label="القائمة الرئيسية">
+      <nav className="flex-1 space-y-1 px-3" aria-label={t.mainMenu}>
         {NAV.map((item) => {
           if (item.labelKey === 'finance' && !canSeeFinance) return null
           // Phase 14: the platform page is SUPER_ADMIN only.
@@ -281,6 +288,8 @@ function BottomNav() {
     { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
     { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
     { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+    // Phase 17 Step 7: homework is a daily teacher destination.
+    { to: '/homework', labelKey: 'homework' as const, icon: NotebookPen },
     { to: '/reports', labelKey: 'reports' as const, icon: FileText },
   ].filter((item) => {
     if (isStudent || isParent) {
@@ -293,7 +302,7 @@ function BottomNav() {
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
-      aria-label="التنقل السريع"
+      aria-label={t.quickNav}
     >
       {items.map((item) => {
         const Icon = item.icon
@@ -348,9 +357,9 @@ function PageTransition({ children }: { children: ReactNode }) {
 }
 
 export default function Layout({ children }: { children?: ReactNode }) {
-  const { t, toggle, lang } = useLang()
+  const { t, toggle } = useLang()
   const { resolved, toggle: toggleTheme } = useTheme()
-  const { user, org, setOrg, logout } = useAuth()
+  const { user, org, setOrg, logout, isStudent, isParent } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -396,8 +405,14 @@ export default function Layout({ children }: { children?: ReactNode }) {
     navigate('/login')
   }
 
+  // Student cinema (redesign): STUDENT/PARENT roles live in the dark
+  // cinematic world — the `student-cinema` token scope flips the whole
+  // shell (sidebar, header, bottom nav, pages) to near-black + Be
+  // Brand red. Admin/teacher roles keep the normal theme.
+  const cinema = isStudent || isParent
+
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className={`flex min-h-screen bg-background ${cinema ? 'student-cinema' : ''}`}>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
@@ -414,7 +429,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <button
               className="absolute end-3 top-3 rounded-lg p-2 text-muted hover:bg-surface-muted"
               onClick={() => setMenuOpen(false)}
-              aria-label="Close menu"
+              aria-label={t.closeMenu}
             >
               <X className="h-5 w-5" />
             </button>
@@ -428,7 +443,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           <button
             className="rounded-lg p-2 text-muted hover:bg-surface-muted lg:hidden"
             onClick={() => setMenuOpen(true)}
-            aria-label="Open menu"
+            aria-label={t.openMenu}
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -458,11 +473,11 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <button
               onClick={() => setPaletteOpen(true)}
               className="flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-muted hover:bg-surface-muted"
-              aria-label="بحث سريع (Ctrl+K)"
+              aria-label={t.quickSearchHint}
             >
               <Search className="h-4 w-4" />
-              <span className="hidden text-xs md:block">بحث سريع</span>
-              <kbd className="hidden rounded-md border border-border bg-surface-muted px-1.5 py-0.5 text-[10px] text-faint md:block">
+              <span className="hidden text-xs md:block">{t.quickSearch}</span>{' '}
+              <kbd className="hidden rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10px] text-muted md:block">
                 Ctrl K
               </kbd>
             </button>
@@ -470,8 +485,8 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <button
               onClick={toggleTheme}
               className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
-              aria-label={resolved === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
-              title={resolved === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+              aria-label={resolved === 'dark' ? t.lightMode : t.darkMode}
+              title={resolved === 'dark' ? t.lightMode : t.darkMode}
             >
               {resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -479,7 +494,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
               onClick={toggle}
               className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text hover:bg-surface-muted"
             >
-              {lang === 'ar' ? 'English' : 'العربية'}
+              {t.language}
             </button>
             <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
             <button
@@ -493,7 +508,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
         </header>
 
         <PageTransition>
-          <ErrorBoundary title="حدث خطأ أثناء عرض هذه الصفحة">
+          <ErrorBoundary title={t.errorPageTitle}>
             {children ?? <Outlet />}
           </ErrorBoundary>
         </PageTransition>
