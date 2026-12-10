@@ -49,6 +49,31 @@ class UpdateOrganizationRequest(BaseModel):
     settings: dict | None = None
 
 
+class OrgGradePrice(BaseModel):
+    # The org's own override for this grade, in integer piasters;
+    # None means "use the platform default grade-plan price".
+    override_piasters: int | None
+    effective_piasters: int
+    # "org_override" or "platform_default".
+    source: str
+
+
+class OrgPricingOut(BaseModel):
+    organization_id: uuid.UUID
+    prices: dict[str, OrgGradePrice]
+
+
+class UpdateOrgPricingRequest(BaseModel):
+    # Phase 17 Step 1b: per-grade override prices in integer
+    # piasters. Only the grades present in the request change;
+    # an explicit null CLEARS that grade's override back to the
+    # platform default. The router passes model_fields_set so the
+    # service can tell "omitted" from "explicitly cleared".
+    price_prep1_piasters: int | None = None
+    price_prep2_piasters: int | None = None
+    price_prep3_piasters: int | None = None
+
+
 class AddMemberRequest(BaseModel):
     email: str
     role: str
@@ -138,6 +163,46 @@ async def update_organization(
         phone=payload.phone,
         address=payload.address,
         settings=payload.settings,
+    )
+
+
+# --- per-grade prices (Phase 17 Step 1b) ------------------------------------
+# ORG_OWNER / ADMIN only (enforced in the service: teachers,
+# assistants, students, parents and cross-org callers get a generic
+# 403). Prices are the org's own business decision — 130/150 EGP
+# are the platform defaults, not fixed global prices.
+
+@router.get("/{organization_id}/pricing", response_model=OrgPricingOut)
+async def get_org_pricing(
+    organization_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await org_service.get_org_pricing(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@router.patch("/{organization_id}/pricing", response_model=OrgPricingOut)
+async def update_org_pricing(
+    organization_id: uuid.UUID,
+    payload: UpdateOrgPricingRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    # Only the grades the caller actually sent change; an explicit
+    # null clears that grade's override. model_fields_set is how
+    # "omitted" is told apart from "explicitly null".
+    prices = {
+        grade: getattr(payload, f"price_{grade}_piasters")
+        for grade in ("prep1", "prep2", "prep3")
+        if f"price_{grade}_piasters" in payload.model_fields_set
+    }
+    return await org_service.update_org_pricing(
+        session,
+        user=user,
+        organization_id=organization_id,
+        prices=prices,
     )
 
 
