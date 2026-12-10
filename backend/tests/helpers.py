@@ -4,12 +4,50 @@ All helpers use the real test database (the session fixture) and real
 Argon2id hashes — nothing is mocked.
 """
 
+import subprocess
 import uuid
+from functools import lru_cache
 
 import httpx
 import pytest
 
-from app.models import Organization, OrganizationMembership, User
+
+@lru_cache(maxsize=None)
+def make_test_video_bytes(duration: int = 2, size: str = "320x240") -> bytes:
+    """A tiny REAL video (ffmpeg testsrc pattern, H.264 MP4) for
+    upload tests. Phase 17 Step 6: uploads are transcoded with
+    ffmpeg at upload time, so fake bytes are rejected (422) — any
+    test that uploads must use a real video. Generated once per
+    process and cached. Requires ffmpeg on PATH (installed in CI
+    and on the dev VM); tests that need it skip when it is absent.
+    """
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-v", "error",
+            "-f", "lavfi",
+            "-i", f"testsrc=duration={duration}:size={size}:rate=15",
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov",
+            "-",
+        ],
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    assert proc.stdout.startswith(b"\x00\x00\x00"), "ffmpeg produced no MP4"
+    return proc.stdout
+
+
+def ffmpeg_available() -> bool:
+    """True when ffmpeg is on PATH (the watermark tests need it)."""
+    import shutil
+
+    return shutil.which("ffmpeg") is not None
+
+from app.models import Branch, Organization, OrganizationMembership, User
 from app.security import (
     hash_password,
     reset_api_rate_limits,
@@ -69,6 +107,29 @@ async def make_org(session, *, name: str = "Org", slug: str | None = None) -> Or
     return org
 
 
+async def make_branch(
+    session,
+    *,
+    org: Organization,
+    name: str = "Main branch",
+    is_default: bool = True,
+    is_active: bool = True,
+) -> Branch:
+    """Phase 17 Step 2: a branch for direct-DB seeding. Students and
+    groups carry a NOT NULL branch_id, so tests that build them
+    directly (not through the API) need one of these first."""
+    branch = Branch(
+        organization_id=org.id,
+        name=name,
+        is_default=is_default,
+        is_active=is_active,
+    )
+    session.add(branch)
+    await session.flush()
+    await session.commit()
+    return branch
+
+
 async def make_member(session, *, org: Organization, user: User, role: str):
     membership = OrganizationMembership(
         organization_id=org.id, user_id=user.id, role=role
@@ -79,12 +140,49 @@ async def make_member(session, *, org: Organization, user: User, role: str):
     return membership
 
 
+def tokens_from_response(response) -> dict:
+    """Parse the token pair out of a login/refresh response's
+    Set-Cookie headers (Phase 17 Step 8, D-03: tokens travel in
+    httpOnly cookies, never in the JSON body)."""
+    from http.cookies import SimpleCookie
+
+    values: dict[str, str] = {}
+    for raw in response.headers.get_list("set-cookie"):
+        jar = SimpleCookie()
+        jar.load(raw)
+        for name, morsel in jar.items():
+            values[name] = morsel.value
+    assert "be-brand-access" in values, "response must set the access cookie"
+    assert "be-brand-refresh" in values, "response must set the refresh cookie"
+    return {
+        "access_token": values["be-brand-access"],
+        "refresh_token": values["be-brand-refresh"],
+        "token_type": "bearer",
+        "expires_in": response.json().get("expires_in", 900),
+    }
+
+
 async def login(client, email: str, password: str = STRONG_PASSWORD) -> dict:
+    """Log in and return the token pair.
+
+    Phase 17 Step 8 (D-03): tokens arrive as httpOnly cookies, never
+    in the JSON body — so they are parsed out of the Set-Cookie
+    headers here. The client's cookie jar is then CLEARED: tests
+    authenticate explicitly via auth_headers(), and ambient cookies
+    would otherwise make an "anonymous" call later in the same test
+    authenticated by accident (a test asserting 401 would pass for
+    the wrong reason — or fail for the wrong reason).
+    """
     response = await client.post(
         "/api/v1/auth/login", json={"email": email, "password": password}
     )
     assert response.status_code == 200, response.text
-    return response.json()
+    body = response.json()
+    assert "access_token" not in body, "login body must not carry a token"
+    assert "refresh_token" not in body, "login body must not carry a token"
+    tokens = tokens_from_response(response)
+    client.cookies.clear()
+    return tokens
 
 
 def auth_headers(tokens: dict) -> dict:
