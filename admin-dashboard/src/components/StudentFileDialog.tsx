@@ -30,9 +30,10 @@ import {
 import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
 import { fmt, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
+import { resolvePhotoUrl } from '../lib/phase20a'
 import { whatsappShareUrl, whatsappUrl } from '../lib/whatsapp'
 import { api, qs } from '../lib/api'
-import type { Group, Page } from '../lib/types'
+import type { Group, Guardian, Page } from '../lib/types'
 import { transferStudent } from '../lib/phase19'
 import {
   createInvite,
@@ -55,11 +56,15 @@ export default function StudentFileDialog({
   orgId,
   studentId,
   studentName,
+  photoUrl,
   onClose,
 }: {
   orgId: string
   studentId: string
   studentName: string | null
+  /** Phase 20A: the student's photo (relative endpoint) — shown in
+   *  the file header when present. */
+  photoUrl?: string | null
   onClose: () => void
 }) {
   const { t, lang } = useLang()
@@ -72,6 +77,10 @@ export default function StudentFileDialog({
   const [inviteGroupId, setInviteGroupId] = useState('')
   const [invite, setInvite] = useState<StudentInvite | null>(null)
   const [busy, setBusy] = useState(false)
+  // Phase 20A: linked parents — the file is the whole student in
+  // one place, so it shows the guardians too (same endpoint as the
+  // Students page detail dialog). A failure leaves an empty list.
+  const [guardians, setGuardians] = useState<Guardian[]>([])
   // Phase 19: transfer to another group — one tap, code stays the same.
   const [showTransfer, setShowTransfer] = useState(false)
   const [allGroups, setAllGroups] = useState<Group[]>([])
@@ -90,6 +99,14 @@ export default function StudentFileDialog({
       setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
+    }
+    try {
+      const data = await api<Guardian[]>(
+        `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
+      )
+      setGuardians(data)
+    } catch {
+      setGuardians([])
     }
   }, [orgId, studentId])
 
@@ -251,8 +268,18 @@ export default function StudentFileDialog({
           <ErrorBox message={error} onRetry={() => void load()} />
         ) : file && student ? (
           <div className="space-y-5">
-            {/* Header actions: parent WhatsApp + groups */}
+            {/* Header actions: photo, parent WhatsApp + groups */}
             <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const photo = resolvePhotoUrl(photoUrl ?? student?.photo_url)
+                return photo ? (
+                  <img
+                    src={photo}
+                    alt=""
+                    className="h-12 w-12 rounded-full object-cover"
+                  />
+                ) : null
+              })()}
               {parentWa ? (
                 <a href={parentWa} target="_blank" rel="noreferrer">
                   <Button variant="secondary">
@@ -558,6 +585,26 @@ export default function StudentFileDialog({
         ) : (
           <EmptyState />
         )}
+
+        {/* Linked parents (Phase 20A) — the file holds everything
+            about the student, including guardians. Rendered outside
+            the file-loading gate so the section is present as soon
+            as the dialog opens (the list itself fills in when its
+            own fetch returns; a failed fetch leaves it empty). */}
+        <Card className="mt-5 p-4">
+          <h3 className="mb-2 font-semibold text-text">{t.guardiansTitle}</h3>
+          {guardians.length > 0 ? (
+            <ul className="space-y-1 text-sm text-muted">
+              {guardians.map((g) => (
+                <li key={g.parent_user_id}>
+                  {g.parent_full_name ?? g.parent_email ?? g.parent_user_id}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-faint">{t.noGuardianYet}</p>
+          )}
+        </Card>
       </DialogContent>
     </Dialog>
   )
