@@ -147,10 +147,10 @@ their rows satisfy USING.
 |----|----------|--------|--------------|
 | D-01 | Medium | CSV formula injection (SEC-API-07 / T11): `export_students_csv` wrote user-controlled fields (`full_name`, `phone`, `parent_phone`, `grade_level`, `notes`) raw into CSV cells. | **FIXED** — `_sanitize_csv_cell` in `core.py` prefixes cells starting with `= + - @` (or tab/CR) with a single quote; 5 formula-name tests (incl. tab-led) in `test_phase15_fixes.py`. |
 | D-02 | Low/Medium | No rate limiting on expensive operations (SEC-API-05): only login was limited; import/export/reports/audit/upload had none. | **FIXED** — in-memory per-user limiter in `security.py` (60/min per operation), `rate_limit_dependency` in `auth.py`, wired on 6 endpoints (import/export students, student/group report, audit-logs, video upload); unit + HTTP tests (61st export → 429). Single-process only — a distributed limiter (Redis) is a later phase. |
-| D-03 | Low | JWTs stored in localStorage — XSS would expose tokens. Mitigation exists (no `dangerouslySetInnerHTML`, React auto-escaping). | **OPEN (accepted risk)** — httpOnly cookies + CSRF is a Phase 16 hardening item. |
+| D-03 | Low | JWTs stored in localStorage — XSS would expose tokens. Mitigation exists (no `dangerouslySetInnerHTML`, React auto-escaping). | **FIXED — Phase 17 Step 8 (2026-12-10, local only, NOT pushed)** — httpOnly cookies + CSRF (double-submit): login/refresh return no token in any JSON body, the access (15 min) + refresh (30 days) tokens travel only in httpOnly cookies, writes need the `X-CSRF-Token` header when cookie-authenticated, header auth still works for non-browser clients (dual support). See `docs/PHASE17_STEP8_COOKIES_CSRF.md`. Backend 409 passed + 1 skip, frontend 92 passed (see `docs/PHASE17_STEP8_COOKIES_CSRF.md`). |
 | D-04 | Info | CI runs backend pytest only, no frontend tests. | **OPEN** — parent adds the frontend job via browser (GitHub App has no `workflows` permission). |
-| D-05 | Info | No burned-in ffmpeg watermark (Phase 12 known gap). | **OPEN** — later phase. |
-| D-06 | Info | Homework has no router (Phase 12 known gap). | **OPEN** — needs a phase. |
+| D-05 | Info | No burned-in ffmpeg watermark (Phase 12 known gap). | **FIXED — Phase 17 Step 6** — ffmpeg burns `BE BRAND \| <org-slug>` into the video at upload; see `docs/PHASE17_STEP6_WATERMARK.md`. |
+| D-06 | Info | Homework has no router (Phase 12 known gap). | **FIXED — Phase 17 Step 7** — homework router + lesson-upload UI; see `docs/PHASE17_STEP7_HOMEWORK.md`. |
 | D-07 | — | RLS not enabled (THREAT_MODEL R1). | **FIXED in this phase** — see §2. R1 closed. |
 | D-08 | Low | Password denylist only 15 entries. | **FIXED** — expanded to 38 common >=10-char passwords (`security.py`); parametrized tests + register-endpoint test (422). |
 | B-01 | High | Pooled connections keep the previous request's RLS context (clear without commit is reverted by close's rollback). | **FIXED in this phase** — see §2. |
@@ -158,6 +158,8 @@ their rows satisfy USING.
 
 Counts: **10 defects found, 6 fixed in-phase** (D-01, D-02, D-07, D-08,
 B-01, B-02), **4 open** (D-03 accepted risk, D-04, D-05, D-06).
+Update 2026-12-10 (Phase 17): D-03 FIXED in Step 8, D-05 FIXED in Step 6,
+D-06 FIXED in Step 7 — **9 fixed, 1 open** (D-04 only).
 
 ## 4. Checklist A — backend / platform (read-only audit, owner decision Dec 9, 01:15)
 
