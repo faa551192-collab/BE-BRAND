@@ -31,13 +31,6 @@ const ME_PARENT = {
   memberships: [{ organization_id: ORG_ID, role: 'PARENT' }],
 }
 
-const TOKENS = {
-  access_token: 'access-token',
-  refresh_token: 'refresh-token',
-  token_type: 'bearer',
-  expires_in: 900,
-}
-
 const MY_STUDENT = {
   id: 's1',
   organization_id: ORG_ID,
@@ -191,6 +184,28 @@ const MY_LESSONS = {
   per_page: 20,
 }
 
+const MY_LESSONS_2 = {
+  items: [
+    MY_LESSONS.items[0],
+    {
+      id: 'm2',
+      organization_id: ORG_ID,
+      group_id: 'g1',
+      group_name: 'مجموعة أ',
+      title: 'شرح الوحدة الثانية',
+      mime_type: 'video/mp4',
+      file_size_bytes: 8388608,
+      duration_seconds: 480,
+      created_by: 'user-2',
+      created_at: '2026-12-08T10:00:00Z',
+      updated_at: '2026-12-08T10:00:00Z',
+    },
+  ],
+  total: 2,
+  page: 1,
+  per_page: 20,
+}
+
 const WATCH_URL = {
   watch_url: '/api/v1/stream/eyJ0ZXN0IjoidG9rZW4ifQ.sig',
   expires_in_seconds: 900,
@@ -217,14 +232,16 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function installFetch(
   me: typeof ME_STUDENT | typeof ME_PARENT,
-  opts: { linked?: boolean; children?: typeof MY_STUDENT[] } = {},
+  opts: { linked?: boolean; children?: typeof MY_STUDENT[]; lessons?: typeof MY_LESSONS } = {},
 ) {
   const linked = opts.linked ?? true
   const children = opts.children ?? [MY_STUDENT]
+  const lessons = opts.lessons ?? MY_LESSONS
+  let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
-    if (url.endsWith('/auth/me')) return jsonResponse(me)
+    if (url.endsWith('/auth/login')) { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
+    if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(me) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
     if (url.includes(`/organizations/${ORG_ID}`) && !url.includes('/members')) {
       return jsonResponse(ORG)
     }
@@ -242,7 +259,7 @@ function installFetch(
       return jsonResponse(WATCH_URL)
     }
     if (url.includes('/learning-materials/')) return jsonResponse(MY_LESSONS.items[0])
-    if (url.includes('/learning-materials')) return jsonResponse(MY_LESSONS)
+    if (url.includes('/learning-materials')) return jsonResponse(lessons)
     if (url.includes('/attendance/summary')) return jsonResponse(MY_ATTENDANCE_SUMMARY)
     if (url.includes('/attendance')) return jsonResponse(MY_ATTENDANCE)
     if (url.includes('/exams/summary')) return jsonResponse(MY_GRADE_SUMMARY)
@@ -269,7 +286,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(screen.getByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -309,6 +326,12 @@ describe('student home', () => {
       'href',
       '/watch/m1',
     )
+    // Redesign: the real average (85%) earns the "متفوق" badge; the
+    // streak (2 days) and attendance (67%) earn nothing yet.
+    expect(screen.getByText('متفوق')).toBeInTheDocument()
+    expect(screen.queryByText('سلسلة نارية')).toBeNull()
+    // Redesign: the lesson card shows the real duration (10:00).
+    expect(screen.getByText('10:00')).toBeInTheDocument()
   })
 
   it('shows the not-linked empty state when the student has no linked record', async () => {
@@ -337,6 +360,20 @@ describe('student home', () => {
     // player; the header shows the name a third time).
     const player = screen.getByTestId('lesson-player')
     expect(within(player).getAllByText(/أحمد محمد/)).toHaveLength(2)
+    // Redesign: a single lesson means no "next lesson" step.
+    expect(screen.queryByRole('link', { name: /الدرس التالي/ })).toBeNull()
+  })
+
+  it('offers the next lesson from the real materials list', async () => {
+    installFetch(ME_STUDENT, { lessons: MY_LESSONS_2 })
+    const user = userEvent.setup()
+    render(<App />)
+    await loginAs(user, 'student@example.com')
+    await screen.findByText(/أهلاً يا أحمد/)
+    await user.click(screen.getByRole('link', { name: /شاهد الدرس: شرح الوحدة الأولى/ }))
+    const next = await screen.findByRole('link', { name: /الدرس التالي/ })
+    expect(next).toHaveAttribute('href', '/watch/m2')
+    expect(next).toHaveTextContent('شرح الوحدة الثانية')
   })
 })
 
