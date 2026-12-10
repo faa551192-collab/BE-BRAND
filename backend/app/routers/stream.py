@@ -13,9 +13,10 @@ nosniff, and byte-range support so the <video> element can seek
 without downloading the whole file first. This does not make piracy
 impossible — a determined user can always capture what plays on their
 screen — it makes casual sharing and hot-linking useless, which is the
-requirement. A server-side burned-in watermark (ffmpeg transcode) is
-a later phase; the player shows the student's name as an overlay
-watermark on top of the video.
+requirement. The file streamed here is the ffmpeg-watermarked copy
+(Phase 17 Step 6, D-05): ``BE BRAND | <org-slug>`` is burned into
+the pixels at upload time, and the player also shows the student's
+name as an overlay watermark on top of the video.
 """
 
 import re
