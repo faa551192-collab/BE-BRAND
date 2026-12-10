@@ -48,6 +48,10 @@ class GroupCreateRequest(BaseModel):
     branch_id: uuid.UUID | None = None
     # Phase 18: real weekly schedule.
     schedules: list[ScheduleIn] | None = None
+    # Phase 20A: the group's own per-student price (NULL = org
+    # grade price) and max students (NULL = unlimited).
+    price_piasters: int | None = None
+    capacity: int | None = None
 
 
 class GroupUpdateRequest(BaseModel):
@@ -59,6 +63,9 @@ class GroupUpdateRequest(BaseModel):
     branch_id: uuid.UUID | None = None
     # Phase 18: omitted = no change; [] clears the weekly schedule.
     schedules: list[ScheduleIn] | None = None
+    # Phase 20A: omitted = no change; 0 clears the override/capacity.
+    price_piasters: int | None = None
+    capacity: int | None = None
 
 
 class GroupOut(BaseModel):
@@ -74,6 +81,10 @@ class GroupOut(BaseModel):
     student_count: int = 0
     # Phase 18: real weekly schedule.
     schedules: list[ScheduleOut] = []
+    # Phase 20A: own price override, capacity, resolved price.
+    price_piasters: int | None = None
+    capacity: int | None = None
+    effective_price_piasters: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -95,6 +106,52 @@ class EnrollmentOut(BaseModel):
     full_name: str
     grade_level: str
     enrolled_at: datetime
+
+
+class BulkEnrollmentsRequest(BaseModel):
+    student_ids: list[uuid.UUID]
+
+
+class BulkEnrollSkipped(BaseModel):
+    student_id: str
+    reason: str
+
+
+class BulkEnrollmentsOut(BaseModel):
+    added: list[str] = []
+    skipped: list[BulkEnrollSkipped] = []
+
+
+class GroupSummaryStudent(BaseModel):
+    student_id: uuid.UUID
+    full_name: str | None
+    total_fees: int
+    paid: int
+    remaining: int
+    status: str
+
+
+class GroupSummaryMoney(BaseModel):
+    expected_piasters: int
+    collected_piasters: int
+    remaining_piasters: int
+    paid_students: int
+    unpaid_students: int
+    students: list[GroupSummaryStudent]
+
+
+class GroupSummaryOut(BaseModel):
+    group: GroupOut
+    student_count: int
+    attendance_rate_pct: float | None
+    attendance_total: int
+    present: int
+    absent: int
+    late: int
+    average_percentage: float | None
+    exams_taken: int
+    # Null for callers who may not see money (teachers — Phase 13).
+    money: GroupSummaryMoney | None
 
 
 # --- endpoints -------------------------------------------------------------
@@ -120,6 +177,8 @@ async def create_group(
             if payload.schedules is not None
             else None
         ),
+        price_piasters=payload.price_piasters,
+        capacity=payload.capacity,
     )
     return GroupOut(**group)
 
@@ -191,6 +250,8 @@ async def update_group(
             if payload.schedules is not None
             else None
         ),
+        price_piasters=payload.price_piasters,
+        capacity=payload.capacity,
     )
     return GroupOut(**group)
 
@@ -259,3 +320,46 @@ async def remove_enrollment(
         student_id=student_id,
     )
     return {"status": "ok"}
+
+
+# --- Phase 20A: bulk enroll + group summary -------------------------------
+
+@router.post(
+    "/{group_id}/enrollments/bulk",
+    response_model=BulkEnrollmentsOut,
+    status_code=201,
+)
+async def bulk_add_enrollments(
+    group_id: uuid.UUID,
+    payload: BulkEnrollmentsRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Add many students to a group in one call. Partial success is
+    normal — see the skipped list (already_enrolled, archived,
+    group_full, ...). Capacity is a hard block."""
+    result = await core_service.bulk_add_enrollments(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        student_ids=payload.student_ids,
+    )
+    return BulkEnrollmentsOut(**result)
+
+
+@router.get("/{group_id}/summary", response_model=GroupSummaryOut)
+async def group_summary(
+    group_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """The group on one click: attendance rate, average grade, and
+    money for this group only (who paid / who did not). The money
+    section is null for teachers (Phase 13 — no financial data)."""
+    summary = await core_service.group_summary(
+        session, user=user, organization_id=organization_id, group_id=group_id
+    )
+    return GroupSummaryOut(**summary)
