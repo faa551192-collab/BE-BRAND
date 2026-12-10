@@ -14,6 +14,7 @@ from app.models import Group, GroupEnrollment, Student
 from tests.helpers import (
     auth_headers,
     client,  # noqa: F401  (fixture)
+    make_branch,
     org_with_roles,
 )
 
@@ -48,9 +49,12 @@ async def test_attendance_summary_paginates_in_sql(client, session):
     org = data["org"]
     owner = data["users"]["ORGANIZATION_OWNER"]
     teacher = data["users"]["TEACHER"]
+    # Phase 17 Step 2: groups/students carry a NOT NULL branch_id.
+    branch = await make_branch(session, org=org)
     group = Group(
         id=uuid.uuid4(),
         organization_id=org.id,
+        branch_id=branch.id,
         name="G-Pagination",
         grade_level="prep1",
         teacher_user_id=teacher.id,
@@ -61,6 +65,7 @@ async def test_attendance_summary_paginates_in_sql(client, session):
         s = Student(
             id=uuid.uuid4(),
             organization_id=org.id,
+            branch_id=branch.id,
             full_name=f"Page Student {i}",
             grade_level="prep1",
         )
@@ -100,9 +105,12 @@ async def test_grades_summary_paginates_in_sql(client, session):
     org = data["org"]
     owner = data["users"]["ORGANIZATION_OWNER"]
     teacher = data["users"]["TEACHER"]
+    # Phase 17 Step 2: groups/students carry a NOT NULL branch_id.
+    branch = await make_branch(session, org=org)
     group = Group(
         id=uuid.uuid4(),
         organization_id=org.id,
+        branch_id=branch.id,
         name="G-Grades-Page",
         grade_level="prep2",
         teacher_user_id=teacher.id,
@@ -113,6 +121,7 @@ async def test_grades_summary_paginates_in_sql(client, session):
         s = Student(
             id=uuid.uuid4(),
             organization_id=org.id,
+            branch_id=branch.id,
             full_name=f"Grade Page Student {i}",
             grade_level="prep2",
         )
