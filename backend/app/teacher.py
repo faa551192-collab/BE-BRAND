@@ -108,9 +108,13 @@ async def _fee_balances(
     session: AsyncSession,
     organization_id: uuid.UUID,
     student_ids: set[uuid.UUID] | None,
-) -> list[tuple[Fee, int]]:
-    """(fee, paid) for the scope's fees, newest due first."""
-    base, _paid_col = core_service._fees_paid_query(organization_id)
+) -> list[tuple[Fee, int, int]]:
+    """(fee, paid, waived) for the scope's fees, newest due first.
+    Phase 20A: a waiver reduces what is owed (it is not money
+    collected), so it travels as its own column."""
+    base, _paid_col, _waived_col = core_service._fees_paid_query(
+        organization_id
+    )
     if student_ids is not None:
         base = base.where(Fee.student_id.in_(student_ids))
     rows = (
@@ -118,7 +122,7 @@ async def _fee_balances(
             base.order_by(Fee.due_date.asc().nulls_last(), Fee.created_at.desc())
         )
     ).all()
-    return [(row[0], int(row[1])) for row in rows]
+    return [(row[0], int(row[1]), int(row[2])) for row in rows]
 
 
 async def _business_overview(
@@ -133,15 +137,17 @@ async def _business_overview(
     both — documented; the common case is one group per student, where
     the per-group rows sum exactly to the org totals)."""
     balances = await _fee_balances(session, organization_id, student_ids)
-    expected = sum(f.amount for f, _ in balances)
+    expected = sum(f.amount for f, _, _ in balances)
     collected = sum(
-        p for f, p in balances
-    )  # net payments (reversals are negative rows)
-    remaining = sum(max(f.amount - p, 0) for f, p in balances)
+        p for f, p, _ in balances
+    )  # net payments (reversals are negative rows; waivers excluded)
+    # Phase 20A: remaining subtracts waivers too — a waived fee is
+    # settled, not still owed.
+    remaining = sum(max(f.amount - p - w, 0) for f, p, w in balances)
     per_student_balance: dict[uuid.UUID, int] = {}
     per_student_due: dict[uuid.UUID, date | None] = {}
-    for fee, paid in balances:
-        balance = fee.amount - paid
+    for fee, paid, waived in balances:
+        balance = fee.amount - paid - waived
         per_student_balance[fee.student_id] = (
             per_student_balance.get(fee.student_id, 0) + balance
         )
@@ -193,14 +199,14 @@ async def _business_overview(
         if student_ids is not None:
             enrolled &= student_ids
         g_expected = sum(
-            f.amount for f, _ in balances if f.student_id in enrolled
+            f.amount for f, _, _ in balances if f.student_id in enrolled
         )
         g_collected = sum(
-            p for f, p in balances if f.student_id in enrolled
+            p for f, p, _ in balances if f.student_id in enrolled
         )
         g_remaining = sum(
-            max(f.amount - p, 0)
-            for f, p in balances
+            max(f.amount - p - w, 0)
+            for f, p, w in balances
             if f.student_id in enrolled
         )
         g_paid = sum(
@@ -345,8 +351,8 @@ async def _late_payers(
     """Fees past due with a balance left, most overdue first."""
     balances = await _fee_balances(session, organization_id, student_ids)
     per_student: dict[uuid.UUID, dict] = {}
-    for fee, paid in balances:
-        balance = fee.amount - paid
+    for fee, paid, waived in balances:
+        balance = fee.amount - paid - waived
         if balance <= 0 or fee.due_date is None or fee.due_date >= today:
             continue
         days = (today - fee.due_date).days
@@ -920,6 +926,12 @@ async def get_student_file(
                 "grade": sub.grade,
                 "total_marks": hw.total_marks,
                 "feedback": sub.feedback,
+                # Phase 20C: a file submission is still the same row,
+                # so its grade still lands in the student file — the
+                # file itself is flagged here (opened from Homework).
+                "file_available": sub.file_storage_key is not None,
+                "file_mime_type": sub.file_mime_type,
+                "file_original_name": sub.file_original_name,
             }
             for sub, hw in subs_rows
         ],
@@ -954,7 +966,9 @@ async def _student_file_fees(
         if job not in ("fees", "all"):
             return []
     if role == "TEACHER":
-        base, _paid_col = core_service._fees_paid_query(organization_id)
+        base, _paid_col, _waived_col = core_service._fees_paid_query(
+            organization_id
+        )
         rows = (
             await session.execute(
                 base.where(Fee.student_id == student.id)
@@ -963,8 +977,10 @@ async def _student_file_fees(
             )
         ).all()
         return [
-            core_service._fee_out(fee, int(paid), student.full_name)
-            for fee, paid in rows
+            core_service._fee_out(
+                fee, int(paid), student.full_name, int(waived)
+            )
+            for fee, paid, waived in rows
         ]
     fees_rows, _ = await core_service.list_fees(
         session,
