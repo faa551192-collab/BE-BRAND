@@ -54,9 +54,11 @@ evaluated for assistants):
   is readable by that teacher only once enrolled in one of their groups.
 """
 
+import asyncio
 import csv
 import io
-import os
+import logging
+import shutil
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -68,35 +70,44 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
 from app.auth import super_admin_has_support
+from app.branches import resolve_branch_id
 from app.config import settings
 from app.errors import ApiError
 from app.models import (
     AttendanceRecord,
     AuditLog,
+    Branch,
     Exam,
     ExamResult,
     Fee,
     Group,
     GroupEnrollment,
     GuardianLink,
+    Homework,
+    HomeworkSubmission,
     LearningMaterial,
     Notification,
     NotificationPreference,
+    Organization,
     OrganizationMembership,
     Payment,
     PaymentIntent,
     Student,
     StudentLink,
     User,
+    WebhookEvent,
 )
 from app.payment_gateways import GatewayError, get_payment_gateway
 from app.signed_urls import sign_watch_token
 from app.subscriptions import (
     check_limit,
+    org_grade_price_piasters,
     require_growth_allowed,
     require_writes_allowed,
 )
 from app.tenancy import load_org_row, require_org_member, scoped_select
+
+logger = logging.getLogger("bebrand.core")
 
 GRADE_LEVELS = {"prep1", "prep2", "prep3"}
 
@@ -361,9 +372,12 @@ def _student_out(student: Student) -> dict:
     return {
         "id": student.id,
         "organization_id": student.organization_id,
+        "branch_id": student.branch_id,
         "full_name": student.full_name,
         "phone": student.phone,
         "parent_phone": student.parent_phone,
+        # Phase 17 Step 3: consent for WhatsApp to parent_phone.
+        "parent_whatsapp_opted_in": student.parent_whatsapp_opted_in,
         "grade_level": student.grade_level,
         "notes": student.notes,
         "created_at": student.created_at,
@@ -375,6 +389,7 @@ def _group_out(group: Group, student_count: int = 0) -> dict:
     return {
         "id": group.id,
         "organization_id": group.organization_id,
+        "branch_id": group.branch_id,
         "teacher_user_id": group.teacher_user_id,
         "name": group.name,
         "grade_level": group.grade_level,
@@ -397,9 +412,16 @@ async def create_student(
     phone: str | None = None,
     parent_phone: str | None = None,
     notes: str | None = None,
+    branch_id: uuid.UUID | None = None,
+    # Phase 17 Step 3: consent for WhatsApp to parent_phone (the
+    # bare number on the student row belongs to no user account).
+    parent_whatsapp_opted_in: bool = False,
 ) -> Student:
     """ORG_OWNER / ADMIN / TEACHER (matrix). A teacher's created student is
-    readable by them only once enrolled in one of their groups."""
+    readable by them only once enrolled in one of their groups.
+    Phase 17 Step 2: `branch_id` defaults to the org's default branch
+    (resolve_branch_id); a branch from another org is a 403, a
+    deactivated branch a 422."""
     role = await _resolve_role(session, user, organization_id)
     if role not in _CREATE_STUDENT_ROLES:
         raise ApiError(
@@ -410,12 +432,17 @@ async def create_student(
     # Phase 14: growth gate + student limit for the plan.
     await require_growth_allowed(session, organization_id)
     await check_limit(session, organization_id, "students")
+    resolved_branch_id = await resolve_branch_id(
+        session, organization_id, branch_id
+    )
     student = Student(
         organization_id=organization_id,
+        branch_id=resolved_branch_id,
         full_name=_validate_name(full_name),
         grade_level=_validate_grade(grade_level),
         phone=phone.strip() if phone else None,
         parent_phone=parent_phone.strip() if parent_phone else None,
+        parent_whatsapp_opted_in=bool(parent_whatsapp_opted_in),
         notes=notes.strip() if notes else None,
     )
     session.add(student)
@@ -442,6 +469,7 @@ async def list_students(
     q: str | None = None,
     grade_level: str | None = None,
     group_id: uuid.UUID | None = None,
+    branch_id: uuid.UUID | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[Student], int]:
@@ -449,13 +477,19 @@ async def list_students(
     OWNER/ADMIN see all; TEACHER sees own-group students; ASSISTANT sees
     the org (documented scope clarification); PARENT sees only their
     linked children; STUDENT sees only their own linked record
-    (Phase 12 — a student with no link has no resolvable scope)."""
+    (Phase 12 — a student with no link has no resolvable scope).
+    Phase 17 Step 2: `branch_id` filters to one branch of this org
+    (a branch from another org is a 403 via load_org_row)."""
     role = await _resolve_role(session, user, organization_id)
     stmt = scoped_select(Student, organization_id)
     if grade_level is not None:
         stmt = stmt.where(Student.grade_level == _validate_grade(grade_level))
     if q:
         stmt = stmt.where(Student.full_name.ilike(f"%{q.strip()}%"))
+    if branch_id is not None:
+        # The filter branch must belong to this org (403 otherwise).
+        await load_org_row(session, Branch, branch_id, organization_id)
+        stmt = stmt.where(Student.branch_id == branch_id)
     if group_id is not None:
         # The filter group must belong to this org (403 otherwise).
         await load_org_row(session, Group, group_id, organization_id)
@@ -527,8 +561,15 @@ async def update_student(
     parent_phone: str | None = None,
     grade_level: str | None = None,
     notes: str | None = None,
+    branch_id: uuid.UUID | None = None,
+    # Phase 17 Step 3: None = no change (like the other fields).
+    parent_whatsapp_opted_in: bool | None = None,
 ) -> Student:
-    """ORG_OWNER / ADMIN / TEACHER (own groups only)."""
+    """ORG_OWNER / ADMIN / TEACHER (own groups only). Phase 17 Step 2:
+    `branch_id` moves the student to another branch of the same org
+    (cross-org branch: 403; deactivated branch: 422). None means
+    "no change" — a student always has a branch, it can never be
+    cleared."""
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     await _student_access(
@@ -546,10 +587,30 @@ async def update_student(
         student.phone = phone.strip() or None
     if parent_phone is not None:
         student.parent_phone = parent_phone.strip() or None
+    if parent_whatsapp_opted_in is not None:
+        student.parent_whatsapp_opted_in = bool(
+            parent_whatsapp_opted_in
+        )
     if grade_level is not None:
         student.grade_level = _validate_grade(grade_level)
     if notes is not None:
         student.notes = notes.strip() or None
+    if branch_id is not None and branch_id != student.branch_id:
+        # Branch moves are OWNER/ADMIN only (same rule as moving a
+        # group): a teacher updates a student's details, not which
+        # branch they belong to. Sending the student's current branch
+        # is a no-op, not a move.
+        role = await _resolve_role(session, user, organization_id)
+        if role not in _MANAGE_ROLES:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Only the organization owner or an admin can move "
+                "a student to another branch.",
+            )
+        student.branch_id = await resolve_branch_id(
+            session, organization_id, branch_id
+        )
     await log_audit(
         session,
         action="student.updated",
@@ -760,10 +821,14 @@ async def create_group(
     grade_level: str,
     teacher_user_id: uuid.UUID | None = None,
     schedule_note: str | None = None,
+    branch_id: uuid.UUID | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER. A teacher creates only their own
     groups (teacher_user_id is forced to the caller); OWNER/ADMIN may
-    assign any TEACHER member of the org, or leave it unassigned."""
+    assign any TEACHER member of the org, or leave it unassigned.
+    Phase 17 Step 2: `branch_id` defaults to the org's default branch
+    (resolve_branch_id); a branch from another org is a 403, a
+    deactivated branch a 422."""
     role = await _resolve_role(session, user, organization_id)
     if role not in _CREATE_GROUP_ROLES:
         raise ApiError(
@@ -801,8 +866,12 @@ async def create_group(
     # Phase 14: growth gate + group limit for the plan.
     await require_growth_allowed(session, organization_id)
     await check_limit(session, organization_id, "groups")
+    resolved_branch_id = await resolve_branch_id(
+        session, organization_id, branch_id
+    )
     group = Group(
         organization_id=organization_id,
+        branch_id=resolved_branch_id,
         teacher_user_id=teacher_user_id,
         name=_validate_name(name, "name"),
         grade_level=_validate_grade(grade_level),
@@ -832,13 +901,16 @@ async def list_groups(
     q: str | None = None,
     grade_level: str | None = None,
     teacher_user_id: uuid.UUID | None = None,
+    branch_id: uuid.UUID | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
     """OWNER/ADMIN see all; TEACHER sees only their own groups; ASSISTANT
     sees the org read-only (documented scope clarification); PARENT sees
     groups containing a linked child; STUDENT sees groups they are
-    enrolled in (Phase 12)."""
+    enrolled in (Phase 12). Phase 17 Step 2: `branch_id` filters to
+    one branch of this org (a branch from another org is a 403 via
+    load_org_row)."""
     role = await _resolve_role(session, user, organization_id)
     stmt = scoped_select(Group, organization_id)
     if grade_level is not None:
@@ -847,6 +919,10 @@ async def list_groups(
         stmt = stmt.where(Group.name.ilike(f"%{q.strip()}%"))
     if teacher_user_id is not None:
         stmt = stmt.where(Group.teacher_user_id == teacher_user_id)
+    if branch_id is not None:
+        # The filter branch must belong to this org (403 otherwise).
+        await load_org_row(session, Branch, branch_id, organization_id)
+        stmt = stmt.where(Group.branch_id == branch_id)
     if role in _MANAGE_ROLES or role == "ASSISTANT":
         pass  # org-wide
     elif role == "TEACHER":
@@ -917,9 +993,14 @@ async def update_group(
     grade_level: str | None = None,
     teacher_user_id: uuid.UUID | None = None,
     schedule_note: str | None = None,
+    branch_id: uuid.UUID | None = None,
 ) -> Group:
     """ORG_OWNER / ADMIN / TEACHER (own groups). Only OWNER/ADMIN may
-    reassign the teacher; a teacher updates name/grade/schedule only."""
+    reassign the teacher; a teacher updates name/grade/schedule only.
+    Phase 17 Step 2: `branch_id` moves the group to another branch of
+    the same org (cross-org branch: 403; deactivated branch: 422).
+    A teacher may not move a group to another branch — same rule as
+    reassigning the teacher: branch moves are OWNER/ADMIN only."""
     group = await load_org_row(session, Group, group_id, organization_id)
     _check_not_deleted(group, "Group")
     role = await _resolve_role(session, user, organization_id)
@@ -935,6 +1016,12 @@ async def update_group(
                 403,
                 "forbidden",
                 "Teachers cannot reassign a group.",
+            )
+        if branch_id is not None and branch_id != group.branch_id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Teachers cannot move a group to another branch.",
             )
     elif role not in _MANAGE_ROLES:
         raise ApiError(
@@ -970,6 +1057,14 @@ async def update_group(
         group.teacher_user_id = teacher_user_id
     if schedule_note is not None:
         group.schedule_note = schedule_note.strip() or None
+    if (
+        branch_id is not None
+        and role in _MANAGE_ROLES
+        and branch_id != group.branch_id
+    ):
+        group.branch_id = await resolve_branch_id(
+            session, organization_id, branch_id
+        )
     await log_audit(
         session,
         action="group.updated",
@@ -1370,10 +1465,16 @@ async def import_students(
     # Phase 14: growth gate + student limit for the whole file.
     await require_growth_allowed(session, organization_id)
     await check_limit(session, organization_id, "students", additional=len(cleaned))
+    # Phase 17 Step 2: the import file has no branch column — every
+    # imported student lands on the org's default branch.
+    default_branch_id = await resolve_branch_id(
+        session, organization_id, None
+    )
     created: list[Student] = []
     for item in cleaned:
         student = Student(
             organization_id=organization_id,
+            branch_id=default_branch_id,
             full_name=item["full_name"],
             grade_level=item["grade_level"],
             phone=item["phone"],
@@ -2214,6 +2315,10 @@ async def attendance_summary(
 
 # NUMERIC(8,2): at most 999999.99, at most 2 decimal places.
 _MAX_MARKS = Decimal("999999.99")
+
+# Sentinel for "field absent from a PATCH payload" (distinct from an
+# explicit null, which clears the field). Used by update_homework.
+_UNSET: object = object()
 
 
 def _to_decimal(value) -> Decimal:
@@ -3222,6 +3327,766 @@ async def grades_summary(
 
 
 
+# --- homework (Phase 17 Step 7, D-06) ---------------------------------------
+
+_HOMEWORK_STATUSES = {"pending", "submitted", "graded"}
+_MAX_HOMEWORK_TEXT = 10000
+_MAX_HOMEWORK_DESCRIPTION = 5000
+
+
+def _validate_homework_due_date(due_date: date | None) -> date | None:
+    """A due date, when given, must be today or later — a homework
+    that is already overdue at creation is a data-entry mistake, not
+    a real assignment. (Exams carry no such rule; homework does,
+    because the due date drives the student's submit window.)"""
+    if due_date is None:
+        return None
+    if due_date < date.today():
+        raise ApiError(
+            422,
+            "validation_error",
+            "due_date must be today or in the future.",
+        )
+    return due_date
+
+
+def _validate_homework_text(value: str, field: str, max_len: int) -> str:
+    text = value.strip()
+    if not text:
+        raise ApiError(
+            422, "validation_error", f"{field} must not be empty."
+        )
+    if len(text) > max_len:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"{field} must be at most {max_len} characters.",
+        )
+    return text
+
+
+async def _homework_write_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> None:
+    """Who may create homework (API_SPECIFICATION.md §2 Homework):
+    OWNER/ADMIN, the group's own teacher, or an assistant. The spec
+    grants assistants creation for their "own groups"; the schema has
+    no assistant↔group link (Phase 6 scope clarification), so an
+    assistant creates org-wide — the same reading as attendance
+    recording. Assistants may NOT update, delete or grade homework
+    (see _homework_manage_scope — the exam pattern: assistants record
+    but never correct or grade)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER" and group.teacher_user_id == user.id:
+        return
+    if role == "ASSISTANT":
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to create homework for this group.",
+    )
+
+
+async def _homework_manage_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> None:
+    """Who may update/delete a homework or grade a submission:
+    OWNER/ADMIN or the group's own teacher. Assistants may create
+    homework but never change it or grade it (exam pattern)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER" and group.teacher_user_id == user.id:
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to manage homework for this group.",
+    )
+
+
+async def _homework_read_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group | None = None,
+    student: Student | None = None,
+    strict_group: bool = False,
+) -> None:
+    """Role check for reading homework and submissions. Mirrors
+    _exam_read_scope, minus the organization-wide case: a homework
+    always belongs to exactly one group (group_id NOT NULL), so there
+    is no org-wide homework to fall back to. Branch scoping needs no
+    extra logic — a homework belongs to a group, the group carries
+    branch_id (Phase 17 Step 2), and the group check below is the
+    branch check: a teacher of branch A's group cannot touch branch
+    B's homework because they cannot touch branch B's group."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return
+    if role == "TEACHER":
+        if group is not None:
+            if group.teacher_user_id == user.id:
+                return
+        elif student is not None:
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        else:
+            # No filter pinned: the list query restricts to the
+            # teacher's own groups itself.
+            return
+    elif role == "PARENT":
+        if student is not None:
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        elif group is not None:
+            if strict_group:
+                allowed = await _parent_group_ids(
+                    session, organization_id, user.id
+                )
+                if group.id in allowed:
+                    return
+            else:
+                # List endpoints: the query restricts to the parent's
+                # linked children itself (empty list, not 403).
+                return
+        else:
+            return
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if student is not None:
+            if linked is not None and student.id == linked:
+                return
+        elif group is not None:
+            if strict_group:
+                if linked is not None:
+                    enrolled = await _student_group_ids(
+                        session, organization_id, linked
+                    )
+                    if group.id in enrolled:
+                        return
+            else:
+                return
+        else:
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to read homework.",
+    )
+
+
+def _homework_out(
+    homework: Homework, group_name: str | None = None
+) -> dict:
+    return {
+        "id": homework.id,
+        "organization_id": homework.organization_id,
+        "group_id": homework.group_id,
+        "group_name": group_name,
+        "title": homework.title,
+        "description": homework.description,
+        "due_date": homework.due_date,
+        "total_marks": homework.total_marks,
+        "created_by": homework.created_by,
+        "created_at": homework.created_at,
+        "updated_at": homework.updated_at,
+    }
+
+
+def _submission_out(
+    row: HomeworkSubmission, student_name: str | None = None
+) -> dict:
+    return {
+        "id": row.id,
+        "organization_id": row.organization_id,
+        "homework_id": row.homework_id,
+        "student_id": row.student_id,
+        "student_name": student_name,
+        "status": row.status,
+        "content": row.content,
+        "grade": row.grade,
+        "feedback": row.feedback,
+        "graded_by": row.graded_by,
+        "graded_at": row.graded_at,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+async def _homework_names(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    homeworks: list[Homework],
+) -> dict:
+    """Batch-load group display names for a page of homework."""
+    group_ids = {h.group_id for h in homeworks}
+    if not group_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Group.id, Group.name).where(
+                Group.organization_id == organization_id,
+                Group.id.in_(group_ids),
+            )
+        )
+    ).all()
+    return {row[0]: row[1] for row in rows}
+
+
+async def _homework_group(
+    session: AsyncSession, organization_id: uuid.UUID, homework: Homework
+) -> Group:
+    group = await load_org_row(
+        session, Group, homework.group_id, organization_id
+    )
+    _check_not_deleted(group, "Group")
+    return group
+
+
+async def create_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    title: str,
+    description: str | None,
+    due_date: date | None,
+    total_marks,
+) -> dict:
+    """Create a homework for one group (POST /homework,
+    API_SPECIFICATION.md §2 Homework). OWNER/ADMIN, the group's own
+    teacher, or an assistant. The group's enrolled students (and
+    their parents) are notified, as with exam creation."""
+    title = _validate_name(title, "title")
+    if description is not None:
+        description = description.strip() or None
+        if description is not None and len(description) > _MAX_HOMEWORK_DESCRIPTION:
+            raise ApiError(
+                422,
+                "validation_error",
+                "description must be at most "
+                f"{_MAX_HOMEWORK_DESCRIPTION} characters.",
+            )
+    due = _validate_homework_due_date(due_date)
+    total = _validate_total_marks(total_marks)
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _homework_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    homework = Homework(
+        organization_id=organization_id,
+        group_id=group.id,
+        title=title,
+        description=description,
+        due_date=due,
+        total_marks=total,
+        created_by=user.id,
+    )
+    session.add(homework)
+    await session.flush()
+    await log_audit(
+        session,
+        action="homework.created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework",
+        target_id=homework.id,
+        details={
+            "group_id": str(group.id),
+            "title": title,
+            "total_marks": str(total),
+        },
+    )
+    for sid in await _enrolled_student_ids(
+        session, organization_id, group.id
+    ):
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=sid,
+            type="homework_created",
+            title=f"واجب جديد — {title}",
+            body=(
+                f"تم تحديد واجب {title}"
+                f" لمجموعة {group.name}"
+                + (f" — التسليم قبل {due}." if due is not None else ".")
+            ),
+            entity_type="homework",
+            entity_id=homework.id,
+        )
+    await session.commit()
+    await session.refresh(homework)
+    group_names = await _homework_names(session, organization_id, [homework])
+    return _homework_out(homework, group_names.get(homework.group_id))
+
+
+async def list_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read (GET /homework). TEACHER sees their own
+    groups' homework; ASSISTANT reads org-wide; PARENT sees homework
+    of groups containing a linked child; STUDENT sees homework of
+    groups they are enrolled in (Phase 12)."""
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    await _homework_read_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    stmt = scoped_select(Homework, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(Homework.group_id == group_id)
+    elif role == "TEACHER":
+        own_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        if not own_groups:
+            return [], 0
+        stmt = stmt.where(Homework.group_id.in_(own_groups))
+    elif role == "PARENT":
+        allowed_groups = await _parent_group_ids(
+            session, organization_id, user.id
+        )
+        if not allowed_groups:
+            return [], 0
+        stmt = stmt.where(Homework.group_id.in_(allowed_groups))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        own_groups = await _student_group_ids(
+            session, organization_id, linked
+        )
+        if not own_groups:
+            return [], 0
+        stmt = stmt.where(Homework.group_id.in_(own_groups))
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(
+                Homework.due_date.asc().nulls_last(),
+                Homework.created_at.desc(),
+            )
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    homeworks = list(rows)
+    group_names = await _homework_names(session, organization_id, homeworks)
+    return [
+        _homework_out(h, group_names.get(h.group_id)) for h in homeworks
+    ], total
+
+
+async def get_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+) -> dict:
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    group_names = await _homework_names(session, organization_id, [homework])
+    return _homework_out(homework, group_names.get(homework.group_id))
+
+
+async def update_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    title=_UNSET,
+    description=_UNSET,
+    due_date=_UNSET,
+    total_marks=_UNSET,
+) -> dict:
+    """Update a homework (PATCH /homework/{id}). OWNER/ADMIN or the
+    group's own teacher. Only the fields present in the payload
+    change; an explicit null clears description/due_date. (Fields
+    default to the _UNSET sentinel so "absent" and "null" stay
+    distinct — the router passes only the keys the client sent.)"""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    if title is not _UNSET:
+        if title is None:
+            raise ApiError(
+                422, "validation_error", "title must not be empty."
+            )
+        homework.title = _validate_name(title, "title")
+    if description is not _UNSET:
+        cleaned = description.strip() or None if description is not None else None
+        if cleaned is not None and len(cleaned) > _MAX_HOMEWORK_DESCRIPTION:
+            raise ApiError(
+                422,
+                "validation_error",
+                "description must be at most "
+                f"{_MAX_HOMEWORK_DESCRIPTION} characters.",
+            )
+        homework.description = cleaned
+    if due_date is not _UNSET:
+        homework.due_date = _validate_homework_due_date(due_date)
+    if total_marks is not _UNSET:
+        homework.total_marks = _validate_total_marks(total_marks)
+    await log_audit(
+        session,
+        action="homework.updated",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework",
+        target_id=homework.id,
+        details={"title": homework.title},
+    )
+    await session.commit()
+    await session.refresh(homework)
+    group_names = await _homework_names(session, organization_id, [homework])
+    return _homework_out(homework, group_names.get(homework.group_id))
+
+
+async def delete_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+) -> None:
+    """Delete a homework (DELETE /homework/{id}). OWNER/ADMIN or the
+    group's own teacher. The homework's submissions go with it in
+    the same transaction (the schema has no ON DELETE CASCADE on the
+    submission FK); the audit row records the delete."""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    submissions = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+            )
+        )
+    ).scalars().all()
+    for row in submissions:
+        await session.delete(row)
+    # Flush the submission deletes before deleting the homework: the
+    # models declare no ORM relationship between the two tables, so
+    # the unit of work cannot order the DELETEs itself and the
+    # homework delete would otherwise hit the submission FK first.
+    await session.flush()
+    await log_audit(
+        session,
+        action="homework.deleted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework",
+        target_id=homework.id,
+        details={
+            "title": homework.title,
+            "submissions_deleted": len(submissions),
+        },
+    )
+    await session.delete(homework)
+    await session.commit()
+
+
+async def submit_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    content: str,
+) -> dict:
+    """Submit (or re-submit) a homework answer (POST
+    /homework/{id}/submissions). STUDENT only, own linked record,
+    enrolled in the homework's group. Re-submitting replaces the
+    answer while the submission is not yet graded; a graded
+    submission is final (422). First submission creates the row
+    (status submitted); the UNIQUE (homework_id, student_id) keeps
+    one row per student."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only students submit homework.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Your account is not linked to a student record.",
+        )
+    text = _validate_homework_text(content, "content", _MAX_HOMEWORK_TEXT)
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == linked,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is not None and row.status == "graded":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This homework has already been graded and cannot be resubmitted.",
+        )
+    if row is None:
+        row = HomeworkSubmission(
+            organization_id=organization_id,
+            homework_id=homework.id,
+            student_id=linked,
+            status="submitted",
+            content=text,
+        )
+        session.add(row)
+    else:
+        row.content = text
+        row.status = "submitted"
+    await session.flush()
+    await log_audit(
+        session,
+        action="homework.submitted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework_submission",
+        target_id=row.id,
+        details={"homework_id": str(homework.id)},
+    )
+    await session.commit()
+    await session.refresh(row)
+    student = await load_org_row(session, Student, linked, organization_id)
+    return _submission_out(row, student.full_name)
+
+
+async def list_submissions(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Owner-scope read of one homework's submissions (GET
+    /homework/{id}/submissions). TEACHER/OWNER/ADMIN/ASSISTANT see
+    every submission; PARENT only linked children; STUDENT only
+    their own row (Phase 12)."""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    role = await _resolve_role(session, user, organization_id)
+    stmt = scoped_select(HomeworkSubmission, organization_id).where(
+        HomeworkSubmission.homework_id == homework.id
+    )
+    if role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(HomeworkSubmission.student_id.in_(allowed))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        stmt = stmt.where(HomeworkSubmission.student_id == linked)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(HomeworkSubmission.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    submissions = list(rows)
+    student_names: dict = {}
+    student_ids = {r.student_id for r in submissions}
+    if student_ids:
+        name_rows = (
+            await session.execute(
+                select(Student.id, Student.full_name).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                )
+            )
+        ).all()
+        student_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _submission_out(row, student_names.get(row.student_id))
+        for row in submissions
+    ], total
+
+
+async def grade_submission(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    grade,
+    feedback: str | None = None,
+) -> dict:
+    """Grade one submission (PATCH
+    /homework/{id}/submissions/{student_id}). OWNER/ADMIN or the
+    homework group's own teacher — assistants may not grade (RBAC
+    matrix, exam pattern). The submission must already exist (the
+    student submits first); a missing submission is 404, not an
+    upsert. The row is locked (SELECT ... FOR UPDATE) before
+    changing it. The student and their parents are notified."""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    grade_value = _validate_marks(grade, homework.total_marks)
+    if feedback is not None:
+        feedback = feedback.strip() or None
+        if feedback is not None and len(feedback) > _MAX_HOMEWORK_TEXT:
+            raise ApiError(
+                422,
+                "validation_error",
+                "feedback must be at most "
+                f"{_MAX_HOMEWORK_TEXT} characters.",
+            )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "Submission not found.")
+    locked = (
+        await session.execute(
+            select(HomeworkSubmission)
+            .where(HomeworkSubmission.id == row.id)
+            .with_for_update()
+        )
+    ).scalar_one()
+    locked.grade = grade_value
+    locked.feedback = feedback
+    locked.graded_by = user.id
+    locked.graded_at = datetime.now(timezone.utc)
+    locked.status = "graded"
+    await log_audit(
+        session,
+        action="homework.graded",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework_submission",
+        target_id=row.id,
+        details={
+            "homework_id": str(homework.id),
+            "student_id": str(student_id),
+            "grade": str(grade_value),
+        },
+    )
+    await _notify_student_and_parents(
+        session,
+        organization_id=organization_id,
+        student_id=student_id,
+        type="homework_graded",
+        title=f"تم تصحيح واجب — {homework.title}",
+        body=(
+            f"درجة الواجب {homework.title}: {grade_value}"
+            f" من {homework.total_marks}."
+        ),
+        entity_type="homework",
+        entity_id=homework.id,
+    )
+    await session.commit()
+    await session.refresh(locked)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    return _submission_out(locked, student.full_name)
+
+
+
 # --- fees & payments (Phase 9) ----------------------------------------------
 
 _FINANCE_METHODS = {"cash", "transfer", "other", "online"}
@@ -3445,7 +4310,7 @@ async def create_fee(
     user: User,
     organization_id: uuid.UUID,
     student_id: uuid.UUID,
-    amount: int,
+    amount: int | None = None,
     currency: str | None = None,
     due_date: date | None = None,
     description: str | None = None,
@@ -3455,13 +4320,34 @@ async def create_fee(
     Money is integer piasters (15000 = 150.00 EGP), never floats or
     NUMERIC (Phase 2 merged decision D-007). The stored `status`
     column is not written — status is derived from payments on read.
+
+    Amount (Phase 17 Step 1b — owner decision Dec 9, 22:03):
+    - an explicit ``amount`` is used as-is (staff may still set a
+      custom amount for one student);
+    - when ``amount`` is omitted, it is DERIVED from the student's
+      grade price in THEIR org: the org's own override when set,
+      else the platform default grade-plan price (130 EGP Prep 1/2,
+      150 EGP Prep 3) — see
+      ``subscriptions.org_grade_price_piasters``. The audit event
+      records which source the amount came from (``amount_source``:
+      explicit / org_override / platform_default). Everything
+      downstream — balance, online checkout, the Paymob webhook and
+      its verification — reads only the stored Fee.amount, so a
+      derived fee is charged and verified exactly like an explicit
+      one.
     """
     await _finance_scope(session, user=user, organization_id=organization_id)
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
-    amount = _validate_fee_amount(amount)
+    if amount is None:
+        amount, amount_source = await org_grade_price_piasters(
+            session, organization_id, student.grade_level
+        )
+    else:
+        amount = _validate_fee_amount(amount)
+        amount_source = "explicit"
     currency = _validate_currency(currency)
     description = description.strip() if description else None
     fee = Fee(
@@ -3485,6 +4371,7 @@ async def create_fee(
             "student_id": str(student.id),
             "amount": amount,
             "currency": currency,
+            "amount_source": amount_source,
         },
     )
     # Phase 13: the student and their parents learn a fee is due.
@@ -3688,46 +4575,288 @@ async def create_online_checkout(
     }
 
 
+# --- Paymob webhook state machine (Phase 17 Step 4) -----------------------
+
+# Payment-intent status machine. A payment intent is one online
+# checkout attempt; its status is bookkeeping, never money. The
+# money itself lives only in append-only Payment rows.
+# - pending: checkout created, no final answer from the gateway yet.
+# - succeeded: a VERIFIED successful payment was recorded (terminal).
+# - failed: the gateway said the payment failed (retryable — the
+#   customer may try again with a NEW transaction on the same order,
+#   which is why failed is not terminal).
+# - needs_review: the money's state is unclear (amount mismatch, or
+#   Paymob's own records disagree with the webhook). A human must
+#   look before anything is recorded; a retry with a matching amount
+#   can still succeed it, but a failure never clears the hold.
+# - cancelled: the checkout was abandoned (terminal).
+# Out of a terminal state (succeeded / cancelled) there is NO
+# transition — a later webhook for the same order is recorded in
+# webhook_events and held for manual review, never auto-applied.
+_PAYMENT_INTENT_TRANSITIONS: dict[str, set[str]] = {
+    "pending": {"succeeded", "failed", "needs_review", "cancelled"},
+    "failed": {"succeeded", "needs_review", "cancelled"},
+    "needs_review": {"succeeded", "cancelled"},
+    "succeeded": set(),
+    "cancelled": set(),
+}
+
+# Webhook-event outcomes that are final: a redelivery of the same
+# transaction in the same state is a duplicate and is answered
+# already_processed without re-applying anything. The non-terminal
+# outcomes (received / pending / verification_failed) mean "not
+# decided yet" — a redelivery must be processed again.
+_WEBHOOK_TERMINAL_OUTCOMES = {
+    "succeeded",
+    "already_processed",
+    "failed",
+    "amount_mismatch",
+    "verification_mismatch",
+    "verification_not_found",
+    "refunded",
+    "voided",
+    "needs_review",
+    "unknown_order",
+    "malformed",
+    "unsupported_type",
+    "rejected_invalid_signature",
+}
+
+
+def _can_transition_intent(intent: PaymentIntent, new_status: str) -> bool:
+    """True when the intent may move to `new_status` (same status is
+    a no-op, always allowed; terminal states allow nothing)."""
+    if intent.status == new_status:
+        return True
+    return new_status in _PAYMENT_INTENT_TRANSITIONS.get(
+        intent.status, set()
+    )
+
+
+def _transition_intent(intent: PaymentIntent, new_status: str) -> None:
+    """Move an intent to `new_status` or raise 409 (illegal
+    transition out of a terminal state, or out of a review hold).
+    Same-status is a no-op."""
+    if intent.status == new_status:
+        return
+    if not _can_transition_intent(intent, new_status):
+        raise ApiError(
+            409,
+            "conflict",
+            f"Payment intent cannot move from {intent.status} "
+            f"to {new_status}.",
+        )
+    intent.status = new_status
+
+
+def _webhook_state(event: dict) -> tuple[bool, bool, bool, bool]:
+    """The transaction state one webhook delivery reports, as a
+    comparable tuple: (success, pending, is_refunded, is_voided)."""
+    return (
+        bool(event.get("success")),
+        bool(event.get("pending")),
+        bool(event.get("is_refunded")),
+        bool(event.get("is_voided")),
+    )
+
+
+async def _record_webhook_event(
+    session: AsyncSession,
+    *,
+    gateway: str,
+    organization_id: uuid.UUID | None,
+    transaction_id: str | None,
+    order_id: str | None,
+    raw_payload: dict,
+    signature_valid: bool,
+    outcome: str,
+    error: str | None = None,
+) -> WebhookEvent | None:
+    """Insert one webhook_events row (best-effort). A duplicate
+    (same gateway + transaction id, signature valid) is ignored —
+    the first row wins — so concurrent redeliveries can never
+    create a second event row. Returns the row, or None when a
+    duplicate already existed. The row is FLUSHED (savepoint) but
+    NOT committed: the caller owns the commit, so the event lands
+    in the same transaction as the payment it describes — except
+    on the reject paths (bad signature, unknown order), where the
+    caller commits immediately so the audit survives the 4xx."""
+    row = WebhookEvent(
+        organization_id=organization_id,
+        gateway=gateway,
+        gateway_transaction_id=transaction_id,
+        gateway_order_id=order_id,
+        raw_payload=raw_payload,
+        signature_valid=signature_valid,
+        outcome=outcome,
+        error=error,
+    )
+    session.add(row)
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except IntegrityError:
+        # A concurrent delivery stored this transaction first.
+        session.expunge(row)
+        return None
+    return row
+
+
+async def _find_webhook_event(
+    session: AsyncSession, *, gateway: str, transaction_id: str
+) -> WebhookEvent | None:
+    """The verified event row for one gateway transaction id, if a
+    previous delivery stored one."""
+    return (
+        await session.execute(
+            select(WebhookEvent).where(
+                WebhookEvent.gateway == gateway,
+                WebhookEvent.gateway_transaction_id == transaction_id,
+                WebhookEvent.signature_valid.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+
+
 async def handle_paymob_webhook(
     session: AsyncSession,
     payload: dict,
     *,
     gateway=None,
+    signature: str | None = None,
 ) -> dict:
     """Handle one Paymob transaction webhook (POST
     /payments/webhooks/paymob). The callback is trusted ONLY after
     its HMAC signature verifies — otherwise anyone could forge a
-    "payment succeeded" message. Steps: verify → parse → find the
-    intent by the gateway order id (locked FOR UPDATE, so concurrent
-    duplicate webhooks serialize) → if already succeeded, return
-    already_processed (idempotent replay) → if not success/pending,
-    mark failed → if the amount/currency mismatches the intent, mark
-    failed (the money is NOT recorded — the payload is kept on the
-    intent for the owner to investigate) → otherwise record the money
-    as an append-only Payment row (method "online", idempotency key
+    "payment succeeded" message. The signature arrives as the
+    ``hmac`` QUERY PARAMETER (``?hmac=<hex>``, Paymob's documented
+    scheme); `signature` is that value, falling back to a "hmac"
+    key in the JSON body for backwards compatibility.
+
+    Steps: verify HMAC (401 on mismatch, audited) → reject
+    non-TRANSACTION callbacks (422) → parse (422 on malformed) →
+    find the intent by the gateway order id (locked FOR UPDATE, so
+    concurrent duplicate webhooks serialize) → if this transaction
+    id was already processed in the same state, return
+    already_processed (idempotent replay) → ask Paymob itself what
+    happened to the transaction (server-to-server verification;
+    a failure to check is a 502 and the intent stays pending so
+    Paymob's redelivery can retry) → if Paymob's records disagree
+    with the webhook, hold for manual review (needs_review, never
+    auto-activate) → otherwise apply the transaction state:
+    pending stays pending, failed marks failed, refunded/voided is
+    recorded for a human (never auto-reversed), amount mismatch is
+    held, and a verified success records the money as an append-only
+    Payment row (method "online", idempotency key
     ``paymob:<transaction id>``) with an audit log entry and the
-    payment-received notification, and mark the intent succeeded.
+    payment-received notification, and marks the intent succeeded —
+    payment row + audit + notification + intent + webhook event in
+    ONE commit, so a crash mid-processing is recoverable: either
+    nothing persisted (Paymob redelivers) or everything did (the
+    redelivery finds the event row and answers already_processed).
 
     The money was already taken by Paymob, so it MUST be recorded
     even if the org's subscription would block a manual write (a
     gateway payment is an external settlement, not a user write) —
-    the Payment row is therefore created directly here, with the same
-    guards as ``record_payment`` (fee locked FOR UPDATE, append-only,
-    audit log, notification). ``gateway`` is for tests (a fake);
-    production uses ``get_payment_gateway()``."""
+    the Payment row is therefore created directly here, with the
+    same guards as ``record_payment`` (fee locked FOR UPDATE,
+    append-only, audit log, notification). The org's SaaS
+    subscription is NEVER changed by a webhook: fee payments are
+    student→teacher money, while subscription activation is a
+    SUPER_ADMIN decision (``change_subscription``). ``gateway`` is
+    for tests (a fake); production uses ``get_payment_gateway()``."""
     chosen = gateway if gateway is not None else get_payment_gateway()
-    signature = payload.get("hmac")
-    if not chosen.verify_webhook_signature(payload, signature):
+    if not isinstance(payload, dict):
+        raise ApiError(
+            422, "validation_error", "Webhook payload must be an object."
+        )
+    obj = payload.get("obj")
+    obj = obj if isinstance(obj, dict) else {}
+    transaction_id = (
+        str(obj["id"]) if obj.get("id") is not None else None
+    )
+    order = obj.get("order")
+    order_id = (
+        str(order["id"])
+        if isinstance(order, dict) and order.get("id") is not None
+        else None
+    )
+    # A card-token callback (type TOKEN) is not a payment: reject it
+    # explicitly instead of misreading it as a forged transaction.
+    if payload.get("type") not in (None, "TRANSACTION"):
+        await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=None,
+            transaction_id=transaction_id,
+            order_id=order_id,
+            raw_payload=payload,
+            signature_valid=False,
+            outcome="unsupported_type",
+            error=f"unsupported webhook type: {payload.get('type')!r}",
+        )
+        await session.commit()
+        raise ApiError(
+            422,
+            "validation_error",
+            "Unsupported webhook type (only TRANSACTION is handled).",
+        )
+    effective_signature = (
+        signature if signature is not None else payload.get("hmac")
+    )
+    if not chosen.verify_webhook_signature(payload, effective_signature):
+        await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=None,
+            transaction_id=transaction_id,
+            order_id=order_id,
+            raw_payload=payload,
+            signature_valid=False,
+            outcome="rejected_invalid_signature",
+        )
+        await session.commit()
+        logger.warning(
+            "paymob webhook rejected: invalid signature",
+            extra={
+                "gateway_order_id": order_id,
+                "gateway_transaction_id": transaction_id,
+            },
+        )
         raise ApiError(
             401, "unauthorized", "Invalid webhook signature."
         )
     try:
         event = chosen.parse_webhook(payload)
     except GatewayError as exc:
+        await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=None,
+            transaction_id=transaction_id,
+            order_id=order_id,
+            raw_payload=payload,
+            signature_valid=True,
+            outcome="malformed",
+            error=str(exc)[:500],
+        )
+        await session.commit()
         raise ApiError(
             422, "validation_error", f"Malformed webhook: {exc}"
         ) from exc
     if not event["gateway_order_id"]:
+        await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=None,
+            transaction_id=transaction_id,
+            order_id=order_id,
+            raw_payload=payload,
+            signature_valid=True,
+            outcome="malformed",
+            error="webhook has no order id",
+        )
+        await session.commit()
         raise ApiError(
             422, "validation_error", "Webhook has no order id."
         )
@@ -3742,22 +4871,174 @@ async def handle_paymob_webhook(
         )
     ).scalars().first()
     if intent is None:
-        raise ApiError(404, "not_found", "Unknown gateway order.")
-    intent.webhook_payload = payload
-    if intent.status == "succeeded":
+        await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=None,
+            transaction_id=transaction_id,
+            order_id=event["gateway_order_id"],
+            raw_payload=payload,
+            signature_valid=True,
+            outcome="unknown_order",
+        )
         await session.commit()
-        return {"status": "already_processed"}
-    if not event["success"] or event["pending"]:
-        intent.status = "failed"
+        raise ApiError(404, "not_found", "Unknown gateway order.")
+    incoming_state = _webhook_state(event)
+    stored = await _find_webhook_event(
+        session,
+        gateway=chosen.name,
+        transaction_id=event["gateway_transaction_id"],
+    )
+    if stored is not None and stored.outcome in _WEBHOOK_TERMINAL_OUTCOMES:
+        stored_state = (
+            stored.last_success,
+            stored.last_pending,
+            stored.last_is_refunded,
+            stored.last_is_voided,
+        )
+        if stored_state == incoming_state:
+            # Same transaction, same state, already decided: a
+            # duplicate delivery. Answer without re-applying.
+            await session.commit()
+            result: dict = {"status": "already_processed"}
+            if stored.outcome == "succeeded":
+                existing_payment = (
+                    await session.execute(
+                        select(Payment).where(
+                            Payment.idempotency_key
+                            == f"paymob:{event['gateway_transaction_id']}"
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_payment is not None:
+                    result["payment_id"] = existing_payment.id
+            return result
+        # Same transaction id, CHANGED state (Paymob reuses the id
+        # when a transaction is later refunded or voided): fall
+        # through and handle the new state below, reusing the row.
+    if stored is None:
+        stored = await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=intent.organization_id,
+            transaction_id=event["gateway_transaction_id"],
+            order_id=event["gateway_order_id"],
+            raw_payload=payload,
+            signature_valid=True,
+            outcome="received",
+        )
+        if stored is None:
+            # Lost a race with a concurrent delivery: re-read it.
+            stored = await _find_webhook_event(
+                session,
+                gateway=chosen.name,
+                transaction_id=event["gateway_transaction_id"],
+            )
+    if stored is not None:
+        stored.last_success, stored.last_pending = incoming_state[0], incoming_state[1]
+        stored.last_is_refunded, stored.last_is_voided = (
+            incoming_state[2],
+            incoming_state[3],
+        )
+        stored.raw_payload = payload
+    # Keep the last webhook on the intent too (after the event row
+    # is stored, so a savepoint rollback on a duplicate insert
+    # cannot silently drop this update).
+    intent.webhook_payload = payload
+    # Server-to-server verification: never record money on the
+    # webhook's claim alone — re-ask Paymob for the transaction.
+    try:
+        verified = await chosen.verify_transaction(
+            event["gateway_transaction_id"]
+        )
+    except GatewayError as exc:
+        if stored is not None:
+            stored.outcome = "verification_failed"
+            stored.error = str(exc)[:500]
+        await session.commit()
+        raise ApiError(
+            502,
+            "gateway_error",
+            "Could not verify the transaction with Paymob; "
+            "the webhook will be retried.",
+        ) from exc
+    if verified is None:
+        # Paymob has no such transaction. The HMAC proves the
+        # webhook came from Paymob, so this is a discrepancy to
+        # hold — not a retryable error and never an activation.
+        if stored is not None:
+            stored.outcome = "verification_not_found"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
+        await session.commit()
+        return {"status": "verification_mismatch"}
+    if (
+        verified["success"] != event["success"]
+        or verified["pending"] != event["pending"]
+        or verified["amount_piasters"] != event["amount_piasters"]
+        or verified["currency"] != event["currency"]
+        or verified["gateway_order_id"] != event["gateway_order_id"]
+        or verified["is_refunded"] != event["is_refunded"]
+        or verified["is_voided"] != event["is_voided"]
+    ):
+        # Paymob's own records disagree with the webhook. Hold for
+        # a human; never record money on a disputed claim.
+        if stored is not None:
+            stored.outcome = "verification_mismatch"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
+        await session.commit()
+        return {"status": "verification_mismatch"}
+    # Webhook and Paymob agree. Apply the transaction state.
+    if event["is_refunded"] or event["is_voided"]:
+        # The money was taken back at Paymob. This is a SIGNAL for
+        # the owner to record a reversal row (append-only, manual
+        # decision) — the handler never auto-reverses money.
+        outcome = "refunded" if event["is_refunded"] else "voided"
+        if stored is not None:
+            stored.outcome = outcome
+        if intent.status not in ("succeeded", "cancelled", "needs_review"):
+            # Nothing was recorded for this checkout yet, so the
+            # refund/void simply fails it. A review hold stays a hold.
+            _transition_intent(intent, "failed")
+        await session.commit()
+        return {"status": outcome}
+    if event["pending"]:
+        # Still processing at Paymob: leave the intent pending.
+        # Paymob will send the final state later.
+        if stored is not None:
+            stored.outcome = "pending"
+        await session.commit()
+        return {"status": "pending"}
+    if not event["success"]:
+        if stored is not None:
+            stored.outcome = "failed"
+        if _can_transition_intent(intent, "failed"):
+            _transition_intent(intent, "failed")
         await session.commit()
         return {"status": "failed"}
     if (
         event["amount_piasters"] != intent.amount
         or event["currency"] != intent.currency
     ):
-        intent.status = "failed"
+        # The customer paid a different amount than the checkout
+        # asked for. The money is NOT recorded — the payload is
+        # kept on the intent and in webhook_events for the owner
+        # to investigate.
+        if stored is not None:
+            stored.outcome = "amount_mismatch"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
         await session.commit()
         return {"status": "amount_mismatch"}
+    if intent.status in ("succeeded", "cancelled"):
+        # This order already reached a terminal state, but a NEW
+        # transaction claims to have paid it. Never record a second
+        # payment automatically — hold for manual review.
+        if stored is not None:
+            stored.outcome = "needs_review"
+        await session.commit()
+        return {"status": "needs_review"}
     # Idempotency: the Paymob transaction id is the payment's
     # idempotency key — a replayed webhook finds the existing payment.
     idempotency_key = f"paymob:{event['gateway_transaction_id']}"
@@ -3769,8 +5050,10 @@ async def handle_paymob_webhook(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        intent.status = "succeeded"
+        _transition_intent(intent, "succeeded")
         intent.gateway_transaction_id = event["gateway_transaction_id"]
+        if stored is not None:
+            stored.outcome = "already_processed"
         await session.commit()
         return {"status": "already_processed", "payment_id": existing.id}
     fee = await load_org_row(
@@ -3838,10 +5121,13 @@ async def handle_paymob_webhook(
         entity_type="payment",
         entity_id=payment.id,
     )
-    intent.status = "succeeded"
+    _transition_intent(intent, "succeeded")
     intent.gateway_transaction_id = event["gateway_transaction_id"]
+    if stored is not None:
+        stored.outcome = "succeeded"
     await session.commit()
     return {"status": "succeeded", "payment_id": payment.id}
+
 
 
 async def record_payment(
@@ -4445,12 +5731,6 @@ def _storage_root() -> Path:
     return root
 
 
-def _safe_filename(filename: str) -> str:
-    name = os.path.basename(filename or "video").strip() or "video"
-    keep = [c if (c.isalnum() or c in "._-") else "_" for c in name]
-    return "".join(keep)[:120] or "video"
-
-
 def _material_out(material: LearningMaterial, group_name: str | None = None) -> dict:
     return {
         "id": material.id,
@@ -4546,11 +5826,27 @@ async def upload_material(
     mime_type: str,
     data: bytes,
 ) -> dict:
-    """OWNER/ADMIN, or the group's own teacher. Stores the file bytes
-    under backend/storage/<organization_id>/ (never a client-supplied
-    path) and creates the material row in one transaction: a failed
-    write rolls the row back, and a failed row leaves no orphan file
-    on disk (the file is removed again)."""
+    """OWNER/ADMIN, or the group's own teacher. The upload is
+    watermarked inline, in this request (Phase 17 Step 6, D-05):
+    the bytes are probed with ffprobe, transcoded with ffmpeg to
+    burn ``BE BRAND | <org-slug>`` into the pixels, and ONLY the
+    watermarked file is stored under
+    backend/storage/<organization_id>/<material_id>.mp4 — the
+    original bytes are never stored and can never be served. A
+    file ffmpeg cannot process is rejected (422) and nothing is
+    stored; a missing/timed-out ffmpeg fails loudly (503). The
+    row and the file are created in one transaction: a failed
+    write rolls the row back, and a failed row leaves no orphan
+    file on disk.
+
+    Inline, not a background job, on purpose: no worker process
+    exists in production (the Railway deployment runs API +
+    Postgres + frontend only), so a queued transcode job would
+    sit unprocessed forever and the video would never become
+    watchable. When a worker service exists, this step can move
+    to a job — the watermark function itself
+    (app/video_watermark.py) is already worker-ready.
+    """
     role = await _resolve_role(session, user, organization_id)
     if role not in _MANAGE_ROLES and role != "TEACHER":
         raise ApiError(
@@ -4584,22 +5880,73 @@ async def upload_material(
         raise ApiError(422, "validation_error", "File is too large (max 500 MB).")
     if not data:
         raise ApiError(422, "validation_error", "The file is empty.")
+    from app.video_watermark import (
+        WatermarkError,
+        build_watermark_text,
+        burn_watermark,
+        probe_video,
+    )
+
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
     material_id = uuid.uuid4()
-    storage_key = f"{organization_id}/{material_id}_{_safe_filename(filename)}"
+    storage_key = f"{organization_id}/{material_id}.mp4"
     path = _storage_root() / storage_key
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Transcode in a scratch directory next to storage (never in
+    # the served location): the original bytes live only here, and
+    # the directory is removed again whatever happens.
+    scratch = _storage_root() / ".tmp" / str(material_id)
+    scratch.mkdir(parents=True, exist_ok=True)
+    src = scratch / "input"
+    watermarked = scratch / "watermarked.mp4"
+    duration_seconds = None
     try:
-        path.write_bytes(data)
+        src.write_bytes(data)
+        info = await asyncio.to_thread(probe_video, src)
+        duration_seconds = info.get("duration_seconds")
+        if (
+            duration_seconds is not None
+            and duration_seconds > settings.video_max_duration_seconds
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Video is too long (max 1 hour).",
+            )
+        await asyncio.to_thread(
+            burn_watermark,
+            src,
+            watermarked,
+            build_watermark_text(org.slug),
+        )
+        shutil.move(str(watermarked), str(path))
+    except WatermarkError as exc:
+        raise ApiError(
+            exc.http_status,
+            "video_processing_error",
+            exc.message,
+        ) from exc
+    except ApiError:
+        raise
     except OSError as exc:
-        raise ApiError(500, "storage_error", "Could not store the video file.") from exc
+        raise ApiError(
+            500, "storage_error", "Could not store the video file."
+        ) from exc
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     material = LearningMaterial(
         id=material_id,
         organization_id=organization_id,
         group_id=group_id,
         title=clean_title,
         storage_key=storage_key,
-        mime_type=mime_type,
-        file_size_bytes=len(data),
+        # The stored file is always the ffmpeg output: MP4/H.264,
+        # whatever the upload's container was.
+        mime_type="video/mp4",
+        file_size_bytes=path.stat().st_size,
+        duration_seconds=duration_seconds,
         created_by=user.id,
     )
     session.add(material)
@@ -4845,6 +6192,8 @@ _NOTIFICATION_TYPES = {
     "fee_due",
     "payment_received",
     "payment_reversed",
+    "homework_created",
+    "homework_graded",
 }
 
 
