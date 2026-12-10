@@ -374,7 +374,10 @@ describe('44px touch targets and mobile bottom nav', () => {
     await loginAs(user, 'owner@example.com')
     await screen.findByRole('heading', { name: 'لوحة التحكم' })
     const bottomNav = screen.getByRole('navigation', { name: 'التنقل السريع' })
-    for (const label of ['الطلاب', 'المجموعات', 'الحضور', 'الامتحانات والدرجات']) {
+    // Phase 20B: the bottom nav uses the short "الامتحانات" label —
+    // the full "الامتحانات والدرجات" crowded the 360px row and got
+    // cut off (the sidebar still shows the full label).
+    for (const label of ['الطلاب', 'المجموعات', 'الحضور', 'الامتحانات']) {
       expect(within(bottomNav).getByText(label)).toBeInTheDocument()
     }
     expect(within(bottomNav).queryByText('التقارير')).toBeNull()
