@@ -79,6 +79,11 @@ export default function App() {
                   }
                 >
                   <Route index element={<HomeRoute />} />
+                  {/* Phase 18: the Teacher Hub has its own route so
+                      owners/admins (who land on the Dashboard) can
+                      reach it too — teachers/assistants already land
+                      on it at /. */}
+                  <Route path="teacher" element={<TeacherHome />} />
                   {/* Student video player (Phase 12): signed, expiring watch
                       URL with a name watermark; the backend scopes the
                       material to the caller. */}
