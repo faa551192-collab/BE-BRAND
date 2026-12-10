@@ -40,13 +40,6 @@ const ME_STUDENT = {
   memberships: [{ organization_id: ORG_ID, role: 'STUDENT' }],
 }
 
-const TOKENS = {
-  access_token: 'access-token',
-  refresh_token: 'refresh-token',
-  token_type: 'bearer',
-  expires_in: 900,
-}
-
 const ORG = {
   id: ORG_ID,
   name: 'مركز النور',
@@ -124,11 +117,12 @@ function installFetch(
     studentRow('s2', 'سارة علي', 'prep2'),
     studentRow('s1', 'أحمد محمد', 'prep1'),
   ]
+  let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     calls.push(`${init?.method ?? 'GET'} ${url}`)
-    if (url.endsWith('/auth/login')) return jsonResponse(TOKENS)
-    if (url.endsWith('/auth/me')) return jsonResponse(me)
+    if (url.endsWith('/auth/login')) { loggedIn = true; return jsonResponse({ status: 'ok', expires_in: 900 }) }
+    if (url.endsWith('/auth/me')) return loggedIn ? jsonResponse(me) : jsonResponse({ error: { code: 'unauthorized', message: 'Authentication required.' } }, 401)
     if (url.includes(`/organizations/${ORG_ID}`) && !url.includes('/members')) {
       return jsonResponse(ORG)
     }
@@ -161,7 +155,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(screen.getByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
