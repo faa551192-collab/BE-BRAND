@@ -29,22 +29,26 @@ export interface PaletteItem {
 // lessons open only from the student home via /watch/:materialId.
 type Audience = 'all' | 'manageStudents' | 'manageOrg' | 'superAdmin' | 'finance'
 
-const ALL_ITEMS: Array<PaletteItem & { audience: Audience }> = [
-  { label: 'لوحة التحكم', path: '/', audience: 'all' },
-  { label: 'الطلاب', path: '/students', audience: 'manageStudents' },
-  { label: 'المجموعات', path: '/groups', audience: 'manageStudents' },
-  { label: 'الحضور', path: '/attendance', audience: 'manageStudents' },
-  { label: 'الامتحانات والدرجات', path: '/exams', audience: 'manageStudents' },
-  { label: 'المالية', path: '/finance', audience: 'finance' },
-  { label: 'الإشعارات', path: '/notifications', audience: 'all' },
-  { label: 'التقارير', path: '/reports', audience: 'all' },
-  { label: 'المنصة', path: '/platform', audience: 'superAdmin' },
-  { label: 'اشتراكي', path: '/subscription', audience: 'manageOrg' },
-  { label: 'المنظمات', path: '/organizations', audience: 'manageOrg' },
+// Labels are i18n keys (resolved to the current language in
+// useCommandPaletteItems), so the palette follows the language
+// toggle exactly like the sidebar does.
+const ALL_ITEMS: Array<{ labelKey: string; path: string; audience: Audience }> = [
+  { labelKey: 'dashboard', path: '/', audience: 'all' },
+  { labelKey: 'students', path: '/students', audience: 'manageStudents' },
+  { labelKey: 'groups', path: '/groups', audience: 'manageStudents' },
+  { labelKey: 'attendance', path: '/attendance', audience: 'manageStudents' },
+  { labelKey: 'exams', path: '/exams', audience: 'manageStudents' },
+  { labelKey: 'finance', path: '/finance', audience: 'finance' },
+  { labelKey: 'notifications', path: '/notifications', audience: 'all' },
+  { labelKey: 'reports', path: '/reports', audience: 'all' },
+  { labelKey: 'platform', path: '/platform', audience: 'superAdmin' },
+  { labelKey: 'mySubscription', path: '/subscription', audience: 'manageOrg' },
+  { labelKey: 'organizations', path: '/organizations', audience: 'manageOrg' },
 ]
 
 export function useCommandPaletteItems(): PaletteItem[] {
   const { canManageStudents, canManageOrg, canSeeFinance, isSuperAdmin } = useAuth()
+  const { t } = useLang()
   return useMemo(() => {
     const roleOk = (item: (typeof ALL_ITEMS)[number]) => {
       switch (item.audience) {
@@ -60,8 +64,11 @@ export function useCommandPaletteItems(): PaletteItem[] {
           return canSeeFinance
       }
     }
-    return ALL_ITEMS.filter(roleOk).map(({ label, path }) => ({ label, path }))
-  }, [canManageStudents, canManageOrg, canSeeFinance, isSuperAdmin])
+    return ALL_ITEMS.filter(roleOk).map(({ labelKey, path }) => ({
+      label: t[labelKey] ?? labelKey,
+      path,
+    }))
+  }, [canManageStudents, canManageOrg, canSeeFinance, isSuperAdmin, t])
 }
 
 export default function CommandPalette({
@@ -107,7 +114,7 @@ export default function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent hideClose className="top-[15vh] max-w-lg gap-0 p-0">
-        <DialogTitle className="sr-only">البحث السريع</DialogTitle>
+        <DialogTitle className="sr-only">{t.quickSearchTitle}</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-4">
           <Search className="h-5 w-5 shrink-0 text-faint" />
           <input
@@ -128,16 +135,16 @@ export default function CommandPalette({
                 go(filtered[active])
               }
             }}
-            placeholder="ابحث عن صفحة… (Ctrl+K)"
+            placeholder={t.searchPageHint}
             className="min-h-11 w-full bg-transparent text-sm text-text outline-none placeholder:text-faint"
-            aria-label="ابحث عن صفحة"
+            aria-label={t.searchPage}
           />
           <kbd className="shrink-0 rounded-md border border-border bg-surface-muted px-1.5 py-0.5 text-[10px] text-muted">
             Esc
           </kbd>
         </div>
         {filtered.length === 0 ? (
-          <p className="p-4 text-center text-sm text-muted">لا توجد نتائج مطابقة</p>
+          <p className="p-4 text-center text-sm text-muted">{t.noMatchingResults}</p>
         ) : (
           <ul className="max-h-80 overflow-y-auto p-2">
             {filtered.map((item, i) => (
