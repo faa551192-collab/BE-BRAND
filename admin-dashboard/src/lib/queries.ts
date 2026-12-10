@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qs } from './api'
 import type {
   Arrears,
+  Branch,
   Fee,
   NotificationItem,
   Page,
@@ -23,8 +24,29 @@ import type {
 export interface StudentsParams {
   q?: string
   grade_level?: string
+  /** Phase 17 Step 2: filter to one branch of the org. */
+  branch_id?: string
   page: number
   per_page?: number
+}
+
+/** Phase 17 Step 2: the org's branches, cached like the students list. */
+export function useBranches(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['branches', orgId],
+    queryFn: () =>
+      api<Page<Branch>>(
+        `/organizations/${orgId}/branches${qs({ per_page: 100 })}`,
+      ),
+    enabled: !!orgId,
+  })
+}
+
+/** Invalidate the cached branches list (after create/update/deactivate). */
+export function useInvalidateBranches() {
+  const queryClient = useQueryClient()
+  return (orgId: string | undefined) =>
+    queryClient.invalidateQueries({ queryKey: ['branches', orgId] })
 }
 
 export function useStudents(
