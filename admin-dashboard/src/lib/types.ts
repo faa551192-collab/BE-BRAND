@@ -26,10 +26,12 @@ export interface Me {
   memberships: Membership[]
 }
 
-export interface TokenPair {
-  access_token: string
-  refresh_token: string
-  token_type: string
+/** Phase 17 Step 8 (D-03): login/refresh return only
+ *  `{ status: 'ok', expires_in: number }` — the tokens travel in
+ *  httpOnly cookies and never appear in a JSON body, so there is no
+ *  TokenPair type anymore. */
+export interface SessionInfo {
+  status: string
   expires_in: number
 }
 
@@ -51,6 +53,19 @@ export interface Member {
   joined_at: string | null
 }
 
+/** Phase 17 Step 2: one physical location of an organization. */
+export interface Branch {
+  id: string
+  organization_id: string
+  name: string
+  address: string | null
+  phone: string | null
+  is_active: boolean
+  is_default: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface Page<T> {
   items: T[]
   total: number
@@ -61,6 +76,8 @@ export interface Page<T> {
 export interface Student {
   id: string
   organization_id: string
+  /** Phase 17 Step 2: the branch this student belongs to. */
+  branch_id: string
   full_name: string
   phone: string | null
   parent_phone: string | null
@@ -80,6 +97,8 @@ export interface Guardian {
 export interface Group {
   id: string
   organization_id: string
+  /** Phase 17 Step 2: the branch this group meets at. */
+  branch_id: string
   teacher_user_id: string | null
   name: string
   grade_level: string
@@ -248,6 +267,40 @@ export function formatEgp(piasters: number, lang: Lang = 'ar'): string {
   return formatMoney(piasters, lang)
 }
 
+/** Phase 17 Step 7 (D-06): homework + submissions. Grades are
+ * numbers out of the homework's total_marks. */
+export interface Homework {
+  id: string
+  organization_id: string
+  group_id: string
+  group_name: string | null
+  title: string
+  description: string | null
+  due_date: string | null
+  total_marks: number
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export type HomeworkSubmissionStatus = 'pending' | 'submitted' | 'graded'
+
+export interface HomeworkSubmission {
+  id: string
+  organization_id: string
+  homework_id: string
+  student_id: string
+  student_name: string | null
+  status: HomeworkSubmissionStatus
+  content: string | null
+  grade: number | null
+  feedback: string | null
+  graded_by: string | null
+  graded_at: string | null
+  created_at: string
+  updated_at: string
+}
+
 /** Phase 12: learning materials (videos) + signed watch URLs. */
 export interface LearningMaterial {
   id: string
@@ -346,12 +399,15 @@ export interface AuditLogEntry {
 }
 
 /** Phase 14: subscription plans + subscriptions. Money is integer
- * piasters; a NULL limit means unlimited. */
+ * piasters; a NULL limit means unlimited. Phase 17 Step 1: a plan's
+ * grade_level is NULL for org-wide plans or 'prep1' / 'prep2' /
+ * 'prep3' for a grade plan (130 EGP Prep 1/2, 150 EGP Prep 3). */
 export interface SubscriptionPlan {
   id: string
   name: string
   slug: string
   description: string | null
+  grade_level: string | null
   price_monthly_piasters: number
   currency: string
   trial_days: number
@@ -376,6 +432,7 @@ export interface Subscription {
   plan_id: string
   plan_name: string
   plan_slug: string
+  plan_grade_level: string | null
   status: string
   effective_status: string
   provider: string
@@ -387,6 +444,22 @@ export interface Subscription {
   usage: Record<string, UsageEntry>
   created_at: string
   updated_at: string
+}
+
+/** Phase 17 Step 1b: the org's own per-grade student prices.
+ * Money is integer piasters (100 = 1 EGP). `override_piasters`
+ * null means "use the platform default for this grade"
+ * (130 EGP Prep 1/2, 150 EGP Prep 3); `source` is
+ * "org_override" or "platform_default". */
+export interface OrgGradePrice {
+  override_piasters: number | null
+  effective_piasters: number
+  source: string
+}
+
+export interface OrgPricing {
+  organization_id: string
+  prices: Record<string, OrgGradePrice>
 }
 
 export interface PlatformOrgRow {
