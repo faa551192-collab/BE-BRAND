@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import {
   EMPTY_STUDENT_FORM,
   studentFormToPayload,
-  studentSchema,
+  studentSchemaFor,
   type StudentFormValues,
 } from '../lib/studentForm'
 import {
@@ -35,11 +35,11 @@ import {
   type LegacyColumnDef,
 } from '@tanstack/react-table/legacy'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { fmt, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
-import { api, getAccessToken, qs, API_URL } from '../lib/api'
-import { useInvalidateStudents, useStudents } from '../lib/queries'
-import type { Guardian, Student } from '../lib/types'
+import { api, qs, API_URL } from '../lib/api'
+import { useBranches, useInvalidateStudents, useStudents } from '../lib/queries'
+import type { Branch, Guardian, Student } from '../lib/types'
 import {
   Button,
   Card,
@@ -58,19 +58,32 @@ const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1',
 /**
  * The five student fields, shared by the create form and the edit modal.
  * Validation lives in the Zod schema (lib/studentForm.ts); errors show
- * in Arabic under the field. `register` wires the input to react-hook-form.
+ * localized, under the field. `register` wires the input to react-hook-form.
+ * Phase 17 Step 2: the branch select — '' means "the default branch"
+ * on create; on edit it is prefilled with the student's branch.
  */
-function StudentFormFields({ form }: { form: UseFormReturn<StudentFormValues> }) {
+function StudentFormFields({
+  form,
+  branches,
+}: {
+  form: UseFormReturn<StudentFormValues>
+  branches: Branch[]
+}) {
+  const { t } = useLang()
   const { register, formState: { errors } } = form
+  // The branch being edited may have been deactivated since — it
+  // stays selectable (its own rows keep it); other inactive branches
+  // are disabled.
+  const currentBranchId = form.watch('branch_id')
   return (
     <>
-      <Field label="الاسم الكامل">
+      <Field label={t.fullNameLabel}>
         <Input {...register('full_name')} />
         {errors.full_name && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.full_name.message}</p>
         )}
       </Field>
-      <Field label="الصف الدراسي">
+      <Field label={t.gradeLevelLabel}>
         <Select {...register('grade_level')}>
           {GRADES.map((g) => (
             <option key={g} value={g}>
@@ -82,19 +95,34 @@ function StudentFormFields({ form }: { form: UseFormReturn<StudentFormValues> })
           <p className="mt-1 text-xs font-medium text-danger">{errors.grade_level.message}</p>
         )}
       </Field>
-      <Field label="هاتف الطالب">
+      <Field label={t.branchLabel}>
+        <Select {...register('branch_id')}>
+          <option value="">{t.defaultBranch}</option>
+          {branches.map((b) => (
+            <option
+              key={b.id}
+              value={b.id}
+              disabled={!b.is_active && b.id !== currentBranchId}
+            >
+              {b.name}
+              {!b.is_active ? t.inactiveSuffix : ''}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label={t.studentPhone}>
         <Input {...register('phone')} dir="ltr" className="ltr text-left" />
         {errors.phone && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.phone.message}</p>
         )}
       </Field>
-      <Field label="هاتف ولي الأمر">
+      <Field label={t.parentPhone}>
         <Input {...register('parent_phone')} dir="ltr" className="ltr text-left" />
         {errors.parent_phone && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.parent_phone.message}</p>
         )}
       </Field>
-      <Field label="ملاحظات">
+      <Field label={t.notesLabel}>
         <Input {...register('notes')} />
         {errors.notes && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.notes.message}</p>
@@ -106,11 +134,13 @@ function StudentFormFields({ form }: { form: UseFormReturn<StudentFormValues> })
 
 export default function Students() {
   const { org, canManageStudents, canManageOrg } = useAuth()
-  const { lang } = useLang()
+  const { t, lang } = useLang()
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
   const [qInput, setQInput] = useState('')
   const [grade, setGrade] = useState('')
+  // Phase 17 Step 2: '' = all branches.
+  const [branch, setBranch] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [selected, setSelected] = useState<Student | null>(null)
@@ -119,14 +149,20 @@ export default function Students() {
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Phase H3: one Hook Form instance for create + edit, validated by
-  // the Zod schema (Arabic errors). No per-keystroke page re-renders.
+  // the Zod schema (localized errors — rebuilt when the language
+  // changes). No per-keystroke page re-renders.
+  const schema = useMemo(() => studentSchemaFor(lang), [lang])
   const form = useForm<StudentFormValues>({
-    resolver: zodResolver(studentSchema),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY_STUDENT_FORM,
   })
   const { handleSubmit, reset: resetFormValues } = form
 
   const orgId = org?.organizationId
+
+  // Phase 17 Step 2: branches for the filter + the form selector.
+  const { data: branchesData } = useBranches(orgId)
+  const branches: Branch[] = branchesData?.items ?? []
 
   // Phase H1: the list is a cached query — revisiting the page (or
   // changing back from a detail) renders instantly from cache while a
@@ -140,13 +176,14 @@ export default function Students() {
   } = useStudents(orgId, {
     q: q || undefined,
     grade_level: grade || undefined,
+    branch_id: branch || undefined,
     page,
     per_page: 20,
   })
   const errorMessage = isError
     ? error instanceof Error
       ? error.message
-      : 'خطأ غير معروف'
+      : t.unknownError
     : null
   // After a write, invalidate instead of re-fetching by hand: the query
   // refetches in the background and the list updates when data arrives.
@@ -166,24 +203,31 @@ export default function Students() {
     const helper = createColumnHelper<Student>()
     return [
       helper.accessor('full_name', {
-        header: 'الاسم',
+        header: t.tableName,
         cell: (info) => (
           <span className="font-medium text-text">{info.getValue()}</span>
         ),
       }),
-      helper.accessor('grade_level', { header: 'الصف' }),
+      helper.accessor('grade_level', { header: t.gradeCol }),
+      // Phase 17 Step 2: the branch name ('' when the branch list
+      // has not loaded yet — the id is still there).
+      helper.accessor('branch_id', {
+        header: t.branchLabel,
+        cell: (info) =>
+          branches.find((b) => b.id === info.getValue())?.name ?? '—',
+      }),
       helper.accessor('phone', {
-        header: 'الهاتف',
+        header: t.phone,
         enableSorting: false,
         cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
       }),
       helper.accessor('parent_phone', {
-        header: 'هاتف ولي الأمر',
+        header: t.parentPhone,
         enableSorting: false,
         cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
       }),
     ]
-  }, [])
+  }, [branches])
   const table = useReactTable({
     data: students?.items ?? [],
     columns,
@@ -215,6 +259,7 @@ export default function Students() {
       phone: s.phone ?? '',
       parent_phone: s.parent_phone ?? '',
       notes: s.notes ?? '',
+      branch_id: s.branch_id,
     })
     void loadGuardians(s.id)
   }
@@ -240,9 +285,9 @@ export default function Students() {
       resetForm()
       setShowCreate(false)
       refresh()
-      toast.success('تمت إضافة الطالب')
+      toast.success(t.studentAdded)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -259,34 +304,36 @@ export default function Students() {
       )
       setSelected(updated)
       refresh()
-      toast.success('تم حفظ التعديلات')
+      toast.success(t.saveChanges)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   const deleteStudent = async () => {
     if (!orgId || !selected) return
-    if (!window.confirm('حذف هذا الطالب (حذف ناعم)؟')) return
+    if (!window.confirm(t.deleteStudentConfirm)) return
     setFormError(null)
     try {
       await api(`/students/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
       closeDetail()
       refresh()
-      toast.success('تم حذف الطالب')
+      toast.success(t.studentDeleted)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   const exportCsv = async () => {
     if (!orgId) return
+    // Phase 17 Step 8 (D-03): cookies authenticate the download —
+    // no Authorization header, no token read from anywhere.
     const res = await fetch(
       `${API_URL}/students/export${qs({ organization_id: orgId })}`,
-      { headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` } },
+      { credentials: 'include' },
     )
     if (!res.ok) {
-      setFormError('فشل التصدير')
+      setFormError(t.exportFailed)
       return
     }
     const blob = await res.blob()
@@ -309,31 +356,31 @@ export default function Students() {
         `/students/import${qs({ organization_id: orgId })}`,
         { method: 'POST', formData: form },
       )
-      setImportResult(`تم استيراد ${result.created} طالب`)
+      setImportResult(fmt(result.created === 1 ? t.studentsImportedOne : t.studentsImportedOther, { count: result.created }))
       refresh()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   if (!orgId) {
-    return <PageHeader title="الطلاب" subtitle="لا توجد منظمة مرتبطة بحسابك بعد." />
+    return <PageHeader title={t.students} subtitle={t.noOrgShort} />
   }
 
   return (
     <div>
       <PageHeader
-        title="الطلاب"
-        subtitle="بحث وإضافة وتعديل الطلاب"
+        title={t.students}
+        subtitle={t.studentsSubtitle}
         actions={
           <>
             <Button variant="secondary" onClick={() => void exportCsv()}>
-              <Download className="h-4 w-4" /> تصدير CSV
+              <Download className="h-4 w-4" /> {t.exportCsv}
             </Button>
             {canManageOrg && (
               <>
                 <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-                  <Upload className="h-4 w-4" /> استيراد Excel/CSV
+                  <Upload className="h-4 w-4" /> {t.importExcel}
                 </Button>
                 <input
                   ref={fileRef}
@@ -355,7 +402,7 @@ export default function Students() {
                   setShowCreate((v) => !v)
                 }}
               >
-                <Plus className="h-4 w-4" /> إضافة طالب
+                <Plus className="h-4 w-4" /> {t.addStudent}
               </Button>
             )}
           </>
@@ -387,31 +434,47 @@ export default function Students() {
             <Input
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
-              placeholder="بحث بالاسم…"
+              placeholder={t.searchByName}
               className="ps-9"
             />
           </div>
           <Select value={grade} onChange={(e) => setGrade(e.target.value)} className="w-40">
-            <option value="">كل الصفوف</option>
+            <option value="">{t.allGrades}</option>
             {GRADES.map((g) => (
               <option key={g} value={g}>
                 {g}
               </option>
             ))}
           </Select>
-          <Button type="submit">بحث</Button>
+          <Select
+            value={branch}
+            onChange={(e) => {
+              setBranch(e.target.value)
+              setPage(1)
+            }}
+            className="w-44"
+            aria-label={t.filterByBranch}
+          >
+            <option value="">{t.allBranches}</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </Select>
+          <Button type="submit">{t.searchBtn}</Button>
         </form>
       </Card>
 
       {showCreate && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-text">إضافة طالب جديد</h2>
+          <h2 className="mb-4 font-bold text-text">{t.addStudentTitle}</h2>
           <form onSubmit={handleSubmit(createStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <StudentFormFields form={form} />
+            <StudentFormFields form={form} branches={branches} />
             <div className="flex items-end gap-2">
-              <Button type="submit">حفظ الطالب</Button>
+              <Button type="submit">{t.saveStudent}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
-                إلغاء
+                {t.cancel}
               </Button>
             </div>
           </form>
@@ -497,19 +560,19 @@ export default function Students() {
               <DialogTitle>{selected.full_name}</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <StudentFormFields form={form} />
+              <StudentFormFields form={form} branches={branches} />
               <div className="flex items-end gap-2">
-                {canManageStudents && <Button type="submit">حفظ التعديلات</Button>}
+                {canManageStudents && <Button type="submit">{t.saveChanges}</Button>}
                 {canManageOrg && (
                   <Button variant="danger" type="button" onClick={() => void deleteStudent()}>
-                    حذف الطالب
+                    {t.deleteStudent}
                   </Button>
                 )}
               </div>
             </form>
 
             <div className="mt-6 border-t border-border pt-4">
-              <h3 className="mb-2 font-semibold text-text">أولياء الأمور المرتبطون</h3>
+              <h3 className="mb-2 font-semibold text-text">{t.guardiansTitle}</h3>
               {guardians.length > 0 ? (
                 <ul className="space-y-1 text-sm text-muted">
                   {guardians.map((g) => (
@@ -519,10 +582,10 @@ export default function Students() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-faint">لا يوجد ولي أمر مرتبط بعد</p>
+                <p className="text-sm text-faint">{t.noGuardianYet}</p>
               )}
               <p className="mt-2 text-xs text-faint">
-                تم الإنشاء: {formatDate(selected.created_at, lang)}
+                {t.createdAt}: {formatDate(selected.created_at, lang)}
               </p>
             </div>
           </DialogContent>
