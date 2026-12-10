@@ -56,10 +56,16 @@ download prevention — built as foundations in this phase:
   `Cache-Control: private, no-store`, plus byte-range support (206).
 - **Watermark:** the player shows the student's own name as a visible overlay
   (client-side deterrent, see `WatchLesson.tsx`).
-- **Not claimed as complete:** a server-side burned-in watermark (ffmpeg
-  transcode) remains for a later phase. The protection here is signed URLs +
-  scope re-check + no-download delivery + name overlay — that is what is
-  implemented and tested.
+- **Burned-in watermark (D-05) — FIXED in Phase 17 Step 6
+  (`docs/PHASE17_STEP6_WATERMARK.md`):** at upload, ffmpeg burns
+  `BE BRAND | <org-slug>` into the video pixels and only the
+  watermarked MP4 is stored — a downloaded copy still carries the
+  org's mark. The per-student name stays overlay-only (one file,
+  many students, so one file cannot carry every name), and the
+  burned-in text is Latin-only (ffmpeg Arabic shaping is
+  unreliable; Arabic names render correctly in the browser
+  overlay). The "not claimed as complete" note below no longer
+  applies.
 
 ### Frontend — student home, parent home, protected player
 
@@ -93,10 +99,13 @@ download prevention — built as foundations in this phase:
    and parents, and the finance endpoints are OWNER/ADMIN only. **Students
    and parents do NOT see fees in Phase 12.** If the owner wants them to,
    that is a design change for him to approve, with the RBAC matrix updated.
-3. **Homework NOT in Phase 12:** the API spec defines homework endpoints and
-   the schema has the tables, but no router implements them and the phase
-   scope does not include homework. Not implemented; it was MVP scope item 9
-   but never had a phase — the owner/parent place it in a later phase.
+3. **Homework — FIXED in Phase 17 Step 7 (D-06):** the API spec defines homework endpoints and
+   the schema has the tables, and now a router implements them
+   (`backend/app/routers/homework.py`: create/list/get/update/delete,
+   submit, list submissions, grade) with UI on the Homework page,
+   the student home ("واجباتي") and the parent home (per-child
+   homework). See `docs/PHASE17_STEP7_HOMEWORK.md`. It was MVP scope item 9
+   but never had a phase — it has one now.
 4. **"Taking exams" / "paying":** there is no student exam-taking endpoint in
    the spec (results are teacher-entered); the student sees their results.
    Paying is OWNER/ADMIN only per RBAC rule 4. Both were handled by wiring
@@ -312,8 +321,9 @@ Never pushed: `backend/.env`, `node_modules/`, `dist/`, `*.tsbuildinfo`,
 ## Next
 
 Phase 13 — Notifications & Reports. Open items carried forward: homework
-endpoints (spec-defined, schema tables exist, no router — needs a phase);
-server-side burned-in video watermark (ffmpeg transcode); student/parent
-fee visibility (needs the owner's approval + RBAC matrix update if wanted);
+endpoints are DONE (Phase 17 Step 7, D-06 — see
+`docs/PHASE17_STEP7_HOMEWORK.md`); server-side burned-in video
+watermark (ffmpeg transcode) — DONE in Phase 17 Step 6 (D-05);
+student/parent fee visibility (needs the owner's approval + RBAC matrix update if wanted);
 Flutter mobile app (later phase per the approved docs); CI frontend job
 (needs the parent via browser).
