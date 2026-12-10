@@ -37,6 +37,7 @@ from tests.helpers import (
     auth_headers,
     client,  # noqa: F401  (fixture — importing registers it)
     login,
+    make_branch,
     make_member,
     make_org,
     make_user,
@@ -53,6 +54,10 @@ TENANT_TABLES = [
     "attendance_records",
     "exams",
     "exam_results",
+    # Phase 17 Step 7 (D-06): homework tables finally have RLS too —
+    # the Phase 15 list never included them.
+    "homework",
+    "homework_submissions",
     "fees",
     "payments",
     "learning_materials",
@@ -65,6 +70,11 @@ TENANT_TABLES = [
     "notification_preferences",
     "notification_deliveries",
     "payment_intents",
+    # Phase 17 Step 2: branches is a tenant table too.
+    "branches",
+    # Phase 17 Step 4: auditable webhook events (org NULL for
+    # webhooks that cannot be tied to an org yet).
+    "webhook_events",
 ]
 
 
@@ -147,13 +157,22 @@ async def _seed_two_orgs_with_students(session):
     (org_a, org_b, student_a_id, student_b_id)."""
     org_a = await make_org(session, name="RLS A")
     org_b = await make_org(session, name="RLS B")
+    # Phase 17 Step 2: students carry a NOT NULL branch_id.
+    branch_a = await make_branch(session, org=org_a)
+    branch_b = await make_branch(session, org=org_b)
     from app.models import Student
 
     student_a = Student(
-        organization_id=org_a.id, full_name="A Student", grade_level="1"
+        organization_id=org_a.id,
+        branch_id=branch_a.id,
+        full_name="A Student",
+        grade_level="1",
     )
     student_b = Student(
-        organization_id=org_b.id, full_name="B Student", grade_level="1"
+        organization_id=org_b.id,
+        branch_id=branch_b.id,
+        full_name="B Student",
+        grade_level="1",
     )
     session.add(student_a)
     session.add(student_b)
@@ -181,6 +200,41 @@ async def test_direct_sql_respects_org_context(session, rls_session):
     assert await _student_ids_visible(rls_session) == {student_a}
     await set_org_context(rls_session, org_b.id)
     assert await _student_ids_visible(rls_session) == {student_b}
+
+
+@pytest.mark.asyncio
+async def test_direct_sql_branches_respect_org_context(session, rls_session):
+    """Phase 17 Step 2: the branches table is RLS-isolated like the
+    other tenant tables — raw SQL under org A's context sees only A's
+    branches, and with no context sees none. Asserted through the
+    NON-superuser connection (CI run #197)."""
+    org_a, org_b, _, _ = await _seed_two_orgs_with_students(session)
+    # The seed already created one default branch per org; these are
+    # extra non-default branches (a second default would violate the
+    # one-default-per-org index).
+    branch_a = await make_branch(
+        session, org=org_a, name="Branch A", is_default=False
+    )
+    branch_b = await make_branch(
+        session, org=org_b, name="Branch B", is_default=False
+    )
+
+    async def _visible_branch_ids(s):
+        rows = (
+            await s.execute(text("SELECT id FROM branches"))
+        ).scalars().all()
+        return set(rows)
+
+    await set_org_context(rls_session, org_a.id)
+    visible_a = await _visible_branch_ids(rls_session)
+    # The seed created one default branch per org, plus "Branch A"
+    # here — both of A's, none of B's.
+    assert branch_a.id in visible_a and branch_b.id not in visible_a
+    await set_org_context(rls_session, org_b.id)
+    visible_b = await _visible_branch_ids(rls_session)
+    assert branch_b.id in visible_b and branch_a.id not in visible_b
+    await clear_rls_context(rls_session)
+    assert await _visible_branch_ids(rls_session) == set()
 
 
 @pytest.mark.asyncio
