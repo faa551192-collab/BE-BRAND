@@ -52,6 +52,16 @@ class AttendanceUpdateRequest(BaseModel):
     status: str
 
 
+class AttendanceScanRequest(BaseModel):
+    """Phase 19: one QR scan — the teacher/assistant points the phone
+    camera at a student's card. ``qr_payload`` is the full
+    ``BE-BRAND:ATTEND:<org>:<code>`` payload or a bare code."""
+
+    group_id: uuid.UUID
+    qr_payload: str
+    session_date: date | None = None
+
+
 class AttendanceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -73,6 +83,14 @@ class AttendancePage(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class AttendanceScanOut(BaseModel):
+    record: AttendanceOut
+    student_id: uuid.UUID
+    full_name: str
+    code: str | None
+    already_recorded: bool
 
 
 class AttendanceSummaryRow(BaseModel):
@@ -114,6 +132,36 @@ async def record_attendance(
         ],
     )
     return [AttendanceOut(**row) for row in rows]
+
+
+@router.post("/scan", response_model=AttendanceScanOut, status_code=201)
+async def scan_attendance(
+    payload: AttendanceScanRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 19: record attendance from one QR scan. The scanned
+    student is marked present for the session; scanning an already
+    present student returns the existing row with
+    ``already_recorded`` true. Same write scope as recording
+    attendance (OWNER/ADMIN, the group's own teacher, or an
+    attendance-job assistant)."""
+    result = await core_service.scan_attendance(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=payload.group_id,
+        qr_payload=payload.qr_payload,
+        session_date=payload.session_date,
+    )
+    return AttendanceScanOut(
+        record=AttendanceOut(**result["record"]),
+        student_id=result["student_id"],
+        full_name=result["full_name"],
+        code=result["code"],
+        already_recorded=result["already_recorded"],
+    )
 
 
 @router.get("", response_model=AttendancePage)
