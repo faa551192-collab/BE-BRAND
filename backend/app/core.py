@@ -61,9 +61,11 @@ import logging
 import shutil
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import urlparse
 
+import segno
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,6 +80,8 @@ from app.models import (
     AuditLog,
     Branch,
     Exam,
+    ExamAnswer,
+    ExamQuestion,
     ExamResult,
     Fee,
     Group,
@@ -202,6 +206,7 @@ async def _teacher_student_ids(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.group_id.in_(group_ids),
+                GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
             )
         )
@@ -252,6 +257,7 @@ async def _student_group_ids(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.student_id == student_id,
+                GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
             )
         )
@@ -423,6 +429,7 @@ async def _group_student_counts(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.group_id.in_(group_ids),
+                GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
             )
             .group_by(GroupEnrollment.group_id)
@@ -703,7 +710,10 @@ async def list_students(
         stmt = stmt.join(
             GroupEnrollment,
             GroupEnrollment.student_id == Student.id,
-        ).where(GroupEnrollment.group_id == group_id)
+        ).where(
+            GroupEnrollment.group_id == group_id,
+            GroupEnrollment.ended_at.is_(None),
+        )
     if role in _MANAGE_ROLES or role == "ASSISTANT":
         pass  # org-wide (assistant: documented scope clarification)
     elif role == "TEACHER":
@@ -1356,7 +1366,10 @@ async def delete_group(
         await session.execute(
             select(func.count())
             .select_from(GroupEnrollment)
-            .where(GroupEnrollment.group_id == group.id)
+            .where(
+                GroupEnrollment.group_id == group.id,
+                GroupEnrollment.ended_at.is_(None),
+            )
         )
     ).scalar_one()
     if enrolled > 0:
@@ -1428,6 +1441,7 @@ async def list_enrollments(
         .where(
             GroupEnrollment.organization_id == organization_id,
             GroupEnrollment.group_id == group_id,
+            GroupEnrollment.ended_at.is_(None),
             Student.deleted_at.is_(None),
         )
     )
@@ -1476,6 +1490,7 @@ async def add_enrollment(
             select(GroupEnrollment).where(
                 GroupEnrollment.group_id == group_id,
                 GroupEnrollment.student_id == student_id,
+                GroupEnrollment.ended_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -1551,6 +1566,142 @@ async def remove_enrollment(
         details={"student_id": str(student_id)},
     )
     await session.commit()
+
+
+async def transfer_student(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+    to_group_id: uuid.UUID,
+    from_group_id: uuid.UUID | None = None,
+) -> dict:
+    """Move a student from one group to another in ONE action (Phase 19,
+    POST_PUSH_PLAN.md §7). The student code is tied to the STUDENT, not
+    the group — the code, the QR card and the file stay exactly the
+    same, and all history (attendance, grades, fees/balance) moves with
+    them because it is recorded per student, not per enrollment. The
+    old enrollment is ENDED (ended_at = now), never deleted: old
+    attendance stays recorded under the old group, and from the
+    transfer date the student counts in the new group only.
+
+    ``from_group_id`` may be omitted when the student has exactly one
+    active enrollment; when they have several, it is required (422).
+    Scope: the caller must manage enrollments of the SOURCE group
+    (OWNER/ADMIN, the source group's own teacher, or an assistant) —
+    a teacher may move their own students out, but may not pull
+    students from another teacher's group."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    target = await load_org_row(session, Group, to_group_id, organization_id)
+    _check_not_deleted(target, "Group")
+    # Lock the student's active enrollments before changing them.
+    active = (
+        await session.execute(
+            select(GroupEnrollment)
+            .where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.student_id == student.id,
+                GroupEnrollment.ended_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).scalars().all()
+    source = None
+    if from_group_id is not None:
+        source_group = await load_org_row(
+            session, Group, from_group_id, organization_id
+        )
+        _check_not_deleted(source_group, "Group")
+        for row in active:
+            if row.group_id == from_group_id:
+                source = row
+                break
+        if source is None:
+            raise ApiError(
+                404,
+                "not_found",
+                "The student has no active enrollment in that group.",
+            )
+    else:
+        if not active:
+            raise ApiError(
+                422,
+                "validation_error",
+                "The student is not enrolled in any group.",
+            )
+        if len(active) > 1:
+            raise ApiError(
+                422,
+                "validation_error",
+                "The student is in more than one group. "
+                "Specify from_group_id.",
+            )
+        source = active[0]
+        source_group = await load_org_row(
+            session, Group, source.group_id, organization_id
+        )
+    await _check_enrollment_scope(
+        session, user=user, organization_id=organization_id, group=source_group
+    )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
+    if target.id == source.group_id:
+        raise ApiError(
+            422,
+            "validation_error",
+            "The student is already in this group.",
+        )
+    already_there = (
+        await session.execute(
+            select(GroupEnrollment).where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.group_id == target.id,
+                GroupEnrollment.student_id == student.id,
+                GroupEnrollment.ended_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if already_there is not None:
+        raise ApiError(
+            409,
+            "conflict",
+            "The student is already enrolled in the target group.",
+        )
+    now = datetime.now(timezone.utc)
+    source.ended_at = now
+    new_enrollment = GroupEnrollment(
+        organization_id=organization_id,
+        group_id=target.id,
+        student_id=student.id,
+    )
+    session.add(new_enrollment)
+    await session.flush()
+    await log_audit(
+        session,
+        action="student.transferred",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="student",
+        target_id=student.id,
+        details={
+            "from_group_id": str(source.group_id),
+            "to_group_id": str(target.id),
+        },
+    )
+    await session.commit()
+    await session.refresh(source)
+    await session.refresh(new_enrollment)
+    return {
+        "student_id": student.id,
+        "full_name": student.full_name,
+        "code": student.code,
+        "from_group_id": source.group_id,
+        "to_group_id": target.id,
+        "ended_at": source.ended_at,
+        "enrolled_at": new_enrollment.enrolled_at,
+    }
 
 
 # --- import / export -------------------------------------------------------
@@ -1809,7 +1960,10 @@ async def export_students_csv(
         stmt = stmt.join(
             GroupEnrollment,
             GroupEnrollment.student_id == Student.id,
-        ).where(GroupEnrollment.group_id == group_id)
+        ).where(
+            GroupEnrollment.group_id == group_id,
+            GroupEnrollment.ended_at.is_(None),
+        )
     if role == "TEACHER":
         allowed = await _teacher_student_ids(session, organization_id, user.id)
         if not allowed:
@@ -2051,6 +2205,7 @@ async def _enrolled_student_ids(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.group_id == group_id,
+                GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
             )
         )
@@ -2202,6 +2357,159 @@ async def record_attendance(
         )
         for row in out_records
     ]
+
+
+# --- QR attendance (Phase 19) ----------------------------------------------
+
+# The QR payload printed on a student's card. It carries the org id so
+# a card from another organization can never resolve here (a foreign
+# org is a 404, never a leak), and the teacher-assigned student code.
+QR_PAYLOAD_PREFIX = "BE-BRAND:ATTEND:"
+
+
+def _qr_payload(organization_id: uuid.UUID, code: str) -> str:
+    return f"{QR_PAYLOAD_PREFIX}{organization_id}:{code}"
+
+
+def _parse_qr_payload(
+    payload: str, organization_id: uuid.UUID
+) -> str:
+    """Extract the student code from a scanned QR payload. Accepts the
+    full ``BE-BRAND:ATTEND:<org>:<code>`` payload or a bare code
+    (typed by hand). A payload naming another organization, or a
+    malformed payload, is a 404 — the card is simply not recognized
+    here, and nothing about the other org is revealed."""
+    raw = (payload or "").strip()
+    if raw.startswith(QR_PAYLOAD_PREFIX):
+        rest = raw[len(QR_PAYLOAD_PREFIX):]
+        org_part, sep, code = rest.partition(":")
+        if not sep or not code.strip():
+            raise ApiError(404, "not_found", "QR code not recognized.")
+        try:
+            payload_org = uuid.UUID(org_part)
+        except ValueError:
+            raise ApiError(404, "not_found", "QR code not recognized.")
+        if payload_org != organization_id:
+            raise ApiError(404, "not_found", "QR code not recognized.")
+        return _validate_student_code(code.strip())
+    if not raw:
+        raise ApiError(404, "not_found", "QR code not recognized.")
+    return _validate_student_code(raw)
+
+
+def _qr_svg(payload: str) -> str:
+    """The QR code as an SVG string (vector — prints crisp on a card).
+    segno is pure Python; no new service or native dependency."""
+    qr = segno.make(payload, error="m")
+    buf = io.BytesIO()
+    qr.save(buf, kind="svg", scale=8)
+    return buf.getvalue().decode("utf-8")
+
+
+async def get_student_qr(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> dict:
+    """The QR card data for one student: payload + printable SVG.
+    Same read scope as the student record itself — a student sees
+    their own card, a parent sees a linked child's, a teacher their
+    own students'."""
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    await _student_access(
+        session, user=user, organization_id=organization_id, student=student
+    )
+    if not student.code:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This student has no code yet. Assign a code first, "
+            "then the QR card can be printed.",
+        )
+    payload = _qr_payload(organization_id, student.code)
+    return {
+        "student_id": student.id,
+        "full_name": student.full_name,
+        "code": student.code,
+        "payload": payload,
+        "qr_svg": _qr_svg(payload),
+    }
+
+
+async def scan_attendance(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    qr_payload: str,
+    session_date: date | None = None,
+) -> dict:
+    """Record attendance from one QR scan: the teacher/assistant points
+    the phone camera at a student's card and the student is marked
+    present instantly. Same write scope as recording attendance
+    (OWNER/ADMIN, the group's own teacher, or an attendance-job
+    assistant). The scan is idempotent per session: scanning a card
+    that is already marked present returns the existing row with
+    ``already_recorded`` true instead of duplicating it; scanning a
+    card marked absent/late corrects it to present."""
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _check_record_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    day = _validate_session_date(session_date or date.today())
+    code = _parse_qr_payload(qr_payload, organization_id)
+    student_row = (
+        await session.execute(
+            select(Student).where(
+                Student.organization_id == organization_id,
+                Student.code == code,
+                Student.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if student_row is None:
+        raise ApiError(404, "not_found", "QR code not recognized.")
+    enrolled = await _enrolled_student_ids(
+        session, organization_id, group.id
+    )
+    if student_row.id not in enrolled:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This student is not enrolled in this group.",
+        )
+    existing = (
+        await session.execute(
+            select(AttendanceRecord).where(
+                AttendanceRecord.organization_id == organization_id,
+                AttendanceRecord.group_id == group.id,
+                AttendanceRecord.student_id == student_row.id,
+                AttendanceRecord.session_date == day,
+            )
+        )
+    ).scalar_one_or_none()
+    already_recorded = existing is not None and existing.status == "present"
+    rows = await record_attendance(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group.id,
+        session_date=day,
+        records=[{"student_id": student_row.id, "status": "present"}],
+    )
+    return {
+        "record": rows[0],
+        "student_id": student_row.id,
+        "full_name": student_row.full_name,
+        "code": student_row.code,
+        "already_recorded": already_recorded,
+    }
 
 
 async def list_attendance(
@@ -2655,6 +2963,7 @@ async def _parent_group_ids(
             .where(
                 GroupEnrollment.organization_id == organization_id,
                 GroupEnrollment.student_id.in_(children),
+                GroupEnrollment.ended_at.is_(None),
                 Student.deleted_at.is_(None),
             )
         )
@@ -2787,7 +3096,11 @@ async def _exam_read_scope(
     )
 
 
-def _exam_out(exam: Exam, group_name: str | None = None) -> dict:
+def _exam_out(
+    exam: Exam,
+    group_name: str | None = None,
+    question_count: int = 0,
+) -> dict:
     return {
         "id": exam.id,
         "organization_id": exam.organization_id,
@@ -2796,9 +3109,34 @@ def _exam_out(exam: Exam, group_name: str | None = None) -> dict:
         "title": exam.title,
         "total_marks": exam.total_marks,
         "exam_date": exam.exam_date,
+        # Phase 19: two modes alongside manual grade entry.
+        "mode": exam.mode,
+        "forms_url": exam.forms_url,
+        "question_count": question_count,
         "created_at": exam.created_at,
         "updated_at": exam.updated_at,
     }
+
+
+async def _exam_question_counts(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    exam_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    """Question counts for a page of exams — one query."""
+    if not exam_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(ExamQuestion.exam_id, func.count())
+            .where(
+                ExamQuestion.organization_id == organization_id,
+                ExamQuestion.exam_id.in_(exam_ids),
+            )
+            .group_by(ExamQuestion.exam_id)
+        )
+    ).all()
+    return {exam_id: count for exam_id, count in rows}
 
 
 def _result_out(
@@ -2846,6 +3184,133 @@ async def _exam_names(
     return {row[0]: row[1] for row in rows}
 
 
+# --- exams two modes (Phase 19) --------------------------------------------
+
+EXAM_MODES = ("manual", "forms", "mcq")
+
+_FORMS_HOSTS = ("docs.google.com", "forms.gle", "forms.google.com")
+
+
+def _validate_exam_mode(mode: str | None) -> str:
+    value = (mode or "manual").strip().lower()
+    if value not in EXAM_MODES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "mode must be one of: manual, forms, mcq.",
+        )
+    return value
+
+
+def _validate_forms_url(url: str) -> str:
+    """A Google Forms link: docs.google.com/forms/…, forms.gle/… or
+    forms.google.com/…. Anything else is a 422 — the mode is a Google
+    Forms exam, not a generic link."""
+    value = (url or "").strip()
+    if not value:
+        raise ApiError(
+            422,
+            "validation_error",
+            "forms_url is required for a Google Forms exam.",
+        )
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        raise ApiError(
+            422, "validation_error", "forms_url must be a valid URL."
+        )
+    host = (parsed.netloc or "").lower().split(":")[0]
+    if parsed.scheme not in ("http", "https") or host not in _FORMS_HOSTS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "forms_url must be a Google Forms link "
+            "(docs.google.com/forms, forms.gle or forms.google.com).",
+        )
+    if host == "docs.google.com" and not parsed.path.startswith("/forms/"):
+        raise ApiError(
+            422,
+            "validation_error",
+            "forms_url must be a Google Forms link "
+            "(docs.google.com/forms, forms.gle or forms.google.com).",
+        )
+    return value
+
+
+def _validate_questions(raw: list | None) -> list[dict]:
+    """Validate the built-in MCQ question list: 1-100 questions; each
+    has non-empty text, 2-6 distinct non-empty options, and a
+    correct_option index inside the options. Returns cleaned rows
+    with 0-based positions."""
+    if not isinstance(raw, list) or not raw:
+        raise ApiError(
+            422,
+            "validation_error",
+            "questions are required for a built-in MCQ exam.",
+        )
+    if len(raw) > 100:
+        raise ApiError(
+            422,
+            "validation_error",
+            "An exam has at most 100 questions.",
+        )
+    cleaned: list[dict] = []
+    for position, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} is invalid.",
+            )
+        text = str(item.get("question_text") or "").strip()
+        if not text or len(text) > 1000:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} needs text (1-1000 chars).",
+            )
+        options_raw = item.get("options")
+        if not isinstance(options_raw, list) or not 2 <= len(options_raw) <= 6:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} needs 2-6 options.",
+            )
+        options = [str(o or "").strip() for o in options_raw]
+        if any(not o or len(o) > 500 for o in options):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} has an empty or too-long option.",
+            )
+        if len(set(options)) != len(options):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} has duplicate options.",
+            )
+        correct = item.get("correct_option")
+        if (
+            not isinstance(correct, int)
+            or isinstance(correct, bool)
+            or not 0 <= correct < len(options)
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"Question {position + 1} needs a valid correct_option.",
+            )
+        cleaned.append(
+            {
+                "position": position,
+                "question_text": text,
+                "options": options,
+                "correct_option": correct,
+            }
+        )
+    return cleaned
+
+
 async def create_exam(
     session: AsyncSession,
     *,
@@ -2855,12 +3320,46 @@ async def create_exam(
     title: str,
     total_marks,
     exam_date: date | None,
+    mode: str | None = None,
+    forms_url: str | None = None,
+    questions: list[dict] | None = None,
 ) -> dict:
     """Create an exam (API_SPECIFICATION.md §2 Exams & grades).
     group_id NULL = organization-wide exam. OWNER/ADMIN or the group's
-    own teacher; an org-wide exam may only be created by OWNER/ADMIN."""
+    own teacher; an org-wide exam may only be created by OWNER/ADMIN.
+
+    Phase 19 modes: 'manual' (teacher enters grades, Phase 8
+    behavior), 'forms' (Google Forms link — students take it on
+    Google Forms; grades are recorded through the existing bulk
+    grade entry), 'mcq' (built-in MCQ builder, auto-graded)."""
     title = _validate_name(title, "title")
     total = _validate_total_marks(total_marks)
+    mode = _validate_exam_mode(mode)
+    clean_questions: list[dict] = []
+    clean_forms_url: str | None = None
+    if mode == "forms":
+        clean_forms_url = _validate_forms_url(forms_url or "")
+        if questions:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A Google Forms exam takes no questions.",
+            )
+    elif mode == "mcq":
+        if forms_url:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A built-in MCQ exam takes no forms_url.",
+            )
+        clean_questions = _validate_questions(questions)
+    else:
+        if forms_url or questions:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A manual exam takes no forms_url or questions.",
+            )
     group = None
     if group_id is not None:
         group = await load_org_row(session, Group, group_id, organization_id)
@@ -2876,8 +3375,22 @@ async def create_exam(
         title=title,
         total_marks=total,
         exam_date=exam_date,
+        mode=mode,
+        forms_url=clean_forms_url,
     )
     session.add(exam)
+    await session.flush()
+    for q in clean_questions:
+        session.add(
+            ExamQuestion(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                position=q["position"],
+                question_text=q["question_text"],
+                options=q["options"],
+                correct_option=q["correct_option"],
+            )
+        )
     await session.flush()
     await log_audit(
         session,
@@ -2890,6 +3403,7 @@ async def create_exam(
             "group_id": str(group.id) if group is not None else None,
             "title": title,
             "total_marks": str(total),
+            "mode": mode,
         },
     )
     # Phase 13: notify the students who will sit this exam (the
@@ -2930,7 +3444,10 @@ async def create_exam(
     await session.commit()
     await session.refresh(exam)
     group_names = await _exam_names(session, organization_id, [exam])
-    return _exam_out(exam, group_names.get(exam.group_id))
+    counts = await _exam_question_counts(session, organization_id, [exam.id])
+    return _exam_out(
+        exam, group_names.get(exam.group_id), counts.get(exam.id, 0)
+    )
 
 
 async def record_results(
@@ -3259,8 +3776,16 @@ async def list_exams(
     ).scalars().all()
     exams = list(rows)
     group_names = await _exam_names(session, organization_id, exams)
+    counts = await _exam_question_counts(
+        session, organization_id, [exam.id for exam in exams]
+    )
     return [
-        _exam_out(exam, group_names.get(exam.group_id)) for exam in exams
+        _exam_out(
+            exam,
+            group_names.get(exam.group_id),
+            counts.get(exam.id, 0),
+        )
+        for exam in exams
     ], total
 
 
@@ -3285,7 +3810,496 @@ async def get_exam(
         strict_group=True,
     )
     group_names = await _exam_names(session, organization_id, [exam])
-    return _exam_out(exam, group_names.get(exam.group_id))
+    counts = await _exam_question_counts(session, organization_id, [exam.id])
+    return _exam_out(
+        exam, group_names.get(exam.group_id), counts.get(exam.id, 0)
+    )
+
+
+# --- built-in MCQ exams (Phase 19) -----------------------------------------
+
+async def _load_exam_questions(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+) -> list[ExamQuestion]:
+    rows = (
+        await session.execute(
+            select(ExamQuestion)
+            .where(
+                ExamQuestion.organization_id == organization_id,
+                ExamQuestion.exam_id == exam_id,
+            )
+            .order_by(ExamQuestion.position)
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+def _question_out(
+    question: ExamQuestion, *, with_answer: bool
+) -> dict:
+    out: dict = {
+        "id": question.id,
+        "exam_id": question.exam_id,
+        "position": question.position,
+        "question_text": question.question_text,
+        "options": list(question.options),
+    }
+    if with_answer:
+        out["correct_option"] = question.correct_option
+    return out
+
+
+async def _load_mcq_exam(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+) -> tuple[Exam, Group | None]:
+    exam = await load_org_row(session, Exam, exam_id, organization_id)
+    group = None
+    if exam.group_id is not None:
+        group = await load_org_row(
+            session, Group, exam.group_id, organization_id
+        )
+        _check_not_deleted(group, "Group")
+    return exam, group
+
+
+async def get_exam_questions(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+) -> dict:
+    """The teacher's view of a built-in MCQ exam's questions — WITH
+    the correct answers, for review. Same write scope as grading
+    (OWNER/ADMIN, the group's own teacher, or a grades-job assistant):
+    students must never see the answers here."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    if exam.mode != "mcq":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only built-in MCQ exams have questions.",
+        )
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    questions = await _load_exam_questions(session, organization_id, exam.id)
+    return {
+        "exam_id": exam.id,
+        "title": exam.title,
+        "questions": [
+            _question_out(q, with_answer=True) for q in questions
+        ],
+    }
+
+
+async def replace_exam_questions(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    questions: list[dict] | None,
+) -> dict:
+    """Replace all questions of a built-in MCQ exam (fix a typo,
+    rewrite a question). Locked once any student has submitted an
+    answer or any result exists — after that the exam is frozen, so
+    a submitted exam can never be quietly rewritten."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    if exam.mode != "mcq":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only built-in MCQ exams have questions.",
+        )
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    clean = _validate_questions(questions)
+    answers = (
+        await session.execute(
+            select(func.count())
+            .select_from(ExamAnswer)
+            .where(
+                ExamAnswer.organization_id == organization_id,
+                ExamAnswer.exam_id == exam.id,
+            )
+        )
+    ).scalar_one()
+    results = (
+        await session.execute(
+            select(func.count())
+            .select_from(ExamResult)
+            .where(
+                ExamResult.organization_id == organization_id,
+                ExamResult.exam_id == exam.id,
+            )
+        )
+    ).scalar_one()
+    if answers > 0 or results > 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Questions are locked once students have submitted "
+            "answers or results exist.",
+        )
+    await session.execute(
+        delete(ExamQuestion).where(
+            ExamQuestion.organization_id == organization_id,
+            ExamQuestion.exam_id == exam.id,
+        )
+    )
+    for q in clean:
+        session.add(
+            ExamQuestion(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                position=q["position"],
+                question_text=q["question_text"],
+                options=q["options"],
+                correct_option=q["correct_option"],
+            )
+        )
+    await session.flush()
+    await log_audit(
+        session,
+        action="exams.questions_replaced",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="exam",
+        target_id=exam.id,
+        details={"question_count": len(clean)},
+    )
+    await session.commit()
+    rows = await _load_exam_questions(session, organization_id, exam.id)
+    return {
+        "exam_id": exam.id,
+        "title": exam.title,
+        "questions": [_question_out(q, with_answer=True) for q in rows],
+    }
+
+
+async def get_exam_take(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+) -> dict:
+    """The student's view of a built-in MCQ exam: questions WITHOUT
+    the correct answers, plus their own submission state (previous
+    answers and marks, if they already submitted). A student sees
+    only exams of groups they are enrolled in (or organization-wide
+    exams); staff get the same no-answers view as a preview of what
+    students see."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    if exam.mode != "mcq":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only built-in MCQ exams can be taken in the app.",
+        )
+    role = await _resolve_role(session, user, organization_id)
+    student_id: uuid.UUID | None = None
+    if role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            raise ApiError(
+                403, "forbidden", "You do not have permission to take exams."
+            )
+        student = await load_org_row(session, Student, linked, organization_id)
+        _check_not_deleted(student, "Student")
+        if exam.group_id is not None:
+            enrolled = await _student_group_ids(
+                session, organization_id, linked
+            )
+            if exam.group_id not in enrolled:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission to take this exam.",
+                )
+        student_id = linked
+    elif role in _MANAGE_ROLES or role in ("TEACHER", "ASSISTANT"):
+        # Staff preview: the same no-answers view students see.
+        pass
+    else:
+        raise ApiError(
+            403, "forbidden", "You do not have permission to take exams."
+        )
+    questions = await _load_exam_questions(session, organization_id, exam.id)
+    previous_answers: dict[str, int] = {}
+    marks: Decimal | None = None
+    percentage: float | None = None
+    if student_id is not None:
+        answer_rows = (
+            await session.execute(
+                select(ExamAnswer).where(
+                    ExamAnswer.organization_id == organization_id,
+                    ExamAnswer.exam_id == exam.id,
+                    ExamAnswer.student_id == student_id,
+                )
+            )
+        ).scalars().all()
+        previous_answers = {
+            str(a.question_id): a.selected_option for a in answer_rows
+        }
+        result = (
+            await session.execute(
+                select(ExamResult).where(
+                    ExamResult.organization_id == organization_id,
+                    ExamResult.exam_id == exam.id,
+                    ExamResult.student_id == student_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if result is not None:
+            marks = result.marks
+            percentage = (
+                float(round((result.marks / exam.total_marks) * 100, 2))
+                if exam.total_marks > 0
+                else None
+            )
+    return {
+        "exam_id": exam.id,
+        "title": exam.title,
+        "total_marks": exam.total_marks,
+        "group_id": exam.group_id,
+        "group_name": group.name if group else None,
+        "questions": [
+            _question_out(q, with_answer=False) for q in questions
+        ],
+        "submitted": bool(previous_answers),
+        "previous_answers": previous_answers,
+        "marks": marks,
+        "percentage": percentage,
+    }
+
+
+async def submit_exam(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    answers: list[dict] | None,
+) -> dict:
+    """A student submits their answers to a built-in MCQ exam. The
+    exam is auto-graded immediately: marks = correct/total *
+    exam.total_marks (2 decimals, half-up), stored on the existing
+    ``exam_results`` row. Every question must be answered — a missing
+    answer is a 422 listing how many are missing. Re-submitting
+    replaces the previous answers and recomputes the result (the
+    student file keeps the latest marks). A new or changed result
+    notifies the student and their parents, like manual grade entry
+    (Phase 13)."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    if exam.mode != "mcq":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only built-in MCQ exams can be taken in the app.",
+        )
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only students submit exam answers.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403, "forbidden", "You do not have permission to take exams."
+        )
+    student = await load_org_row(session, Student, linked, organization_id)
+    _check_not_deleted(student, "Student")
+    if exam.group_id is not None:
+        enrolled = await _student_group_ids(
+            session, organization_id, linked
+        )
+        if exam.group_id not in enrolled:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to take this exam.",
+            )
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
+    questions = await _load_exam_questions(session, organization_id, exam.id)
+    if not questions:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This exam has no questions yet.",
+        )
+    if not isinstance(answers, list) or not answers:
+        raise ApiError(
+            422,
+            "validation_error",
+            "answers must contain one answer per question.",
+        )
+    by_question = {q.id: q for q in questions}
+    seen: set[uuid.UUID] = set()
+    selected: dict[uuid.UUID, int] = {}
+    for item in answers:
+        if not isinstance(item, dict):
+            raise ApiError(
+                422, "validation_error", "Each answer must be an object."
+            )
+        try:
+            question_id = uuid.UUID(str(item.get("question_id") or ""))
+        except ValueError:
+            raise ApiError(
+                422, "validation_error", "Each answer needs a question_id."
+            )
+        question = by_question.get(question_id)
+        if question is None:
+            raise ApiError(
+                422,
+                "validation_error",
+                "An answer refers to a question of another exam.",
+            )
+        if question_id in seen:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Duplicate answer for a question.",
+            )
+        seen.add(question_id)
+        choice = item.get("selected_option")
+        if (
+            not isinstance(choice, int)
+            or isinstance(choice, bool)
+            or not 0 <= choice < len(question.options)
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Each answer needs a valid selected_option.",
+            )
+        selected[question_id] = choice
+    missing = len(questions) - len(seen)
+    if missing > 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"Answer all questions first ({missing} unanswered).",
+        )
+    correct = sum(
+        1
+        for q in questions
+        if selected[q.id] == q.correct_option
+    )
+    marks = (
+        Decimal(correct) / Decimal(len(questions)) * exam.total_marks
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    # Lock the student's existing result row before changing it.
+    result = (
+        await session.execute(
+            select(ExamResult)
+            .where(
+                ExamResult.organization_id == organization_id,
+                ExamResult.exam_id == exam.id,
+                ExamResult.student_id == student.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    changed = result is None or result.marks != marks
+    if result is None:
+        result = ExamResult(
+            organization_id=organization_id,
+            exam_id=exam.id,
+            student_id=student.id,
+            marks=marks,
+        )
+        session.add(result)
+    else:
+        result.marks = marks
+    await session.execute(
+        delete(ExamAnswer).where(
+            ExamAnswer.organization_id == organization_id,
+            ExamAnswer.exam_id == exam.id,
+            ExamAnswer.student_id == student.id,
+        )
+    )
+    for q in questions:
+        session.add(
+            ExamAnswer(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                student_id=student.id,
+                question_id=q.id,
+                selected_option=selected[q.id],
+                is_correct=selected[q.id] == q.correct_option,
+            )
+        )
+    await session.flush()
+    await log_audit(
+        session,
+        action="exam.submitted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="exam",
+        target_id=exam.id,
+        details={
+            "student_id": str(student.id),
+            "correct": correct,
+            "total": len(questions),
+            "marks": str(marks),
+        },
+    )
+    if changed:
+        pct = (
+            float(marks) / float(exam.total_marks) * 100
+            if exam.total_marks
+            else None
+        )
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=student.id,
+            type="grade_posted",
+            title=f"نتيجة جديدة — {exam.title}",
+            body=(
+                f"درجة {student.full_name} في "
+                f"{exam.title}: {marks} من {exam.total_marks}"
+                + (f" ({pct:.1f}%)." if pct is not None else ".")
+            ),
+            entity_type="exam",
+            entity_id=exam.id,
+        )
+    await session.commit()
+    await session.refresh(result)
+    percentage = (
+        float(round((marks / exam.total_marks) * 100, 2))
+        if exam.total_marks > 0
+        else None
+    )
+    return {
+        "exam_id": exam.id,
+        "student_id": student.id,
+        "marks": marks,
+        "total_marks": exam.total_marks,
+        "percentage": percentage,
+        "correct_count": correct,
+        "total_questions": len(questions),
+    }
 
 
 async def list_results(
