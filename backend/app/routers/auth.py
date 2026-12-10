@@ -107,6 +107,9 @@ class MembershipOut(BaseModel):
 
     organization_id: uuid.UUID
     role: str
+    # Phase 18: the ONE job an assistant account may do
+    # ('attendance' / 'grades' / 'fees' / 'all'); None otherwise.
+    assistant_job: str | None = None
 
 
 class MeOut(BaseModel):
@@ -358,7 +361,11 @@ async def me(
         full_name=user.full_name,
         is_super_admin=user.is_super_admin,
         memberships=[
-            MembershipOut(organization_id=m.organization_id, role=m.role)
+            MembershipOut(
+                organization_id=m.organization_id,
+                role=m.role,
+                assistant_job=m.assistant_job,
+            )
             for m in memberships
         ],
     )
