@@ -4,11 +4,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import { Navigate } from 'react-router-dom'
-import { api, clearTokens, getAccessToken, login as apiLogin, logout as apiLogout } from './api'
+import { api, login as apiLogin, logout as apiLogout } from './api'
 import type { Me, Membership, Role } from './types'
 
 export interface OrgContext {
@@ -67,14 +68,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Me | null>(null)
   const [loading, setLoading] = useState(true)
   const [org, setOrgState] = useState<OrgContext | null>(null)
+  // Phase 17 Step 8 (D-03): loadMe is async (it probes /auth/me over
+  // the network), so it can resolve after unmount — never setState then.
+  const mountedRef = useRef(true)
 
   const loadMe = useCallback(async () => {
-    if (!getAccessToken()) {
-      setLoading(false)
-      return
-    }
+    // Phase 17 Step 8 (D-03): no local token to check — the session
+    // lives in httpOnly cookies, so just ask the backend who we are.
+    // A 401 means no session (the login page shows); the api client
+    // already tried one silent refresh before giving up.
     try {
       const me = await api<Me>('/auth/me')
+      if (!mountedRef.current) return
       setUser(me)
       setOrgState((prev) => {
         if (prev) {
@@ -84,16 +89,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return pickDefaultOrg(me)
       })
     } catch {
-      clearTokens()
+      if (!mountedRef.current) return
       setUser(null)
       setOrgState(null)
     } finally {
-      setLoading(false)
+      if (mountedRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     void loadMe()
+    return () => {
+      mountedRef.current = false
+    }
   }, [loadMe])
 
   const login = useCallback(async (email: string, password: string) => {
