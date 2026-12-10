@@ -9,6 +9,7 @@ import {
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
+import { fmt, useLang } from '../lib/i18n'
 import type {
   Enrollment,
   Exam,
@@ -34,6 +35,7 @@ type Tab = 'list' | 'summary'
 
 export default function Exams() {
   const { org, canManageStudents } = useAuth()
+  const { t } = useLang()
   const [tab, setTab] = useState<Tab>('list')
   const [exams, setExams] = useState<Page<Exam> | null>(null)
   const [page, setPage] = useState(1)
@@ -85,7 +87,7 @@ export default function Exams() {
       )
       setExams(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -104,7 +106,7 @@ export default function Exams() {
       )
       setSummary(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     }
   }, [orgId, groupFilter, sumPage])
 
@@ -178,7 +180,7 @@ export default function Exams() {
       setShowCreate(false)
       await loadExams()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -191,7 +193,7 @@ export default function Exams() {
       .filter((en) => marks[en.student_id] !== undefined && marks[en.student_id] !== '')
       .map((en) => ({ student_id: en.student_id, marks: Number(marks[en.student_id]) }))
     if (resultsBody.length === 0) {
-      setFormError('أدخل درجة واحدة على الأقل')
+      setFormError(t.enterAtLeastOne)
       return
     }
     try {
@@ -199,11 +201,11 @@ export default function Exams() {
         method: 'POST',
         body: { results: resultsBody },
       })
-      setSuccess(`تم تسجيل ${resultsBody.length} نتيجة`)
+      setSuccess(fmt(t[resultsBody.length === 1 ? 'resultsRecordedOne' : 'resultsRecordedOther'], { count: resultsBody.length }))
       setMarks({})
       await loadResults(selected)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -217,19 +219,19 @@ export default function Exams() {
       })
       await loadResults(selected)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   if (!orgId) {
-    return <PageHeader title="الامتحانات والدرجات" subtitle="لا توجد منظمة مرتبطة بحسابك بعد." />
+    return <PageHeader title={t.exams} subtitle={t.noOrgShort} />
   }
 
   return (
     <div>
       <PageHeader
-        title="الامتحانات والدرجات"
-        subtitle="إنشاء الامتحانات وإدخال الدرجات ومتابعة الملخص"
+        title={t.exams}
+        subtitle={t.examsSubtitle}
         actions={
           canManageStudents ? (
             <Button
@@ -238,7 +240,7 @@ export default function Exams() {
                 setShowCreate((v) => !v)
               }}
             >
-              <Plus className="h-4 w-4" /> إضافة امتحان
+              <Plus className="h-4 w-4" /> {t.addExam}
             </Button>
           ) : undefined
         }
@@ -246,17 +248,17 @@ export default function Exams() {
 
       <div className="mb-4 flex gap-2">
         <Button variant={tab === 'list' ? 'primary' : 'secondary'} onClick={() => setTab('list')}>
-          الامتحانات
+          {t.examsCount}
         </Button>
         <Button variant={tab === 'summary' ? 'primary' : 'secondary'} onClick={() => setTab('summary')}>
-          ملخص الدرجات
+          {t.gradesSummaryTab}
         </Button>
       </div>
 
       <Card className="mb-4 p-4">
-        <Field label="تصفية بالمجموعة">
+        <Field label={t.filterByGroup}>
           <Select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="w-64">
-            <option value="">كل المجموعات (+ العامة)</option>
+            <option value="">{t.allGroupsPlusGeneral}</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name} · {g.grade_level}
@@ -279,12 +281,12 @@ export default function Exams() {
 
       {showCreate && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-text">إضافة امتحان جديد</h2>
+          <h2 className="mb-4 font-bold text-text">{t.addExamTitle}</h2>
           <form onSubmit={createExam} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="عنوان الامتحان">
+            <Field label={t.examTitle}>
               <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
             </Field>
-            <Field label="الدرجة الكلية">
+            <Field label={t.totalMarks}>
               <Input
                 type="number"
                 min="0.01"
@@ -296,7 +298,7 @@ export default function Exams() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="تاريخ الامتحان">
+            <Field label={t.examDate}>
               <Input
                 type="date"
                 value={examDate}
@@ -305,9 +307,9 @@ export default function Exams() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="المجموعة (فارغ = عام على المنظمة)">
+            <Field label={t.groupOrGeneral}>
               <Select value={examGroupId} onChange={(e) => setExamGroupId(e.target.value)}>
-                <option value="">امتحان عام</option>
+                <option value="">{t.generalExam}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} · {g.grade_level}
@@ -316,9 +318,9 @@ export default function Exams() {
               </Select>
             </Field>
             <div className="flex items-end gap-2">
-              <Button type="submit">حفظ الامتحان</Button>
+              <Button type="submit">{t.saveExam}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
-                إلغاء
+                {t.cancel}
               </Button>
             </div>
           </form>
@@ -337,10 +339,10 @@ export default function Exams() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الامتحان</th>
-                      <th className="px-4 py-3 text-start font-medium">المجموعة</th>
-                      <th className="px-4 py-3 text-start font-medium">الدرجة الكلية</th>
-                      <th className="px-4 py-3 text-start font-medium">التاريخ</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableExam}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.totalMarks}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -351,7 +353,7 @@ export default function Exams() {
                         onClick={() => openExam(ex)}
                       >
                         <td className="px-4 py-3 font-medium text-text">{ex.title}</td>
-                        <td className="px-4 py-3 text-muted">{ex.group_name ?? 'عام'}</td>
+                        <td className="px-4 py-3 text-muted">{ex.group_name ?? t.general}</td>
                         <td className="px-4 py-3 text-muted">{ex.total_marks}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {ex.exam_date ?? '—'}
@@ -379,11 +381,11 @@ export default function Exams() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">عدد الامتحانات</th>
-                      <th className="px-4 py-3 text-start font-medium">المحصّل</th>
-                      <th className="px-4 py-3 text-start font-medium">الكلي</th>
-                      <th className="px-4 py-3 text-start font-medium">متوسط النسبة</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableExamsTaken}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableObtained}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.totalMarksShort}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.avgPercentage}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -417,20 +419,20 @@ export default function Exams() {
             <DialogHeader>
               <DialogTitle>{selected.title}</DialogTitle>
               <DialogDescription>
-                الدرجة الكلية: {selected.total_marks} · {selected.group_name ?? 'امتحان عام'}
+                {t.totalMarks}: {selected.total_marks} · {selected.group_name ?? t.generalExam}
               </DialogDescription>
             </DialogHeader>
 
-            <h3 className="mb-2 font-semibold text-text">النتائج المسجّلة</h3>
+            <h3 className="mb-2 font-semibold text-text">{t.recordedResults}</h3>
             {results && results.items.length > 0 ? (
               <div className="mb-6 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-3 py-2 text-start font-medium">الطالب</th>
-                      <th className="px-3 py-2 text-start font-medium">الدرجة</th>
-                      <th className="px-3 py-2 text-start font-medium">النسبة</th>
-                      <th className="px-3 py-2 text-start font-medium">تصحيح</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.tableGrade}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.tableRate}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.correct}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -451,13 +453,13 @@ export default function Exams() {
                               className="text-sm font-medium text-accent hover:underline"
                               onClick={() => {
                                 const next = window.prompt(
-                                  `تصحيح درجة ${r.student_name ?? ''} (الكلية ${r.total_marks}):`,
+                                  fmt(t.correctPrompt, { name: r.student_name ?? '', total: r.total_marks }),
                                   String(r.marks),
                                 )
                                 if (next !== null && next !== '') void correctResult(r.student_id, next)
                               }}
                             >
-                              تصحيح
+                              {t.correct}
                             </button>
                           )}
                         </td>
@@ -467,12 +469,12 @@ export default function Exams() {
                 </table>
               </div>
             ) : (
-              <p className="mb-6 text-sm text-faint">لا توجد نتائج مسجّلة بعد</p>
+              <p className="mb-6 text-sm text-faint">{t.noResultsYet}</p>
             )}
 
             {canManageStudents && enrollments.length > 0 && (
               <form onSubmit={submitResults}>
-                <h3 className="mb-2 font-semibold text-text">إدخال درجات جماعي</h3>
+                <h3 className="mb-2 font-semibold text-text">{t.bulkEntry}</h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {enrollments.map((en) => (
                     <label key={en.student_id} className="flex items-center gap-2 text-sm">
@@ -488,7 +490,7 @@ export default function Exams() {
                         onChange={(e) =>
                           setMarks((m) => ({ ...m, [en.student_id]: e.target.value }))
                         }
-                        placeholder={`من ${selected.total_marks}`}
+                        placeholder={fmt(t.outOfTotal, { total: selected.total_marks })}
                         dir="ltr"
                         className="ltr w-28 text-left"
                       />
@@ -496,7 +498,7 @@ export default function Exams() {
                   ))}
                 </div>
                 <Button type="submit" className="mt-4">
-                  حفظ الدرجات
+                  {t.saveGrades}
                 </Button>
               </form>
             )}
