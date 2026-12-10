@@ -60,6 +60,7 @@ Terms, one line each at first use:
 | `PROJECT_STATUS.md` | Phase F COMPLETE |
 
 ## 5) Open items / decisions for the owner
+
 - **Paymob setup is an OWNER decision (still open):** the Paymob merchant account + the four values (API key, card integration id, iframe id, HMAC secret) must be copied from the Paymob dashboard into the environment before any real online payment can be taken. Until then the log-only gateway is used and no real money moves. No credentials exist in code or Git. (Stripe stays connected but is NOT the chosen gateway.)
 - **WhatsApp Business setup** still open (from Phase E).
 - **Hosted Redis** is a Phase 16 decision (from Phase D).
@@ -68,3 +69,10 @@ Terms, one line each at first use:
 - **Phase F is NOT pushed** (continuous-work protocol).
 - The flaky video test (`test_student_watch_and_stream`) must be re-checked in the next full run.
 - Known limitation: the checkout charges the fee's full remaining balance only — no partial online payments (a parent cannot choose to pay half online); a refund flow (Paymob refund API) is not built — a refund is recorded as a manual reversal row, as today.
+
+## 6) Superseded / corrected by Phase 17 Step 4 (2026-12-09)
+
+Two Phase F statements turned out to be wrong or incomplete; both are fixed in `docs/PHASE17_STEP4_PAYMOB.md` — this file is kept as the Phase F record, the Step 4 doc is the current truth:
+
+- **The HMAC does NOT arrive in the JSON body.** Phase F read `payload["hmac"]`; Paymob sends the signature as the `hmac` QUERY PARAMETER (`?hmac=<hex>`) — confirmed against Paymob's official docs. Every real Paymob webhook would have been rejected with 401. Fixed in Step 4: the router reads the query parameter (body value kept as a fallback). The 20 signed fields themselves were correct.
+- **A webhook alone is not enough.** Phase F trusted the HMAC-verified webhook and recorded the money. Step 4 adds server-to-server verification (transaction inquiry) before any money is recorded, an auditable `webhook_events` log, an enforced intent state machine with a `needs_review` hold, and proper handling of pending / refunded / voided callbacks. Partial online payments and refunds remain INCOMPLETE — see the Step 4 doc §4 for the honest status of each.
