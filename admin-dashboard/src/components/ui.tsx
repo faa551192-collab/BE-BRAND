@@ -12,8 +12,13 @@ import { cn } from '../lib/utils'
 
 /**
  * Shared UI (Phase H4): every class here uses design tokens
- * (bg-surface, text-text, border-border…) instead of raw slate/indigo
- * hex values, so the components render correctly in light and dark.
+ * (bg-surface, text-text, border-border…) instead of raw slate hex
+ * values, so the components render correctly in light and dark.
+ * Phase 20B: each component also carries a `ui-*` marker class so the
+ * Swiss Daylight spacing layer in index.css (scoped to
+ * `.admin-daylight`) can give teacher/admin roomier controls without
+ * touching the student cinema screens or the login page, which reuse
+ * these same components.
  */
 export function Card({
   children,
@@ -26,7 +31,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`rounded-2xl border border-border bg-surface shadow-sm ${className}`}
+      className={`ui-card rounded-2xl border border-border bg-surface shadow-sm ${className}`}
       style={style}
     >
       {children}
@@ -53,9 +58,9 @@ export function Button({
       // Phase 17 Step 10: cn() (tailwind-merge) so a caller's
       // className really overrides the variant — plain concat left
       // BOTH bg-accent and the caller's bg-* in the list and the
-      // login button rendered indigo instead of brand red.
+      // login button rendered the wrong accent instead of brand red.
       className={cn(
-        'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed',
+        'ui-button inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed',
         styles,
         className,
       )}
@@ -79,7 +84,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
       <input
         ref={ref}
         {...props}
-        className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+        className={`ui-input min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
       />
     )
   },
@@ -91,7 +96,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
       <select
         ref={ref}
         {...props}
-        className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+        className={`ui-input min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
       />
     )
   },
@@ -107,7 +112,7 @@ export const Textarea = forwardRef<
     <textarea
       ref={ref}
       {...props}
-      className={`min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
+      className={`ui-input min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 ${props.className ?? ''}`}
     />
   )
 })
@@ -115,7 +120,7 @@ export const Textarea = forwardRef<
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-sm font-medium text-text">{label}</span>
+      <span className="ui-field-label mb-1 block text-sm font-medium text-text">{label}</span>
       {children}
     </label>
   )
