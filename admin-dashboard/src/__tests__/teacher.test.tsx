@@ -117,6 +117,86 @@ const ORG = {
   settings: {},
 }
 
+// Phase 18: the teacher home is one GET /teacher/hub call now. The
+// fixture mirrors GROUPS_PAGE/EXAMS_PAGE above: g1 (12 students) was
+// recorded today, g2 (8 students) was not.
+const HUB_BUSINESS = {
+  expected_piasters: 150000,
+  collected_piasters: 100000,
+  remaining_piasters: 50000,
+  paid_students: 8,
+  unpaid_students: 4,
+  per_group: [],
+  top_unpaid: [],
+}
+
+const HUB_TEACHER = {
+  business: HUB_BUSINESS,
+  today_sessions: [
+    {
+      group_id: 'g2',
+      name: 'مجموعة ب',
+      grade_level: 'prep2',
+      start_time: '09:00',
+      end_time: '10:00',
+      student_count: 8,
+      recorded: false,
+    },
+    {
+      group_id: 'g1',
+      name: 'مجموعة أ',
+      grade_level: 'prep1',
+      start_time: '16:00',
+      end_time: '17:00',
+      student_count: 12,
+      recorded: true,
+    },
+  ],
+  unscheduled_groups: [],
+  alerts: { late_payers: [], many_absences: [] },
+  needs_follow_up: [],
+  pending_homework: { count: 0, items: [] },
+  week_summary: {
+    week_start: '2026-12-05',
+    week_end: '2026-12-11',
+    sessions: 2,
+    attendance_rate_pct: 90,
+    collected_piasters: 10000,
+  },
+  assistants: [],
+}
+
+const HUB_ASSISTANT = {
+  ...HUB_TEACHER,
+  business: null,
+  week_summary: { ...HUB_TEACHER.week_summary, collected_piasters: null },
+}
+
+const HUB_EMPTY = {
+  business: {
+    expected_piasters: 0,
+    collected_piasters: 0,
+    remaining_piasters: 0,
+    paid_students: 0,
+    unpaid_students: 0,
+    per_group: [],
+    top_unpaid: [],
+  },
+  today_sessions: [],
+  unscheduled_groups: [],
+  alerts: { late_payers: [], many_absences: [] },
+  needs_follow_up: [],
+  pending_homework: { count: 0, items: [] },
+  week_summary: {
+    week_start: '2026-12-05',
+    week_end: '2026-12-11',
+    sessions: 0,
+    attendance_rate_pct: null,
+    collected_piasters: 0,
+  },
+  assistants: [],
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -126,10 +206,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function installFetch(
   me: typeof ME_TEACHER | typeof ME_ASSISTANT | typeof ME_OWNER,
-  opts: { groups?: typeof GROUPS_PAGE } = {},
+  opts: { groups?: typeof GROUPS_PAGE; hub?: typeof HUB_TEACHER | typeof HUB_EMPTY } = {},
 ) {
   const calls: string[] = []
   const groups = opts.groups ?? GROUPS_PAGE
+  const hub =
+    opts.hub ?? (me === ME_ASSISTANT ? HUB_ASSISTANT : HUB_TEACHER)
   let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -142,6 +224,7 @@ function installFetch(
     if (url.includes('/members')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
+    if (url.includes('/teacher/hub')) return jsonResponse(hub)
     // Enrollments must be checked before the generic /groups match.
     if (url.includes('/enrollments')) return jsonResponse(ENROLLMENTS_G2)
     if (url.includes('/groups')) return jsonResponse(groups)
@@ -216,6 +299,7 @@ describe('teacher home', () => {
   it('shows the empty state when the teacher has no groups yet', async () => {
     installFetch(ME_TEACHER, {
       groups: { items: [], total: 0, page: 1, per_page: 100 },
+      hub: HUB_EMPTY,
     })
     const user = userEvent.setup()
     render(<App />)
