@@ -11,19 +11,24 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
+import logging
+from contextlib import asynccontextmanager
 
 from app.config import settings
 from app.db import engine
 from app.errors import ApiError
 from app.logging_config import RequestIdMiddleware, configure_logging
+from app.messaging import describe_active_provider
 from app.rate_limit import ApiRateLimitMiddleware
 from app.security_headers import SecurityHeadersMiddleware
 from app.sentry_config import init_sentry
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
+from app.routers import branches as branches_router
 from app.routers import exams as exams_router
 from app.routers import finance as finance_router
 from app.routers import groups as groups_router
+from app.routers import homework as homework_router
 from app.routers import jobs as jobs_router
 from app.routers import learning as learning_router
 from app.routers import me as me_router
@@ -41,23 +46,52 @@ from app.routers import subscriptions as subscriptions_router
 configure_logging(settings.log_level)
 init_sentry(settings.sentry_dsn, settings.sentry_environment)
 
-app = FastAPI(title=settings.app_name, debug=settings.debug)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup log (Phase 17 Step 3): state which messaging provider
+    is active, so a misconfiguration is visible in the logs from the
+    first line — a log-only provider in production must never go
+    unnoticed. A misconfiguration does NOT stop boot (the API still
+    works); WhatsApp sends fail loudly at send time instead."""
+    provider = describe_active_provider()
+    _log = logging.getLogger("bebrand.startup")
+    if provider.startswith("MISCONFIGURED"):
+        _log.error("messaging provider: %s", provider)
+    else:
+        _log.info("messaging provider: %s", provider)
+    yield
+
+
+app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
 
 # CORS (deployment): the hosted frontend lives on a different origin than
 # the API, so browsers need explicit permission. Allowed origins come from
 # the CORS_ALLOW_ORIGINS env var (see app/config.py). Empty = no
 # cross-origin access (same-origin / dev-proxy only).
+# Phase 17 Step 8 (D-03): cookie auth needs credentials — the browser
+# only sends the httpOnly cookies cross-origin when the API answers
+# Access-Control-Allow-Credentials: true AND names an explicit origin.
+# A "*" origin is rejected by browsers together with credentials, so a
+# "*" here fails the boot loudly instead of failing every login silently.
 if settings.cors_allow_origins.strip():
     from fastapi.middleware.cors import CORSMiddleware
 
+    _cors_origins = [
+        origin.strip()
+        for origin in settings.cors_allow_origins.split(",")
+        if origin.strip()
+    ]
+    if "*" in _cors_origins:
+        raise ValueError(
+            "CORS_ALLOW_ORIGINS must list explicit origins (never '*'): "
+            "cookie auth requires Access-Control-Allow-Credentials, which "
+            "browsers refuse together with a '*' origin."
+        )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            origin.strip()
-            for origin in settings.cors_allow_origins.split(",")
-            if origin.strip()
-        ],
-        allow_credentials=False,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -139,8 +173,10 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 app.include_router(auth_router.router, prefix="/api/v1")
 app.include_router(organizations_router.router, prefix="/api/v1")
+app.include_router(branches_router.router, prefix="/api/v1")
 app.include_router(students_router.router, prefix="/api/v1")
 app.include_router(groups_router.router, prefix="/api/v1")
+app.include_router(homework_router.router, prefix="/api/v1")
 app.include_router(attendance_router.router, prefix="/api/v1")
 app.include_router(exams_router.router, prefix="/api/v1")
 app.include_router(exams_router.student_router, prefix="/api/v1")
