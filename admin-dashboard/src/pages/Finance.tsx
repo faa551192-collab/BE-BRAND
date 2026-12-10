@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { fmt, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, newIdempotencyKey, qs } from '../lib/api'
 import {
@@ -37,7 +37,7 @@ type Tab = 'fees' | 'arrears' | 'history'
 
 export default function Finance() {
   const { org } = useAuth()
-  const { lang } = useLang()
+  const { t, lang } = useLang()
   const [tab, setTab] = useState<Tab>('fees')
   const [fees, setFees] = useState<Page<Fee> | null>(null)
   const [page, setPage] = useState(1)
@@ -75,7 +75,7 @@ export default function Finance() {
       )
       setFees(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -101,7 +101,7 @@ export default function Finance() {
       )
       setArrears(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     }
   }, [orgId])
 
@@ -113,7 +113,7 @@ export default function Finance() {
       )
       setHistory(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     }
   }, [orgId, histPage])
 
@@ -154,7 +154,7 @@ export default function Finance() {
     setFormError(null)
     const amountPiasters = Math.round(Number(feeAmountEgp) * 100)
     if (!feeStudentId || !(amountPiasters > 0)) {
-      setFormError('اختر الطالب وأدخل مبلغًا أكبر من صفر')
+      setFormError(t.pickStudentAmount)
       return
     }
     try {
@@ -174,7 +174,7 @@ export default function Finance() {
       setShowCreate(false)
       await loadFees()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -190,11 +190,11 @@ export default function Finance() {
     const amountPiasters = Math.round(Number(amountEgpOverride ?? payAmountEgp) * 100)
     if (reversalOf) {
       if (!(amountPiasters > 0)) {
-        setFormError('أدخل مبلغ المرتجع (موجب — يُسجَّل سالبًا)')
+        setFormError(t.refundAmountPrompt)
         return
       }
     } else if (!(amountPiasters > 0)) {
-      setFormError('أدخل مبلغًا أكبر من صفر')
+      setFormError(t.amountGreaterThanZero)
       return
     }
     try {
@@ -209,29 +209,29 @@ export default function Finance() {
         body,
       })
       setPayAmountEgp('')
-      setSuccess(reversalOf ? 'تم تسجيل المرتجع' : 'تم تسجيل الدفعة')
+      setSuccess(reversalOf ? t.refundRecorded : t.paymentRecorded)
       await loadPayments(selected)
       await loadFees()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   if (!orgId) {
-    return <PageHeader title="المالية" subtitle="لا توجد منظمة مرتبطة بحسابك بعد." />
+    return <PageHeader title={t.finance} subtitle={t.noOrgShort} />
   }
 
   const statusLabel: Record<string, string> = {
-    unpaid: 'غير مدفوع',
-    partial: 'جزئي',
-    paid: 'مدفوع',
+    unpaid: t.statusUnpaid,
+    partial: t.statusPartial,
+    paid: t.statusPaid,
   }
 
   return (
     <div>
       <PageHeader
-        title="المالية"
-        subtitle="الرسوم والمدفوعات والمتأخرات وسجل التحصيل"
+        title={t.finance}
+        subtitle={t.financeSubtitle}
         actions={
           <Button
             onClick={() => {
@@ -239,20 +239,20 @@ export default function Finance() {
               setShowCreate((v) => !v)
             }}
           >
-            <Plus className="h-4 w-4" /> إضافة رسم
+            <Plus className="h-4 w-4" /> {t.addFee}
           </Button>
         }
       />
 
       <div className="mb-4 flex gap-2">
         <Button variant={tab === 'fees' ? 'primary' : 'secondary'} onClick={() => setTab('fees')}>
-          الرسوم
+          {t.fees}
         </Button>
         <Button variant={tab === 'arrears' ? 'primary' : 'secondary'} onClick={() => setTab('arrears')}>
-          المتأخرات
+          {t.arrearsTab}
         </Button>
         <Button variant={tab === 'history' ? 'primary' : 'secondary'} onClick={() => setTab('history')}>
-          سجل التحصيل
+          {t.historyTab}
         </Button>
       </div>
 
@@ -269,11 +269,11 @@ export default function Finance() {
 
       {showCreate && tab === 'fees' && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-text">إضافة رسم جديد</h2>
+          <h2 className="mb-4 font-bold text-text">{t.addFeeTitle}</h2>
           <form onSubmit={createFee} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="الطالب">
+            <Field label={t.tableStudent}>
               <Select value={feeStudentId} onChange={(e) => setFeeStudentId(e.target.value)} required>
-                <option value="">اختر طالبًا…</option>
+                <option value="">{t.pickStudentPlaceholder}</option>
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.full_name} · {s.grade_level}
@@ -281,7 +281,7 @@ export default function Finance() {
                 ))}
               </Select>
             </Field>
-            <Field label="المبلغ (جنيه)">
+            <Field label={t.amountEgp}>
               <Input
                 type="number"
                 min="0.01"
@@ -293,7 +293,7 @@ export default function Finance() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="تاريخ الاستحقاق">
+            <Field label={t.dueDate}>
               <Input
                 type="date"
                 value={feeDueDate}
@@ -302,13 +302,13 @@ export default function Finance() {
                 className="ltr text-left"
               />
             </Field>
-            <Field label="الوصف">
+            <Field label={t.descriptionLabel}>
               <Input value={feeDescription} onChange={(e) => setFeeDescription(e.target.value)} />
             </Field>
             <div className="flex items-end gap-2">
-              <Button type="submit">حفظ الرسم</Button>
+              <Button type="submit">{t.saveFee}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
-                إلغاء
+                {t.cancel}
               </Button>
             </div>
           </form>
@@ -318,12 +318,12 @@ export default function Finance() {
       {tab === 'fees' && (
         <>
           <Card className="mb-4 p-4">
-            <Field label="تصفية بالحالة">
+            <Field label={t.filterByStatus}>
               <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-48">
-                <option value="">كل الحالات</option>
-                <option value="unpaid">غير مدفوع</option>
-                <option value="partial">جزئي</option>
-                <option value="paid">مدفوع</option>
+                <option value="">{t.allStatuses}</option>
+                <option value="unpaid">{t.statusUnpaid}</option>
+                <option value="partial">{t.statusPartial}</option>
+                <option value="paid">{t.statusPaid}</option>
               </Select>
             </Field>
           </Card>
@@ -337,12 +337,12 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">المبلغ</th>
-                      <th className="px-4 py-3 text-start font-medium">المدفوع</th>
-                      <th className="px-4 py-3 text-start font-medium">المتبقي</th>
-                      <th className="px-4 py-3 text-start font-medium">الحالة</th>
-                      <th className="px-4 py-3 text-start font-medium">الاستحقاق</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.dueLabel}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -380,17 +380,17 @@ export default function Finance() {
           {arrears && arrears.items.length > 0 ? (
             <>
               <div className="bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-                إجمالي المتأخرات: {formatEgp(arrears.total_outstanding, lang)} · {arrears.total} رسم متأخر
+                {fmt(arrears.total === 1 ? t.totalArrearsOne : t.totalArrearsOther, { amount: formatEgp(arrears.total_outstanding, lang), count: arrears.total })}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">المبلغ</th>
-                      <th className="px-4 py-3 text-start font-medium">المدفوع</th>
-                      <th className="px-4 py-3 text-start font-medium">المتبقي</th>
-                      <th className="px-4 py-3 text-start font-medium">أيام التأخير</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.daysOverdue}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -410,7 +410,7 @@ export default function Finance() {
               </div>
             </>
           ) : (
-            <EmptyState message="لا توجد متأخرات — كل الرسوم مسددة" />
+            <EmptyState message={t.noArrears} />
           )}
         </Card>
       )}
@@ -420,16 +420,16 @@ export default function Finance() {
           {history && history.items.length > 0 ? (
             <>
               <div className="bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
-                إجمالي المحصّل (صافي): {formatEgp(history.total_collected, lang)}
+                {fmt(t.totalCollectedNet, { amount: formatEgp(history.total_collected, lang) })}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">المبلغ</th>
-                      <th className="px-4 py-3 text-start font-medium">الطريقة</th>
-                      <th className="px-4 py-3 text-start font-medium">التاريخ</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.methodLabel}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -440,7 +440,7 @@ export default function Finance() {
                         </td>
                         <td className={`px-4 py-3 ${p.amount < 0 ? 'text-danger' : 'text-muted'}`}>
                           {formatEgp(p.amount, lang)}
-                          {p.reversal_of ? ' (مرتجع)' : ''}
+                          {p.reversal_of ? t.refundSuffix : ''}
                         </td>
                         <td className="px-4 py-3 text-muted">{p.method}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
@@ -464,24 +464,24 @@ export default function Finance() {
           <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle>
-                رسم {selected.student_name ?? ''} — {formatEgp(selected.amount, lang)}
+                {t.fee} {selected.student_name ?? ''} — {formatEgp(selected.amount, lang)}
               </DialogTitle>
               <DialogDescription>
-                المدفوع: {formatEgp(selected.paid, lang)} · المتبقي: {formatEgp(selected.balance, lang)} ·{' '}
+                {t.totalPaid}: {formatEgp(selected.paid, lang)} · {t.remaining}: {formatEgp(selected.balance, lang)} ·{' '}
                 {statusLabel[selected.status] ?? selected.status}
               </DialogDescription>
             </DialogHeader>
 
-            <h3 className="mb-2 font-semibold text-text">المدفوعات</h3>
+            <h3 className="mb-2 font-semibold text-text">{t.paymentsTitle}</h3>
             {payments && payments.items.length > 0 ? (
               <div className="mb-6 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-3 py-2 text-start font-medium">المبلغ</th>
-                      <th className="px-3 py-2 text-start font-medium">الطريقة</th>
-                      <th className="px-3 py-2 text-start font-medium">التاريخ</th>
-                      <th className="px-3 py-2 text-start font-medium">مرتجع</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.amountLabel}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.methodLabel}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.tableDate}</th>
+                      <th className="px-3 py-2 text-start font-medium">{t.refundCol}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -496,14 +496,14 @@ export default function Finance() {
                         </td>
                         <td className="px-3 py-2">
                           {p.reversal_of ? (
-                            <span className="text-faint">مرتجع</span>
+                            <span className="text-faint">{t.refundCol}</span>
                           ) : (
                             p.amount > 0 && (
                               <button
                                 className="text-sm font-medium text-danger hover:underline"
                                 onClick={() => {
                                   const next = window.prompt(
-                                    `مبلغ المرتجع بالجنيه لدفعة ${formatEgp(p.amount, lang)}:`,
+                                    fmt(t.refundPrompt, { amount: formatEgp(p.amount, lang) }),
                                     String(p.amount / 100),
                                   )
                                   if (next !== null && next !== '') {
@@ -515,7 +515,7 @@ export default function Finance() {
                                   }
                                 }}
                               >
-                                إرجاع
+                                {t.refundAction}
                               </button>
                             )
                           )}
@@ -526,13 +526,13 @@ export default function Finance() {
                 </table>
               </div>
             ) : (
-              <p className="mb-6 text-sm text-faint">لا توجد مدفوعات بعد</p>
+              <p className="mb-6 text-sm text-faint">{t.noPaymentsYet}</p>
             )}
 
             <form onSubmit={(e) => void recordPayment(e)}>
-              <h3 className="mb-2 font-semibold text-text">تسجيل دفعة جديدة</h3>
+              <h3 className="mb-2 font-semibold text-text">{t.recordNewPayment}</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label="المبلغ (جنيه)">
+                <Field label={t.amountEgp}>
                   <Input
                     type="number"
                     min="0.01"
@@ -544,20 +544,20 @@ export default function Finance() {
                     className="ltr text-left"
                   />
                 </Field>
-                <Field label="طريقة الدفع">
+                <Field label={t.paymentMethod}>
                   <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
-                    <option value="cash">نقدي</option>
-                    <option value="card">بطاقة</option>
-                    <option value="transfer">تحويل</option>
-                    <option value="wallet">محفظة</option>
+                    <option value="cash">{t.methodCash}</option>
+                    <option value="card">{t.methodCard}</option>
+                    <option value="transfer">{t.methodTransfer}</option>
+                    <option value="wallet">{t.methodWallet}</option>
                   </Select>
                 </Field>
                 <div className="flex items-end">
-                  <Button type="submit">تسجيل الدفعة</Button>
+                  <Button type="submit">{t.recordPaymentBtn}</Button>
                 </div>
               </div>
               <p className="mt-2 text-xs text-faint">
-                كل دفعة تُسجَّل بمفتاح Idempotency فريد — إعادة الإرسال لا تكرر الدفعة.
+                {t.idempotencyNote}
               </p>
             </form>
           </DialogContent>
