@@ -37,6 +37,7 @@ from app.models import Organization, OrganizationMembership, User
 from app.subscriptions import (
     check_limit,
     create_trial_subscription,
+    org_pricing_out,
     require_growth_allowed,
     require_writes_allowed,
 )
@@ -172,6 +173,13 @@ async def create_organization(
         session.add(org)
         await session.flush()
         await set_org_context(session, org.id)
+        # Phase 17 Step 2: every organization starts with one default
+        # branch ("Main branch") — students and groups created without
+        # a branch_id land on it. (Function-level import: branches.py
+        # imports this module's _require_manage_access.)
+        from app.branches import create_default_branch
+
+        await create_default_branch(session, org.id)
         # Phase 14: every new org starts on a trial subscription (default
         # plan). The org row's subscription_status is 'trial' either way.
         await create_trial_subscription(session, org)
@@ -255,6 +263,91 @@ async def update_organization(
     await session.commit()
     await session.refresh(org)
     return org
+
+
+# --- per-grade prices (Phase 17 Step 1b) -----------------------------------
+
+# Grade -> Organization column holding that grade's override price.
+_ORG_PRICE_COLUMNS = {
+    "prep1": "price_prep1_piasters",
+    "prep2": "price_prep2_piasters",
+    "prep3": "price_prep3_piasters",
+}
+
+
+async def get_org_pricing(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> dict:
+    """Read the org's per-grade price configuration (GET
+    /organizations/{id}/pricing). ORG_OWNER / ADMIN only — a
+    teacher, assistant, student or parent gets a generic 403, and
+    a member of another org likewise (cross-org 403)."""
+    await _require_manage_access(session, user, organization_id)
+    return await org_pricing_out(session, organization_id)
+
+
+async def update_org_pricing(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    prices: dict[str, int | None],
+) -> dict:
+    """Set the org's own per-grade student prices (PATCH
+    /organizations/{id}/pricing). ORG_OWNER / ADMIN only (same
+    gate as get_org_pricing). ``prices`` carries ONLY the grades
+    the caller sent (the router passes ``model_fields_set``):
+    a value is the new override in integer piasters, ``None``
+    CLEARS the override back to the platform default for that
+    grade. A set price must be a positive integer (a derived fee
+    amount of 0 or less is never valid). Unknown grades are a
+    422; a suspended/cancelled subscription blocks the write like
+    every other write. Audit event ``org.pricing_updated`` records
+    old -> new per grade."""
+    await _require_manage_access(session, user, organization_id)
+    # Phase 14: a suspended/cancelled subscription blocks every write.
+    await require_writes_allowed(session, organization_id)
+    org = await _org_or_404(session, organization_id)
+    for grade in prices:
+        if grade not in _ORG_PRICE_COLUMNS:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"grade must be one of {sorted(_ORG_PRICE_COLUMNS)}.",
+            )
+    changes: dict[str, dict] = {}
+    for grade, value in prices.items():
+        column = _ORG_PRICE_COLUMNS[grade]
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    f"price for {grade} must be an integer number "
+                    "of piasters.",
+                )
+            if value <= 0:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    f"price for {grade} must be greater than 0.",
+                )
+        old = getattr(org, column)
+        if old != value:
+            changes[grade] = {"old": old, "new": value}
+        setattr(org, column, value)
+    await log_audit(
+        session,
+        action="org.pricing_updated",
+        actor_user_id=user.id,
+        organization_id=org.id,
+        target_type="organization",
+        target_id=org.id,
+        details={"changes": changes},
+    )
+    await session.commit()
+    await session.refresh(org)
+    return await org_pricing_out(session, organization_id)
 
 
 # --- members ---------------------------------------------------------------
