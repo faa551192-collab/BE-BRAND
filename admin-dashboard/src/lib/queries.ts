@@ -26,6 +26,10 @@ export interface StudentsParams {
   grade_level?: string
   /** Phase 17 Step 2: filter to one branch of the org. */
   branch_id?: string
+  /** Phase 20A: include archived students (default: active only). */
+  include_archived?: boolean
+  /** Phase 20A: list only archived students. */
+  archived_only?: boolean
   page: number
   per_page?: number
 }
