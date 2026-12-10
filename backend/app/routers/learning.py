@@ -35,12 +35,45 @@ class MaterialOut(BaseModel):
     group_id: uuid.UUID | None
     group_name: str | None
     title: str
-    mime_type: str
-    file_size_bytes: int
+    # Phase 20C: three sources. Link materials have no file:
+    # mime_type / file_size_bytes are NULL for them.
+    source_type: str = "upload"
+    source_url: str | None = None
+    embed_url: str | None = None
+    mime_type: str | None
+    file_size_bytes: int | None
     duration_seconds: int | None
     created_by: uuid.UUID
     created_at: object
     updated_at: object
+
+
+class MaterialLinkCreate(BaseModel):
+    group_id: uuid.UUID | None = None
+    title: str
+    source_type: str
+    source_url: str
+
+
+class WatchSegmentIn(BaseModel):
+    start: float
+    end: float
+    playback_rate: float = 1.0
+
+
+class WatchSegmentsIn(BaseModel):
+    segments: list[WatchSegmentIn]
+
+
+class WatchProgressOut(BaseModel):
+    material_id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str | None
+    duration_seconds: int | None
+    watched_seconds: float
+    watch_pct: float | None
+    segments_count: int
+    high_speed: bool
 
 
 class MaterialsPage(BaseModel):
@@ -80,6 +113,31 @@ async def upload_material(
     )
 
 
+@router.post("/link", response_model=MaterialOut, status_code=201)
+async def create_material_link(
+    payload: MaterialLinkCreate,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("upload_material")),
+):
+    """Phase 20C: add a lesson from a Google Drive or YouTube link
+    (sources 2 and 3). The link is validated and the in-app embed
+    URL is derived server-side. HONEST LIMIT: a YouTube embed cannot
+    fully block click-through to YouTube, and screenshots/screen
+    recording cannot be fully blocked on the web — protected lessons
+    should be uploads."""
+    return await core_service.create_material_link(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=payload.group_id,
+        title=payload.title,
+        source_type=payload.source_type,
+        source_url=payload.source_url,
+    )
+
+
 @router.get("", response_model=MaterialsPage)
 async def list_materials(
     organization_id: uuid.UUID = Query(...),
@@ -112,6 +170,50 @@ async def get_material(
         user=user,
         organization_id=organization_id,
         material_id=material_id,
+    )
+
+
+@router.post(
+    "/{material_id}/watch-segments",
+    response_model=WatchProgressOut,
+)
+async def report_watch_segments(
+    material_id: uuid.UUID,
+    payload: WatchSegmentsIn,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 20C: report actually-played intervals for the caller's
+    own student record. STUDENT only. Watch % is computed
+    server-side from the union of segments — skips never count,
+    playback above 1.5x is flagged high speed."""
+    return await core_service.report_watch_segments(
+        session,
+        user=user,
+        organization_id=organization_id,
+        material_id=material_id,
+        segments=[s.model_dump() for s in payload.segments],
+    )
+
+
+@router.get("/{material_id}/watch-progress", response_model=WatchProgressOut)
+async def get_watch_progress(
+    material_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    student_id: uuid.UUID | None = Query(None),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 20C: one student's watch progress on one lesson.
+    Students see only their own; parents only a linked child's;
+    staff see any student (pass student_id)."""
+    return await core_service.get_watch_progress(
+        session,
+        user=user,
+        organization_id=organization_id,
+        material_id=material_id,
+        student_id=student_id,
     )
 
 
