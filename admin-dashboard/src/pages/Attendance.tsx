@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
+import { fmt, useLang } from '../lib/i18n'
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -26,18 +27,18 @@ import {
 
 type Tab = 'record' | 'list' | 'summary'
 
-const STATUS_LABELS: Record<AttendanceStatus, string> = {
-  present: 'حاضر',
-  absent: 'غائب',
-  late: 'متأخر',
-}
-
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
 export default function Attendance() {
   const { org, canManageStudents } = useAuth()
+  const { t } = useLang()
+  const STATUS_LABELS: Record<AttendanceStatus, string> = {
+    present: t.statusPresent,
+    absent: t.statusAbsent,
+    late: t.statusLate,
+  }
   const [searchParams] = useSearchParams()
   // Phase 11: the teacher home deep-links here with ?group_id= so the right
   // group is preselected instead of defaulting to the first one.
@@ -106,7 +107,7 @@ export default function Attendance() {
       if (requested) setGroupId(requested.id)
       else if (data.items.length > 0 && !groupId) setGroupId(data.items[0].id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -143,7 +144,7 @@ export default function Attendance() {
       )
       setRecords(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     }
   }, [orgId, groupId, recPage])
 
@@ -155,7 +156,7 @@ export default function Attendance() {
       )
       setSummary(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     }
   }, [orgId, groupId, sumPage])
 
@@ -178,27 +179,27 @@ export default function Attendance() {
         method: 'POST',
         body: { group_id: groupId, session_date: sessionDate, records: recordsBody },
       })
-      setSuccess(`تم تسجيل حضور ${recordsBody.length} طالب`)
+      setSuccess(fmt(t[recordsBody.length === 1 ? 'attendanceRecordedOne' : 'attendanceRecordedOther'], { count: recordsBody.length }))
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setFormError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
   if (!orgId) {
-    return <PageHeader title="الحضور" subtitle="لا توجد منظمة مرتبطة بحسابك بعد." />
+    return <PageHeader title={t.attendance} subtitle={t.noOrgShort} />
   }
   if (loading) return <Spinner />
   if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: 'record', label: 'تسجيل جلسة' },
-    { id: 'list', label: 'السجلات' },
-    { id: 'summary', label: 'الملخص' },
+    { id: 'record', label: t.recordSession },
+    { id: 'list', label: t.recordsTab },
+    { id: 'summary', label: t.summaryTab },
   ]
 
   return (
     <div>
-      <PageHeader title="الحضور" subtitle="تسجيل حضور الجلسات ومتابعة الغياب" />
+      <PageHeader title={t.attendance} subtitle={t.attendanceSubtitle} />
 
       <div className="mb-4 flex gap-2">
         {tabs.map((t) => (
@@ -214,7 +215,7 @@ export default function Attendance() {
 
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="المجموعة">
+          <Field label={t.groupSingular}>
             <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="w-56">
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -224,7 +225,7 @@ export default function Attendance() {
             </Select>
           </Field>
           {tab === 'record' && (
-            <Field label="تاريخ الجلسة">
+            <Field label={t.sessionDate}>
               <Input
                 type="date"
                 value={sessionDate}
@@ -251,7 +252,7 @@ export default function Attendance() {
       {tab === 'record' && (
         <Card>
           {enrollments.length === 0 ? (
-            <EmptyState message="لا يوجد طلاب مسجّلون في هذه المجموعة بعد" />
+            <EmptyState message={t.noStudentsInGroup} />
           ) : (
             <form onSubmit={submitSession}>
               {/* Virtualized marking list: only visible rows are rendered. */}
@@ -311,7 +312,7 @@ export default function Attendance() {
               </div>
               {canManageStudents && (
                 <div className="p-4">
-                  <Button type="submit">حفظ حضور الجلسة</Button>
+                  <Button type="submit">{t.saveSessionAttendance}</Button>
                 </div>
               )}
             </form>
@@ -327,10 +328,10 @@ export default function Attendance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">المجموعة</th>
-                      <th className="px-4 py-3 text-start font-medium">التاريخ</th>
-                      <th className="px-4 py-3 text-start font-medium">الحالة</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -365,12 +366,12 @@ export default function Attendance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">الطالب</th>
-                      <th className="px-4 py-3 text-start font-medium">حاضر</th>
-                      <th className="px-4 py-3 text-start font-medium">غائب</th>
-                      <th className="px-4 py-3 text-start font-medium">متأخر</th>
-                      <th className="px-4 py-3 text-start font-medium">الإجمالي</th>
-                      <th className="px-4 py-3 text-start font-medium">النسبة</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.statusPresent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.statusAbsent}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.statusLate}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.total}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.tableRate}</th>
                     </tr>
                   </thead>
                   <tbody>
