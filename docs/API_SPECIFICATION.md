@@ -84,8 +84,27 @@
 |---|---|---|
 | POST | `/homework` | ORG_OWNER, ADMIN, TEACHER/ASSISTANT (own groups) |
 | GET | `/homework?group_id=` | owner-scope read |
+| GET | `/homework/{id}` | owner-scope read |
+| PATCH | `/homework/{id}` | ORG_OWNER, ADMIN, TEACHER (own groups) — added Phase 17 Step 7 (D-06) |
+| DELETE | `/homework/{id}` | ORG_OWNER, ADMIN, TEACHER (own groups) — added Phase 17 Step 7 (D-06); deletes its submissions too |
 | POST | `/homework/{id}/submissions` | STUDENT (own) |
+| GET | `/homework/{id}/submissions` | owner-scope read — added Phase 17 Step 7 (D-06) |
 | PATCH | `/homework/{id}/submissions/{student_id}` | TEACHER (own groups) |
+
+> **Phase 17 Step 7 (D-06) implementation notes:** a homework always
+> belongs to exactly one group (`group_id` NOT NULL) and carries
+> `total_marks` (NUMERIC(8,2), > 0) — a submission's grade is
+> validated 0 ≤ grade ≤ `total_marks`, following the exam-marks
+> pattern. `due_date`, when given, must be today or later. A student
+> re-submits while ungraded; a graded submission is final (422).
+> Grading a student who never submitted is 404, not an upsert.
+> Homework creation notifies the group's students + parents
+> (`homework_created`); grading notifies that student + parents
+> (`homework_graded`). Audit events: `homework.created`,
+> `homework.updated`, `homework.deleted`, `homework.submitted`,
+> `homework.graded`. Branch scoping needs no extra logic: the group
+> carries `branch_id` (Phase 17 Step 2), so the group-scope check is
+> the branch check.
 
 ### Finance
 | Method | Path | Who |
