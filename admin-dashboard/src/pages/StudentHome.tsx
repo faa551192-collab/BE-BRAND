@@ -713,7 +713,7 @@ export default function StudentHome() {
                       <p className="text-base font-extrabold leading-snug text-text">{m.title}</p>
                       <p className="mt-1.5 text-xs text-muted">
                         {m.group_name ?? t.general}
-                        {m.file_size_bytes > 0
+                        {m.file_size_bytes !== null && m.file_size_bytes > 0
                           ? ` · ${(m.file_size_bytes / 1024 / 1024).toFixed(1)} MB`
                           : ''}
                       </p>
