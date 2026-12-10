@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<string, string> = {
  * audit event. No payment is taken here: billing is manual by default
  * and Stripe is not wired live (see DECISION_LOG D-010). */
 export default function Platform() {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const { isSuperAdmin } = useAuth()
   const [stats, setStats] = useState<PlatformStats | null>(null)
   const [orgs, setOrgs] = useState<Page<PlatformOrgRow> | null>(null)
@@ -61,8 +61,9 @@ export default function Platform() {
     name: '',
     slug: '',
     description: '',
+    grade_level: '',
     price_monthly_piasters: 0,
-    trial_days: 14,
+    trial_days: 30,
     max_students: '',
     max_groups: '',
     max_teachers: '',
@@ -85,7 +86,7 @@ export default function Platform() {
       setOrgs(o)
       setPlans(p)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -111,7 +112,7 @@ export default function Platform() {
       setEditPlanId(sub.plan_id)
       setEditStatus(sub.status)
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setSaveError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -130,7 +131,7 @@ export default function Platform() {
       setEditing(null)
       await load()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setSaveError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setSaving(false)
     }
@@ -146,6 +147,7 @@ export default function Platform() {
           name: newPlan.name.trim(),
           slug: newPlan.slug.trim().toLowerCase(),
           description: newPlan.description.trim() || null,
+          grade_level: newPlan.grade_level || null,
           price_monthly_piasters: Number(newPlan.price_monthly_piasters),
           currency: 'EGP',
           trial_days: Number(newPlan.trial_days),
@@ -161,8 +163,9 @@ export default function Platform() {
         name: '',
         slug: '',
         description: '',
+        grade_level: '',
         price_monthly_piasters: 0,
-        trial_days: 14,
+        trial_days: 30,
         max_students: '',
         max_groups: '',
         max_teachers: '',
@@ -170,7 +173,7 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setPlanError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -182,7 +185,7 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setPlanError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -194,7 +197,7 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setPlanError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -209,7 +212,7 @@ export default function Platform() {
           <Stat label={t.totalGroups} value={String(stats.total_groups)} />
           <Stat
             label={t.totalPaymentsReceived}
-            value={formatEgp(stats.total_payments_received_piasters)}
+            value={formatEgp(stats.total_payments_received_piasters, lang)}
           />
         </div>
       )}
@@ -296,7 +299,7 @@ export default function Platform() {
               <Select value={editPlanId} onChange={(e) => setEditPlanId(e.target.value)}>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({formatEgp(p.price_monthly_piasters)})
+                    {p.name} ({formatEgp(p.price_monthly_piasters, lang)})
                   </option>
                 ))}
               </Select>
@@ -350,7 +353,18 @@ export default function Platform() {
                 onChange={(e) => setNewPlan({ ...newPlan, description: e.target.value })}
               />
             </Field>
-            <Field label={`${t.priceMonthly} (piasters)`}>
+            <Field label={t.planGrade}>
+              <Select
+                value={newPlan.grade_level}
+                onChange={(e) => setNewPlan({ ...newPlan, grade_level: e.target.value })}
+              >
+                <option value="">{t.gradeNone}</option>
+                <option value="prep1">{t.gradePrep1}</option>
+                <option value="prep2">{t.gradePrep2}</option>
+                <option value="prep3">{t.gradePrep3}</option>
+              </Select>
+            </Field>
+            <Field label={t.priceMonthlyPiasters}>
               <Input
                 type="number"
                 min={0}
@@ -368,7 +382,7 @@ export default function Platform() {
                 onChange={(e) => setNewPlan({ ...newPlan, trial_days: Number(e.target.value) })}
               />
             </Field>
-            <Field label={`${t.students} (${t.limits} — ${t.unlimited} = empty)`}>
+            <Field label={t.studentsLimitHint}>
               <Input
                 type="number"
                 min={0}
@@ -389,6 +403,7 @@ export default function Platform() {
               <thead>
                 <tr className="border-b border-border text-start text-muted">
                   <th className="py-2 text-start font-medium">{t.planName}</th>
+                  <th className="py-2 text-start font-medium">{t.planGrade}</th>
                   <th className="py-2 text-start font-medium">{t.priceMonthly}</th>
                   <th className="py-2 text-start font-medium">{t.trialDays}</th>
                   <th className="py-2 text-start font-medium">{t.limits}</th>
@@ -411,7 +426,16 @@ export default function Platform() {
                         </span>
                       )}
                     </td>
-                    <td className="py-2 text-muted">{formatEgp(p.price_monthly_piasters)}</td>
+                    <td className="py-2 text-muted">
+                      {p.grade_level === 'prep1'
+                        ? t.gradePrep1
+                        : p.grade_level === 'prep2'
+                          ? t.gradePrep2
+                          : p.grade_level === 'prep3'
+                            ? t.gradePrep3
+                            : t.gradeNone}
+                    </td>
+                    <td className="py-2 text-muted">{formatEgp(p.price_monthly_piasters, lang)}</td>
                     <td className="py-2 text-muted ltr" dir="ltr">
                       {p.trial_days}
                     </td>
