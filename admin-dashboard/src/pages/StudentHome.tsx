@@ -17,6 +17,7 @@ import { fmt, useLang, type Strings } from '../lib/i18n'
 import type {
   AttendanceRecord,
   CollectionHistory,
+  Exam,
   ExamResult,
   Fee,
   GradeSummaryRow,
@@ -38,6 +39,7 @@ import {
   Spinner,
   Textarea,
 } from '../components/ui'
+import ExamTakeDialog from '../components/ExamTakeDialog'
 
 /** Attendance rate is a 0..1 fraction from the API; display as %. */
 function pct(rate: number | null): string {
@@ -251,6 +253,9 @@ export default function StudentHome() {
   const [payments, setPayments] = useState<CollectionHistory['items']>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Phase 19: my exams — MCQ (take in-app) / forms (Google Forms link).
+  const [myExams, setMyExams] = useState<Exam[]>([])
+  const [takeExam, setTakeExam] = useState<Exam | null>(null)
 
   const orgId = org?.organizationId
 
@@ -330,6 +335,17 @@ export default function StudentHome() {
         setMySubmissions(subs)
       } catch {
         setHomework([])
+      }
+      // Phase 19: my groups' exams (backend-scoped to my record).
+      // Fetched on its own so an exams failure degrades to an empty
+      // exams section, never to an error page for the whole home.
+      try {
+        const exPage = await api<Page<Exam>>(
+          `/exams${qs({ organization_id: orgId, per_page: 20 })}`,
+        )
+        setMyExams(exPage.items)
+      } catch {
+        setMyExams([])
       }
       const mySummary = sum.items.find((s) => s.student_id === student.id)
       setAverage(mySummary?.average_percentage ?? null)
@@ -616,6 +632,47 @@ export default function StudentHome() {
         </Card>
       </div>
 
+      {/* Phase 19: my exams — MCQ exams open the in-app take flow,
+          Google Forms exams open the form; manual exams show nothing
+          new (their grades already appear in Latest grades above). */}
+      <Card className="animate-fade-up p-6" style={{ animationDelay: '315ms' }}>
+        <div className="mb-4 flex items-center gap-2">
+          <Trophy className="h-5 w-5 text-accent" />
+          <h2 className="text-lg font-extrabold text-text">{t.myExamsTitle}</h2>
+        </div>
+        {myExams.length === 0 ? (
+          <EmptyState message={t.noExamsStudent} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {myExams.map((ex) => (
+              <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <p className="font-bold text-text">{ex.title}</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {ex.group_name ?? t.general}
+                    {ex.exam_date ? ` · ${ex.exam_date}` : ''}
+                    {ex.mode === 'mcq' && ex.question_count
+                      ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
+                      : ''}
+                  </p>
+                </div>
+                {ex.mode === 'mcq' ? (
+                  <Button onClick={() => setTakeExam(ex)}>{t.takeExam}</Button>
+                ) : ex.mode === 'forms' && ex.forms_url ? (
+                  <a href={ex.forms_url} target="_blank" rel="noreferrer">
+                    <Button variant="secondary">{t.formsOpenLink} ↗</Button>
+                  </a>
+                ) : (
+                  <span className="rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
+                    {t.examModeBadgeManual}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
       {/* My lessons — big cinematic cards */}
       <Card className="animate-fade-up p-6" style={{ animationDelay: '330ms' }}>
         <div className="mb-5 flex items-center gap-2">
@@ -863,6 +920,16 @@ export default function StudentHome() {
         <Star className="h-4 w-4 text-amber-400" />
         {t.studentFooter}
       </p>
+
+      {takeExam && orgId && (
+        <ExamTakeDialog
+          orgId={orgId}
+          examId={takeExam.id}
+          examTitle={takeExam.title}
+          onClose={() => setTakeExam(null)}
+          onSubmitted={() => void load()}
+        />
+      )}
     </div>
   )
 }
