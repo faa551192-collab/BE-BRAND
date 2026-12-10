@@ -16,9 +16,13 @@
   WhatsApp messages before anything is sent to them — enforced in
   ``app/jobs.py`` (the delivery job), never in the provider.
 - Two providers ship here:
-  - ``LogOnlyProvider`` (the default): writes the message to the log
-    and returns a fake delivery id. Used when no WhatsApp credentials
-    are configured — nothing leaves the server.
+  - ``LogOnlyProvider`` (DEV-ONLY, Phase 17 Step 3): writes the
+    message to the log and returns a fake delivery id. Used only
+    in development, or when ``MESSAGING_ALLOW_LOG_ONLY=true``.
+    In any other environment ``get_provider()`` RAISES
+    ``ProviderMisconfigured`` instead of returning it, and its
+    ``send`` refuses too — a message must never be recorded as
+    delivered when nothing was sent.
   - ``WhatsAppCloudProvider``: the real Meta API adapter. Used only
     when ``WHATSAPP_PHONE_NUMBER_ID`` and ``WHATSAPP_ACCESS_TOKEN``
     are both set in the environment. The token is never logged.
@@ -78,6 +82,25 @@ class ProviderError(Exception):
     blindly — the delivery job records the error."""
 
 
+class ProviderMisconfigured(Exception):
+    """No usable messaging provider is configured (Phase 17 Step 3).
+
+    Raised LOUDLY — never swallowed — when the app is asked to send
+    a WhatsApp message in a non-dev environment without real
+    WhatsApp credentials and without the explicit log-only flag.
+    The old behaviour (silently logging the message and recording
+    it as "sent" with a fake id) is gone: a message must never be
+    reported delivered when nothing was sent."""
+
+
+def log_only_allowed() -> bool:
+    """May the log-only (fake) provider be used? Only in development,
+    or when the owner explicitly allows it with
+    ``MESSAGING_ALLOW_LOG_ONLY=true`` (staging smoke tests only)."""
+    env = (settings.app_environment or "").strip().lower()
+    return env == "development" or bool(settings.messaging_allow_log_only)
+
+
 class NotificationProvider:
     """Interface every provider must implement."""
 
@@ -98,14 +121,26 @@ class NotificationProvider:
 
 
 class LogOnlyProvider(NotificationProvider):
-    """Default provider: logs the message and pretends it was sent.
-    Nothing leaves the server. Used when WhatsApp is not configured."""
+    """Dev-only provider: logs the message and returns a fake id.
+    Nothing leaves the server. Phase 17 Step 3: ``send`` refuses
+    outright when the log-only provider is not allowed in this
+    environment (see ``log_only_allowed``) — a fake id must never
+    be recorded as a real delivery outside development."""
 
     name = "log_only"
 
     async def send(
         self, *, to: str, template: str, params: dict[str, str]
     ) -> dict[str, str]:
+        if not log_only_allowed():
+            raise ProviderMisconfigured(
+                "LogOnlyProvider is dev-only: refusing to pretend a "
+                "WhatsApp message was sent in environment "
+                f"'{settings.app_environment}'. Configure "
+                "WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN, "
+                "or set MESSAGING_ALLOW_LOG_ONLY=true for a staging "
+                "smoke test — never in production."
+            )
         logger.info(
             "notification (log-only, no provider configured)",
             extra={"to": to, "template": template, "params": params},
@@ -196,8 +231,14 @@ class WhatsAppCloudProvider(NotificationProvider):
 
 def get_provider() -> NotificationProvider:
     """Pick the provider from the environment. WhatsApp is used only
-    when BOTH the phone number id and the access token are set;
-    otherwise the log-only provider is used and nothing is sent."""
+    when BOTH the phone number id and the access token are set.
+    Otherwise the log-only provider is used ONLY where
+    ``log_only_allowed()`` says so (development, or the explicit
+    staging flag). In any other environment this RAISES
+    ``ProviderMisconfigured`` — fail loudly, never pretend delivery.
+
+    NOTE: only ONE of the two credentials set is also a loud failure
+    (a half-configured provider would silently fall back before)."""
     phone_number_id = (settings.whatsapp_phone_number_id or "").strip()
     access_token = (settings.whatsapp_access_token or "").strip()
     if phone_number_id and access_token:
@@ -205,7 +246,32 @@ def get_provider() -> NotificationProvider:
             phone_number_id=phone_number_id,
             access_token=access_token,
         )
-    return LogOnlyProvider()
+    if phone_number_id or access_token:
+        raise ProviderMisconfigured(
+            "WhatsApp is half-configured: only one of "
+            "WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN is set. "
+            "Set both, or clear both."
+        )
+    if log_only_allowed():
+        return LogOnlyProvider()
+    raise ProviderMisconfigured(
+        "No WhatsApp provider is configured in environment "
+        f"'{settings.app_environment}' and the log-only provider is "
+        "dev-only. Set WHATSAPP_PHONE_NUMBER_ID + "
+        "WHATSAPP_ACCESS_TOKEN for real sending, or set "
+        "MESSAGING_ALLOW_LOG_ONLY=true for a staging smoke test — "
+        "never in production."
+    )
+
+
+def describe_active_provider() -> str:
+    """One line for the startup log: which messaging provider is
+    active, or why none is. Never raises — a misconfiguration is
+    reported as text here (the loud failure happens at send time)."""
+    try:
+        return get_provider().name
+    except ProviderMisconfigured as exc:
+        return f"MISCONFIGURED: {exc}"
 
 
 def template_for_notification_type(notification_type: str) -> str | None:
