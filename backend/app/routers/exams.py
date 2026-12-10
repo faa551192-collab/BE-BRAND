@@ -60,11 +60,22 @@ student_router = APIRouter(prefix="/students", tags=["exams"])
 
 # --- schemas ---------------------------------------------------------------
 
+class QuestionCreateRequest(BaseModel):
+    question_text: str
+    options: list[str]
+    correct_option: int
+
+
 class ExamCreateRequest(BaseModel):
     group_id: uuid.UUID | None = None
     title: str
     total_marks: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
     exam_date: date | None = None
+    # Phase 19: 'manual' (default), 'forms' (Google Forms link),
+    # 'mcq' (built-in MCQ builder with questions).
+    mode: str = "manual"
+    forms_url: str | None = None
+    questions: list[QuestionCreateRequest] | None = None
 
 
 class ExamOut(BaseModel):
@@ -77,8 +88,76 @@ class ExamOut(BaseModel):
     title: str
     total_marks: DecimalNumber
     exam_date: date | None
+    # Phase 19: two modes alongside manual grade entry.
+    mode: str = "manual"
+    forms_url: str | None = None
+    question_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class QuestionOut(BaseModel):
+    id: uuid.UUID
+    exam_id: uuid.UUID
+    position: int
+    question_text: str
+    options: list[str]
+    # The correct answer: present on the teacher view, None on the
+    # student take view (students must never see it).
+    correct_option: int | None = None
+
+
+class QuestionsPage(BaseModel):
+    exam_id: uuid.UUID
+    title: str
+    questions: list[QuestionOut]
+
+
+class ReplaceQuestionsRequest(BaseModel):
+    questions: list[QuestionCreateRequest]
+
+
+class TakeQuestionOut(BaseModel):
+    """One question on the student take view — no ``correct_option``
+    field at all, so the answer can never leak through a null."""
+
+    id: uuid.UUID
+    exam_id: uuid.UUID
+    position: int
+    question_text: str
+    options: list[str]
+
+
+class TakeOut(BaseModel):
+    exam_id: uuid.UUID
+    title: str
+    total_marks: DecimalNumber
+    group_id: uuid.UUID | None
+    group_name: str | None
+    questions: list[TakeQuestionOut]
+    submitted: bool
+    previous_answers: dict[str, int]
+    marks: DecimalNumber | None
+    percentage: float | None
+
+
+class AnswerSubmitRequest(BaseModel):
+    question_id: uuid.UUID
+    selected_option: int
+
+
+class SubmitRequest(BaseModel):
+    answers: list[AnswerSubmitRequest]
+
+
+class SubmitOut(BaseModel):
+    exam_id: uuid.UUID
+    student_id: uuid.UUID
+    marks: DecimalNumber
+    total_marks: DecimalNumber
+    percentage: float | None
+    correct_count: int
+    total_questions: int
 
 
 class ExamPage(BaseModel):
@@ -190,6 +269,13 @@ async def create_exam(
         title=payload.title,
         total_marks=payload.total_marks,
         exam_date=payload.exam_date,
+        mode=payload.mode,
+        forms_url=payload.forms_url,
+        questions=(
+            [q.model_dump() for q in payload.questions]
+            if payload.questions is not None
+            else None
+        ),
     )
     return ExamOut(**exam)
 
@@ -260,6 +346,86 @@ async def get_exam(
         exam_id=exam_id,
     )
     return ExamOut(**exam)
+
+
+# --- built-in MCQ exams (Phase 19) -----------------------------------------
+
+@router.get("/{exam_id}/questions", response_model=QuestionsPage)
+async def get_exam_questions(
+    exam_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Teacher view of a built-in MCQ exam's questions WITH the
+    correct answers, for review. Students must never call this —
+    they take the exam through GET /{exam_id}/take."""
+    page = await core_service.get_exam_questions(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+    )
+    return QuestionsPage(**page)
+
+
+@router.put("/{exam_id}/questions", response_model=QuestionsPage)
+async def replace_exam_questions(
+    exam_id: uuid.UUID,
+    payload: ReplaceQuestionsRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Replace all questions of a built-in MCQ exam. Locked once any
+    student has submitted an answer or any result exists."""
+    page = await core_service.replace_exam_questions(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+        questions=[q.model_dump() for q in payload.questions],
+    )
+    return QuestionsPage(**page)
+
+
+@router.get("/{exam_id}/take", response_model=TakeOut)
+async def get_exam_take(
+    exam_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Student view of a built-in MCQ exam: questions WITHOUT the
+    correct answers, plus their own submission state."""
+    take = await core_service.get_exam_take(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+    )
+    return TakeOut(**take)
+
+
+@router.post("/{exam_id}/submit", response_model=SubmitOut)
+async def submit_exam(
+    exam_id: uuid.UUID,
+    payload: SubmitRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """A student submits their answers to a built-in MCQ exam. The
+    exam is auto-graded immediately and the marks land in the
+    student's file. Every question must be answered."""
+    result = await core_service.submit_exam(
+        session,
+        user=user,
+        organization_id=organization_id,
+        exam_id=exam_id,
+        answers=[a.model_dump() for a in payload.answers],
+    )
+    return SubmitOut(**result)
 
 
 @router.post(
