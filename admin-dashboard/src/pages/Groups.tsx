@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { toast } from 'sonner'
+import { Copy, Plus, Printer } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog'
+import PrintSheetDialog from '../components/PrintSheetDialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
 import { useBranches } from '../lib/queries'
+import { duplicateGroup } from '../lib/teacherHub'
 import type { Branch, Enrollment, Group, Page, Student } from '../lib/types'
 import {
   Button,
@@ -37,6 +40,7 @@ export default function Groups() {
   const [showCreate, setShowCreate] = useState(false)
   const [selected, setSelected] = useState<Group | null>(null)
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  const [printGroup, setPrintGroup] = useState<Group | null>(null)
   const [allStudents, setAllStudents] = useState<Student[]>([])
   const [enrollStudentId, setEnrollStudentId] = useState('')
 
@@ -165,6 +169,20 @@ export default function Groups() {
     try {
       await api(`/groups/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
       setSelected(null)
+      await load()
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  // Phase 18: copy a group for the next term (same grade/schedule,
+  // no enrollments) and print its attendance/grades sheet.
+  const onDuplicateGroup = async () => {
+    if (!orgId || !selected) return
+    setFormError(null)
+    try {
+      await duplicateGroup(orgId, selected.id)
+      toast.success(t.groupDuplicated)
       await load()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t.unknownError)
@@ -378,6 +396,18 @@ export default function Groups() {
               </Field>
               <div className="flex items-end gap-2">
                 {canManageStudents && <Button type="submit">{t.saveChanges}</Button>}
+                {canManageStudents && (
+                  <Button variant="secondary" type="button" onClick={() => void onDuplicateGroup()}>
+                    <Copy className="h-4 w-4" /> {t.duplicateGroupBtn}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  type="button"
+                  onClick={() => setPrintGroup(selected)}
+                >
+                  <Printer className="h-4 w-4" /> {t.printSheetBtn}
+                </Button>
                 {canManageOrg && (
                   <Button variant="danger" type="button" onClick={() => void deleteGroup()}>
                     {t.deleteGroup}
@@ -431,6 +461,15 @@ export default function Groups() {
             </div>
           </DialogContent>
         </Dialog>
+      )}
+
+      {printGroup && orgId && (
+        <PrintSheetDialog
+          orgId={orgId}
+          groupId={printGroup.id}
+          groupName={printGroup.name}
+          onClose={() => setPrintGroup(null)}
+        />
       )}
     </div>
   )
