@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -9,14 +9,26 @@ import {
   type StudentFormValues,
 } from '../lib/studentForm'
 import {
+  Archive,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Camera,
   Download,
+  ImagePlus,
+  MessageCircle,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   Upload,
 } from 'lucide-react'
+import StudentFileDialog from '../components/StudentFileDialog'
+import {
+  buildReminderMessage,
+  resolvePhotoUrl,
+} from '../lib/phase20a'
+import { whatsappUrl } from '../lib/whatsapp'
 import {
   Dialog,
   DialogContent,
@@ -39,7 +51,8 @@ import { fmt, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, qs, API_URL } from '../lib/api'
 import { useBranches, useInvalidateStudents, useStudents } from '../lib/queries'
-import type { Branch, Guardian, Student } from '../lib/types'
+import type { Branch, Group, Guardian, Student } from '../lib/types'
+import { formatEgp } from '../lib/types'
 import {
   Button,
   Card,
@@ -139,7 +152,7 @@ function StudentFormFields({
 }
 
 export default function Students() {
-  const { org, canManageStudents, canManageOrg } = useAuth()
+  const { org, canManageStudents, canManageOrg, canSeeFinance } = useAuth()
   const { t, lang } = useLang()
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
@@ -147,12 +160,28 @@ export default function Students() {
   const [grade, setGrade] = useState('')
   // Phase 17 Step 2: '' = all branches.
   const [branch, setBranch] = useState('')
+  // Phase 20A: active / archived / all (archived students are
+  // hidden from the active list by default).
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active')
   const [formError, setFormError] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [selected, setSelected] = useState<Student | null>(null)
+  // Phase 20A: the FULL student file (row click) vs the simple edit
+  // dialog (explicit edit button) — they are separate dialogs now.
+  const [fileStudent, setFileStudent] = useState<Student | null>(null)
   const [guardians, setGuardians] = useState<Guardian[]>([])
   const [importResult, setImportResult] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Phase 20A: bulk selection (ids of the loaded page).
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkGroupId, setBulkGroupId] = useState('')
+  const [groups, setGroups] = useState<Group[]>([])
+  const [showWhatsapp, setShowWhatsapp] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  // Phase 20A: photo upload (gallery / camera).
+  const photoGalleryRef = useRef<HTMLInputElement>(null)
+  const photoCameraRef = useRef<HTMLInputElement>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
 
   // Phase H3: one Hook Form instance for create + edit, validated by
   // the Zod schema (localized errors — rebuilt when the language
@@ -183,6 +212,9 @@ export default function Students() {
     q: q || undefined,
     grade_level: grade || undefined,
     branch_id: branch || undefined,
+    // Phase 20A: archived students are hidden unless asked for.
+    include_archived: archiveFilter === 'all' || undefined,
+    archived_only: archiveFilter === 'archived' || undefined,
     page,
     per_page: 20,
   })
@@ -207,12 +239,102 @@ export default function Students() {
   // string|null, and the table only needs a uniform column type.
   const columns: LegacyColumnDef<Student, any>[] = useMemo(() => {
     const helper = createColumnHelper<Student>()
+    const feeStatusLabel: Record<string, string> = {
+      unpaid: t.statusUnpaid,
+      partial: t.statusPartial,
+      paid: t.statusPaid,
+      none: t.feeStatusNone,
+    }
+    const feeColumn: LegacyColumnDef<Student, any> | null = canSeeFinance
+      ? helper.accessor('fee_status', {
+          header: t.feeStatusCol,
+          enableSorting: false,
+          cell: (info) => {
+            const s = info.row.original
+            if (s.fee_status == null) return '—'
+            return (
+              <span className="whitespace-nowrap">
+                <span className="font-medium text-text">
+                  {feeStatusLabel[s.fee_status] ?? s.fee_status}
+                </span>
+                {s.fee_status !== 'none' && s.fee_remaining_piasters != null && (
+                  <span className="block text-xs text-muted">
+                    {fmt(t.feeRemainingShort, {
+                      amount: formatEgp(s.fee_remaining_piasters, lang),
+                    })}
+                  </span>
+                )}
+              </span>
+            )
+          },
+        })
+      : null
     return [
+      // Phase 20A: bulk selection (this page only).
+      helper.display({
+        id: 'select',
+        header: () => (
+          <input
+            type="checkbox"
+            aria-label={t.selectAll ?? ''}
+            checked={
+              (students?.items.length ?? 0) > 0 &&
+              (students?.items ?? []).every((s) => selectedIds.has(s.id))
+            }
+            onChange={(e) => {
+              const next = new Set(selectedIds)
+              for (const s of students?.items ?? []) {
+                if (e.target.checked) next.add(s.id)
+                else next.delete(s.id)
+              }
+              setSelectedIds(next)
+            }}
+          />
+        ),
+        cell: (info) => (
+          <input
+            type="checkbox"
+            aria-label={info.row.original.full_name}
+            checked={selectedIds.has(info.row.original.id)}
+            onChange={(e) => {
+              const next = new Set(selectedIds)
+              if (e.target.checked) next.add(info.row.original.id)
+              else next.delete(info.row.original.id)
+              setSelectedIds(next)
+            }}
+            onClick={(e) => e.stopPropagation()}
+          />
+        ),
+      }),
       helper.accessor('full_name', {
         header: t.tableName,
-        cell: (info) => (
-          <span className="font-medium text-text">{info.getValue()}</span>
-        ),
+        cell: (info) => {
+          const s = info.row.original
+          const photo = resolvePhotoUrl(s.photo_url)
+          return (
+            <span className="flex items-center gap-2 font-medium text-text">
+              {photo ? (
+                <img
+                  src={photo}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-full object-cover"
+                />
+              ) : (
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-muted text-sm font-bold text-muted">
+                  {s.full_name.trim().charAt(0) || '?'}
+                </span>
+              )}
+              <span>
+                {s.full_name}
+                {s.archived_at ? (
+                  <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                    {t.archivedBadge}
+                  </span>
+                ) : null}
+              </span>
+            </span>
+          )
+        },
       }),
       // Phase 18: the teacher-assigned student code (unique per org).
       helper.accessor('code', {
@@ -239,8 +361,30 @@ export default function Students() {
         enableSorting: false,
         cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
       }),
+      // Phase 20A: fee status column (paid/remaining) — only for
+      // callers who may see money (owner/admin; the API returns
+      // nulls for teachers, so the column is hidden for them).
+      ...(feeColumn ? [feeColumn] : []),
+      // Phase 20A: explicit edit button — the row click opens the
+      // FULL student file, the button opens the simple edit dialog.
+      helper.display({
+        id: 'actions',
+        header: () => <span>{t.actions}</span>,
+        cell: (info) => (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-muted hover:bg-surface-muted hover:text-text"
+            onClick={(e) => {
+              e.stopPropagation()
+              openDetail(info.row.original)
+            }}
+          >
+            <Pencil className="h-4 w-4" /> {t.editStudentBtn}
+          </button>
+        ),
+      }),
     ]
-  }, [branches])
+  }, [branches, students, selectedIds, lang, canSeeFinance])
   const table = useReactTable({
     data: students?.items ?? [],
     columns,
@@ -281,6 +425,152 @@ export default function Students() {
   const closeDetail = () => {
     setSelected(null)
     setGuardians([])
+  }
+
+  // Phase 20A: groups for the bulk "move to group" selector.
+  useEffect(() => {
+    if (!orgId) return
+    let cancelled = false
+    void api<{ items: Group[] }>(
+      `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
+    )
+      .then((data) => {
+        if (!cancelled) setGroups(data.items)
+      })
+      .catch(() => {
+        if (!cancelled) setGroups([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [orgId])
+
+  const selectedStudents = (students?.items ?? []).filter((s) =>
+    selectedIds.has(s.id),
+  )
+
+  const bulkMove = async () => {
+    if (!orgId || selectedIds.size === 0 || !bulkGroupId) return
+    setBulkBusy(true)
+    setFormError(null)
+    try {
+      const result = await api<{
+        moved: string[]
+        skipped: { student_id: string; reason: string }[]
+      }>(`/students/bulk${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+        body: {
+          student_ids: [...selectedIds],
+          action: 'move_group',
+          group_id: bulkGroupId,
+        },
+      })
+      setSelectedIds(new Set())
+      refresh()
+      toast.success(fmt(t.bulkMoved, { count: result.moved.length }))
+      if (result.skipped.length > 0) {
+        toast.info(fmt(t.bulkSkippedSome, { count: result.skipped.length }))
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const bulkArchive = async () => {
+    if (!orgId || selectedIds.size === 0) return
+    if (!window.confirm(fmt(t.archiveConfirm, { count: selectedIds.size }))) return
+    setBulkBusy(true)
+    setFormError(null)
+    try {
+      const result = await api<{
+        archived: string[]
+        skipped: { student_id: string; reason: string }[]
+      }>(`/students/bulk${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+        body: { student_ids: [...selectedIds], action: 'archive' },
+      })
+      setSelectedIds(new Set())
+      refresh()
+      toast.success(fmt(t.bulkArchived, { count: result.archived.length }))
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const archiveOne = async (s: Student) => {
+    if (!orgId) return
+    if (!window.confirm(fmt(t.archiveConfirm, { count: 1 }))) return
+    setFormError(null)
+    try {
+      await api(`/students/${s.id}/archive${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+      })
+      closeDetail()
+      refresh()
+      toast.success(t.studentArchived)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const unarchiveOne = async (s: Student) => {
+    if (!orgId) return
+    setFormError(null)
+    try {
+      const updated = await api<Student>(
+        `/students/${s.id}/unarchive${qs({ organization_id: orgId })}`,
+        { method: 'POST' },
+      )
+      setSelected(updated)
+      refresh()
+      toast.success(t.studentUnarchived)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const uploadPhoto = async (file: File) => {
+    if (!orgId || !selected) return
+    setPhotoBusy(true)
+    setFormError(null)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const updated = await api<Student>(
+        `/students/${selected.id}/photo${qs({ organization_id: orgId })}`,
+        { method: 'POST', formData: form },
+      )
+      setSelected(updated)
+      refresh()
+      toast.success(t.photoUploaded)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
+  const removePhoto = async () => {
+    if (!orgId || !selected) return
+    setPhotoBusy(true)
+    setFormError(null)
+    try {
+      const updated = await api<Student>(
+        `/students/${selected.id}/photo${qs({ organization_id: orgId })}`,
+        { method: 'DELETE' },
+      )
+      setSelected(updated)
+      refresh()
+      toast.success(t.photoRemoved)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setPhotoBusy(false)
+    }
   }
 
   const resetForm = () => {
@@ -476,9 +766,74 @@ export default function Students() {
               </option>
             ))}
           </Select>
+          <Select
+            value={archiveFilter}
+            onChange={(e) => {
+              setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')
+              setPage(1)
+              setSelectedIds(new Set())
+            }}
+            className="w-36"
+            aria-label={t.showArchived}
+          >
+            <option value="active">{t.showActive}</option>
+            <option value="archived">{t.showArchived}</option>
+            <option value="all">{t.showAllStudents}</option>
+          </Select>
           <Button type="submit">{t.searchBtn}</Button>
         </form>
       </Card>
+
+      {selectedIds.size > 0 && (
+        <Card className="mb-4 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm font-semibold text-text">
+              {fmt(
+                selectedIds.size === 1 ? t.selectedCountOne : t.selectedCountOther,
+                { count: selectedIds.size },
+              )}
+            </span>
+            <Select
+              value={bulkGroupId}
+              onChange={(e) => setBulkGroupId(e.target.value)}
+              className="w-52"
+              aria-label={t.bulkMoveToGroup}
+            >
+              <option value="">{t.bulkMoveToGroup}…</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </Select>
+            <Button
+              variant="secondary"
+              disabled={!bulkGroupId || bulkBusy}
+              onClick={() => void bulkMove()}
+            >
+              {t.bulkMoveToGroup}
+            </Button>
+            {canManageOrg && (
+              <Button
+                variant="secondary"
+                disabled={bulkBusy}
+                onClick={() => void bulkArchive()}
+              >
+                <Archive className="h-4 w-4" /> {t.bulkArchive}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => setShowWhatsapp(true)}
+            >
+              <MessageCircle className="h-4 w-4" /> {t.bulkWhatsapp}
+            </Button>
+            <Button variant="ghost" onClick={() => setSelectedIds(new Set())}>
+              {t.cancel}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {showCreate && (
         <Card className="mb-4 p-5">
@@ -547,7 +902,9 @@ export default function Students() {
                   <tr
                     key={row.id}
                     className="cursor-pointer border-b border-border hover:bg-surface-muted"
-                    onClick={() => openDetail(row.original)}
+                    // Phase 20A: one click opens the FULL student
+                    // file; the edit button opens the simple form.
+                    onClick={() => setFileStudent(row.original)}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <td key={cell.id} className="px-4 py-3 text-muted">
@@ -573,10 +930,89 @@ export default function Students() {
             <DialogHeader>
               <DialogTitle>{selected.full_name}</DialogTitle>
             </DialogHeader>
+            {/* Phase 20A: student photo — gallery or camera. */}
+            <div className="mb-4 flex items-center gap-3">
+              {(() => {
+                const photo = resolvePhotoUrl(selected.photo_url)
+                return photo ? (
+                  <img
+                    src={photo}
+                    alt=""
+                    className="h-16 w-16 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-surface-muted text-xl font-bold text-muted">
+                    {selected.full_name.trim().charAt(0) || '?'}
+                  </span>
+                )
+              })()}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => photoGalleryRef.current?.click()}
+                >
+                  <ImagePlus className="h-4 w-4" /> {t.uploadPhoto}
+                </Button>
+                <Button
+                  variant="secondary"
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => photoCameraRef.current?.click()}
+                >
+                  <Camera className="h-4 w-4" /> {t.takePhoto}
+                </Button>
+                {selected.photo_url && (
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    disabled={photoBusy}
+                    onClick={() => void removePhoto()}
+                  >
+                    <Trash2 className="h-4 w-4" /> {t.removePhoto}
+                  </Button>
+                )}
+                <input
+                  ref={photoGalleryRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void uploadPhoto(f)
+                    e.target.value = ''
+                  }}
+                />
+                <input
+                  ref={photoCameraRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void uploadPhoto(f)
+                    e.target.value = ''
+                  }}
+                />
+              </div>
+            </div>
             <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <StudentFormFields form={form} branches={branches} />
               <div className="flex items-end gap-2">
                 {canManageStudents && <Button type="submit">{t.saveChanges}</Button>}
+                {canManageOrg && (
+                  selected.archived_at ? (
+                    <Button variant="secondary" type="button" onClick={() => void unarchiveOne(selected)}>
+                      {t.unarchiveStudentBtn}
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" type="button" onClick={() => void archiveOne(selected)}>
+                      <Archive className="h-4 w-4" /> {t.archiveStudentBtn}
+                    </Button>
+                  )
+                )}
                 {canManageOrg && (
                   <Button variant="danger" type="button" onClick={() => void deleteStudent()}>
                     {t.deleteStudent}
@@ -602,6 +1038,78 @@ export default function Students() {
                 {t.createdAt}: {formatDate(selected.created_at, lang)}
               </p>
             </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Phase 20A: one click on a row opens the FULL student file. */}
+      {fileStudent && orgId && (
+        <StudentFileDialog
+          orgId={orgId}
+          studentId={fileStudent.id}
+          studentName={fileStudent.full_name}
+          photoUrl={fileStudent.photo_url ?? null}
+          onClose={() => setFileStudent(null)}
+        />
+      )}
+
+      {/* Phase 20A: bulk WhatsApp reminder — one wa.me link per
+          selected student, prefilled with the remaining amount.
+          Sending is manual: WhatsApp is not an automatic
+          notification channel, so the teacher taps each chat. */}
+      {showWhatsapp && (
+        <Dialog open onOpenChange={(v) => !v && setShowWhatsapp(false)}>
+          <DialogContent className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>{t.whatsappReminderTitle}</DialogTitle>
+            </DialogHeader>
+            <p className="mb-3 text-sm text-muted">{t.whatsappReminderHint}</p>
+            <ul className="space-y-2">
+              {selectedStudents.map((s) => {
+                const url = whatsappUrl(
+                  s.parent_phone,
+                  buildReminderMessage(
+                    {
+                      studentName: s.full_name,
+                      amountText:
+                        s.fee_remaining_piasters != null
+                          ? formatEgp(s.fee_remaining_piasters, lang)
+                          : '',
+                      dueText: null,
+                      orgName: 'Be Brand',
+                    },
+                    t,
+                  ),
+                )
+                return (
+                  <li
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2"
+                  >
+                    <span className="text-sm font-medium text-text">
+                      {s.full_name}
+                      <span dir="ltr" className="ms-2 text-muted">
+                        {s.parent_phone ?? t.noParentPhoneShort}
+                      </span>
+                    </span>
+                    {url ? (
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                      >
+                        <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-faint">
+                        {t.noParentPhoneForReminder}
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           </DialogContent>
         </Dialog>
       )}
