@@ -21,6 +21,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -370,6 +371,19 @@ class Student(Base, BaseMixin):
     # prep1 / prep2 / prep3 (+ later stages)
     grade_level: Mapped[str] = mapped_column(Text, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 20A: the student's photo, stored under
+    # backend/storage/student_photos/<org_id>/<student_id>.<ext>
+    # (relative path; served only via the authenticated
+    # GET /students/{id}/photo endpoint). NULL = no photo yet.
+    # HONEST LIMIT: container disk is ephemeral — the file vanishes
+    # on redeploy, same as existing video uploads.
+    photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 20A: archive instead of delete. An archived student is
+    # hidden from the active list, rosters and counts, but all data
+    # and grades are kept; unarchive restores them.
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -533,6 +547,14 @@ class Group(Base, BaseMixin):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     grade_level: Mapped[str] = mapped_column(Text, nullable=False)
     schedule_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 20A: the group's own per-student price (integer
+    # piasters). NULL = use the org's per-grade price for this
+    # group's grade (Phase 17 Step 1b); the API resolves it as
+    # effective_price_piasters.
+    price_piasters: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Phase 20A: max students in the group. NULL = unlimited.
+    # Enrollments past capacity are BLOCKED (409).
+    capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -882,6 +904,15 @@ class HomeworkSubmission(Base, BaseMixin):
     grade: Mapped[Decimal | None] = mapped_column(
         Numeric(8, 2), nullable=True
     )
+    # Phase 20C: file submission (photo of handwritten homework or
+    # PDF). NULL for text-only submissions. The file lives under
+    # backend/storage/homework_submissions/ and is served only
+    # through the auth-checked download endpoint — the storage key
+    # is never exposed to clients.
+    file_storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_mime_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_original_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Teacher's written feedback on the submission.
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
     graded_by: Mapped[uuid.UUID | None] = mapped_column(
@@ -919,12 +950,79 @@ class LearningMaterial(Base, BaseMixin):
     )
     group_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
-    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
-    file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # Phase 20C: three sources. 'upload' = file on disk (storage_key
+    # set, served via the signed watch URL); 'drive' / 'youtube' =
+    # teacher-pasted link in source_url, no file on disk (storage_key,
+    # mime_type and file_size_bytes are NULL — see the 20C migration).
+    source_type: Mapped[str] = mapped_column(
+        Text, nullable=False, default="upload"
+    )
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    storage_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mime_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False
+    )
+
+
+class LessonWatchSegment(Base, BaseMixin):
+    """One actually-played interval of one lesson for one student
+    (Phase 20C). The player reports [start, end) intervals it really
+    played; skips never produce a segment, so the union of segments
+    is the honest watched time. ``playback_rate`` is the rate the
+    interval was played at; ``high_speed`` is set when it exceeds
+    1.5x. Watch % is computed server-side from the union of segments
+    (see app/core.py _watch_union_seconds) — never trusted from the
+    client. Composite FKs keep a segment from ever pointing at
+    another org's material or student."""
+
+    __tablename__ = "lesson_watch_segments"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_lesson_watch_segments_id_organization_id",
+        ),
+        CheckConstraint(
+            "segment_start_seconds >= 0",
+            name="ck_watch_segments_start_non_negative",
+        ),
+        CheckConstraint(
+            "segment_end_seconds > segment_start_seconds",
+            name="ck_watch_segments_end_after_start",
+        ),
+        CheckConstraint(
+            "playback_rate > 0",
+            name="ck_watch_segments_rate_positive",
+        ),
+        ForeignKeyConstraint(
+            ["material_id", "organization_id"],
+            ["learning_materials.id", "learning_materials.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+        Index(
+            "ix_lesson_watch_segments_org_material_student",
+            "organization_id",
+            "material_id",
+            "student_id",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    material_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    segment_start_seconds: Mapped[float] = mapped_column(nullable=False)
+    segment_end_seconds: Mapped[float] = mapped_column(nullable=False)
+    playback_rate: Mapped[float] = mapped_column(nullable=False, default=1.0)
+    high_speed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
     )
 
 
