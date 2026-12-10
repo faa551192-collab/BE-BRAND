@@ -9,9 +9,18 @@ and the public Paymob webhook /api/v1/payments/webhooks/paymob.
 - POST /payments/webhooks/paymob: PUBLIC (no auth — Paymob cannot
   sign in). The callback is trusted ONLY after its HMAC signature
   verifies (see ``app.payment_gateways``); an unverified webhook is
-  a 401 and changes nothing. The handler runs in a platform-context
-  session (the webhook carries no organization selector) and finds
-  the intent by the gateway order id.
+  a 401 and changes nothing. Paymob sends the signature as the
+  ``hmac`` QUERY PARAMETER (``?hmac=<hex>``, per Paymob's official
+  docs) — NOT in the JSON body; the handler falls back to a body
+  "hmac" key only for backwards compatibility. The handler runs in
+  a platform-context session (the webhook carries no organization
+  selector) and finds the intent by the gateway order id.
+- There is deliberately NO redirect/callback endpoint that marks a
+  fee paid from a frontend claim: Paymob's own docs warn never to
+  update order status from the client redirect, because the
+  customer may never complete it. Only the verified server-to-server
+  webhook (plus a server-to-server re-check with Paymob) records
+  money.
 """
 
 import uuid
@@ -58,5 +67,11 @@ async def checkout_online(
 @webhook_router.post("/webhooks/paymob")
 async def paymob_webhook(request: Request):
     payload = await request.json()
+    # Paymob sends the HMAC as a query parameter (?hmac=<hex>),
+    # not in the JSON body — reading it from the body would reject
+    # every real Paymob webhook (Phase 17 Step 4 fix).
+    signature = request.query_params.get("hmac")
     async with job_session(None) as session:
-        return await core_service.handle_paymob_webhook(session, payload)
+        return await core_service.handle_paymob_webhook(
+            session, payload, signature=signature
+        )
