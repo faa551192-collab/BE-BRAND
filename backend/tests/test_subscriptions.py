@@ -3,9 +3,13 @@
 Pins the Phase 14 contract (docs/PHASE14_SUBSCRIPTIONS_COMMERCIAL.md,
 DECISION_LOG D-010):
 - Plans are configurable data (SUPER_ADMIN manages them). The three
-  seeded plans are configurable defaults — Starter (free, trial 14d,
+  seeded plans are configurable defaults — Starter (free, trial 30d,
   50 students / 5 groups / 2 teachers / 10 lessons), Growth, Pro
-  (unlimited) — not owner-approved final prices.
+  (unlimited) — not owner-approved final prices. Phase 17 Step 1
+  (docs/PHASE17_STEP1_PRICING.md) repriced them: grade plans Prep 1
+  / Prep 2 at 130 EGP and Prep 3 at 150 EGP per student per month,
+  30-day trial; Growth / Pro are deactivated, Starter stays the
+  default trial-entry plan with a 30-day trial.
 - Every new org starts on a trial subscription (default plan); orgs
   created before Phase 14 get one lazily on first read.
 - Plan limits are enforced on creation (students, groups, teachers,
@@ -31,18 +35,18 @@ from tests.helpers import (
     STRONG_PASSWORD,
     auth_headers,
     client,  # noqa: F401
+    ffmpeg_available,
     login,
     make_group_via_api,
     make_member,
     make_org,
     make_student_via_api,
+    make_test_video_bytes,
     make_user,
     org_with_roles,
     unique_email,
     _reset_rate_limiter,  # noqa: F401
 )
-
-FAKE_VIDEO = b"fake-video-bytes" * 100  # 1.6 KB, not a real video
 
 
 def _slug() -> str:
@@ -136,9 +140,11 @@ async def _subscription(client, tokens, org_id, role="ORGANIZATION_OWNER"):
 
 
 async def _upload(client, tokens, org_id, *, title="Lesson 1", filename="lesson1.mp4"):
+    # Phase 17 Step 6: uploads are transcoded with ffmpeg, so the
+    # file must be a REAL video — fake bytes are rejected (422).
     return await client.post(
         f"/api/v1/learning-materials/upload?organization_id={org_id}",
-        files={"file": (filename, io.BytesIO(FAKE_VIDEO), "video/mp4")},
+        files={"file": (filename, io.BytesIO(make_test_video_bytes()), "video/mp4")},
         data={"title": title},
         headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
     )
@@ -159,13 +165,25 @@ async def test_seeded_plans_listed_for_super_admin(client, session):
     starter = next(p for p in plans if p["slug"] == "starter")
     assert starter["is_default"] is True
     assert starter["price_monthly_piasters"] == 0
-    assert starter["trial_days"] == 14
+    assert starter["trial_days"] == 30
     assert starter["max_students"] == 50
     assert starter["max_groups"] == 5
     assert starter["max_teachers"] == 2
     assert starter["max_video_lessons"] == 10
     pro = next(p for p in plans if p["slug"] == "pro")
     assert pro["max_students"] is None  # unlimited
+    # Phase 17 Step 1: grade plans, Growth / Pro retired as defaults.
+    prep1 = next(p for p in plans if p["slug"] == "prep1")
+    assert prep1["grade_level"] == "prep1"
+    assert prep1["price_monthly_piasters"] == 13000
+    assert prep1["trial_days"] == 30
+    prep3 = next(p for p in plans if p["slug"] == "prep3")
+    assert prep3["grade_level"] == "prep3"
+    assert prep3["price_monthly_piasters"] == 15000
+    assert prep3["trial_days"] == 30
+    growth = next(p for p in plans if p["slug"] == "growth")
+    assert growth["is_active"] is False
+    assert pro["is_active"] is False
 
 
 @pytest.mark.asyncio
@@ -443,6 +461,7 @@ async def test_teacher_limit_enforced_on_add_member(client, session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not installed")
 async def test_video_lesson_limit_enforced(client, session):
     org, owner_tokens, sa_tokens = await _org_with_owner(client, session)
     tiny = await _make_tiny_plan(
@@ -631,17 +650,18 @@ async def test_change_subscription_syncs_org_status_and_audits(
     plans = (
         await client.get("/api/v1/platform/plans", headers=auth_headers(sa_tokens))
     ).json()
-    growth = next(p for p in plans if p["slug"] == "growth")
+    prep3 = next(p for p in plans if p["slug"] == "prep3")
     response = await client.patch(
         f"/api/v1/platform/organizations/{org['id']}/subscription",
-        json={"plan_id": growth["id"], "status": "active"},
+        json={"plan_id": prep3["id"], "status": "active"},
         headers=auth_headers(sa_tokens),
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["plan_slug"] == "growth"
+    assert body["plan_slug"] == "prep3"
+    assert body["plan_grade_level"] == "prep3"
     assert body["status"] == "active"
-    assert body["usage"]["students"]["limit"] == 300
+    assert body["usage"]["students"]["limit"] is None  # grade plans: unlimited
     # The org row's cached status is synced.
     org_row = await client.get(
         f"/api/v1/organizations/{org['id']}",
