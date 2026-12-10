@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import {
+  ArrowLeftRight,
   Check,
   Copy,
   Link2,
@@ -30,6 +31,9 @@ import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, Spinner, Text
 import { fmt, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { whatsappShareUrl, whatsappUrl } from '../lib/whatsapp'
+import { api, qs } from '../lib/api'
+import type { Group, Page } from '../lib/types'
+import { transferStudent } from '../lib/phase19'
 import {
   createInvite,
   createNote,
@@ -68,6 +72,12 @@ export default function StudentFileDialog({
   const [inviteGroupId, setInviteGroupId] = useState('')
   const [invite, setInvite] = useState<StudentInvite | null>(null)
   const [busy, setBusy] = useState(false)
+  // Phase 19: transfer to another group — one tap, code stays the same.
+  const [showTransfer, setShowTransfer] = useState(false)
+  const [allGroups, setAllGroups] = useState<Group[]>([])
+  const [targetGroupId, setTargetGroupId] = useState('')
+  const [fromGroupId, setFromGroupId] = useState('')
+  const [transferBusy, setTransferBusy] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -160,6 +170,44 @@ export default function StudentFileDialog({
     }
   }
 
+  const openTransfer = async () => {
+    setShowTransfer(true)
+    setTargetGroupId('')
+    try {
+      const data = await api<Page<Group>>(
+        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
+      )
+      setAllGroups(data.items)
+      // Default the source when there is exactly one enrollment
+      // (the backend accepts an omitted from_group_id then).
+      if (file && file.groups.length === 1) setFromGroupId(file.groups[0].id)
+    } catch {
+      setAllGroups([])
+    }
+  }
+
+  const doTransfer = async () => {
+    if (!targetGroupId || !student) return
+    const target = allGroups.find((g) => g.id === targetGroupId)
+    if (!target) return
+    setTransferBusy(true)
+    try {
+      await transferStudent(
+        orgId,
+        studentId,
+        targetGroupId,
+        file && file.groups.length > 1 ? fromGroupId || undefined : undefined,
+      )
+      toast.success(fmt(t.transferDone, { name: student.full_name, group: target.name }))
+      setShowTransfer(false)
+      await load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
   const copyInviteLink = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url)
@@ -217,7 +265,79 @@ export default function StudentFileDialog({
               <span className="text-sm text-muted">
                 {file.groups.map((g) => `${g.name} · ${g.grade_level}`).join(', ') || '—'}
               </span>
+              <Button variant="secondary" onClick={() => void openTransfer()}>
+                <ArrowLeftRight className="h-4 w-4" /> {t.transferStudentBtn}
+              </Button>
             </div>
+
+            {/* Phase 19: transfer to another group — the code never changes. */}
+            {showTransfer && (
+              <Card className="p-4">
+                <h3 className="mb-2 font-semibold text-text">{t.transferTitle}</h3>
+                {student.code && (
+                  <p className="mb-3 rounded-xl bg-surface-muted px-3 py-2 text-sm text-text">
+                    {t.studentCodeLabel}:{' '}
+                    <span className="font-black ltr" dir="ltr">#{student.code}</span>
+                    <span className="block text-xs text-muted">
+                      {fmt(t.transferCodeStays, { code: student.code })}
+                    </span>
+                  </p>
+                )}
+                {file.groups.length > 1 && (
+                  <div className="mb-3">
+                    <Field label={t.transferFromGroup}>
+                      <Select
+                        value={fromGroupId}
+                        onChange={(e) => setFromGroupId(e.target.value)}
+                        className="w-56"
+                      >
+                        <option value="">{t.pickGroup}</option>
+                        {file.groups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} · {g.grade_level}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                )}
+                {allGroups.filter((g) => !file.groups.some((fg) => fg.id === g.id)).length === 0 ? (
+                  <p className="text-sm text-muted">{t.transferNoOtherGroups}</p>
+                ) : (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <Field label={t.transferPickGroup}>
+                      <Select
+                        value={targetGroupId}
+                        onChange={(e) => setTargetGroupId(e.target.value)}
+                        className="w-56"
+                      >
+                        <option value="">{t.pickGroup}</option>
+                        {allGroups
+                          .filter((g) => !file.groups.some((fg) => fg.id === g.id))
+                          .map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} · {g.grade_level}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                    <Button
+                      onClick={() => void doTransfer()}
+                      disabled={
+                        transferBusy ||
+                        !targetGroupId ||
+                        (file.groups.length > 1 && !fromGroupId)
+                      }
+                    >
+                      <ArrowLeftRight className="h-4 w-4" /> {t.transferStudentBtn}
+                    </Button>
+                    <Button variant="ghost" onClick={() => setShowTransfer(false)}>
+                      {t.cancel}
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            )}
 
             {/* Attendance */}
             <Card className="p-4">
