@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowRight, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Clock, PlayCircle, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { API_URL, api, qs } from '../lib/api'
-import type { LearningMaterial, Student, WatchUrl } from '../lib/types'
+import { fmt, useLang } from '../lib/i18n'
+import type { LearningMaterial, Page, Student, WatchUrl } from '../lib/types'
 import { resolveWatchUrl } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
+/** Real video duration (seconds from the API) as m:ss, or null. */
+function formatDuration(seconds: number | null): string | null {
+  if (seconds === null || seconds <= 0) return null
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 /**
- * WatchLesson (Phase 12): the protected video player.
+ * WatchLesson (Phase 12, redesigned): the protected video player as a
+ * small theater — dark stage, big title, real duration/size meta, and
+ * a "next lesson" step built from the real materials list (same group
+ * first, otherwise the next item in the list).
  *
  * Protection model (backend-enforced; the UI is only the display):
  * - The video is never served from a public file path. The page mints a
@@ -25,9 +37,11 @@ import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../comp
 export default function WatchLesson() {
   const { materialId } = useParams<{ materialId: string }>()
   const { org, user } = useAuth()
+  const { t } = useLang()
   const [material, setMaterial] = useState<LearningMaterial | null>(null)
   const [watchUrl, setWatchUrl] = useState<string | null>(null)
   const [studentName, setStudentName] = useState<string | null>(null)
+  const [materials, setMaterials] = useState<LearningMaterial[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,16 +52,20 @@ export default function WatchLesson() {
     setLoading(true)
     setError(null)
     try {
-      const [m, w] = await Promise.all([
+      const [m, w, list] = await Promise.all([
         api<LearningMaterial>(
           `/learning-materials/${materialId}${qs({ organization_id: orgId })}`,
         ),
         api<WatchUrl>(
           `/learning-materials/${materialId}/watch${qs({ organization_id: orgId })}`,
         ),
+        api<Page<LearningMaterial>>(
+          `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
+        ),
       ])
       setMaterial(m)
       setWatchUrl(resolveWatchUrl(w.watch_url, API_URL))
+      setMaterials(list.items)
       // The watermark carries the student's own name; fall back to the
       // account name for roles that are not linked students (teachers).
       try {
@@ -57,7 +75,7 @@ export default function WatchLesson() {
         setStudentName(user?.full_name ?? null)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطأ غير معروف')
+      setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -67,17 +85,29 @@ export default function WatchLesson() {
     void load()
   }, [load])
 
+  // Next lesson after the current one: same group first, otherwise the
+  // next item in the list. Purely from the real materials list.
+  const nextLesson = useMemo(() => {
+    if (!material) return null
+    const idx = materials.findIndex((x) => x.id === material.id)
+    if (idx === -1) return null
+    const sameGroup = materials
+      .slice(idx + 1)
+      .find((x) => x.group_id === material.group_id)
+    return sameGroup ?? materials[idx + 1] ?? null
+  }, [materials, material])
+
   if (loading) return <Spinner />
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />
   if (!material || !watchUrl) {
     return (
       <div>
-        <PageHeader title="مشاهدة الدرس" />
-        <Card className="p-5">
-          <EmptyState message="الدرس ده مش متاح ليك." />
+        <PageHeader title={t.watchLessonTitle} />
+        <Card className="p-6">
+          <EmptyState message={t.lessonNotAvailable} />
           <div className="mt-4 text-center">
             <Link to="/">
-              <Button variant="secondary">رجوع لصفحتي</Button>
+              <Button variant="secondary">{t.backToMyPage}</Button>
             </Link>
           </div>
         </Card>
@@ -85,13 +115,51 @@ export default function WatchLesson() {
     )
   }
 
-  return (
-    <div>
-      <PageHeader title={material.title} subtitle={material.group_name ?? 'درس عام'} />
+  const duration = formatDuration(material.duration_seconds)
 
-      <Card className="overflow-hidden">
+  return (
+    <div className="animate-fade-up space-y-5">
+      {/* Theater header */}
+      <div className="relative overflow-hidden rounded-3xl border border-border bg-[#101012] p-6 text-white shadow-2xl sm:p-8">
+        <span className="cinema-word absolute -bottom-5 start-0 whitespace-nowrap text-[72px] leading-none sm:text-[110px]" aria-hidden="true">
+          LESSON
+        </span>
+        <div className="cinema-glow pointer-events-none absolute -top-20 end-0 h-64 w-64 rounded-full" aria-hidden="true" />
+        <div className="relative">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-300 transition hover:text-white"
+          >
+            <ArrowRight className="h-4 w-4" />
+            {t.backToMyPage}
+          </Link>
+          <h1 className="mt-3 text-2xl font-black leading-snug sm:text-3xl">
+            {material.title}
+            <span className="text-accent" aria-hidden="true">.</span>
+          </h1>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300">
+            <span className="rounded-full bg-white/10 px-3 py-1.5">
+              {material.group_name ?? t.generalLesson}
+            </span>
+            {duration && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 ltr" dir="ltr">
+                <Clock className="h-3.5 w-3.5" />
+                {duration}
+              </span>
+            )}
+            {material.file_size_bytes > 0 && (
+              <span className="rounded-full bg-white/10 px-3 py-1.5 ltr" dir="ltr">
+                {(material.file_size_bytes / 1024 / 1024).toFixed(1)} MB
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Player */}
+      <div className="overflow-hidden rounded-3xl border border-border bg-black shadow-lg">
         <div
-          className="relative aspect-video w-full bg-black"
+          className="relative aspect-video w-full"
           data-testid="lesson-player"
           onContextMenu={(e) => e.preventDefault()}
         >
@@ -116,18 +184,29 @@ export default function WatchLesson() {
             </>
           )}
         </div>
-      </Card>
+      </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Under the player: protection note + next lesson */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-2 text-xs text-muted">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          رابط المشاهدة ده مؤقت ومربوط بحسابك — مينفعش يتنسخ أو يتحمّل.
+          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+          {t.watchProtectionNote}
         </p>
-        <Link to="/">
-          <Button variant="secondary">
-            <ArrowRight className="h-4 w-4" /> رجوع لصفحتي
-          </Button>
-        </Link>
+        {nextLesson ? (
+          <Link to={`/watch/${nextLesson.id}`}>
+            <Button>
+              <PlayCircle className="h-4 w-4" />
+              {fmt(t.nextLesson, { title: nextLesson.title })}
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+          </Link>
+        ) : (
+          <Link to="/">
+            <Button variant="secondary">
+              <ArrowRight className="h-4 w-4" /> {t.backToMyPage}
+            </Button>
+          </Link>
+        )}
       </div>
     </div>
   )
