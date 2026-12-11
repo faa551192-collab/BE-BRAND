@@ -38,9 +38,11 @@
   so no API endpoint or UI exposes refunds yet; a refund today is
   still a manual reversal row (see docs/PHASE17_STEP4_PAYMOB.md).
 - Two gateways ship here:
-  - ``LogOnlyGateway`` (the default): records the checkout intent
-    in the log and returns a fake payment URL. Used when Paymob is
-    not configured — no real money moves.
+  - ``LogOnlyGateway`` (the default when Paymob is unconfigured):
+    REFUSES checkout (``GatewayMisconfigured`` → HTTP 503) unless
+    PAYMENTS_ALLOW_LOG_ONLY=true is explicitly set for a staging
+    smoke test. It must never hand a customer a fake payment link
+    just because the gateway was never configured.
   - ``PaymobGateway``: the real adapter. Used only when ALL FOUR
     settings are present (api key, integration id, iframe id, HMAC
     secret). All four live in the environment, never in code.
@@ -93,6 +95,12 @@ PAYMOB_HMAC_FIELDS = (
 class GatewayError(Exception):
     """The gateway refused the request (bad credentials, bad amount,
     network failure, ...). The checkout endpoint reports it as 502."""
+
+
+class GatewayMisconfigured(GatewayError):
+    """No real gateway is configured. The checkout endpoint reports
+    it as 503 (honest 'online payment is not available'), never as
+    a fake payment link."""
 
 
 def paymob_webhook_hmac(obj: dict, secret: str) -> str:
@@ -189,8 +197,10 @@ class PaymentGateway:
 
 
 class LogOnlyGateway(PaymentGateway):
-    """Default gateway: logs the checkout and returns a fake payment
-    URL. No real money moves. Used when Paymob is not configured."""
+    """Placeholder when Paymob is not configured. ``create_checkout``
+    refuses unless PAYMENTS_ALLOW_LOG_ONLY=true (explicit staging
+    opt-in) — a fake payment URL must never reach a real customer
+    because configuration was forgotten."""
 
     name = "log_only"
 
@@ -204,8 +214,13 @@ class LogOnlyGateway(PaymentGateway):
         customer_email: str | None,
         customer_phone: str | None,
     ) -> CheckoutResult:
+        if not settings.payments_allow_log_only:
+            raise GatewayMisconfigured(
+                "Online payment is not configured (Paymob credentials "
+                "missing). Refusing to issue a fake payment link."
+            )
         logger.info(
-            "online checkout (log-only, no gateway configured)",
+            "online checkout (log-only, explicit opt-in)",
             extra={
                 "order_ref": order_ref,
                 "amount_piasters": amount_piasters,
@@ -463,7 +478,8 @@ class PaymobGateway(PaymentGateway):
 def get_payment_gateway() -> PaymentGateway:
     """Pick the gateway from the environment. Paymob is used only
     when ALL FOUR settings are present; otherwise the log-only
-    gateway is used and no real money moves."""
+    placeholder is returned, whose checkout refuses (503) unless
+    PAYMENTS_ALLOW_LOG_ONLY=true was explicitly set."""
     api_key = (settings.paymob_api_key or "").strip()
     integration_id = (settings.paymob_integration_id or "").strip()
     iframe_id = (settings.paymob_iframe_id or "").strip()
