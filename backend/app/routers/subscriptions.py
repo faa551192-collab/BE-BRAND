@@ -160,7 +160,9 @@ class PlatformStatsOut(BaseModel):
     total_students: int
     total_groups: int
     total_teachers: int
+    # Legacy name; value = student fees collected inside orgs.
     total_payments_received_piasters: int
+    student_fees_collected_piasters: int
     total_plans: int
 
 
