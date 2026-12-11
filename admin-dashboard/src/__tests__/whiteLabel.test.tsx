@@ -219,8 +219,11 @@ describe('whiteLabel helpers', () => {
     expect(logoSrc('https://example.com/logo.png')).toBe(
       'https://example.com/logo.png',
     )
+    expect(logoSrc('/api/v1/public/orgs/al-nour/logo')).toBe(
+      'http://localhost:8000/api/v1/public/orgs/al-nour/logo',
+    )
     expect(logoSrc('/public/orgs/al-nour/logo')).toBe(
-      'http://localhost:8000/public/orgs/al-nour/logo',
+      'http://localhost:8000/api/v1/public/orgs/al-nour/logo',
     )
     expect(logoSrc(null)).toBeNull()
   })
@@ -424,7 +427,7 @@ describe('org identity form', () => {
     expect(cinematic).toBeDisabled()
     // The ephemeral-upload warning is visible.
     expect(
-      screen.getByText(/الملف المرفوع بيضيع مع إعادة النشر/),
+      screen.getAllByText(/الصورة المرفوعة بتتمسح لما التطبيق يتحدّث/)[0],
     ).toBeInTheDocument()
   })
 })
