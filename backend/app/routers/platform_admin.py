@@ -103,6 +103,7 @@ class TicketCreateRequest(BaseModel):
 
 
 class TicketUpdateRequest(BaseModel):
+    reply: str | None = None  # Phase 23A
     status: str | None = None
     note: str | None = None
     subject: str | None = None
@@ -116,6 +117,8 @@ class TicketOut(BaseModel):
     organization_name: str
     subject: str
     note: str | None
+    message: str | None = None
+    reply: str | None = None
     status: str
     created_by: uuid.UUID | None
     created_at: object
@@ -323,6 +326,7 @@ async def update_support_ticket(
         status=payload.status,
         note=payload.note,
         subject=payload.subject,
+        reply=payload.reply,
     )
 
 
