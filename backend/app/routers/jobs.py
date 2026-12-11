@@ -1,7 +1,9 @@
 """Job endpoints (Phase D) — API for background jobs.
 
 - GET /jobs/{job_id}: the status + result of one background job.
-  The caller must belong to the job's organization (?organization_id=).
+  The caller must belong to the job's organization (?organization_id=)
+  and be OWNER/ADMIN or the job's own requester (a result can carry
+  a full group report — membership alone never suffices).
 - GET /jobs: list the org's jobs, optionally filtered by status —
   the auditable dead-letter list is ``?status=failed`` (Phase 17
   Step 5: a failed job is never silently dropped; this list is
@@ -61,14 +63,21 @@ async def list_jobs(
     session: AsyncSession = Depends(get_session),
 ):
     """List this org's jobs, newest first — ``?status=failed`` is
-    the dead-letter list (Phase 17 Step 5)."""
-    await require_org_member(session, user.id, organization_id)
+    the dead-letter list (Phase 17 Step 5).
+
+    Security gate (IDOR): a job's ``result`` can carry a full group
+    report (roster + finance) or import outcome, so membership alone
+    is not enough — OWNER/ADMIN see every job, anyone else only jobs
+    they requested themselves."""
+    membership = await require_org_member(session, user.id, organization_id)
     stmt = (
         select(BackgroundJob)
         .where(BackgroundJob.organization_id == organization_id)
         .order_by(BackgroundJob.updated_at.desc())
         .limit(limit)
     )
+    if membership.role not in ("ORGANIZATION_OWNER", "ADMIN"):
+        stmt = stmt.where(BackgroundJob.requested_by_user_id == user.id)
     if status is not None:
         if status not in ("queued", "running", "succeeded", "failed"):
             raise ApiError(
@@ -125,8 +134,17 @@ async def get_job(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    await require_org_member(session, user.id, organization_id)
+    membership = await require_org_member(session, user.id, organization_id)
     job = await load_org_row(
         session, BackgroundJob, job_id, organization_id
     )
+    # Security gate (IDOR): same rule as the list — OWNER/ADMIN or
+    # the job's own requester; everyone else gets a generic 403.
+    if (
+        membership.role not in ("ORGANIZATION_OWNER", "ADMIN")
+        and job.requested_by_user_id != user.id
+    ):
+        raise ApiError(
+            403, "forbidden", "You do not have permission for this resource."
+        )
     return JobOut(**_job_fields(job))
