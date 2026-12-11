@@ -14,6 +14,11 @@ export default defineConfig({
     // updates itself when a new build is deployed.
     VitePWA({
       registerType: 'autoUpdate',
+      // Phase 23A: custom SW (src/sw.ts) for Web Push handlers.
+      // Still precache-only: no runtime API caching (Phase 21 fix).
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       includeAssets: ['icons/*.png'],
       manifest: {
         name: 'BE BRAND — English',
@@ -43,7 +48,7 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
+      injectManifest: {
         // Precache the built app shell (JS/CSS/HTML/icons) only.
         // Phase 21 Priority 1 (launch-blocking privacy fix): API
         // responses are NEVER cached — the old runtimeCaching entry
@@ -56,7 +61,6 @@ export default defineConfig({
         // 'be-brand-api' cache) when this worker activates — so
         // browsers that already installed the old worker drop the
         // stale API cache on their next visit after deploy.
-        cleanupOutdatedCaches: true,
       },
     }),
   ],
