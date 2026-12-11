@@ -378,6 +378,24 @@ async def create_voice_feedback(session, *, user, organization_id, homework_subm
     base_mime = (mime_type or "").split(";")[0].strip().lower()
     if base_mime not in VOICE_MIMES:
         raise ApiError(422, "validation_error", f"Audio type must be one of {sorted(VOICE_MIMES)}.")
+    # Security gate C: magic bytes — declared audio type alone let
+    # HTML bytes be stored and served back on the API origin.
+    def _audio_magic_ok(mime, data):
+        if mime == "audio/webm":
+            return data[:4] == b"\x1a\x45\xdf\xa3"
+        if mime == "audio/ogg":
+            return data[:4] == b"OggS"
+        if mime == "audio/mpeg":
+            return data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
+        if mime in ("audio/mp4", "audio/x-m4a"):
+            return data[4:8] == b"ftyp"
+        if mime == "audio/wav":
+            return data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+        return False
+
+    if audio and not _audio_magic_ok(base_mime, audio):
+        raise ApiError(422, "validation_error",
+                       "Audio content does not match its declared type.")
     if not audio or len(audio) > VOICE_MAX_BYTES:
         raise ApiError(422, "validation_error",
                        f"Voice note must be 1 byte to {VOICE_MAX_BYTES // (1024*1024)} MB.")
