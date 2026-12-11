@@ -14,6 +14,24 @@
 import { z } from 'zod'
 import { translateFor, type Lang } from './i18n'
 
+/** Phase 21 Priority 1: Arabic keyboards type Arabic-Indic digits
+ *  (٠١٢٣٤٥٦٧٨٩, U+0660–U+0669) or Eastern Arabic-Indic / Persian
+ *  digits (۰۱۲۳۴۵۶۷۸۹, U+06F0–U+06F9). Map both ranges to ASCII 0-9
+ *  so a phone typed on an Arabic keyboard passes validation and is
+ *  stored normalized. Any other character is left untouched, so the
+ *  existing "invalid characters" rule still rejects it. */
+export function normalizePhoneDigits(value: string): string {
+  // Unicode escapes, not literal digits: the step-9 hardcoded-Arabic
+  // guard scans lib sources for Arabic literals outside i18n, and a
+  // regex literal /[٠-٩۰-۹]/ would trip it. \u0660–\u0669 =
+  // Arabic-Indic ٠–٩, \u06F0–\u06F9 = Eastern Arabic-Indic ۰–۹.
+  return value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
+    const code = ch.codePointAt(0) as number
+    if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660)
+    return String(code - 0x06f0)
+  })
+}
+
 const GRADES = [
   '1', '2', '3', '4', '5', '6',
   'prep1', 'prep2', 'prep3',
@@ -21,12 +39,18 @@ const GRADES = [
 ] as const
 
 export function studentSchemaFor(lang: Lang) {
+  // Normalize BEFORE validation (zod transform + pipe): an
+  // Arabic-Indic number is validated and stored as ASCII digits,
+  // and the 7–15 length rule applies to the normalized value.
   const phoneRule = z
     .string()
     .trim()
-    .refine(
-      (v) => v === '' || /^[0-9+\s-]{7,15}$/.test(v),
-      translateFor(lang, 'invalidPhone'),
+    .transform((v) => normalizePhoneDigits(v))
+    .pipe(
+      z.string().refine(
+        (v) => v === '' || /^[0-9+\s-]{7,15}$/.test(v),
+        translateFor(lang, 'invalidPhone'),
+      ),
     )
 
   return z.object({
@@ -65,14 +89,20 @@ export const EMPTY_STUDENT_FORM: StudentFormValues = {
   branch_id: '',
 }
 
-/** Convert form values to the API payload ("" → null for phones/notes/branch). */
+/** Convert form values to the API payload ("" → null for phones/notes/branch).
+ *  Phones are normalized again here as a safety net, in case a caller
+ *  builds the payload from values that never went through the schema. */
 export function studentFormToPayload(values: StudentFormValues) {
+  const normalizedPhone = (v: string): string | null => {
+    const trimmed = v.trim()
+    return trimmed ? normalizePhoneDigits(trimmed) : null
+  }
   return {
     full_name: values.full_name,
     code: values.code || null,
     grade_level: values.grade_level,
-    phone: values.phone || null,
-    parent_phone: values.parent_phone || null,
+    phone: normalizedPhone(values.phone),
+    parent_phone: normalizedPhone(values.parent_phone),
     notes: values.notes || null,
     branch_id: values.branch_id || null,
   }
