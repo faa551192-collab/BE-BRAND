@@ -1213,7 +1213,7 @@ async def set_org_pricing(
                     "validation_error",
                     "Price must be an integer number of piasters.",
                 )
-            if value <= 0:
+            if value <= 0 or value > 100_000_000:
                 raise ApiError(
                     422,
                     "validation_error",
