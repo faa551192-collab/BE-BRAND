@@ -174,6 +174,7 @@ export default function WatchLesson() {
   const [progress, setProgress] = useState<WatchProgress | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [videoBroken, setVideoBroken] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const ytFrameRef = useRef<HTMLIFrameElement | null>(null)
   const trackerRef = useRef<WatchTracker | null>(null)
@@ -217,6 +218,7 @@ export default function WatchLesson() {
     if (!orgId || !materialId) return
     setLoading(true)
     setError(null)
+    setVideoBroken(false)
     try {
       const m = await api<LearningMaterial>(
         `/learning-materials/${materialId}${qs({ organization_id: orgId })}`,
@@ -351,16 +353,29 @@ export default function WatchLesson() {
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />
   // A material without source_type is an upload (pre-20C shape).
   const sourceType = material?.source_type ?? 'upload'
+  // Step 5: a lesson whose source is a direct external video URL
+  // (e.g. a sample/seed .mp4) plays in the same protected player
+  // with the watermark, even without an embed URL.
+  const externalVideoUrl =
+    material && !material.embed_url && material.source_url &&
+    /\.(mp4|webm|mov)(\?|$)/i.test(material.source_url)
+      ? material.source_url
+      : null
   const playable =
     material !== null &&
-    (sourceType === 'upload' ? watchUrl !== null : material.embed_url !== null)
+    (sourceType === 'upload'
+      ? watchUrl !== null || externalVideoUrl !== null
+      : material.embed_url !== null || externalVideoUrl !== null)
   if (!material || !playable) {
     return (
       <div>
         <PageHeader title={t.watchLessonTitle} />
         <Card className="p-6">
-          <EmptyState message={t.lessonNotAvailable} />
-          <div className="mt-4 text-center">
+          <EmptyState
+            message={t.videoBrokenEmpty}
+          />
+          <div className="mt-4 flex justify-center gap-2">
+            <Button onClick={() => void load()}>{t.retry}</Button>
             <Link to="/">
               <Button variant="secondary">{t.backToMyPage}</Button>
             </Link>
@@ -427,11 +442,22 @@ export default function WatchLesson() {
           data-testid="lesson-player"
           onContextMenu={(e) => e.preventDefault()}
         >
-          {isUpload && watchUrl ? (
+          {videoBroken ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="font-bold text-white">
+                {t.videoBrokenTitle}
+              </p>
+              <p className="max-w-md text-sm text-slate-300">
+                {t.videoBrokenBody}
+              </p>
+              <Button onClick={() => void load()}>{t.retry}</Button>
+            </div>
+          ) : (isUpload && watchUrl) || externalVideoUrl ? (
             <video
               ref={videoRef}
-              key={watchUrl}
-              src={watchUrl}
+              key={watchUrl ?? externalVideoUrl ?? ''}
+              src={watchUrl ?? externalVideoUrl ?? undefined}
+              onError={() => setVideoBroken(true)}
               controls
               controlsList="nodownload"
               disablePictureInPicture
