@@ -328,7 +328,10 @@ describe('teacher home', () => {
     render(<App />)
     await loginAs(user, 'owner@example.com')
     expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
-    expect(screen.queryByText('تم التسجيل اليوم')).toBeNull()
+    // Phase 21B: the dashboard now shows today's sessions too (with
+    // the recorded-today badge), so the teacher workspace is proven
+    // by its own heading being absent, not by that badge.
+    expect(screen.queryByRole('heading', { name: 'مجموعاتي' })).toBeNull()
   })
 })
 
