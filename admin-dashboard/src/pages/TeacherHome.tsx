@@ -824,10 +824,11 @@ export default function TeacherHome() {
                 </Select>
               </Field>
               <Field label={t.studentPhone}>
-                <Input {...studentForm.register('phone')} dir="ltr" className="ltr text-left" />
+                {/* Phase 22C: numeric keyboard for phone fields. */}
+                <Input {...studentForm.register('phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
               </Field>
               <Field label={t.parentPhone}>
-                <Input {...studentForm.register('parent_phone')} dir="ltr" className="ltr text-left" />
+                <Input {...studentForm.register('parent_phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
               </Field>
               <Field label={t.notesLabel}>
                 <Textarea {...studentForm.register('notes')} rows={2} />
