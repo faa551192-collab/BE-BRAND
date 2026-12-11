@@ -2,12 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
+import { getStudentFile } from '../lib/teacherHub'
 import { fmt, useLang, type Strings } from '../lib/i18n'
 import type {
-  AttendanceRecord,
-  ExamResult,
   Fee,
-  GradeSummaryRow,
   Homework,
   HomeworkSubmission,
   Page,
@@ -16,6 +14,22 @@ import type {
 import { formatEgp } from '../lib/types'
 import { Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
+interface ChildGrade {
+  id: string
+  title: string
+  exam_date: string | null
+  marks: number
+  total_marks: number
+  percentage: number | null
+}
+
+interface ChildAttendance {
+  id: string
+  session_date: string
+  status: string
+  group_name: string | null
+}
+
 interface ChildData {
   student: Student
   attendanceRate: number | null
@@ -23,8 +37,8 @@ interface ChildData {
   total: number
   average: number | null
   examsTaken: number
-  results: ExamResult[]
-  records: AttendanceRecord[]
+  results: ChildGrade[]
+  records: ChildAttendance[]
   fees: Fee[]
   feesBalance: number
 }
@@ -48,6 +62,13 @@ function gradeLabel(grade: string, t: Strings): string {
  * another family's children. Phase 13 adds each child's fees (what was
  * paid and what remains) — the owner-approved RBAC rule 4 change.
  * Clicking a child expands their recent results, attendance, and fees.
+ *
+ * Phase 21B: the expanded card now shows the FULL history from day
+ * one — all attendance records, all grades, all fees — in one call
+ * per child (GET /teacher/students/{id}/file, attendance_limit=200).
+ * Homework still loads lazily below (the file lists only submitted
+ * homework, so the full homework list with "not submitted yet" rows
+ * still comes from the homework endpoints).
  *
  * Redesign: Be Brand cinema — near-black, Be Brand red, huge display
  * type, progress bars for each child. An original design inspired by
@@ -109,39 +130,44 @@ export default function ParentHome() {
     setError(null)
     try {
       const kids = await api<Student[]>(`/me/children${qs({ organization_id: orgId })}`)
+      // Phase 21B: one student-file call per child holds the FULL
+      // history — every attendance record (up to 200), every exam,
+      // every fee — instead of the old 3-results / 5-records caps.
       const data: ChildData[] = await Promise.all(
         kids.map(async (kid) => {
-          const [att, sum, res, rec, feePage] = await Promise.all([
-            api<Page<{ rate: number | null; present: number; total: number }>>(
-              `/attendance/summary${qs({ organization_id: orgId, student_id: kid.id, per_page: 1 })}`,
-            ),
-            api<Page<GradeSummaryRow>>(
-              `/exams/summary${qs({ organization_id: orgId, student_id: kid.id, per_page: 1 })}`,
-            ),
-            api<Page<ExamResult>>(
-              `/students/${kid.id}/results${qs({ organization_id: orgId, per_page: 3 })}`,
-            ),
-            api<Page<AttendanceRecord>>(
-              `/attendance${qs({ organization_id: orgId, student_id: kid.id, per_page: 5 })}`,
-            ),
-            // Phase 13: this child's own fees + balance (rule 4 change).
-            api<Page<Fee>>(
-              `/fees${qs({ organization_id: orgId, student_id: kid.id, per_page: 20 })}`,
-            ),
-          ])
-          const attRow = att.items[0]
-          const sumRow = sum.items[0]
+          const file = await getStudentFile(orgId, kid.id, 200)
+          const totalMarks = file.exams.reduce((s, e) => s + e.total_marks, 0)
+          const obtained = file.exams.reduce((s, e) => s + e.marks, 0)
           return {
             student: kid,
-            attendanceRate: attRow?.rate ?? null,
-            present: attRow?.present ?? 0,
-            total: attRow?.total ?? 0,
-            average: sumRow?.average_percentage ?? null,
-            examsTaken: sumRow?.exams_taken ?? 0,
-            results: res.items,
-            records: rec.items,
-            fees: feePage.items,
-            feesBalance: feePage.items.reduce((s, f) => s + f.balance, 0),
+            attendanceRate:
+              file.attendance.rate_pct === null
+                ? null
+                : file.attendance.rate_pct / 100,
+            present: file.attendance.present,
+            total: file.attendance.total,
+            average:
+              totalMarks > 0 ? Math.round((100 * obtained) / totalMarks * 10) / 10 : null,
+            examsTaken: file.exams.length,
+            results: file.exams.map((e) => ({
+              id: e.exam_id,
+              title: e.title,
+              exam_date: e.exam_date,
+              marks: e.marks,
+              total_marks: e.total_marks,
+              percentage:
+                e.total_marks > 0
+                  ? Math.round((100 * e.marks) / e.total_marks * 10) / 10
+                  : null,
+            })),
+            records: file.attendance.recent.map((r, i) => ({
+              id: `att-${i}-${r.session_date}`,
+              session_date: r.session_date,
+              status: r.status,
+              group_name: r.group_name,
+            })),
+            fees: file.fees,
+            feesBalance: file.fees.reduce((s, f) => s + f.balance, 0),
           }
         }),
       )
@@ -276,7 +302,7 @@ export default function ParentHome() {
                       <div>
                         <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
                           <GraduationCap className="h-4 w-4 text-amber-400" />
-                          {fmt(child.examsTaken === 1 ? t.latestGradesOne : t.latestGradesOther, { count: child.examsTaken })}
+                          {fmt(child.examsTaken === 1 ? t.allGradesOne : t.allGradesOther, { count: child.examsTaken })}
                         </h3>
                         {child.results.length === 0 ? (
                           <p className="text-sm text-faint">{t.noGradesYetShort}</p>
@@ -287,7 +313,10 @@ export default function ParentHome() {
                                 key={r.id}
                                 className="flex items-center justify-between gap-2 text-sm"
                               >
-                                <span className="text-text">{r.exam_date ?? ''}</span>
+                                <span className="text-text">
+                                  {r.title}
+                                  {r.exam_date ? ` · ${r.exam_date}` : ''}
+                                </span>
                                 <span className="font-bold text-text ltr" dir="ltr">
                                   {r.marks} / {r.total_marks}
                                   {r.percentage !== null ? ` · ${r.percentage}%` : ''}
@@ -300,7 +329,7 @@ export default function ParentHome() {
                       <div>
                         <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
                           <CalendarCheck className="h-4 w-4 text-emerald-400" />
-                          {fmt(t.latestAttendance, { present: child.present, total: child.total })}
+                          {fmt(t.allAttendance, { present: child.present, total: child.total })}
                         </h3>
                         {child.records.length === 0 ? (
                           <p className="text-sm text-faint">{t.noAttendanceYetShort}</p>
