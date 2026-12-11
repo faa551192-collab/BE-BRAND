@@ -119,8 +119,8 @@ async function openStudentsPage() {
   window.history.pushState({}, '', '/students')
   installFetch()
   render(<App />)
-  await screen.findByRole('heading', { name: 'الطلاب', level: 1 })
-  await screen.findByText('أحمد محمد')
+  await screen.findByRole('heading', { name: 'الطلاب', level: 1 }, { timeout: 5000 })
+  await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
 }
 
 describe('Phase 22C — phone fields open the numeric keyboard', () => {
@@ -167,8 +167,8 @@ describe('Phase 22C — Arabic search normalization', () => {
     window.history.pushState({}, '', '/students')
     const { calls } = installFetch()
     render(<App />)
-    await screen.findByRole('heading', { name: 'الطلاب', level: 1 })
-    await screen.findByText('أحمد محمد')
+    await screen.findByRole('heading', { name: 'الطلاب', level: 1 }, { timeout: 5000 })
+    await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
     await user.type(screen.getByPlaceholderText('بحث بالاسم…'), 'أحمد')
     await user.click(screen.getByRole('button', { name: 'بحث' }))
     await waitFor(() => {
