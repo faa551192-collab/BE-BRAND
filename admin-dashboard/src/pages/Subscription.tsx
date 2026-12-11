@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { api } from '../lib/api'
 import { useLang } from '../lib/i18n'
+import { formatDate } from '../lib/format'
 import type { OrgPricing, Subscription, UsageEntry } from '../lib/types'
 import {
   Button,
@@ -191,7 +192,7 @@ export default function Subscription() {
         ? t.gradePrep2
         : sub.plan_grade_level === 'prep3'
           ? t.gradePrep3
-          : sub.plan_slug
+          : undefined
 
   return (
     <div>
@@ -210,13 +211,22 @@ export default function Subscription() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label={t.currentPlan} value={sub.plan_name} sub={planGrade} />
-        <Stat label={t.orgStatus} value={statusLabel} sub={sub.status} />
+        <Stat label={t.orgStatus} value={statusLabel} />
         <Stat
           label={t.trialDaysLeft}
           value={sub.trial_days_left === null ? '—' : String(sub.trial_days_left)}
-          sub={sub.trial_ends_at ? sub.trial_ends_at.slice(0, 10) : undefined}
+          sub={sub.trial_ends_at ? formatDate(sub.trial_ends_at, lang) : undefined}
         />
-        <Stat label={t.provider} value={sub.provider} />
+        <Stat
+          label={t.provider}
+          value={
+            sub.provider === 'manual'
+              ? t.providerManual
+              : sub.provider === 'paymob'
+                ? t.providerPaymob
+                : sub.provider
+          }
+        />
       </div>
 
       <Card className="mt-6 p-5">
