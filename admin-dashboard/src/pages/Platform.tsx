@@ -4,11 +4,23 @@ import { api, qs } from '../lib/api'
 import { useLang } from '../lib/i18n'
 import {
   formatEgp,
+  type AbuseFlags,
+  type ChurnRow,
+  type MoneyOverview,
+  type OnboardingFunnel,
+  type OrgHealthRow,
+  type OrgPricing,
   type Page,
+  type PlatformAnnouncement,
+  type PlatformAuditLogRow,
   type PlatformOrgRow,
   type PlatformStats,
+  type StarTeacherRow,
   type Subscription,
   type SubscriptionPlan,
+  type SupportGrant,
+  type SupportTicket,
+  type SystemHealth,
 } from '../lib/types'
 import {
   Button,
@@ -34,6 +46,52 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'statusCancelled',
 }
 
+const HEALTH_LABEL: Record<string, string> = {
+  live: 'orgStatusLive',
+  dead: 'orgStatusDead',
+  at_risk: 'orgStatusAtRisk',
+}
+
+const CHURN_REASON_LABEL: Record<string, string> = {
+  past_due: 'churnReasonPastDue',
+  trial_ending_soon: 'churnReasonTrialEnding',
+  inactive: 'churnReasonInactive',
+  low_health_score: 'churnReasonLowScore',
+}
+
+const CHURN_ACTION_LABEL: Record<string, string> = {
+  send_renewal_reminder: 'suggestedActionRenewal',
+  offer_paid_plan_before_trial_ends: 'suggestedActionOfferPlan',
+  check_in_offer_setup_help: 'suggestedActionCheckIn',
+}
+
+const FUNNEL_STAGE_LABEL: Record<string, string> = {
+  created: 'stageCreated',
+  group_added: 'stageGroupAdded',
+  students_added: 'stageStudentsAdded',
+  first_attendance: 'stageFirstAttendance',
+}
+
+const TICKET_STATUS_LABEL: Record<string, string> = {
+  open: 'ticketOpen',
+  in_progress: 'ticketInProgress',
+  resolved: 'ticketResolved',
+}
+
+const ABUSE_REASON_LABEL: Record<string, string> = {
+  abnormal_students: 'abuseReasonAbnormalStudents',
+  suspicious_name: 'abuseReasonSuspiciousName',
+}
+
+function fmtDate(value: string | null | undefined, lang: string): string {
+  if (!value) return ''
+  return new Date(value).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')
+}
+
+function fmtGb(bytes: number): string {
+  return `${(bytes / 1e9).toFixed(1)} GB`
+}
+
 /** Phase 14: the platform admin page (SUPER_ADMIN only). Real data from
  * the backend — platform stats, every organization's subscription,
  * plan management. Changing a plan or a subscription status calls the
@@ -46,6 +104,34 @@ export default function Platform() {
   const [stats, setStats] = useState<PlatformStats | null>(null)
   const [orgs, setOrgs] = useState<Page<PlatformOrgRow> | null>(null)
   const [plans, setPlans] = useState<SubscriptionPlan[]>([])
+  // Phase 22A: command-center sections. Each loads independently —
+  // a failed section stays hidden instead of breaking the whole
+  // page (and the older tests that mock only the three core calls).
+  const [money, setMoney] = useState<MoneyOverview | null>(null)
+  const [orgHealth, setOrgHealth] = useState<OrgHealthRow[] | null>(null)
+  const [churn, setChurn] = useState<ChurnRow[] | null>(null)
+  const [funnel, setFunnel] = useState<OnboardingFunnel | null>(null)
+  const [stars, setStars] = useState<StarTeacherRow[] | null>(null)
+  const [tickets, setTickets] = useState<SupportTicket[] | null>(null)
+  const [grants, setGrants] = useState<SupportGrant[] | null>(null)
+  const [abuse, setAbuse] = useState<AbuseFlags | null>(null)
+  const [announcements, setAnnouncements] = useState<PlatformAnnouncement[] | null>(null)
+  const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null)
+  const [auditRows, setAuditRows] = useState<PlatformAuditLogRow[] | null>(null)
+  const [auditAction, setAuditAction] = useState('')
+  const [showNewTicket, setShowNewTicket] = useState(false)
+  const [newTicket, setNewTicket] = useState({ organization_id: '', subject: '', note: '' })
+  const [ticketError, setTicketError] = useState<string | null>(null)
+  const [controlOrgId, setControlOrgId] = useState('')
+  const [controlReason, setControlReason] = useState('')
+  const [controlError, setControlError] = useState<string | null>(null)
+  const [controlDone, setControlDone] = useState<string | null>(null)
+  const [showNewAnnouncement, setShowNewAnnouncement] = useState(false)
+  const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '' })
+  const [announcementError, setAnnouncementError] = useState<string | null>(null)
+  const [pricing, setPricing] = useState<OrgPricing | null>(null)
+  const [priceEgp, setPriceEgp] = useState({ prep1: '', prep2: '', prep3: '' })
+  const [pricingError, setPricingError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState('')
@@ -78,22 +164,55 @@ export default function Platform() {
     setLoading(true)
     setError(null)
     try {
-      const [s, o, p] = await Promise.all([
+      // Core three (stats/orgs/plans) must load; the command-center
+      // sections are optional — allSettled so one failing section
+      // never hides the whole page.
+      const core = await Promise.all([
         api<PlatformStats>('/platform/stats'),
         api<Page<PlatformOrgRow>>(
           `/platform/organizations${qs({ status: statusFilter || null, q: search || null, page, per_page: 20 })}`,
         ),
         api<SubscriptionPlan[]>('/platform/plans'),
       ])
-      setStats(s)
-      setOrgs(o)
-      setPlans(p)
+      setStats(core[0])
+      setOrgs(core[1])
+      setPlans(core[2])
+      const settled = await Promise.allSettled([
+        api<MoneyOverview>('/platform/money'),
+        api<OrgHealthRow[]>('/platform/org-health'),
+        api<ChurnRow[]>('/platform/churn'),
+        api<OnboardingFunnel>('/platform/onboarding'),
+        api<StarTeacherRow[]>('/platform/star-teachers'),
+        api<{ items: SupportTicket[]; total: number }>('/platform/support/tickets?per_page=20'),
+        api<SupportGrant[]>('/platform/support/grants'),
+        api<AbuseFlags>('/platform/abuse'),
+        api<PlatformAnnouncement[]>('/platform/announcements'),
+        api<SystemHealth>('/platform/system-health'),
+        api<{ items: PlatformAuditLogRow[]; total: number }>(
+          `/platform/audit-logs${qs({ action: auditAction || null, per_page: 20 })}`,
+        ),
+      ])
+      const take = <T,>(i: number, set: (v: T) => void) => {
+        const r = settled[i]
+        if (r.status === 'fulfilled') set(r.value as T)
+      }
+      take(0, setMoney)
+      take(1, setOrgHealth)
+      take(2, setChurn)
+      take(3, setFunnel)
+      take(4, setStars)
+      take(5, (v: { items: SupportTicket[]; total: number }) => setTickets(v.items))
+      take(6, setGrants)
+      take(7, setAbuse)
+      take(8, setAnnouncements)
+      take(9, setSystemHealth)
+      take(10, (v: { items: PlatformAuditLogRow[]; total: number }) => setAuditRows(v.items))
     } catch (err) {
       setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
     }
-  }, [statusFilter, search, page])
+  }, [statusFilter, search, page, auditAction])
 
   useEffect(() => {
     void load()
@@ -108,14 +227,144 @@ export default function Platform() {
   const openEdit = async (row: PlatformOrgRow) => {
     setEditing(row)
     setSaveError(null)
+    setPricing(null)
+    setPricingError(null)
+    setPriceEgp({ prep1: '', prep2: '', prep3: '' })
     try {
-      const sub = await api<Subscription>(
-        `/platform/organizations/${row.organization_id}/subscription`,
-      )
+      const [sub, pr] = await Promise.all([
+        api<Subscription>(
+          `/platform/organizations/${row.organization_id}/subscription`,
+        ),
+        api<OrgPricing>(`/platform/organizations/${row.organization_id}/pricing`),
+      ])
       setEditPlanId(sub.plan_id)
       setEditStatus(sub.status)
+      // A malformed pricing payload must never take the whole page
+      // down: only store it when it has the expected shape.
+      if (pr && typeof pr === 'object' && pr.prices && typeof pr.prices === 'object') {
+        setPricing(pr)
+        const toEgp = (p: number | null) =>
+          p === null ? '' : String(p / 100)
+        setPriceEgp({
+          prep1: toEgp(pr.prices.prep1?.override_piasters ?? null),
+          prep2: toEgp(pr.prices.prep2?.override_piasters ?? null),
+          prep3: toEgp(pr.prices.prep3?.override_piasters ?? null),
+        })
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  // Phase 22A: per-org price override — the form works in EGP, the
+  // API takes integer piasters; blank clears the override back to
+  // the platform default. Only grades the admin touched are sent.
+  const savePricing = async () => {
+    if (!editing) return
+    setPricingError(null)
+    const toPiasters = (v: string) =>
+      v.trim() === '' ? null : Math.round(Number(v) * 100)
+    const body: Record<string, number | null> = {}
+    const grades = ['prep1', 'prep2', 'prep3'] as const
+    for (const g of grades) {
+      const raw = priceEgp[g]
+      if (raw.trim() === '') {
+        // Blank means "clear the override" only when one existed.
+        if (pricing?.prices[g]?.override_piasters != null) body[`${g}_piasters`] = null
+      } else {
+        body[`${g}_piasters`] = toPiasters(raw)
+      }
+    }
+    try {
+      const updated = await api<OrgPricing>(
+        `/platform/organizations/${editing.organization_id}/pricing`,
+        { method: 'PATCH', body },
+      )
+      setPricing(updated)
+    } catch (err) {
+      setPricingError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const createTicket = async () => {
+    setTicketError(null)
+    try {
+      await api<SupportTicket>('/platform/support/tickets', {
+        method: 'POST',
+        body: {
+          organization_id: newTicket.organization_id,
+          subject: newTicket.subject.trim(),
+          note: newTicket.note.trim() || null,
+        },
+      })
+      setShowNewTicket(false)
+      setNewTicket({ organization_id: '', subject: '', note: '' })
+      await load()
+    } catch (err) {
+      setTicketError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const setTicketStatus = async (ticket: SupportTicket, status: string) => {
+    setTicketError(null)
+    try {
+      await api<SupportTicket>(`/platform/support/tickets/${ticket.id}`, {
+        method: 'PATCH',
+        body: { status },
+      })
+      await load()
+    } catch (err) {
+      setTicketError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const controlAction = async (action: 'warn' | 'suspend') => {
+    setControlError(null)
+    setControlDone(null)
+    if (!controlOrgId || !controlReason.trim()) {
+      setControlError(t.warnReason)
+      return
+    }
+    try {
+      await api(`/platform/organizations/${controlOrgId}/${action}`, {
+        method: 'POST',
+        body: { reason: controlReason.trim() },
+      })
+      setControlDone(
+        action === 'warn' ? t.warnOrg : t.suspendOrg,
+      )
+      setControlReason('')
+      await load()
+    } catch (err) {
+      setControlError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const createAnnouncement = async () => {
+    setAnnouncementError(null)
+    try {
+      await api<PlatformAnnouncement>('/platform/announcements', {
+        method: 'POST',
+        body: { title: newAnnouncement.title.trim(), body: newAnnouncement.body.trim() },
+      })
+      setShowNewAnnouncement(false)
+      setNewAnnouncement({ title: '', body: '' })
+      await load()
+    } catch (err) {
+      setAnnouncementError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
+  const retractAnnouncement = async (ann: PlatformAnnouncement) => {
+    setAnnouncementError(null)
+    try {
+      await api<PlatformAnnouncement>(`/platform/announcements/${ann.id}`, {
+        method: 'PATCH',
+        body: { is_active: false },
+      })
+      await load()
+    } catch (err) {
+      setAnnouncementError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -137,6 +386,22 @@ export default function Platform() {
       setSaveError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setSaving(false)
+    }
+  }
+
+  // Phase 22B (white label): the super admin hides / shows an
+  // org's public landing page. The org's own students can still
+  // sign in — only the public page goes away.
+  const toggleLanding = async (row: PlatformOrgRow) => {
+    setSaveError(null)
+    try {
+      await api(`/organizations/${row.organization_id}/identity`, {
+        method: 'PATCH',
+        body: { landing_public: !row.landing_public },
+      })
+      await load()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : t.unknownError)
     }
   }
 
@@ -260,6 +525,9 @@ export default function Platform() {
                     <th className="py-2 text-start font-medium">{t.plan}</th>
                     <th className="py-2 text-start font-medium">{t.orgStatus}</th>
                     <th className="py-2 text-start font-medium">{t.students}</th>
+                    {/* Phase 22B: the public landing page switch — the
+                        super admin hides an abusive org's page here. */}
+                    <th className="py-2 text-start font-medium">{t.orgLandingLink}</th>
                     <th className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
@@ -273,6 +541,16 @@ export default function Platform() {
                       </td>
                       <td className="py-2 text-muted ltr" dir="ltr">
                         {row.students_count}
+                      </td>
+                      <td className="py-2">
+                        <Button
+                          variant="secondary"
+                          onClick={() => void toggleLanding(row)}
+                        >
+                          {row.landing_public
+                            ? t.orgLandingVisible
+                            : t.orgLandingHidden}
+                        </Button>
                       </td>
                       <td className="py-2">
                         <Button variant="secondary" onClick={() => void openEdit(row)}>
@@ -324,6 +602,52 @@ export default function Platform() {
             <Button variant="secondary" onClick={() => setEditing(null)}>
               {t.cancel}
             </Button>
+          </div>
+          <div className="mt-6 border-t border-border pt-4">
+            <h3 className="mb-1 font-bold text-text">{t.customPricing}</h3>
+            <p className="mb-4 text-sm text-muted">{t.clearOverrideHint}</p>
+            {pricingError && <ErrorBox message={pricingError} />}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Field label={t.pricePrep1Egp}>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={priceEgp.prep1}
+                  onChange={(e) => setPriceEgp({ ...priceEgp, prep1: e.target.value })}
+                />
+              </Field>
+              <Field label={t.pricePrep2Egp}>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={priceEgp.prep2}
+                  onChange={(e) => setPriceEgp({ ...priceEgp, prep2: e.target.value })}
+                />
+              </Field>
+              <Field label={t.pricePrep3Egp}>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={priceEgp.prep3}
+                  onChange={(e) => setPriceEgp({ ...priceEgp, prep3: e.target.value })}
+                />
+              </Field>
+            </div>
+            {pricing && (
+              <p className="mt-2 text-sm text-muted ltr" dir="ltr">
+                {formatEgp(pricing.prices.prep1?.effective_piasters ?? 0, lang)} /{' '}
+                {formatEgp(pricing.prices.prep2?.effective_piasters ?? 0, lang)} /{' '}
+                {formatEgp(pricing.prices.prep3?.effective_piasters ?? 0, lang)}
+              </p>
+            )}
+            <div className="mt-4">
+              <Button variant="secondary" onClick={() => void savePricing()}>
+                {t.savePricing}
+              </Button>
+            </div>
           </div>
         </Card>
       )}
@@ -468,6 +792,516 @@ export default function Platform() {
           <EmptyState message={t.noPlans} />
         )}
       </Card>
+
+      {/* Phase 22A — Super Admin command center. Every section below
+          renders only when its endpoint answered; a failed section
+          stays hidden instead of breaking the page. */}
+      {money && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-4 font-bold text-text">{t.money}</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label={t.mrr} value={formatEgp(money.mrr_piasters, lang)} />
+            <Stat
+              label={t.paidOrganizations}
+              value={`${money.paid_organizations} / ${money.total_organizations}`}
+            />
+            <Stat label={t.trialOrganizations} value={String(money.trial_organizations)} />
+            <Stat
+              label={t.conversionRate}
+              value={
+                money.trial_to_paid_conversion_rate === null
+                  ? '—'
+                  : `${(money.trial_to_paid_conversion_rate * 100).toFixed(1)}%`
+              }
+            />
+            <Stat
+              label={t.churn30d}
+              value={`${money.churned_last_30d}${money.churn_rate_30d === null ? '' : ` (${(money.churn_rate_30d * 100).toFixed(1)}%)`}`}
+            />
+          </div>
+          {money.top_paying_organizations.length > 0 && (
+            <>
+              <h3 className="mb-2 mt-6 font-bold text-text">{t.topPayingOrganizations}</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-start text-muted">
+                      <th className="py-2 text-start font-medium">{t.organization}</th>
+                      <th className="py-2 text-start font-medium">{t.monthlyAmount}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {money.top_paying_organizations.map((row) => (
+                      <tr key={row.organization_id} className="border-b border-border">
+                        <td className="py-2 font-medium text-text">{row.name}</td>
+                        <td className="py-2 text-muted">{formatEgp(row.monthly_piasters, lang)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </Card>
+      )}
+
+      {orgHealth && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-1 font-bold text-text">{t.orgHealth}</h2>
+          <p className="mb-4 text-sm text-muted">{t.healthScoreHint}</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-start text-muted">
+                  <th className="py-2 text-start font-medium">{t.organization}</th>
+                  <th className="py-2 text-start font-medium">{t.healthScore}</th>
+                  <th className="py-2 text-start font-medium">{t.orgStatus}</th>
+                  <th className="py-2 text-start font-medium">{t.students}</th>
+                  <th className="py-2 text-start font-medium">{t.lastActivity}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orgHealth.map((row) => (
+                  <tr key={row.organization_id} className="border-b border-border">
+                    <td className="py-2 font-medium text-text">{row.name}</td>
+                    <td className="py-2 text-muted ltr" dir="ltr">
+                      {row.health_score}
+                    </td>
+                    <td className="py-2 text-muted">
+                      {t[HEALTH_LABEL[row.status]] ?? row.status}
+                    </td>
+                    <td className="py-2 text-muted ltr" dir="ltr">
+                      {row.students_count}
+                    </td>
+                    <td className="py-2 text-muted">
+                      {row.last_activity_at ? fmtDate(row.last_activity_at, lang) : t.never}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {churn && funnel && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-4 font-bold text-text">{t.churnPrediction}</h2>
+          {churn.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 text-start font-medium">{t.healthScore}</th>
+                    <th className="py-2 text-start font-medium">{t.churnPrediction}</th>
+                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {churn.map((row) => (
+                    <tr key={row.organization_id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{row.name}</td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.health_score}
+                      </td>
+                      <td className="py-2 text-muted">
+                        {t[CHURN_REASON_LABEL[row.reason]] ?? row.reason}
+                      </td>
+                      <td className="py-2 text-muted">
+                        {t[CHURN_ACTION_LABEL[row.suggested_action]] ?? row.suggested_action}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState message={t.noAtRisk} />
+          )}
+          <h3 className="mb-2 mt-6 font-bold text-text">{t.onboardingFunnel}</h3>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {Object.entries(FUNNEL_STAGE_LABEL).map(([stage, key]) => (
+              <Stat
+                key={stage}
+                label={t[key] ?? stage}
+                value={String(funnel.stages[stage] ?? 0)}
+              />
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {stars && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-4 font-bold text-text">{t.starTeachers}</h2>
+          {stars.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.totalTeachers}</th>
+                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 text-start font-medium">{t.activityScore}</th>
+                    <th className="py-2 text-start font-medium">{t.attendance}</th>
+                    <th className="py-2 text-start font-medium">{t.exams}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stars.map((row) => (
+                    <tr key={row.organization_id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{row.teacher_name}</td>
+                      <td className="py-2 text-muted">{row.organization_name}</td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.activity_score}
+                      </td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.attendance_marks}
+                      </td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.exams_created}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState message={t.noStars} />
+          )}
+        </Card>
+      )}
+
+      {tickets !== null && (
+        <Card className="mt-6 p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="font-bold text-text">{t.supportInbox}</h2>
+            <Button variant="secondary" onClick={() => setShowNewTicket((v) => !v)}>
+              {t.newTicket}
+            </Button>
+          </div>
+          {ticketError && <ErrorBox message={ticketError} />}
+          {showNewTicket && (
+            <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
+              <Field label={t.organization}>
+                <Select
+                  value={newTicket.organization_id}
+                  onChange={(e) => setNewTicket({ ...newTicket, organization_id: e.target.value })}
+                >
+                  <option value="">{t.organization}</option>
+                  {(orgs?.items ?? []).map((o) => (
+                    <option key={o.organization_id} value={o.organization_id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label={t.ticketSubject}>
+                <Input
+                  value={newTicket.subject}
+                  onChange={(e) => setNewTicket({ ...newTicket, subject: e.target.value })}
+                />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label={t.ticketNote}>
+                  <Input
+                    value={newTicket.note}
+                    onChange={(e) => setNewTicket({ ...newTicket, note: e.target.value })}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  onClick={() => void createTicket()}
+                  disabled={!newTicket.organization_id || !newTicket.subject.trim()}
+                >
+                  {t.save}
+                </Button>
+              </div>
+            </div>
+          )}
+          {tickets.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 text-start font-medium">{t.ticketSubject}</th>
+                    <th className="py-2 text-start font-medium">{t.ticketStatus}</th>
+                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tickets.map((ticket) => (
+                    <tr key={ticket.id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{ticket.organization_name}</td>
+                      <td className="py-2 text-muted">{ticket.subject}</td>
+                      <td className="py-2 text-muted">
+                        {t[TICKET_STATUS_LABEL[ticket.status]] ?? ticket.status}
+                      </td>
+                      <td className="py-2">
+                        <div className="flex gap-2">
+                          {ticket.status !== 'in_progress' && ticket.status !== 'resolved' && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => void setTicketStatus(ticket, 'in_progress')}
+                            >
+                              {t.ticketInProgress}
+                            </Button>
+                          )}
+                          {ticket.status !== 'resolved' && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => void setTicketStatus(ticket, 'resolved')}
+                            >
+                              {t.ticketResolved}
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState message={t.noTickets} />
+          )}
+          <h3 className="mb-1 mt-6 font-bold text-text">{t.supportGrants}</h3>
+          <p className="mb-2 text-sm text-muted">{t.supportGrantHint}</p>
+          {grants && grants.length > 0 ? (
+            <ul className="space-y-1 text-sm text-muted">
+              {grants.map((g) => (
+                <li key={`${g.organization_id}-${g.granted_by}`}>
+                  {g.organization_name} — {t.grantedBy} {g.granted_by_name} — {t.supportEndsAt}{' '}
+                  {g.ends_at ? fmtDate(g.ends_at, lang) : ''}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">{t.noGrants}</p>
+          )}
+        </Card>
+      )}
+
+      {abuse && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-1 font-bold text-text">{t.abuseDetection}</h2>
+          <p className="mb-4 text-sm text-muted">{t.abuseFlagsOnlyNote}</p>
+          <p className="mb-4 text-sm text-muted">
+            {t.loginLockouts24h}: <span className="ltr" dir="ltr">{abuse.login_lockouts_24h}</span>
+          </p>
+          {abuse.flagged_organizations.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 text-start font-medium">{t.students}</th>
+                    <th className="py-2 text-start font-medium">{t.flaggedOrganizations}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {abuse.flagged_organizations.map((row) => (
+                    <tr key={row.organization_id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{row.name}</td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.students_count}
+                      </td>
+                      <td className="py-2 text-muted">
+                        {row.reasons.map((r) => t[ABUSE_REASON_LABEL[r]] ?? r).join(lang === 'ar' ? '\u060C ' : ', ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState message={t.noFlaggedOrgs} />
+          )}
+          <h3 className="mb-4 mt-6 font-bold text-text">{t.orgControl}</h3>
+          {controlError && <ErrorBox message={controlError} />}
+          {controlDone && <p className="mb-2 text-sm text-text">{controlDone} ✓</p>}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label={t.organization}>
+              <Select
+                value={controlOrgId}
+                onChange={(e) => setControlOrgId(e.target.value)}
+              >
+                <option value="">{t.organization}</option>
+                {(orgs?.items ?? []).map((o) => (
+                  <option key={o.organization_id} value={o.organization_id}>
+                    {o.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t.warnReason}>
+              <Input
+                value={controlReason}
+                onChange={(e) => setControlReason(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="mt-4 flex gap-2">
+            <Button variant="secondary" onClick={() => void controlAction('warn')}>
+              {t.warnOrg}
+            </Button>
+            <Button variant="secondary" onClick={() => void controlAction('suspend')}>
+              {t.suspendOrg}
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {announcements !== null && (
+        <Card className="mt-6 p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="font-bold text-text">{t.announcements}</h2>
+            <Button variant="secondary" onClick={() => setShowNewAnnouncement((v) => !v)}>
+              {t.newAnnouncement}
+            </Button>
+          </div>
+          {announcementError && <ErrorBox message={announcementError} />}
+          {showNewAnnouncement && (
+            <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4">
+              <Field label={t.announcementTitle}>
+                <Input
+                  value={newAnnouncement.title}
+                  onChange={(e) => setNewAnnouncement({ ...newAnnouncement, title: e.target.value })}
+                />
+              </Field>
+              <Field label={t.announcementBody}>
+                <Input
+                  value={newAnnouncement.body}
+                  onChange={(e) => setNewAnnouncement({ ...newAnnouncement, body: e.target.value })}
+                />
+              </Field>
+              <div>
+                <Button
+                  onClick={() => void createAnnouncement()}
+                  disabled={!newAnnouncement.title.trim() || !newAnnouncement.body.trim()}
+                >
+                  {t.save}
+                </Button>
+              </div>
+            </div>
+          )}
+          {announcements.length > 0 ? (
+            <ul className="space-y-3">
+              {announcements.map((ann) => (
+                <li key={ann.id} className="border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-text">{ann.title}</span>
+                    {!ann.is_active && (
+                      <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
+                        {t.statusSuspended}
+                      </span>
+                    )}
+                    {ann.is_active && (
+                      <Button variant="secondary" onClick={() => void retractAnnouncement(ann)}>
+                        {t.retract}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-sm text-muted">{ann.body}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState message={t.noAnnouncements} />
+          )}
+        </Card>
+      )}
+
+      {systemHealth && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-4 font-bold text-text">{t.systemHealth}</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat
+              label={t.databaseOk}
+              value={systemHealth.database_ok ? '✓' : t.databaseDown}
+            />
+            <Stat label={t.failedJobs} value={String(systemHealth.jobs.failed_count)} />
+            <Stat label={t.queuedJobs} value={String(systemHealth.jobs.queued_count)} />
+            <Stat label={t.runningJobs} value={String(systemHealth.jobs.running_count)} />
+            <Stat
+              label={t.storageUsage}
+              value={`${fmtGb(systemHealth.storage.disk_used_bytes)} / ${fmtGb(systemHealth.storage.disk_total_bytes)}`}
+            />
+          </div>
+          {systemHealth.jobs.failed.length > 0 && (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.failedJobs}</th>
+                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {systemHealth.jobs.failed.map((job) => (
+                    <tr key={job.id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">{job.job_name}</td>
+                      <td className="py-2 text-muted">{job.error ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {auditRows !== null && (
+        <Card className="mt-6 p-5">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <h2 className="font-bold text-text">{t.auditLogFull}</h2>
+            <div className="ms-auto flex gap-2">
+              <Input
+                placeholder={t.auditLog}
+                value={auditAction}
+                onChange={(e) => setAuditAction(e.target.value)}
+                className="w-44"
+              />
+              <Button variant="secondary" onClick={() => void load()}>
+                {t.search}
+              </Button>
+            </div>
+          </div>
+          {auditRows.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-start text-muted">
+                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 text-start font-medium">{t.email}</th>
+                    <th className="py-2 text-start font-medium">{t.auditLog}</th>
+                    <th className="py-2 text-start font-medium">{t.lastActivity}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditRows.map((row) => (
+                    <tr key={row.id} className="border-b border-border">
+                      <td className="py-2 font-medium text-text">
+                        {row.organization_name || '—'}
+                      </td>
+                      <td className="py-2 text-muted">{row.actor_email ?? ''}</td>
+                      <td className="py-2 text-muted ltr" dir="ltr">
+                        {row.action}
+                      </td>
+                      <td className="py-2 text-muted">{fmtDate(row.created_at, lang)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState />
+          )}
+        </Card>
+      )}
+
     </div>
   )
 }
