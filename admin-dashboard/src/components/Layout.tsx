@@ -19,13 +19,14 @@ import {
   School,
   Sparkles,
   Sun,
+  User,
   Users,
   Video,
   Wallet,
   X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { roleLabel, useLang } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
 import CommandPalette from './CommandPalette'
 import { SupportButton } from './SmartWidgets' // Phase 23A
@@ -71,6 +72,10 @@ const NAV = [
   { to: '/finance', labelKey: 'finance' as const, icon: Wallet },
   { to: '/reports', labelKey: 'reports' as const, icon: FileText },
   { to: '/calendar', labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
+  // Step 5: account page — student/parent only in the sidebar
+  // filter below (staff reach it by URL; their settings live in
+  // the org pages).
+  { to: '/profile', labelKey: 'profile' as const, icon: User },
   // Phase 23B (§23.5/6/9): smart tools — staff only (students/
   // parents are filtered to dashboard/reports above).
   { to: '/smart', labelKey: 'smartTools' as const, icon: Sparkles },
@@ -215,7 +220,21 @@ function NotificationBell() {
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
-  const { org, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  const { user, org, role, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  // Step 5: super admin with no org membership sees ONLY the
+  // platform page — the teacher nav was all dead ends for them.
+  const superNoOrg = isSuperAdmin && !org
+  // Step 5: role-appropriate subtitle instead of «لوحة تحكم الأدمن»
+  // for everyone.
+  const subtitle = isStudent
+    ? t.appSubtitleStudent
+    : isParent
+      ? t.appSubtitleParent
+      : superNoOrg
+        ? t.appSubtitlePlatform
+        : isTeacher
+          ? t.appSubtitleTeacher
+          : t.appSubtitle
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
@@ -226,11 +245,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <span className="block text-lg font-extrabold leading-5 text-text">
             {t.appName}
           </span>
-          <span className="block text-xs text-muted">{t.appSubtitle}</span>
+          <span className="block text-xs text-muted">{subtitle}</span>
         </span>
       </Link>
       <nav className="flex-1 space-y-1 px-3" aria-label={t.mainMenu}>
         {NAV.map((item) => {
+          if (superNoOrg && item.labelKey !== 'platform') return null
+          if (item.labelKey === 'profile' && !isStudent && !isParent) return null
           if (item.labelKey === 'finance' && !canSeeFinance) return null
           // Phase 14: the platform page is SUPER_ADMIN only.
           if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin) return null
@@ -246,7 +267,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           if (
             (isStudent || isParent) &&
             item.labelKey !== 'dashboard' &&
-            item.labelKey !== 'reports'
+            item.labelKey !== 'reports' &&
+            item.labelKey !== 'calendar' &&
+            item.labelKey !== 'profile'
           )
             return null
           const Icon = item.icon
@@ -283,11 +306,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           )
         })}
       </nav>
+      {/* Step 5: name + role label — the raw org id (bf3c5974) and
+          raw role enum (STUDENT/PARENT/…) leaked here on every page. */}
       <div className="border-t border-border px-5 py-4 text-xs text-faint">
-        <p className="ltr text-left font-mono" dir="ltr">
-          {org ? org.organizationId.slice(0, 8) : '—'}
-        </p>
-        <p className="mt-1">{org?.role ?? '—'}</p>
+        <p className="truncate text-sm font-semibold text-text">{user?.full_name ?? '—'}</p>
+        <p className="mt-0.5">{roleLabel(t, role, isSuperAdmin)}</p>
       </div>
     </div>
   )
@@ -301,7 +324,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
  */
 function BottomNav() {
   const { t } = useLang()
-  const { canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  const { org, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  const superNoOrg = isSuperAdmin && !org
   const items = [
     { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
     // Phase 18: Teacher Hub for owners/admins (teachers already land
@@ -314,10 +338,21 @@ function BottomNav() {
     // Phase 17 Step 7: homework is a daily teacher destination.
     { to: '/homework', labelKey: 'homework' as const, icon: NotebookPen },
     { to: '/reports', labelKey: 'reports' as const, icon: FileText },
+    { to: '/calendar', labelKey: 'calendar' as const, icon: CalendarDays },
+    { to: '/profile', labelKey: 'profile' as const, icon: User },
+    { to: '/platform', labelKey: 'platform' as const, icon: Crown },
   ].filter((item) => {
+    if (superNoOrg) return item.labelKey === 'platform'
+    if (item.labelKey === 'platform') return false
     if (isStudent || isParent) {
-      return item.labelKey === 'dashboard' || item.labelKey === 'reports'
+      return (
+        item.labelKey === 'dashboard' ||
+        item.labelKey === 'reports' ||
+        item.labelKey === 'calendar' ||
+        item.labelKey === 'profile'
+      )
     }
+    if (item.labelKey === 'calendar' || item.labelKey === 'profile') return false
     if (item.labelKey === 'teacherHome' && !canManageOrg) return false
     if (item.labelKey === 'reports') return false
     if (item.labelKey === 'students' && !canManageOrg && !isTeacher && !isSuperAdmin) return false
@@ -388,7 +423,7 @@ function PageTransition({ children }: { children: ReactNode }) {
 export default function Layout({ children }: { children?: ReactNode }) {
   const { t, toggle } = useLang()
   const { resolved, toggle: toggleTheme } = useTheme()
-  const { user, org, setOrg, logout, isStudent, isParent } = useAuth()
+  const { user, org, setOrg, logout, isStudent, isParent, isTeacher, isSuperAdmin } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -464,6 +499,21 @@ export default function Layout({ children }: { children?: ReactNode }) {
   // Brand red. Admin/teacher roles get the Swiss Daylight scope
   // (Phase 20B: cream + red + roomier spacing, see index.css).
   const cinema = isStudent || isParent
+
+  // Step 5: browser-tab title follows the role (was «لوحة تحكم
+  // الأدمن» for student/parent/sysadmin too, from index.html).
+  useEffect(() => {
+    const subtitle = isStudent
+      ? t.appSubtitleStudent
+      : isParent
+        ? t.appSubtitleParent
+        : isSuperAdmin && !org
+          ? t.appSubtitlePlatform
+          : isTeacher
+            ? t.appSubtitleTeacher
+            : t.appSubtitle
+    document.title = `${t.appName} — ${subtitle}`
+  }, [t, isStudent, isParent, isTeacher, isSuperAdmin, org])
 
   return (
     <div className={`flex min-h-screen overflow-x-clip bg-background ${cinema ? 'student-cinema' : 'admin-daylight'}`}>
@@ -543,6 +593,10 @@ export default function Layout({ children }: { children?: ReactNode }) {
               </kbd>
             </button>
             <NotificationBell />
+            {/* Step 5: student/parent live in the fixed cinematic
+                identity — a theme toggle there flipped its label
+                but the page stayed black. Staff keep the toggle. */}
+            {!cinema && (
             <button
               onClick={toggleTheme}
               className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
@@ -551,13 +605,20 @@ export default function Layout({ children }: { children?: ReactNode }) {
             >
               {resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+            )}
             <button
               onClick={toggle}
               className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-xs font-medium text-text hover:bg-surface-muted sm:px-3 sm:text-sm"
             >
               {t.language}
             </button>
-            <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
+            {cinema ? (
+              <Link to="/profile" className="hidden text-sm font-medium text-muted hover:text-text sm:block">
+                {user?.full_name}
+              </Link>
+            ) : (
+              <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
+            )}
             <button
               onClick={handleLogout}
               aria-label={t.logout}
