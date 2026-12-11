@@ -34,8 +34,17 @@ function clearCsrfCookie() {
   document.cookie = 'be-brand-csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear()
+  clearCsrfCookie()
+  // The CSRF token now lives in module memory; reset it between
+  // tests the same way the app does — logout clears it.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => jsonResponse({ status: 'ok' })),
+  )
+  await logout()
+  vi.unstubAllGlobals()
   clearCsrfCookie()
 })
 
@@ -54,14 +63,21 @@ describe('cookie api client', () => {
         if (String(input).endsWith('/auth/login')) {
           return jsonResponse({ status: 'ok', expires_in: 900 })
         }
+        if (String(input).endsWith('/auth/csrf')) {
+          return jsonResponse({ csrf_token: 'after-login' })
+        }
         return jsonResponse({ error: { code: 'not_found', message: 'x' } }, 404)
       }),
     )
 
     const session = await login('owner@example.com', 'secret123')
     expect(session).toEqual({ status: 'ok', expires_in: 900 })
-    expect(seen).toHaveLength(1)
+    // Login, then one /auth/csrf re-sync (login rotates the cookie).
+    expect(seen).toHaveLength(2)
     expect(seen[0].init?.credentials).toBe('include')
+    expect(seen[1].url).toContain('/auth/csrf')
+    expect(seen[1].init?.credentials).toBe('include')
+    expect(getCsrfToken()).toBe('after-login')
     // The D-03 fix: no token ever lands in localStorage.
     expect(localStorage.getItem('be-brand-access-token')).toBeNull()
     expect(localStorage.getItem('be-brand-refresh-token')).toBeNull()
@@ -294,6 +310,127 @@ describe('CSRF retry on 403 csrf_failed (Phase 21 Priority 1)', () => {
     )
     await logout()
     expect(deleted.sort()).toEqual(['be-brand-api', 'workbox-precache-v2'])
+  })
+})
+
+describe('cross-site CSRF (production topology)', () => {
+  // Live topology: frontend be-brand-production.up.railway.app, API
+  // be-brand-api-production.up.railway.app. up.railway.app is a
+  // public suffix, so they are different sites and document.cookie
+  // on the frontend origin can NEVER see the API-origin CSRF cookie
+  // (the mocks below therefore never set a cookie). The token must
+  // come from the GET /auth/csrf response body and live in memory.
+  // Regression: the owner hit "Missing or invalid CSRF token"
+  // saving org identity settings live — every write 403'd.
+  it('write carries the header from the /auth/csrf body with an empty document.cookie', async () => {
+    expect(document.cookie).not.toContain('be-brand-csrf')
+    let csrfCalls = 0
+    const seen: Array<{ url: string; init?: RequestInit }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        seen.push({ url, init })
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          return jsonResponse({ csrf_token: 'body-token' })
+        }
+        return jsonResponse({ id: 's1' }, 201)
+      }),
+    )
+
+    await api('/students', { method: 'POST', body: { full_name: 'Test' } })
+    const write = seen.find((s) => s.url.endsWith('/students'))
+    expect((write?.init?.headers as Record<string, string>)['X-CSRF-Token']).toBe(
+      'body-token',
+    )
+    expect(getCsrfToken()).toBe('body-token')
+
+    // Second write reuses the in-memory token — no extra fetch.
+    await api('/students', { method: 'POST', body: { full_name: 'Test 2' } })
+    expect(csrfCalls).toBe(1)
+  })
+
+  it('403 csrf_failed re-fetches the body token and retries once', async () => {
+    let csrfCalls = 0
+    let writeAttempts = 0
+    const writeHeaders: Array<Record<string, string> | undefined> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          // Cookie rotated between the two calls (e.g. login in
+          // another tab): the body reflects the current cookie.
+          return jsonResponse({
+            csrf_token: csrfCalls === 1 ? 'stale-body' : 'current-body',
+          })
+        }
+        writeAttempts += 1
+        writeHeaders.push(init?.headers as Record<string, string> | undefined)
+        return writeAttempts === 1
+          ? jsonResponse(
+              { error: { code: 'csrf_failed', message: 'Missing or invalid CSRF token.' } },
+              403,
+            )
+          : jsonResponse({ ok: true })
+      }),
+    )
+
+    const out = await api<{ ok: boolean }>('/organizations/1/identity', {
+      method: 'PUT',
+      body: { name: 'x' },
+    })
+    expect(out).toEqual({ ok: true })
+    expect(writeAttempts).toBe(2)
+    expect(csrfCalls).toBe(2)
+    expect(writeHeaders[0]?.['X-CSRF-Token']).toBe('stale-body')
+    expect(writeHeaders[1]?.['X-CSRF-Token']).toBe('current-body')
+  })
+
+  it('login refreshes the in-memory token; logout clears it', async () => {
+    let csrfCalls = 0
+    const seen: Array<{ url: string; init?: RequestInit }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        seen.push({ url, init })
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          return jsonResponse({
+            csrf_token: csrfCalls === 1 ? 'pre-login' : 'post-login',
+          })
+        }
+        if (url.endsWith('/auth/login')) {
+          return jsonResponse({ status: 'ok', expires_in: 900 })
+        }
+        if (url.endsWith('/auth/logout')) {
+          return jsonResponse({ status: 'ok' })
+        }
+        return jsonResponse({ id: 's1' }, 201)
+      }),
+    )
+
+    // A write before login caches the pre-login token in memory.
+    await api('/students', { method: 'POST', body: {} })
+    expect(getCsrfToken()).toBe('pre-login')
+
+    // Login rotates the cookie; the client must re-sync, and the
+    // next write must carry the post-login token with no extra fetch.
+    await login('owner@example.com', 'secret123')
+    expect(getCsrfToken()).toBe('post-login')
+    seen.length = 0
+    await api('/students', { method: 'POST', body: {} })
+    expect(csrfCalls).toBe(2)
+    expect(
+      (seen[0].init?.headers as Record<string, string>)['X-CSRF-Token'],
+    ).toBe('post-login')
+
+    // Logout drops the in-memory token (cookie is empty cross-site).
+    await logout()
+    expect(getCsrfToken()).toBeNull()
   })
 })
 
