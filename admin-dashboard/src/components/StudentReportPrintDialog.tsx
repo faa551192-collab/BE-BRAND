@@ -23,6 +23,11 @@ import { formatDate } from '../lib/format'
 import { formatEgp, type StudentReport } from '../lib/types'
 import { buildParentReportText } from '../lib/phase21b'
 import { whatsappUrl } from '../lib/whatsapp'
+import {
+  identityFromOrg,
+  useOrgIdentity,
+} from '../lib/whiteLabel'
+import { OrgBrandHeader, OrgSignature } from './OrgBrandHeader'
 
 function pct(rate: number | null): string {
   if (rate === null) return '—'
@@ -31,14 +36,18 @@ function pct(rate: number | null): string {
 
 export default function StudentReportPrintDialog({
   report,
-  orgName,
+  orgId,
   onClose,
 }: {
   report: StudentReport
-  orgName: string | null
+  orgId: string
   onClose: () => void
 }) {
   const { t, lang } = useLang()
+  // Phase 22B: the card wears the org's own identity (logo, name,
+  // colors) and the teacher's signature — loaded from the org row.
+  const { data: org } = useOrgIdentity(orgId)
+  const identity = identityFromOrg(org)
   const a = report.attendance
   const g = report.grades
   const feeStatus =
@@ -52,6 +61,9 @@ export default function StudentReportPrintDialog({
 
   const waUrl = whatsappUrl(
     report.student.parent_phone,
+    // Phase 22B: the manual WhatsApp message carries the org name
+    // (the {org} slot), so the parent sees whose report it is.
+    // Still manual only — nothing is ever auto-sent.
     buildParentReportText(
       {
         studentName: report.student.full_name,
@@ -60,6 +72,7 @@ export default function StudentReportPrintDialog({
         balanceText: report.finance
           ? formatEgp(report.finance.total_outstanding, lang)
           : '—',
+        orgName: identity?.name ?? undefined,
       },
       t,
     ),
@@ -72,12 +85,10 @@ export default function StudentReportPrintDialog({
           <DialogTitle>{t.gradeCardTitle}</DialogTitle>
         </DialogHeader>
         <div className="print-sheet rounded-xl border border-border p-5">
-          <h2 className="mb-1 text-lg font-bold text-text">
-            {orgName ?? 'Be Brand'}
-          </h2>
-          <p className="mb-4 text-sm text-muted">
-            {t.gradeCardTitle} · {formatDate(new Date().toISOString().slice(0, 10), lang)}
-          </p>
+          <OrgBrandHeader
+            identity={identity}
+            subtitle={`${t.gradeCardTitle} · ${formatDate(new Date().toISOString().slice(0, 10), lang)}`}
+          />
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between">
               <dt className="text-muted">{t.studentReport}</dt>
@@ -137,6 +148,7 @@ export default function StudentReportPrintDialog({
               </ul>
             )}
           </div>
+          <OrgSignature identity={identity} label={t.orgGradeCardSignature} />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button type="button" onClick={() => window.print()}>
