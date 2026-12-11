@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../lib/auth'
 import { API_URL, api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
+import { DictionaryText, VoiceFeedbackWidget } from '../components/SmartWidgets' // Phase 23A
 import type {
   Enrollment,
   Group,
@@ -67,6 +68,8 @@ export default function HomeworkPage() {
   const [dueDate, setDueDate] = useState('')
   const [totalMarks, setTotalMarks] = useState('10')
   const [hwGroupId, setHwGroupId] = useState('')
+  // Phase 23B (§23.8): model answer, revealed after the deadline.
+  const [modelAnswer, setModelAnswer] = useState('')
 
   // Selected homework → submissions (+ enrolled students, so the
   // teacher also sees who has not submitted yet).
@@ -246,6 +249,7 @@ export default function HomeworkPage() {
           description: description || null,
           due_date: dueDate || null,
           total_marks: Number(totalMarks),
+          model_answer: modelAnswer || null,
         },
       })
       setTitle('')
@@ -253,6 +257,7 @@ export default function HomeworkPage() {
       setDueDate('')
       setTotalMarks('10')
       setHwGroupId('')
+      setModelAnswer('')
       setShowCreate(false)
       setSuccess(t.homeworkCreated)
       await loadHomework()
@@ -417,6 +422,17 @@ export default function HomeworkPage() {
                 className="ltr text-left"
               />
             </Field>
+            {/* Phase 23B (§23.8) */}
+            <div className="sm:col-span-2">
+              <Field label={t.modelAnswerLabel}>
+                <Textarea
+                  value={modelAnswer}
+                  onChange={(e) => setModelAnswer(e.target.value)}
+                  rows={3}
+                />
+              </Field>
+              <p className="mt-1 text-xs text-muted">{t.modelAnswerHint}</p>
+            </div>
             <div className="flex items-end gap-2">
               <Button type="submit">{t.saveHomework}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
@@ -445,8 +461,18 @@ export default function HomeworkPage() {
                       {hw.due_date ? ` · ${fmt(t.dueBefore, { date: hw.due_date })}` : ''}
                     </p>
                     {hw.description && (
-                      <p className="mt-2 text-sm leading-relaxed text-text">{hw.description}</p>
+                      <p className="mt-2 text-sm leading-relaxed text-text"><DictionaryText text={hw.description} /></p>
                     )}
+                    {/* Phase 23B (§23.8): the server only sends the
+                        model answer to students after the deadline. */}
+                    {hw.model_answer ? (
+                      <div className="mt-3 rounded-xl border border-border bg-surface-muted/50 p-3">
+                        <p className="text-sm font-semibold text-text">{t.modelAnswerTitle}</p>
+                        <p className="mt-1 whitespace-pre-wrap text-sm text-text">{hw.model_answer}</p>
+                      </div>
+                    ) : hw.has_model_answer && (isStudent || isParent) ? (
+                      <p className="mt-2 text-sm text-muted">{t.modelAnswerAfterDeadline}</p>
+                    ) : null}
                   </div>
                   {!isStudent && !isParent && (
                     <div className="flex gap-2">
@@ -630,6 +656,12 @@ export default function HomeworkPage() {
                     )}
                     {s.feedback && (
                       <p className="mt-2 text-sm text-muted">{t.yourNote} {s.feedback}</p>
+                    )}
+                    {orgId && (
+                      <div className="mt-3">
+                        <VoiceFeedbackWidget orgId={orgId} homeworkSubmissionId={s.id}
+                          canRecord={canManageStudents} />
+                      </div>
                     )}
                     {canManageStudents && (
                       <div className="mt-3 flex flex-wrap items-end gap-2">
