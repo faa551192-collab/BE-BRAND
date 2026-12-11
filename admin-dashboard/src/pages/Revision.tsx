@@ -346,6 +346,12 @@ export default function Revision() {
     }
   }
 
+  // Step 5: org guard (same as sibling pages) — without it a super
+  // admin with no org hung on the spinner forever, because loadAll
+  // returns early and never clears `loading`.
+  if (!orgId) {
+    return <PageHeader title={t.revisionStudio} subtitle={t.noOrganization} />
+  }
   if (loading) return <Spinner />
 
   return (
