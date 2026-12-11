@@ -78,14 +78,29 @@ export default function Calendar() {
         : events === null ? <Spinner />
         : (
           <div className="grid grid-cols-7 gap-1" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+            {[t.weekday0, t.weekday1, t.weekday2, t.weekday3, t.weekday4, t.weekday5, t.weekday6].map(
+              (name) => (
+                <p key={name} className="pb-1 text-center text-xs font-bold text-muted">
+                  {name}
+                </p>
+              ),
+            )}
             {Array.from({ length: leadBlanks }).map((_, i) => <div key={`b${i}`} />)}
             {Array.from({ length: daysInMonth }).map((_, i) => {
               const day = i + 1
               const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
               const dayEvents = byDate.get(iso) ?? []
+              const isToday =
+                year === now.getFullYear() && month === now.getMonth() + 1 && day === now.getDate()
               return (
-                <Card key={iso} className="min-h-20 p-1">
-                  <p className="text-xs font-bold">{day}</p>
+                <Card
+                  key={iso}
+                  className={`min-h-20 p-1 ${isToday ? 'ring-2 ring-accent' : ''}`}
+                >
+                  <p className={`text-xs font-bold ${isToday ? 'text-accent' : ''}`}>
+                    {day}
+                    {isToday ? t.calendarTodaySuffix : ''}
+                  </p>
                   {dayEvents.map((e, j) => (
                     <p key={j} className={`mt-0.5 truncate rounded px-1 text-[11px] ${TYPE_STYLE[e.type]}`}
                       title={`${typeLabel(e.type)}: ${e.title}`}>
@@ -115,13 +130,18 @@ function SubstituteSection({ orgId }: { orgId: string }) {
   const [starts, setStarts] = useState('')
   const [ends, setEnds] = useState('')
   const load = useCallback(async () => {
-    try {
-      setDelegations(await api<Delegation[]>(`/smart/delegations${qs({ organization_id: orgId })}`))
-      const g = await api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`)
-      setGroups(g.items)
-      const m = await api<Page<Member>>(`/organizations/${orgId}/members${qs({ per_page: 100 })}`)
-      setMembers(m.items.filter((x) => x.role === 'TEACHER' || x.role === 'ASSISTANT'))
-    } catch { /* section is best-effort for roles without access */ }
+    // Step 5: each list loads on its own — previously one failing
+    // call (delegations) aborted the rest, leaving the group and
+    // substitute dropdowns empty even though groups exist.
+    const [d, g, m] = await Promise.allSettled([
+      api<Delegation[]>(`/smart/delegations${qs({ organization_id: orgId })}`),
+      api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
+      api<Page<Member>>(`/organizations/${orgId}/members${qs({ per_page: 100 })}`),
+    ])
+    if (d.status === 'fulfilled') setDelegations(Array.isArray(d.value) ? d.value : [])
+    if (g.status === 'fulfilled') setGroups(g.value.items ?? [])
+    if (m.status === 'fulfilled')
+      setMembers((m.value.items ?? []).filter((x) => x.role === 'TEACHER' || x.role === 'ASSISTANT'))
   }, [orgId])
   useEffect(() => { void load() }, [load])
   const create = async () => {
@@ -157,8 +177,12 @@ function SubstituteSection({ orgId }: { orgId: string }) {
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-2">
-          <Input type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
-          <Input type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
+          <Field label={t.substituteFrom}>
+            <Input type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
+          </Field>
+          <Field label={t.substituteTo}>
+            <Input type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
+          </Field>
         </div>
         <Button disabled={!groupId || !subId || !starts || !ends} onClick={() => void create()}>
           {t.substitute}
