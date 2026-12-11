@@ -37,6 +37,8 @@ const Notifications = lazy(() => import('./pages/Notifications'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Platform = lazy(() => import('./pages/Platform'))
 const Subscription = lazy(() => import('./pages/Subscription'))
+// Phase 22B (white label): the public org landing page — no login.
+const OrgLanding = lazy(() => import('./pages/OrgLanding'))
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -72,6 +74,11 @@ export default function App() {
               <Suspense fallback={<Spinner />}>
                 <Routes>
                 <Route path="/login" element={<Login />} />
+                {/* Phase 22B: public org landing page — no login. */}
+                <Route path="/o/:slug" element={<OrgLanding />} />
+                {/* Phase 22B: the org's own login link — same page as
+                    /login?org=<slug>, reached from the landing page. */}
+                <Route path="/o/:slug/login" element={<Login />} />
                 <Route
                   element={
                     <ProtectedRoute>
