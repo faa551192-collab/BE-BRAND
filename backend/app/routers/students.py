@@ -263,7 +263,7 @@ async def import_students(
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("import_students")),
 ):
-    data = await file.read()
+    data = await file.read(core_service.MAX_IMPORT_BYTES + 1)
     return await core_service.import_students(
         session,
         user=user,
@@ -303,14 +303,18 @@ async def import_students_async(
         organization_id=organization_id,
         roles=("ORGANIZATION_OWNER", "ADMIN"),
     )
-    data = await file.read()
+    data = await file.read(core_service.MAX_IMPORT_BYTES + 1)
     if len(data) > core_service.MAX_IMPORT_BYTES:
         raise ApiError(
             422, "validation_error", "File is too large (max 5 MB)."
         )
     if not data:
         raise ApiError(422, "validation_error", "The file is empty.")
-    filename = (file.filename or "").strip()
+    # Security gate C: bare filename only — "../x.csv" must never
+    # write/unlink outside the job staging directory.
+    from pathlib import Path as _Path
+
+    filename = _Path((file.filename or "").strip()).name
     if not filename.lower().endswith((".csv", ".xlsx", ".xls")):
         raise ApiError(
             422,
@@ -487,7 +491,7 @@ async def upload_student_photo(
     teacher, or the linked student themself. HONEST LIMIT: the file
     lives on the container's ephemeral disk and vanishes on
     redeploy — same as video uploads."""
-    data = await file.read()
+    data = await file.read(2 * 1024 * 1024 + 1)
     student = await core_service.upload_student_photo(
         session,
         user=user,
@@ -512,7 +516,11 @@ async def get_student_photo(
     _student, path, mime = await core_service.get_student_photo(
         session, user=user, organization_id=organization_id, student_id=student_id
     )
-    return FileResponse(path, media_type=mime)
+    return FileResponse(
+        path, media_type=mime,
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Cache-Control": "private, no-store"},
+    )
 
 
 @router.delete("/{student_id}/photo", response_model=StudentOut)
