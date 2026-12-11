@@ -139,6 +139,10 @@ class PlatformOrgRow(BaseModel):
     plan_slug: str
     trial_ends_at: datetime | None
     students_count: int
+    # Phase 22B (white label): whether the org's public landing
+    # page is visible; the super admin hides it from the Platform
+    # page (PATCH /organizations/{id}/identity).
+    landing_public: bool
     created_at: datetime
 
 
