@@ -489,11 +489,21 @@ async def create_plan(
         raise ApiError(
             409, "conflict", "A plan with this slug already exists."
         )
-    if price_monthly_piasters < 0 or trial_days < 0:
+    # Security gate C: sanity ceilings (int32 overflow would 500;
+    # trial_days huge overflows timedelta at subscription start).
+    if not (0 <= price_monthly_piasters <= 100_000_000) or not (
+        0 <= trial_days <= 3650
+    ):
         raise ApiError(
             422,
             "validation_error",
-            "Price and trial days must not be negative.",
+            "Price/trial days out of range.",
+        )
+    _cur = (currency or "").strip().upper()
+    if len(_cur) != 3 or not _cur.isalpha():
+        raise ApiError(
+            422, "validation_error",
+            "currency must be a 3-letter code (e.g. EGP).",
         )
     for label, value in [
         ("max_students", max_students),
@@ -501,9 +511,9 @@ async def create_plan(
         ("max_teachers", max_teachers),
         ("max_video_lessons", max_video_lessons),
     ]:
-        if value is not None and value < 0:
+        if value is not None and not (0 <= value <= 1_000_000):
             raise ApiError(
-                422, "validation_error", f"{label} must not be negative."
+                422, "validation_error", f"{label} out of range."
             )
     if is_default:
         # Clear the old default (single default plan).
@@ -616,17 +626,23 @@ async def update_plan(
     if description is not None:
         plan.description = description.strip() or None
     if price_monthly_piasters is not None:
-        if price_monthly_piasters < 0:
+        if not (0 <= price_monthly_piasters <= 100_000_000):
             raise ApiError(
-                422, "validation_error", "Price must not be negative."
+                422, "validation_error", "Price out of range."
             )
         plan.price_monthly_piasters = price_monthly_piasters
     if currency is not None:
-        plan.currency = currency.strip().upper() or "EGP"
-    if trial_days is not None:
-        if trial_days < 0:
+        _cur = currency.strip().upper()
+        if len(_cur) != 3 or not _cur.isalpha():
             raise ApiError(
-                422, "validation_error", "Trial days must not be negative."
+                422, "validation_error",
+                "currency must be a 3-letter code (e.g. EGP).",
+            )
+        plan.currency = _cur
+    if trial_days is not None:
+        if not (0 <= trial_days <= 3650):
+            raise ApiError(
+                422, "validation_error", "Trial days out of range."
             )
         plan.trial_days = trial_days
     for field, value in [
@@ -636,11 +652,11 @@ async def update_plan(
         ("max_video_lessons", max_video_lessons),
     ]:
         if value is not None:
-            if value < 0:
+            if not (0 <= value <= 1_000_000):
                 raise ApiError(
                     422,
                     "validation_error",
-                    f"{field} must not be negative.",
+                    f"{field} out of range.",
                 )
             setattr(plan, field, value)
     if is_active is not None:
@@ -860,9 +876,16 @@ async def list_org_subscriptions(
     await set_platform_context(session)
     stmt = select(Organization).order_by(Organization.created_at.desc())
     if q:
+        # LIKE wildcards in q are literal text, not pattern syntax.
+        needle = "%" + (
+            q.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        ) + "%"
         stmt = stmt.where(
-            Organization.name.ilike(f"%{q.strip()}%")
-            | Organization.slug.ilike(f"%{q.strip()}%")
+            Organization.name.ilike(needle, escape="\\")
+            | Organization.slug.ilike(needle, escape="\\")
         )
     total = (
         await session.execute(
