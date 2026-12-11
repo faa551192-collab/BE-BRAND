@@ -29,6 +29,7 @@ const Students = lazy(() => import('./pages/Students'))
 const Groups = lazy(() => import('./pages/Groups'))
 const Attendance = lazy(() => import('./pages/Attendance'))
 const Exams = lazy(() => import('./pages/Exams'))
+const Revision = lazy(() => import('./pages/Revision'))
 const Homework = lazy(() => import('./pages/Homework'))
 const Lessons = lazy(() => import('./pages/Lessons'))
 const Finance = lazy(() => import('./pages/Finance'))
@@ -93,6 +94,9 @@ export default function App() {
                   <Route path="groups" element={<Groups />} />
                   <Route path="attendance" element={<Attendance />} />
                   <Route path="exams" element={<Exams />} />
+                  {/* Phase 21C: revision studio — AI drafts, speaking
+                      tasks, leaderboard settings (teacher-side). */}
+                  <Route path="revision" element={<Revision />} />
                   {/* Phase 17 Step 7 (D-06): homework + lesson uploads. */}
                   <Route path="homework" element={<Homework />} />
                   <Route path="lessons" element={<Lessons />} />
