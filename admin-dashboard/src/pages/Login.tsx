@@ -105,8 +105,8 @@ export default function Login() {
           dir="ltr"
           className={
             dark
-              ? 'ltr border-white/10 bg-white/5 pe-11 text-left text-white placeholder:text-zinc-500'
-              : 'ltr pe-11 text-left'
+              ? 'ltr border-white/30 bg-white/10 pe-12 text-left text-white placeholder:text-zinc-400 focus:border-[#e8112d]'
+              : 'ltr pe-12 text-left'
           }
         />
         <button
@@ -114,8 +114,8 @@ export default function Login() {
           onClick={() => setShowPassword((v) => !v)}
           aria-label={showPassword ? t.hidePassword : t.showPassword}
           title={showPassword ? t.hidePassword : t.showPassword}
-          className={`absolute end-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg ${
-            dark ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'
+          className={`absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl ${
+            dark ? 'text-zinc-300 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
           {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
@@ -138,8 +138,8 @@ export default function Login() {
           <button
             type="button"
             onClick={() => setForgotOpen((v) => !v)}
-            className={`text-sm font-medium underline-offset-4 hover:underline ${
-              dark ? 'text-zinc-300' : 'text-zinc-600'
+            className={`inline-flex min-h-11 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
+              dark ? 'text-zinc-100' : 'text-zinc-700'
             }`}
           >
             {t.forgotPassword}
@@ -147,8 +147,8 @@ export default function Login() {
           <button
             type="button"
             onClick={toggleLang}
-            className={`text-sm font-medium underline-offset-4 hover:underline ${
-              dark ? 'text-zinc-300' : 'text-zinc-600'
+            className={`inline-flex min-h-11 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
+              dark ? 'text-zinc-100' : 'text-zinc-700'
             }`}
           >
             {t.language}
@@ -158,8 +158,8 @@ export default function Login() {
           <div
             className={`rounded-xl border px-3 py-2 text-sm ${
               dark
-                ? 'border-white/10 bg-white/5 text-zinc-300'
-                : 'border-black/10 bg-zinc-50 text-zinc-700'
+                ? 'border-white/25 bg-white/10 text-zinc-100'
+                : 'border-black/15 bg-zinc-50 text-zinc-800'
             }`}
           >
             <p>{t.forgotPasswordHint}</p>
@@ -168,7 +168,7 @@ export default function Login() {
                 href={wa}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-2 inline-block font-bold text-[#25d366] underline-offset-4 hover:underline"
+                className="mt-1 inline-flex min-h-11 items-center font-bold text-[#25d366] underline-offset-4 hover:underline"
               >
                 {t.forgotPasswordWhatsapp}
               </a>
@@ -188,9 +188,9 @@ export default function Login() {
     accent: string,
     footer?: ReactNode,
   ) => (
-    <Card className="animate-fade-up relative w-full max-w-md border-white/10 bg-[#141416] p-8 shadow-2xl">
+    <Card className="animate-fade-up relative w-full max-w-md border-white/15 bg-[#141416] p-6 shadow-2xl sm:p-8">
       {header}
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-5">
         <Field label={t.email}>
           <Input
             type="email"
@@ -200,7 +200,7 @@ export default function Login() {
             autoComplete="email"
             required
             dir="ltr"
-            className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
+            className="ltr border-white/30 bg-white/10 text-left text-white placeholder:text-zinc-400 focus:border-[#e8112d]"
           />
         </Field>
         {passwordField(true)}
@@ -462,13 +462,18 @@ export default function Login() {
   }
 
   // Neutral platform login — no org in the link (or unknown slug).
+  // Be Brand black/red identity; `dark` scope so token labels/borders
+  // resolve to their light-on-dark values (without it the heading
+  // and labels rendered dark-on-dark / white-on-white).
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0f1115] px-4 py-10">
+    <div className="dark relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0a0a0c] px-4 py-10">
+      {/* No BE BRAND wordmark here: generic entry stays neutral
+          (white-label rule) — black/red platform identity only. */}
+      <div className="cinema-glow pointer-events-none absolute -top-24 start-1/4 h-80 w-80 rounded-full" aria-hidden="true" />
       {formCard(
         <div className="mb-6 text-center">
           <span
-            className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-2xl font-black text-white"
-            style={{ backgroundColor: '#334155' }}
+            className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#e8112d] text-2xl font-black text-white ring-2 ring-white/20 ring-offset-4 ring-offset-[#141416]"
             aria-hidden="true"
           >
             BE
@@ -476,11 +481,11 @@ export default function Login() {
           <h1 className="mt-5 text-3xl font-black tracking-tight text-white">
             {t.loginTitle}
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
+          <p className="mt-1.5 text-sm leading-6 text-zinc-300">
             {t.loginWelcomeSubtitle}
           </p>
         </div>,
-        '#334155',
+        '#e8112d',
         poweredBy,
       )}
     </div>
