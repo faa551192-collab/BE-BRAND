@@ -785,6 +785,10 @@ async def get_student_file(
     user: User,
     organization_id: uuid.UUID,
     student_id: uuid.UUID,
+    # Phase 21B: the parent home shows the FULL attendance history
+    # from day one, so the caller may ask for more than the default
+    # 30 recent records (clamped to 500).
+    attendance_limit: int = 30,
 ) -> dict:
     """The full student file in one click (POST_PUSH_PLAN.md §5):
     attendance/absence, exams/grades, fees, homework, lessons,
@@ -819,7 +823,7 @@ async def get_student_file(
                 AttendanceRecord.student_id == student.id,
             )
             .order_by(AttendanceRecord.session_date.desc())
-            .limit(30)
+            .limit(max(1, min(attendance_limit, 500)))
         )
     ).scalars().all()
     group_names = {
