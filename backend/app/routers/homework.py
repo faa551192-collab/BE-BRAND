@@ -68,12 +68,19 @@ class HomeworkCreateRequest(BaseModel):
     description: str | None = None
     due_date: date | None = None
     total_marks: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    # Phase 23B (§23.8): model answer, revealed to students only
+    # after the deadline (server-side, see core._homework_out).
+    model_answer: str | None = None
+    model_answer_visible_at: datetime | None = None
 
 
 class HomeworkUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None
     due_date: date | None = None
+    # Phase 23B (§23.8)
+    model_answer: str | None = None
+    model_answer_visible_at: datetime | None = None
     total_marks: Decimal | None = Field(
         default=None, gt=0, max_digits=8, decimal_places=2
     )
@@ -90,6 +97,12 @@ class HomeworkOut(BaseModel):
     description: str | None
     due_date: date | None
     total_marks: DecimalNumber
+    # Phase 23B (§23.8): model_answer is None until the deadline
+    # for students/parents (enforced server-side).
+    model_answer: str | None = None
+    has_model_answer: bool = False
+    model_answer_available: bool = False
+    model_answer_visible_at: datetime | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -160,6 +173,8 @@ async def create_homework(
         description=payload.description,
         due_date=payload.due_date,
         total_marks=payload.total_marks,
+        model_answer=payload.model_answer,
+        model_answer_visible_at=payload.model_answer_visible_at,
     )
     return HomeworkOut(**row)
 
