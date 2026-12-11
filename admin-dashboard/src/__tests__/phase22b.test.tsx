@@ -203,9 +203,14 @@ describe('whiteLabel helpers', () => {
       'https://example.com/logo.png',
     )
     expect(logoSrc(null)).toBeNull()
-    const uploaded = logoSrc('/public/orgs/center/logo')
-    expect(uploaded).not.toBeNull()
-    expect(uploaded).toContain('/public/orgs/center/logo')
+    // Regression (Dec 11 live 404): the /api/v1 mount prefix must
+    // survive resolution — and a legacy prefix-less path is healed.
+    expect(logoSrc('/api/v1/public/orgs/center/logo')).toBe(
+      'http://localhost:8000/api/v1/public/orgs/center/logo',
+    )
+    expect(logoSrc('/public/orgs/center/logo')).toBe(
+      'http://localhost:8000/api/v1/public/orgs/center/logo',
+    )
   })
 
   it('identityFromOrg: hosted logo wins, upload path resolves', () => {
@@ -231,7 +236,7 @@ describe('whiteLabel helpers', () => {
       public_links: {},
     } as Organization
     const ident = identityFromOrg(org)
-    expect(ident?.logo_url).toBe('/public/orgs/center/logo')
+    expect(ident?.logo_url).toBe('/api/v1/public/orgs/center/logo')
     expect(ident?.signature_name).toBe('أحمد')
     const hosted = identityFromOrg({
       ...org,
