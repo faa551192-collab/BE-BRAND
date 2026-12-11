@@ -15,7 +15,7 @@ audit) and docs/PHASE13_NOTIFICATIONS_REPORTS.md.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
@@ -94,6 +94,140 @@ class AuditLogOut(BaseModel):
     target_id: uuid.UUID | None
     details: dict
     created_at: datetime
+
+
+class AtRiskStudentOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str | None
+    grade_level: str
+    attendance_rate: float | None
+    attendance_total: int
+    present: int
+    absent: int
+    exams_taken: int
+    average_percentage: float | None
+    # 'low_attendance' (rate < 75%) and/or 'low_grades' (avg < 50%).
+    reasons: list[str]
+
+
+class GroupCompareFinanceOut(BaseModel):
+    total_fees: int
+    total_paid: int
+    total_outstanding: int
+
+
+class GroupCompareRowOut(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    grade_level: str
+    student_count: int
+    attendance_rate_pct: float | None
+    average_percentage: float | None
+    exams_taken: int
+    finance: GroupCompareFinanceOut | None
+
+
+class WeeklyTrendWeekOut(BaseModel):
+    week_start: date
+    week_end: date
+    attendance_rate_pct: float | None
+    sessions: int
+    collected_piasters: int
+
+
+class WeeklyTopStudentOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str | None
+    attendance_rate_pct: float
+    sessions: int
+    average_percentage: float | None
+
+
+class WeeklyTrendOut(BaseModel):
+    weeks: list[WeeklyTrendWeekOut]
+    top_students: list[WeeklyTopStudentOut]
+
+
+class AttentionGroupOut(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    grade_level: str
+
+
+class AttentionStudentOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    grade_level: str
+
+
+class AttentionExamOut(BaseModel):
+    exam_id: uuid.UUID
+    title: str
+    group_id: uuid.UUID
+    group_name: str | None
+    missing_count: int
+
+
+class AttentionOut(BaseModel):
+    groups_without_video: list[AttentionGroupOut]
+    students_without_fees: list[AttentionStudentOut]
+    ungraded_exams: list[AttentionExamOut]
+
+
+@router.get("/at-risk", response_model=list[AtRiskStudentOut])
+async def at_risk(
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_at_risk")),
+):
+    """Phase 21B: students flagged by the at-risk thresholds
+    (attendance < 75% and/or average < 50%)."""
+    return await core_service.at_risk_students(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@router.get("/groups/compare", response_model=list[GroupCompareRowOut])
+async def compare_groups(
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_group")),
+):
+    """Phase 21B: attendance / grades / money side by side for the
+    org's groups."""
+    return await core_service.groups_compare(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@router.get("/weekly-trend", response_model=WeeklyTrendOut)
+async def weekly_trend(
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_weekly_trend")),
+):
+    """Phase 21B: attendance rate + income over the last 4 Egyptian
+    weeks, plus the top 3 students of the current week."""
+    return await core_service.weekly_trend(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@router.get("/attention", response_model=AttentionOut)
+async def attention(
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    _rate: None = Depends(rate_limit_dependency("report_attention")),
+):
+    """Phase 21B: groups with no video, students with no fee
+    recorded, exams with ungraded students."""
+    return await core_service.attention_items(
+        session, user=user, organization_id=organization_id
+    )
 
 
 class AuditLogPage(BaseModel):
