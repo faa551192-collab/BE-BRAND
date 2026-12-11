@@ -70,6 +70,10 @@ export default function Exams() {
   const [examMode, setExamMode] = useState<ExamMode>('manual')
   const [formsUrl, setFormsUrl] = useState('')
   const [mcqQuestions, setMcqQuestions] = useState<McqQuestionInput[]>([blankQuestion()])
+  // Phase 21C: kind — a regular exam, or a revision quiz (same
+  // builder, same take + auto-grade flow; the kind only decides
+  // where the student sees it).
+  const [examKind, setExamKind] = useState<'exam' | 'revision'>('exam')
 
   // Phase 19: an MCQ exam's questions WITH answers (teacher view).
   const [questions, setQuestions] = useState<ExamQuestions | null>(null)
@@ -279,6 +283,7 @@ export default function Exams() {
           mode: examMode,
           forms_url: examMode === 'forms' ? formsUrl.trim() : null,
           questions: examMode === 'mcq' ? mcqQuestions : null,
+          kind: examKind,
         },
       })
       setTitle('')
@@ -286,6 +291,7 @@ export default function Exams() {
       setExamDate('')
       setExamGroupId('')
       setExamMode('manual')
+      setExamKind('exam')
       setFormsUrl('')
       setMcqQuestions([blankQuestion()])
       setShowCreate(false)
@@ -439,6 +445,18 @@ export default function Exams() {
                 <option value="mcq">{t.examModeMcq}</option>
               </Select>
             </Field>
+            {/* Phase 21C: regular exam or revision quiz — same
+                builder, the kind only decides the student's view. */}
+            <Field label={t.examKind}>
+              <Select
+                value={examKind}
+                onChange={(e) => setExamKind(e.target.value as 'exam' | 'revision')}
+                className="sm:col-span-2"
+              >
+                <option value="exam">{t.examKindExam}</option>
+                <option value="revision">{t.examKindRevision}</option>
+              </Select>
+            </Field>
             {examMode === 'forms' && (
               <div className="sm:col-span-2 lg:col-span-4">
                 <Field label={t.formsUrlLabel}>
@@ -497,7 +515,17 @@ export default function Exams() {
                         className="cursor-pointer border-b border-border hover:bg-surface-muted"
                         onClick={() => openExam(ex)}
                       >
-                        <td className="px-4 py-3 font-medium text-text">{ex.title}</td>
+                        <td className="px-4 py-3 font-medium text-text">
+                          {ex.title}
+                          {/* Phase 21C: revision quizzes carry their
+                              own badge so the teacher sees at a
+                              glance which rows are revision. */}
+                          {ex.kind === 'revision' && (
+                            <span className="ms-2 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-soft-text">
+                              {t.revisionBadge}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-muted">
                           <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold">
                             {modeBadge(ex.mode)}
