@@ -30,6 +30,7 @@ from app.errors import ApiError
 from app.models import OrganizationMembership, User
 from app.security import (
     clear_failed_logins,
+    client_ip,
     is_login_locked,
     record_failed_login,
 )
@@ -180,8 +181,7 @@ async def login(
     session: AsyncSession = Depends(get_session),
 ):
     email_key = f"email:{payload.email.strip().lower()}"
-    ip = request.client.host if request.client else "unknown"
-    ip_key = f"ip:{ip}"
+    ip_key = f"ip:{client_ip(request)}"
     locked_by_account = is_login_locked(
         email_key, max_failures=settings.login_max_failures_per_account
     )
@@ -211,8 +211,13 @@ async def login(
         record_failed_login(email_key)
         record_failed_login(ip_key)
         raise ApiError(401, "unauthorized", "Invalid email or password.")
+    # Clear only the ACCOUNT counter. Clearing the IP counter on
+    # success let a credential-stuffing attacker with one valid
+    # account reset the per-IP limit between batches of guesses.
+    # Trade-off: users behind one shared NAT IP share the failure
+    # budget until the window passes (15 min) — the per-account
+    # limit still protects each account individually.
     clear_failed_logins(email_key)
-    clear_failed_logins(ip_key)
     await log_audit(
         session,
         action="auth.login",
@@ -319,10 +324,28 @@ async def logout(
 @router.post("/password-reset/request")
 async def password_reset_request(
     payload: PasswordResetRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ):
-    # Generic response either way (SEC-AUTH-05): no account enumeration.
-    await auth_service.request_password_reset(session, email=payload.email)
+    # Generic response either way (SEC-AUTH-05): no account
+    # enumeration — including when rate-limited. Over the limit
+    # (5/email or 20/IP per lockout window) the same 200 is
+    # returned but NO token is minted, so the endpoint cannot be
+    # used to stockpile live tokens or spam the victim once
+    # delivery (WhatsApp/email) is wired.
+    email_key = f"reset-email:{payload.email.strip().lower()}"
+    ip_key = f"reset-ip:{client_ip(request)}"
+    limited = is_login_locked(
+        email_key, max_failures=settings.login_max_failures_per_account
+    ) or is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    )
+    if not limited:
+        record_failed_login(email_key)
+        record_failed_login(ip_key)
+        await auth_service.request_password_reset(
+            session, email=payload.email
+        )
     return {
         "status": "ok",
         "message": "If an account exists for this email, a reset link "
@@ -333,12 +356,23 @@ async def password_reset_request(
 @router.post("/password-reset/confirm")
 async def password_reset_confirm(
     payload: PasswordResetConfirm,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ):
+    # Defence in depth against token guessing from one IP (the
+    # 256-bit token already makes guessing hopeless).
+    ip_key = f"reset-confirm-ip:{client_ip(request)}"
+    if is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    ):
+        raise ApiError(
+            429, "rate_limited", "Too many failed attempts. Try again later."
+        )
     ok = await auth_service.confirm_password_reset(
         session, raw_token=payload.token, new_password=payload.new_password
     )
     if not ok:
+        record_failed_login(ip_key)
         raise ApiError(400, "invalid_token", "Invalid or expired reset token.")
     return {"status": "ok"}
 
