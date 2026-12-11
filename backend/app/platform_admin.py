@@ -652,7 +652,7 @@ async def list_tickets(
             "organization_id": r.organization_id,
             "organization_name": org_names.get(r.organization_id, ""),
             "subject": r.subject,
-            "note": r.note,
+            "note": r.note, "message": r.message, "reply": r.reply,
             "status": r.status,
             "created_by": r.created_by,
             "created_at": r.created_at,
@@ -702,7 +702,7 @@ async def create_ticket(
         "organization_id": row.organization_id,
         "organization_name": org.name,
         "subject": row.subject,
-        "note": row.note,
+        "note": row.note, "message": row.message, "reply": row.reply,
         "status": row.status,
         "created_by": row.created_by,
         "created_at": row.created_at,
@@ -718,6 +718,7 @@ async def update_ticket(
     status: str | None = None,
     note: str | None = None,
     subject: str | None = None,
+    reply: str | None = None,
 ) -> dict:
     if not super_admin.is_super_admin:
         raise ApiError(
@@ -737,6 +738,10 @@ async def update_ticket(
         row.status = status
     if note is not None:
         row.note = note.strip() or None
+    if reply is not None:  # Phase 23A: reply shown to the requester
+        from datetime import datetime as _dt, timezone as _tz
+        row.reply = reply.strip() or None
+        row.replied_at = _dt.now(_tz.utc) if row.reply else None
     if subject is not None:
         if not subject.strip():
             raise ApiError(422, "validation_error", "Subject is required.")
@@ -758,7 +763,7 @@ async def update_ticket(
         "organization_id": row.organization_id,
         "organization_name": org.name if org else "",
         "subject": row.subject,
-        "note": row.note,
+        "note": row.note, "message": row.message, "reply": row.reply,
         "status": row.status,
         "created_by": row.created_by,
         "created_at": row.created_at,
