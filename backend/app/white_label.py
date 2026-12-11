@@ -195,7 +195,20 @@ def effective_logo_url(org: Organization) -> str | None:
     if org.logo_url:
         return org.logo_url
     if org.logo_upload_path:
-        return f"/public/orgs/{org.slug}/logo"
+        # MUST carry the /api/v1 mount prefix (main.py): without it
+        # the preview 404s even though the upload succeeded — the
+        # live bug of Dec 11. Regression test fetches this verbatim.
+        return f"/api/v1/public/orgs/{org.slug}/logo"
+    return None
+
+
+def effective_signature_url(org: Organization) -> str | None:
+    """Same shape as the logo: hosted link wins, else the uploaded
+    file from the public signature endpoint (with /api/v1)."""
+    if org.signature_url:
+        return org.signature_url
+    if org.signature_upload_path:
+        return f"/api/v1/public/orgs/{org.slug}/signature"
     return None
 
 
@@ -289,16 +302,34 @@ async def get_login_identity(session: AsyncSession, *, slug: str) -> dict:
 async def get_org_logo_file(
     session: AsyncSession, *, slug: str
 ) -> tuple[Path, str]:
-    """The uploaded logo file for the public logo endpoint. 404
-    when the org is unknown or has no uploaded logo (a hosted
-    logo_url is served by its own host, never from here)."""
+    return await _get_org_image_file(session, slug=slug, kind="logo")
+
+
+async def get_org_signature_file(
+    session: AsyncSession, *, slug: str
+) -> tuple[Path, str]:
+    return await _get_org_image_file(
+        session, slug=slug, kind="signature"
+    )
+
+
+async def _get_org_image_file(
+    session: AsyncSession, *, slug: str, kind: str
+) -> tuple[Path, str]:
+    """The uploaded logo/signature file for the public endpoint.
+    404 when the org is unknown or has no uploaded file (a hosted
+    *_url is served by its own host, never from here)."""
     await set_platform_context(session)
     org = await _org_by_slug(session, slug)
-    if org is None or not org.logo_upload_path:
+    upload_path = (
+        org.logo_upload_path if org and kind == "logo"
+        else org.signature_upload_path if org else None
+    )
+    if org is None or not upload_path:
         raise ApiError(404, "not_found", "Organization not found.")
-    path = storage.resolve(org.logo_upload_path)
+    path = storage.resolve(upload_path)
     if path is None:
-        raise ApiError(404, "not_found", "Logo not found.")
+        raise ApiError(404, "not_found", "Image not found.")
     ext = path.suffix.lower().lstrip(".")
     media_type = {
         "jpg": "image/jpeg",
@@ -438,24 +469,31 @@ async def update_org_identity(
     return org
 
 
-async def upload_org_logo(
+async def upload_org_logo(session, **kwargs) -> dict:
+    return await _upload_org_image(session, kind="logo", **kwargs)
+
+
+async def upload_org_signature(session, **kwargs) -> dict:
+    return await _upload_org_image(session, kind="signature", **kwargs)
+
+
+async def _upload_org_image(
     session: AsyncSession,
     *,
+    kind: str,
     user,
     organization_id: uuid.UUID,
     filename: str,
     mime_type: str,
     data: bytes,
 ) -> dict:
-    """POST /organizations/{id}/logo — the OPTIONAL ephemeral logo
-    upload. Same writers as the identity PATCH. Validated by MIME
-    type AND magic bytes (a renamed .exe is rejected); max 2 MB.
-    Stored as storage/org-logos/<org_id>/logo.<ext> — ONE file per
-    org, a re-upload replaces it. The DB keeps only the relative
-    path; the public logo endpoint serves it. Returns
-    ``ephemeral: true`` so the UI can say plainly that the file
-    disappears on redeploy — use a hosted link (logo_url) for a
-    logo that must survive."""
+    """POST /organizations/{id}/logo|signature — the OPTIONAL
+    ephemeral image upload (phone-first in the UI). Same writers
+    as the identity PATCH. Validated by MIME type AND magic bytes
+    (a renamed .exe is rejected); max 2 MB. Stored as
+    storage/org-<kind>s/<org_id>/<kind>.<ext> — ONE file per org
+    per kind, a re-upload replaces it. Returns ``ephemeral: true``
+    so the UI says plainly the file disappears on redeploy."""
     await _require_identity_access(session, user, organization_id)
     org = await _org_or_404(session, organization_id)
     if not user.is_super_admin:
@@ -467,13 +505,13 @@ async def upload_org_logo(
         raise ApiError(
             422,
             "validation_error",
-            "Only JPEG, PNG, WebP or GIF logos are accepted.",
+            f"Only JPEG, PNG, WebP or GIF {kind} images are accepted.",
         )
     if not data:
-        raise ApiError(422, "validation_error", "The logo file is empty.")
+        raise ApiError(422, "validation_error", f"The {kind} file is empty.")
     if len(data) > _LOGO_MAX_BYTES:
         raise ApiError(
-            422, "validation_error", "Logo is too large (max 2 MB)."
+            422, "validation_error", f"{kind.capitalize()} is too large (max 2 MB)."
         )
     magic = _LOGO_MAGIC[mime]
     if mime == "image/webp":
@@ -490,13 +528,14 @@ async def upload_org_logo(
             "The file does not look like the image type it claims.",
         )
     ext = _LOGO_MIME_TYPES[mime]
-    old_path = org.logo_upload_path
-    new_relative = f"org-logos/{organization_id}/logo.{ext}"
+    path_field = f"{kind}_upload_path"
+    old_path = getattr(org, path_field)
+    new_relative = f"org-{kind}s/{organization_id}/{kind}.{ext}"
     storage.save(new_relative, data)
-    org.logo_upload_path = new_relative
+    setattr(org, path_field, new_relative)
     await log_audit(
         session,
-        action="org.logo_uploaded",
+        action=f"org.{kind}_uploaded",
         actor_user_id=user.id,
         organization_id=org.id,
         target_type="organization",
@@ -508,7 +547,11 @@ async def upload_org_logo(
     if old_path is not None and old_path != new_relative:
         storage.delete(old_path)
     return {
-        "logo_url": effective_logo_url(org),
+        f"{kind}_url": (
+            effective_logo_url(org)
+            if kind == "logo"
+            else effective_signature_url(org)
+        ),
         # Honest flag: this file lives on ephemeral disk and
         # disappears on redeploy. A hosted logo_url survives.
         "ephemeral": True,
