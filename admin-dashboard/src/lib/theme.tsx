@@ -73,7 +73,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       theme,
       resolved,
       setTheme,
-      toggle: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+      // Step 5: toggle from the RESOLVED theme, not the stored one —
+      // with theme='system' on a dark OS the old toggle set 'dark'
+      // (already dark), so the label flipped but nothing changed.
+      toggle: () => setTheme(resolved === 'dark' ? 'light' : 'dark'),
     }),
     [theme, resolved],
   )
