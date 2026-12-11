@@ -571,6 +571,10 @@ async def update_plan(
     plan = await session.get(SubscriptionPlan, plan_id)
     if plan is None:
         raise ApiError(404, "not_found", "Plan not found.")
+    # Step 5: audit the money-relevant change (old → new), not just
+    # the slug, so a price edit is traceable in the audit log.
+    old_price_piasters = plan.price_monthly_piasters
+    old_trial_days = plan.trial_days
     if is_active is False:
         in_use = (
             await session.execute(
@@ -656,7 +660,13 @@ async def update_plan(
         organization_id=None,
         target_type="subscription_plan",
         target_id=plan.id,
-        details={"slug": plan.slug},
+        details={
+            "slug": plan.slug,
+            "old_price_monthly_piasters": old_price_piasters,
+            "new_price_monthly_piasters": plan.price_monthly_piasters,
+            "old_trial_days": old_trial_days,
+            "new_trial_days": plan.trial_days,
+        },
     )
     await session.commit()
     await session.refresh(plan)
@@ -907,7 +917,12 @@ async def platform_stats(session: AsyncSession) -> dict:
     """Aggregate platform numbers for the SUPER_ADMIN dashboard.
     Money is the platform-wide sum of received (positive) payments in
     piasters — an aggregate total, never a single organization's
-    breakdown."""
+    breakdown. Step 5 clarity: those payments are STUDENT FEES
+    collected inside orgs (teachers' money), not platform SaaS
+    revenue — exposed explicitly as ``student_fees_collected
+    _piasters``; ``total_payments_received_piasters`` stays as the
+    legacy alias with the identical value. Platform SaaS MRR lives
+    in platform_admin.money_overview."""
     # Phase 15 (RLS): a platform-wide read runs under the sentinel.
     from app.rls import set_platform_context
 
@@ -964,5 +979,6 @@ async def platform_stats(session: AsyncSession) -> dict:
         "total_groups": total_groups,
         "total_teachers": total_teachers,
         "total_payments_received_piasters": int(total_received),
+        "student_fees_collected_piasters": int(total_received),
         "total_plans": total_plans,
     }
