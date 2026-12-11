@@ -55,6 +55,7 @@ export interface Organization {
   accent_color: string | null
   welcome_line: string | null
   signature_url: string | null
+  signature_upload_path?: string | null
   signature_name: string | null
   login_theme: string
   theme_preset: string | null
