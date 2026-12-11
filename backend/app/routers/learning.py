@@ -100,7 +100,9 @@ async def upload_material(
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("upload_material")),
 ):
-    data = await file.read()
+    from app.config import settings as _settings
+
+    data = await file.read(_settings.video_max_upload_bytes + 1)
     return await core_service.upload_material(
         session,
         user=user,
