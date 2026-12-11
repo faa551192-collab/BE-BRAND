@@ -6,6 +6,7 @@ import {
   Search,
   Building2,
   CalendarCheck,
+  CalendarDays,
   CreditCard,
   Crown,
   FileText,
@@ -27,6 +28,10 @@ import { useAuth } from '../lib/auth'
 import { useLang } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
 import CommandPalette from './CommandPalette'
+import { SupportButton } from './SmartWidgets' // Phase 23A
+import { pendingAttendance, replayAttendanceQueue } from '../lib/offlineQueue'
+import { saveLastRoute } from '../lib/phase23a'
+import { toast } from 'sonner'
 import { ErrorBoundary } from './ErrorBoundary'
 import {
   DropdownMenu,
@@ -65,6 +70,10 @@ const NAV = [
   { to: '/lessons', labelKey: 'lessons' as const, icon: Video },
   { to: '/finance', labelKey: 'finance' as const, icon: Wallet },
   { to: '/reports', labelKey: 'reports' as const, icon: FileText },
+  { to: '/calendar', labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
+  // Phase 23B (§23.5/6/9): smart tools — staff only (students/
+  // parents are filtered to dashboard/reports above).
+  { to: '/smart', labelKey: 'smartTools' as const, icon: Sparkles },
 ] as const
 
 /**
@@ -398,6 +407,30 @@ export default function Layout({ children }: { children?: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // Phase 23A: remember last route (continue where you left off) +
+  // replay offline attendance queue on reconnect.
+  const location = useLocation()
+  useEffect(() => {
+    if (user) saveLastRoute(user.id, location.pathname)
+  }, [user, location.pathname])
+  useEffect(() => {
+    const replay = async () => {
+      const pending = await pendingAttendance()
+      if (pending.length === 0) return
+      const { sent } = await replayAttendanceQueue(async (item) => {
+        await api(`/attendance${qs({ organization_id: item.organizationId })}`, {
+          method: 'POST',
+          body: { group_id: item.groupId, session_date: item.sessionDate, records: item.records },
+        })
+      })
+      if (sent > 0) toast.success(t.offlineSynced)
+    }
+    void replay()
+    window.addEventListener('online', replay)
+    return () => window.removeEventListener('online', replay)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Load the organizations the user belongs to (for the org switcher).
   // SUPER_ADMIN has no memberships: org switching is not available.
   useEffect(() => {
@@ -545,6 +578,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
 
       <BottomNav />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {org && <SupportButton orgId={org.organizationId} />}
     </div>
   )
 }
