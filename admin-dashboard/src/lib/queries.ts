@@ -11,14 +11,17 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qs } from './api'
+import { getHub, type TeacherHub } from './teacherHub'
 import type {
   Arrears,
+  AttentionItems,
   Branch,
   Fee,
   NotificationItem,
   Page,
   Student,
   Subscription,
+  WeeklyTrend,
 } from './types'
 
 export interface StudentsParams {
@@ -72,30 +75,98 @@ export interface DashboardData {
   arrears: Arrears | null
   fees: Page<Fee> | null
   subscription: Subscription | null
+  /** Phase 21B: the Teacher Hub payload reused for the owner/admin
+   *  dashboard (business, today's sessions, alerts, pending
+   *  homework, week summary). Null when the caller may not see it
+   *  (students/parents get 403 on the hub). */
+  hub: TeacherHub | null
+  /** Phase 21B: 4-week attendance + income chart + top students.
+   *  Null for callers without finance access. */
+  weeklyTrend: WeeklyTrend | null
+  /** Phase 21B: groups with no video, students with no fee,
+   *  ungraded exams. Null for callers without finance access. */
+  attention: AttentionItems | null
 }
 
-/** The dashboard's four parallel calls, now one cached query. */
+/**
+ * Phase 21B: the dashboard renders straight from these payloads, so
+ * a malformed one (wrong shape, missing arrays) must degrade to
+ * "section hidden", never a render crash. Each guard checks the
+ * arrays the Dashboard actually reads.
+ */
+function isHub(v: unknown): v is TeacherHub {
+  if (!v || typeof v !== 'object') return false
+  const h = v as TeacherHub
+  return (
+    Array.isArray(h.today_sessions) &&
+    Array.isArray(h.unscheduled_groups) &&
+    !!h.alerts &&
+    Array.isArray(h.alerts.late_payers) &&
+    Array.isArray(h.alerts.many_absences) &&
+    !!h.pending_homework &&
+    Array.isArray(h.pending_homework.items) &&
+    !!h.week_summary
+  )
+}
+
+function isWeeklyTrend(v: unknown): v is WeeklyTrend {
+  if (!v || typeof v !== 'object') return false
+  const w = v as WeeklyTrend
+  return Array.isArray(w.weeks) && Array.isArray(w.top_students)
+}
+
+function isAttention(v: unknown): v is AttentionItems {
+  if (!v || typeof v !== 'object') return false
+  const a = v as AttentionItems
+  return (
+    Array.isArray(a.groups_without_video) &&
+    Array.isArray(a.students_without_fees) &&
+    Array.isArray(a.ungraded_exams)
+  )
+}
+
+/** The dashboard's parallel calls, now one cached query. */
 export function useDashboard(orgId: string | undefined) {
   return useQuery({
     queryKey: ['dashboard', orgId],
     queryFn: async (): Promise<DashboardData> => {
-      const [students, arrears, fees, subscription] = await Promise.all([
-        api<Page<Student>>(
-          `/students${qs({ organization_id: orgId, per_page: 5 })}`,
-        ),
-        // Finance is OWNER/ADMIN only; a teacher sees 403 — empty, not error.
-        api<Arrears>(
-          `/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`,
-        ).catch(() => null),
-        api<Page<Fee>>(
-          `/fees${qs({ organization_id: orgId, per_page: 5 })}`,
-        ).catch(() => null),
-        // Phase 14: subscription banner (OWNER/ADMIN only; 403 → absent).
-        api<Subscription>(`/organizations/${orgId}/subscription`).catch(
-          () => null,
-        ),
-      ])
-      return { students, arrears, fees, subscription }
+      const [students, arrears, fees, subscription, hub, weeklyTrend, attention] =
+        await Promise.all([
+          api<Page<Student>>(
+            `/students${qs({ organization_id: orgId, per_page: 5 })}`,
+          ),
+          // Finance is OWNER/ADMIN only; a teacher sees 403 — empty, not error.
+          api<Arrears>(
+            `/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`,
+          ).catch(() => null),
+          api<Page<Fee>>(
+            `/fees${qs({ organization_id: orgId, per_page: 5 })}`,
+          ).catch(() => null),
+          // Phase 14: subscription banner (OWNER/ADMIN only; 403 → absent).
+          api<Subscription>(`/organizations/${orgId}/subscription`).catch(
+            () => null,
+          ),
+          // Phase 21B: reuse the Teacher Hub instead of duplicating
+          // its business/sessions/alerts/homework logic here.
+          // The hub 403s for students/parents — absent, not error.
+          // A malformed payload degrades to null (see isHub).
+          orgId
+            ? getHub(orgId)
+                .then((h) => (isHub(h) ? h : null))
+                .catch(() => null)
+            : Promise.resolve(null),
+          api<WeeklyTrend>(
+            `/reports/weekly-trend${qs({ organization_id: orgId })}`,
+          )
+            .then((w) => (isWeeklyTrend(w) ? w : null))
+            .catch(() => null),
+          api<AttentionItems>(
+            `/reports/attention${qs({ organization_id: orgId })}`,
+          )
+            .then((a) => (isAttention(a) ? a : null))
+            .catch(() => null),
+        ])
+      return { students, arrears, fees, subscription, hub, weeklyTrend, attention }
     },
     enabled: !!orgId,
   })
