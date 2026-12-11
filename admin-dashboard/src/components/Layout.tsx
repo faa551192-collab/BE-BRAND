@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
@@ -34,6 +34,8 @@ import { pendingAttendance, replayAttendanceQueue } from '../lib/offlineQueue'
 import { saveLastRoute } from '../lib/phase23a'
 import { toast } from 'sonner'
 import { ErrorBoundary } from './ErrorBoundary'
+import { PageSkeleton } from './ui'
+import { prefetchRoute } from '../lib/routeChunks'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -162,7 +164,7 @@ function NotificationBell() {
     <DropdownMenu onOpenChange={(open) => open && void loadItems()}>
       <DropdownMenuTrigger asChild>
         <button
-          className="relative shrink-0 rounded-xl border border-border bg-surface p-2 text-text hover:bg-surface-muted"
+          className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-text hover:bg-surface-muted"
           aria-label={t.notifications}
         >
           <Bell className="h-5 w-5" />
@@ -178,7 +180,7 @@ function NotificationBell() {
           <span>{t.notifications}</span>
           <button
             onClick={() => void markAll()}
-            className="text-xs font-medium text-accent hover:text-accent-strong"
+            className="inline-flex min-h-11 items-center px-2 text-xs font-semibold text-accent hover:text-accent-strong"
           >
             {t.markAllRead}
           </button>
@@ -237,7 +239,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           : t.appSubtitle
   return (
     <div className="flex h-full flex-col">
-      <Link to="/" onClick={onNavigate} className="flex items-center gap-3 px-5 py-5">
+      <Link to="/" onClick={onNavigate} className="flex min-h-12 items-center gap-3 px-5 py-5">
         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-lg font-extrabold text-white">
           B
         </span>
@@ -292,8 +294,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               to={item.to}
               end={'end' in item && item.end}
               onClick={onNavigate}
+              onMouseEnter={() => prefetchRoute(item.to)}
+              onTouchStart={() => prefetchRoute(item.to)}
+              onFocus={() => prefetchRoute(item.to)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                `flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium leading-6 transition ${
                   isActive
                     ? 'bg-accent-soft text-accent-soft-text'
                     : 'text-muted hover:bg-surface-muted'
@@ -385,8 +390,11 @@ function BottomNav() {
             key={item.to}
             to={item.to}
             end={'end' in item && item.end}
+            onTouchStart={() => prefetchRoute(item.to)}
+            onMouseEnter={() => prefetchRoute(item.to)}
+            onFocus={() => prefetchRoute(item.to)}
             className={({ isActive }) =>
-              `flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-2 text-[11px] font-medium ${
+              `flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2.5 text-xs font-medium leading-4 ${
                 isActive ? 'text-accent' : 'text-muted'
               }`
             }
@@ -413,7 +421,7 @@ function PageTransition({ children }: { children: ReactNode }) {
   return (
     <main
       key={location.pathname}
-      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-6"
+      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
     >
       {children}
     </main>
@@ -531,7 +539,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           />
           <aside className="absolute inset-y-0 start-0 w-64 bg-surface shadow-xl">
             <button
-              className="absolute end-3 top-3 rounded-lg p-2 text-muted hover:bg-surface-muted"
+              className="absolute end-2 top-2 flex h-11 w-11 items-center justify-center rounded-xl text-muted hover:bg-surface-muted"
               onClick={() => setMenuOpen(false)}
               aria-label={t.closeMenu}
             >
@@ -543,9 +551,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-surface/90 px-4 py-3 backdrop-blur">
+        <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface/90 px-3 py-2.5 backdrop-blur sm:gap-3 sm:px-4 sm:py-3">
           <button
-            className="shrink-0 rounded-lg p-2 text-muted hover:bg-surface-muted lg:hidden"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-muted lg:hidden"
             onClick={() => setMenuOpen(true)}
             aria-label={t.openMenu}
           >
@@ -556,7 +564,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <select
               value={org.organizationId}
               onChange={(e) => setOrg(e.target.value)}
-              className="min-w-0 max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent"
+              className="min-h-12 min-w-0 max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent"
               aria-label={t.organization}
             >
               {orgs.map((o) => (
@@ -580,10 +588,10 @@ export default function Layout({ children }: { children?: ReactNode }) {
               (aria-label keeps the name), the buttons use compact
               padding, and min-w-0 lets the row shrink instead of
               forcing overflow. Desktop is unchanged. */}
-          <div className="ms-auto flex min-w-0 items-center gap-2">
+          <div className="ms-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
             <button
               onClick={() => setPaletteOpen(true)}
-              className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:px-3"
+              className="hidden min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:flex sm:px-3"
               aria-label={t.quickSearchHint}
             >
               <Search className="h-4 w-4" />
@@ -599,7 +607,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             {!cinema && (
             <button
               onClick={toggleTheme}
-              className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
               aria-label={resolved === 'dark' ? t.lightMode : t.darkMode}
               title={resolved === 'dark' ? t.lightMode : t.darkMode}
             >
@@ -608,7 +616,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             )}
             <button
               onClick={toggle}
-              className="shrink-0 rounded-xl border border-border bg-surface px-2 py-2 text-xs font-medium text-text hover:bg-surface-muted sm:px-3 sm:text-sm"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
             >
               {t.language}
             </button>
@@ -622,7 +630,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <button
               onClick={handleLogout}
               aria-label={t.logout}
-              className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">{t.logout}</span>
@@ -632,7 +640,11 @@ export default function Layout({ children }: { children?: ReactNode }) {
 
         <PageTransition>
           <ErrorBoundary title={t.errorPageTitle}>
-            {children ?? <Outlet />}
+            {/* F1: lazy-route loading shows a skeleton in the content
+                area only — sidebar/header/bottom nav stay mounted. */}
+            <Suspense fallback={<PageSkeleton />}>
+              {children ?? <Outlet />}
+            </Suspense>
           </ErrorBoundary>
         </PageTransition>
       </div>
