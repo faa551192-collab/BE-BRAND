@@ -43,10 +43,16 @@ async def _platform_ctx(
 
 class MoneyOverviewOut(BaseModel):
     mrr_piasters: int
+    # Step 5: explicit split — platform SaaS MRR vs student fees
+    # collected inside orgs (teachers' money, not platform revenue).
+    platform_saas_mrr_piasters: int
+    student_fees_collected_piasters: int
     paid_organizations: int
     trial_organizations: int
     total_organizations: int
     trial_to_paid_conversion_rate: float | None
+    # "ok" | "no_trial_ended_yet" — explains a null rate.
+    trial_to_paid_conversion_status: str
     trial_ended_organizations: int
     converted_organizations: int
     churned_last_30d: int
@@ -80,7 +86,10 @@ class ChurnRow(BaseModel):
 
 
 class FunnelOut(BaseModel):
+    # Cumulative reached counts (monotonic); furthest_stages is the
+    # exclusive distribution. See platform_admin.onboarding_funnel.
     stages: dict[str, int]
+    furthest_stages: dict[str, int]
     total: int
     organizations: list[dict]
 
