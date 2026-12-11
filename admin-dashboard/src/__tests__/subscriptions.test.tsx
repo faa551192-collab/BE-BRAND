@@ -492,6 +492,7 @@ describe('platform page', () => {
     render(<App />)
     await loginAs(user, 'admin@platform.example')
     await screen.findByText('إحصائيات المنصة')
-    expect(screen.getByRole('link', { name: 'المنصة' })).toBeInTheDocument()
+    // Step 5: sidebar + bottom nav both carry the platform item.
+    expect(screen.getAllByRole('link', { name: 'المنصة' }).length).toBeGreaterThan(0)
   })
 })
