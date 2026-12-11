@@ -93,9 +93,10 @@ describe('resolvePhotoUrl', () => {
   })
 
   it('resolves a relative photo path against the API base', () => {
-    const url = resolvePhotoUrl('/students/abc/photo')
-    expect(url).not.toBeNull()
-    expect(url).toContain('/students/abc/photo')
+    // Exact: the /api/v1 prefix must not be dropped (logo-bug class).
+    expect(resolvePhotoUrl('/students/abc/photo')).toBe(
+      'http://localhost:8000/api/v1/students/abc/photo',
+    )
   })
 })
 
