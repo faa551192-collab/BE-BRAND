@@ -40,7 +40,9 @@ import type {
   Page,
   Student,
 } from '../lib/types'
-import { formatEgp } from '../lib/types'
+import { formatEgp, type Organization } from '../lib/types'
+import { formatDate } from '../lib/format'
+import { whatsappUrl } from '../lib/whatsapp'
 import {
   Button,
   Card,
@@ -228,6 +230,28 @@ function scoreColor(percentage: number | null): string {
   return 'bg-rose-500'
 }
 
+/** Step 5: the REAL next session date from the group's weekly
+ * schedule (weekday follows JS getDay: 0=Sunday). Returns the
+ * soonest upcoming occurrence across my groups, or null when no
+ * group has a structured schedule yet. */
+function nextSession(groups: Group[]): { date: Date; group: Group; start: string } | null {
+  const now = new Date()
+  let best: { date: Date; group: Group; start: string } | null = null
+  for (const g of groups) {
+    for (const sch of g.schedules ?? []) {
+      const [h, m] = sch.start_time.split(':').map(Number)
+      for (let add = 0; add < 8; add++) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h || 0, m || 0)
+        if (d.getDay() === sch.weekday && d.getTime() > now.getTime()) {
+          if (!best || d.getTime() < best.date.getTime()) best = { date: d, group: g, start: sch.start_time }
+          break
+        }
+      }
+    }
+  }
+  return best
+}
+
 /**
  * Student home (Phase 12, redesigned): the student's own world, not an
  * admin table. Everything comes from the real API, scoped by the
@@ -276,6 +300,8 @@ export default function StudentHome() {
   const [speakingError, setSpeakingError] = useState<string | null>(null)
   const [speakingSuccess, setSpeakingSuccess] = useState<string | null>(null)
   const [board, setBoard] = useState<Leaderboard | null>(null)
+  const [orgPhone, setOrgPhone] = useState<string | null>(null)
+  const [openResult, setOpenResult] = useState<string | null>(null)
 
   const orgId = org?.organizationId
 
@@ -391,6 +417,14 @@ export default function StudentHome() {
       } catch {
         setBoard(null)
       }
+      // Org WhatsApp for how-to-pay — the REAL org number only;
+      // never a placeholder. Best-effort: no number, no button.
+      try {
+        const orgData = await api<Organization>(`/organizations/${orgId}`)
+        setOrgPhone(orgData.phone ?? null)
+      } catch {
+        setOrgPhone(null)
+      }
       const mySummary = sum.items.find((s) => s.student_id === student.id)
       setAverage(mySummary?.average_percentage ?? null)
       // Attendance summary for my own row (rate is a 0..1 fraction).
@@ -504,6 +538,14 @@ export default function StudentHome() {
   const milestoneTarget = average !== null && average >= 85 ? 100 : 85
   const milestoneProgress =
     average === null ? null : Math.min(100, Math.round((average / milestoneTarget) * 100))
+  const upcoming = nextSession(groups)
+  const payWa =
+    feesBalance > 0 && orgPhone
+      ? whatsappUrl(
+          orgPhone,
+          fmt(t.payWhatsappMsgStudent, { name: me.full_name, amount: formatEgp(feesBalance, lang) }),
+        )
+      : null
 
   return (
     <div className="space-y-6">
@@ -529,14 +571,29 @@ export default function StudentHome() {
                   ? fmt(t[streak === 1 ? 'streakDaysOne' : 'streakDaysOther'], { count: streak })
                   : t.startStreak}
               </p>
+              {board?.me && (
+                <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-sm font-extrabold text-amber-300">
+                  <Star className="h-4 w-4" />
+                  {t.myPoints}: {board.me.points} {t.pointsUnit}
+                  {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
+                </p>
+              )}
+              <div className="mt-5 flex flex-wrap gap-2">
               {lessons.length > 0 && (
-                <Link to={`/watch/${lessons[0].id}`} className="mt-5 inline-block">
+                <Link to={`/watch/${lessons[0].id}`} className="inline-block">
                   <span className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-accent px-6 py-3 text-base font-extrabold text-white shadow-lg shadow-red-900/40 transition hover:bg-accent-strong">
                     <PlayCircle className="h-5 w-5" />
                     {t.startFirstLesson}
                   </span>
                 </Link>
               )}
+                <Link to="/calendar" className="inline-block">
+                  <span className="inline-flex min-h-12 items-center gap-2 rounded-2xl border border-white/15 bg-white/5 px-6 py-3 text-base font-extrabold text-white transition hover:bg-white/10">
+                    <CalendarCheck className="h-5 w-5" />
+                    {t.calendar}
+                  </span>
+                </Link>
+              </div>
             </div>
             <div className="flex flex-col items-center gap-3">
               <div className="animate-pop flex items-center gap-3 rounded-3xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
@@ -558,6 +615,26 @@ export default function StudentHome() {
           </div>
         </div>
       </div>
+
+      {/* Step 5: next session with a REAL date + calendar link. */}
+      <Card className="animate-fade-up flex flex-wrap items-center gap-3 p-5" style={{ animationDelay: '40ms' }}>
+        <CalendarCheck className="h-8 w-8 shrink-0 text-accent" />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-extrabold text-text">
+            {t.nextSessionTitle}
+          </h2>
+          <p className="text-sm text-muted">
+            {upcoming
+              ? `${upcoming.group.name} · ${upcoming.date.toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { weekday: 'long' })} ${formatDate(upcoming.date.toISOString(), lang)} · ${upcoming.start.slice(0, 5)}`
+              : groups[0]?.schedule_note
+                ? groups[0].schedule_note
+                : t.noScheduleYetStudent}
+          </p>
+        </div>
+        <Link to="/calendar">
+          <Button variant="secondary">{t.calendar}</Button>
+        </Link>
+      </Card>
 
       {/* Achievements: earned from real data only */}
       <section className="animate-fade-up" style={{ animationDelay: '60ms' }} aria-label={t.achievements}>
@@ -652,7 +729,7 @@ export default function StudentHome() {
                   <div className="min-w-0">
                     <p className="truncate font-bold text-text">{g.name}</p>
                     <p className="mt-0.5 text-xs text-muted">
-                      {g.grade_level}
+                      {g.grade_level === 'prep1' ? t.gradePrep1 : g.grade_level === 'prep2' ? t.gradePrep2 : g.grade_level === 'prep3' ? t.gradePrep3 : g.grade_level}
                       {g.schedule_note ? ` · ${g.schedule_note}` : ''}
                     </p>
                   </div>
@@ -682,13 +759,32 @@ export default function StudentHome() {
             <ul className="space-y-4">
               {results.map((r) => (
                 <li key={r.id}>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="font-medium text-text">{r.exam_date ?? ''}</span>
-                    <span className="font-bold text-text ltr" dir="ltr">
-                      {r.marks} / {r.total_marks}
-                      {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 text-start text-sm"
+                    aria-expanded={openResult === r.id}
+                    onClick={() => setOpenResult(openResult === r.id ? null : r.id)}
+                  >
+                    <span className="min-w-0 font-medium text-text">
+                      {myExams.find((e) => e.id === r.exam_id)?.title ??
+                        (r.exam_date ? formatDate(r.exam_date, lang) : t.myLatestGrades)}
                     </span>
-                  </div>
+                    <span className="shrink-0 font-bold text-text">
+                      <bdi dir="ltr">
+                        {r.marks} / {r.total_marks}
+                        {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                      </bdi>
+                    </span>
+                  </button>
+                  {openResult === r.id && (
+                    <p className="mt-1 text-xs text-muted">
+                      {r.exam_date ? `${formatDate(r.exam_date, lang)} · ` : ''}
+                      {t.averageLabel}:{' '}
+                      <bdi dir="ltr">{r.percentage !== null ? `${r.percentage}%` : '—'}</bdi>
+                      {' · '}
+                      {r.marks} / {r.total_marks}
+                    </p>
+                  )}
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-surface-muted">
                     <div
                       className={`h-full rounded-full ${scoreColor(r.percentage)}`}
@@ -1059,14 +1155,34 @@ export default function StudentHome() {
                 <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                   <span className="text-text">
                     {f.description ?? t.feeFallback}
-                    {f.due_date ? ` · ${fmt(t.feeDue, { date: f.due_date })}` : ''}
+                    {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                   </span>
-                  <span className="font-bold text-text ltr" dir="ltr">
+                  <span className="font-bold text-text">
                     {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
                   </span>
                 </li>
               ))}
             </ul>
+            {feesBalance > 0 && (
+              <div className="mt-4 rounded-2xl border border-border bg-surface-muted p-4">
+                <p className="font-bold text-text">
+                  {t.howToPayTitle}
+                </p>
+                <p className="mt-1 text-sm text-muted">
+                  {fmt(t.howToPayBodyStudent, { amount: formatEgp(feesBalance, lang) })}
+                </p>
+                {payWa && (
+                  <a
+                    href={payWa}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-flex items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                  >
+                    {t.payViaWhatsappStudent}
+                  </a>
+                )}
+              </div>
+            )}
             {payments.length > 0 && (
               <div className="mt-4 border-t border-border pt-4">
                 <h3 className="mb-2 text-sm font-bold text-text">{t.myPaymentsTitle}</h3>
