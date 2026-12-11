@@ -90,6 +90,29 @@ class Organization(Base, BaseMixin):
             "price_prep3_piasters IS NULL OR price_prep3_piasters > 0",
             name="ck_organizations_price_prep3_positive",
         ),
+        # Phase 22B (white label): identity columns. Colors are
+        # #RRGGBB hex; login_theme 'cinematic' is reserved for the
+        # platform's own brand org (enforced in the service, not
+        # here — the CHECK only bounds the value set).
+        CheckConstraint(
+            "login_theme IN ('branded', 'lamp', 'cinematic')",
+            name="ck_organizations_login_theme_valid",
+        ),
+        CheckConstraint(
+            "theme_preset IS NULL OR theme_preset IN "
+            "('be-brand', 'heritage', 'ocean', 'sunset', 'custom')",
+            name="ck_organizations_theme_preset_valid",
+        ),
+        CheckConstraint(
+            "primary_color IS NULL OR primary_color ~ "
+            "'^#[0-9a-fA-F]{6}$'",
+            name="ck_organizations_primary_color_hex",
+        ),
+        CheckConstraint(
+            "accent_color IS NULL OR accent_color ~ "
+            "'^#[0-9a-fA-F]{6}$'",
+            name="ck_organizations_accent_color_hex",
+        ),
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -127,6 +150,45 @@ class Organization(Base, BaseMixin):
     )
     leaderboard_top_only: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
+    )
+    # Phase 22B (white label — per-org identity, owner-approved
+    # Dec 10): the org's own brand inside the app. logo_url is a
+    # hosted image link the teacher pastes (durable);
+    # logo_upload_path is an optional file uploaded to the
+    # container's ephemeral disk (vanishes on redeploy — the UI
+    # says so; see app/white_label.py). Colors are #RRGGBB hex.
+    # login_theme: 'branded' (org colors + logo) or 'lamp'
+    # (pull-lamp login); 'cinematic' is reserved for the
+    # platform's own brand org (is_brand_org) and rejected for
+    # every other org. theme_preset names the one-click preset
+    # the colors came from ('custom' when hand-edited).
+    # landing_public lets the super admin hide an abusive org's
+    # public page. public_links holds the teacher's public
+    # contact links (whatsapp/facebook/youtube/telegram/phone/
+    # location) for the public landing page.
+    logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    logo_upload_path: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    primary_color: Mapped[str | None] = mapped_column(Text, nullable=True)
+    accent_color: Mapped[str | None] = mapped_column(Text, nullable=True)
+    welcome_line: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signature_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signature_name: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    login_theme: Mapped[str] = mapped_column(
+        Text, nullable=False, default="branded", server_default="branded"
+    )
+    theme_preset: Mapped[str | None] = mapped_column(Text, nullable=True)
+    landing_public: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    is_brand_org: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    public_links: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
     )
 
 
@@ -1336,6 +1398,79 @@ class AuditLog(Base, CreatedOnlyMixin):
     # Never contains passwords or tokens.
     details: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
+
+class SupportTicket(Base, BaseMixin):
+    """One support request in the SUPER_ADMIN inbox (Phase 22A —
+    Super Admin command center, POST_PUSH_PLAN §20).
+
+    A TENANT row (organization_id): Phase 15 RLS tenant-isolation
+    policy + FORCE, listed in tests/test_rls.py TENANT_TABLES.
+    SUPER_ADMIN-only — no org-member endpoint exists, so an org can
+    never read another org's tickets even if RLS were bypassed.
+    Status: open / in_progress / resolved. `note` is the admin's
+    working note, not the requester's message (requests arrive
+    outside the app — WhatsApp/phone — and the admin logs them here).
+    """
+
+    __tablename__ = "support_tickets"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_support_tickets_id_org"
+        ),
+        CheckConstraint(
+            "status IN ('open', 'in_progress', 'resolved')",
+            name="ck_support_tickets_status_allowed",
+        ),
+        Index(
+            "ix_support_tickets_org_status", "organization_id", "status"
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="open"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+
+
+class PlatformAnnouncement(Base, BaseMixin):
+    """A broadcast message from the SUPER_ADMIN to ALL organizations
+    (Phase 22A). Platform-wide: NO organization_id, NO tenant rows —
+    so (like subscription_plans) it is exempt from Phase 15 RLS and
+    from tests/test_rls.py TENANT_TABLES; the only gate is backend
+    RBAC (require_super_admin on every endpoint that touches it).
+    `is_active = false` retracts it; rows are never deleted, so the
+    history of what was announced stays auditable."""
+
+    __tablename__ = "platform_announcements"
+    __table_args__ = (
+        CheckConstraint(
+            "audience IN ('all')",
+            name="ck_announcements_audience_allowed",
+        ),
+    )
+
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # 'all' today — the only audience the command center supports.
+    # Kept as a column (not hardcoded) so a per-org audience can be
+    # added later without a schema change.
+    audience: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="all"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
     )
 
 
