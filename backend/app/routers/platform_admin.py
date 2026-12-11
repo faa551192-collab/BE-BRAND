@@ -15,7 +15,7 @@ of the same audit-log source of truth).
 import uuid
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import platform_admin as service
@@ -199,9 +199,9 @@ class OrgPricingSetRequest(BaseModel):
     # EGP at the boundary is the FRONTEND's job (it sends piasters);
     # this schema takes integer piasters per grade, None clears the
     # override back to the platform default.
-    prep1_piasters: int | None = None
-    prep2_piasters: int | None = None
-    prep3_piasters: int | None = None
+    prep1_piasters: StrictInt | None = None
+    prep2_piasters: StrictInt | None = None
+    prep3_piasters: StrictInt | None = None
 
 
 class SystemHealthOut(BaseModel):
