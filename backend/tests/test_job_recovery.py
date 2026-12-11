@@ -111,13 +111,15 @@ def test_worker_settings_poll_delay_and_timeouts():
         "import_students_job": 300,
         "export_group_report_job": 300,
         "deliver_notification_job": 120,
+        "surface_scheduled_message_job": 120,  # Phase 23B
     }
     by_name = {f.name: f for f in WorkerSettings.functions}
     assert set(by_name) == set(JOB_TIMEOUTS)
     for name, timeout in JOB_TIMEOUTS.items():
         assert by_name[name].timeout_s == timeout
-    # The reaper cron runs every 5 minutes.
-    assert len(WorkerSettings.cron_jobs) == 2
+    # WhatsApp delivery + reaper + Phase 23B scheduled-message sweep
+    # + pre-session alerts (the last three every 5 minutes).
+    assert len(WorkerSettings.cron_jobs) == 4
 
 
 async def test_run_job_sets_lease_and_heartbeat_renews_it(
