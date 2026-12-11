@@ -139,7 +139,8 @@ async def voice_audio(voice_id: uuid.UUID,
     row = await svc.get_voice_audio(session, user=user, organization_id=organization_id,
                                     voice_id=voice_id)
     return Response(content=row.audio, media_type=row.mime_type,
-                    headers={"Cache-Control": "private, no-store"})
+                    headers={"Cache-Control": "private, no-store",
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/support", status_code=201)
