@@ -726,6 +726,11 @@ export interface PlatformStats {
  * EGP only at the display boundary (formatEgp). */
 export interface MoneyOverview {
   mrr_piasters: number
+  // Step 5 money clarity (backend platform_admin): explicit names so
+  // platform SaaS revenue is never confused with student fees.
+  platform_saas_mrr_piasters?: number
+  student_fees_collected_piasters?: number
+  trial_to_paid_conversion_status?: 'ok' | 'no_trial_ended_yet' | string
   paid_organizations: number
   trial_organizations: number
   total_organizations: number
