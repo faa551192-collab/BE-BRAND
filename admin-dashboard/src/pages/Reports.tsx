@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FileText, GraduationCap, ScrollText, Users, Wallet } from 'lucide-react'
+import { FileText, GraduationCap, Printer, Scale, ScrollText, TriangleAlert, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import type {
+  AtRiskStudent,
   AuditLogEntry,
   Group,
+  GroupCompareRow,
   GroupReport,
   Page,
   Student,
@@ -14,6 +16,7 @@ import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { fmt, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
+import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
 
 /**
  * Reports page (Phase 13): student reports, group reports, and the
@@ -24,7 +27,7 @@ import { formatDateTime } from '../lib/format'
  * and the finance section appears only for callers who may see that
  * money (OWNER/ADMIN, or the student/parent themself).
  */
-type Tab = 'student' | 'group' | 'audit'
+type Tab = 'student' | 'group' | 'compare' | 'at-risk' | 'audit'
 
 function pct(rate: number | null): string {
   if (rate === null) return '—'
@@ -41,6 +44,9 @@ export default function Reports() {
   const [selectedGroup, setSelectedGroup] = useState('')
   const [studentReport, setStudentReport] = useState<StudentReport | null>(null)
   const [groupReport, setGroupReport] = useState<GroupReport | null>(null)
+  const [compareRows, setCompareRows] = useState<GroupCompareRow[] | null>(null)
+  const [atRiskRows, setAtRiskRows] = useState<AtRiskStudent[] | null>(null)
+  const [showPrint, setShowPrint] = useState(false)
   const [audit, setAudit] = useState<AuditLogEntry[]>([])
   const [auditTotal, setAuditTotal] = useState(0)
   const [actionFilter, setActionFilter] = useState('')
@@ -115,6 +121,38 @@ export default function Reports() {
     }
   }, [orgId, selectedGroup])
 
+  const loadCompare = useCallback(async () => {
+    if (!orgId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const rows = await api<GroupCompareRow[]>(
+        `/reports/groups/compare${qs({ organization_id: orgId })}`,
+      )
+      setCompareRows(rows)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setLoading(false)
+    }
+  }, [orgId])
+
+  const loadAtRisk = useCallback(async () => {
+    if (!orgId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const rows = await api<AtRiskStudent[]>(
+        `/reports/at-risk${qs({ organization_id: orgId })}`,
+      )
+      setAtRiskRows(rows)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setLoading(false)
+    }
+  }, [orgId])
+
   const loadAudit = useCallback(async () => {
     if (!orgId) return
     setLoading(true)
@@ -135,14 +173,16 @@ export default function Reports() {
   useEffect(() => {
     if (tab === 'student' && selectedStudent) void loadStudentReport()
     if (tab === 'group' && selectedGroup) void loadGroupReport()
+    if (tab === 'compare') void loadCompare()
+    if (tab === 'at-risk') void loadAtRisk()
     if (tab === 'audit') void loadAudit()
-  }, [tab, selectedStudent, selectedGroup, loadStudentReport, loadGroupReport, loadAudit])
+  }, [tab, selectedStudent, selectedGroup, loadStudentReport, loadGroupReport, loadCompare, loadAtRisk, loadAudit])
 
   if (!orgId) {
     return <PageHeader title={t.reports} subtitle={t.noOrganization} />
   }
 
-  if (loading && !studentReport && !groupReport && audit.length === 0) {
+  if (loading && !studentReport && !groupReport && audit.length === 0 && !compareRows && !atRiskRows) {
     return <Spinner />
   }
   if (error) return <ErrorBox message={error} onRetry={() => void loadPickers()} />
@@ -157,6 +197,16 @@ export default function Reports() {
         {!isStudent && !isParent && (
           <Button variant={tab === 'group' ? 'primary' : 'secondary'} onClick={() => setTab('group')}>
             <Users className="h-4 w-4" /> {t.groupReport}
+          </Button>
+        )}
+        {!isStudent && !isParent && (
+          <Button variant={tab === 'compare' ? 'primary' : 'secondary'} onClick={() => setTab('compare')}>
+            <Scale className="h-4 w-4" /> {t.compareTab}
+          </Button>
+        )}
+        {!isStudent && !isParent && (
+          <Button variant={tab === 'at-risk' ? 'primary' : 'secondary'} onClick={() => setTab('at-risk')}>
+            <TriangleAlert className="h-4 w-4" /> {t.atRiskTab}
           </Button>
         )}
         {canManageOrg && (
@@ -185,13 +235,29 @@ export default function Reports() {
             ))}
           </select>
           {studentReport ? (
-            <StudentReportView report={studentReport} />
+            <StudentReportView report={studentReport} onPrint={() => setShowPrint(true)} />
           ) : (
             <Card className="p-5">
               <EmptyState message={t.pickStudent} />
             </Card>
           )}
         </div>
+      )}
+
+      {tab === 'compare' && (
+        <CompareView rows={compareRows} />
+      )}
+
+      {tab === 'at-risk' && (
+        <AtRiskView rows={atRiskRows} />
+      )}
+
+      {showPrint && studentReport && (
+        <StudentReportPrintDialog
+          report={studentReport}
+          orgName={null}
+          onClose={() => setShowPrint(false)}
+        />
       )}
 
       {tab === 'group' && (
@@ -265,12 +331,17 @@ export default function Reports() {
   )
 }
 
-function StudentReportView({ report }: { report: StudentReport }) {
+function StudentReportView({ report, onPrint }: { report: StudentReport; onPrint: () => void }) {
   const { t, lang } = useLang()
   const a = report.attendance
   const g = report.grades
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={onPrint}>
+          <Printer className="h-4 w-4" /> {t.printGradeCard}
+        </Button>
+      </div>
       <Card className="p-5">
         <h2 className="text-lg font-extrabold text-text">{report.student.full_name}</h2>
         <p className="text-sm text-muted">
@@ -420,5 +491,113 @@ function GroupReportView({ report }: { report: GroupReport }) {
         )}
       </Card>
     </div>
+  )
+}
+
+/**
+ * Phase 21B: group-vs-group comparison — attendance rate, average
+ * grade, and money (expected / collected / remaining) side by side.
+ * Money is OWNER/ADMIN only (the backend returns finance: null
+ * for teachers).
+ */
+function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
+  const { t, lang } = useLang()
+  if (!rows) return <Spinner />
+  if (rows.length === 0) {
+    return (
+      <Card className="p-5">
+        <EmptyState message={t.empty} />
+      </Card>
+    )
+  }
+  return (
+    <Card className="p-5">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border text-start text-muted">
+              <th className="py-2 pe-2 text-start font-medium">{t.tableGroup}</th>
+              <th className="py-2 pe-2 text-start font-medium">{t.compareAttendance}</th>
+              <th className="py-2 pe-2 text-start font-medium">{t.compareAverage}</th>
+              <th className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
+              <th className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
+              <th className="py-2 text-start font-medium">{t.remainingMoney}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.group_id} className="border-b border-border">
+                <td className="py-2 pe-2 font-medium text-text">
+                  {row.group_name} · {row.grade_level}
+                  <span className="block text-xs font-normal text-muted">
+                    {fmt(row.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: row.student_count })}
+                  </span>
+                </td>
+                <td className="py-2 pe-2 text-text ltr" dir="ltr">
+                  {row.attendance_rate_pct === null ? '—' : `${row.attendance_rate_pct}%`}
+                </td>
+                <td className="py-2 pe-2 text-text ltr" dir="ltr">
+                  {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
+                </td>
+                <td className="py-2 pe-2 text-muted ltr" dir="ltr">
+                  {row.finance ? formatEgp(row.finance.total_fees, lang) : '—'}
+                </td>
+                <td className="py-2 pe-2 font-medium text-emerald-700 ltr" dir="ltr">
+                  {row.finance ? formatEgp(row.finance.total_paid, lang) : '—'}
+                </td>
+                <td className="py-2 font-medium text-rose-700 ltr" dir="ltr">
+                  {row.finance ? formatEgp(row.finance.total_outstanding, lang) : '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
+}
+
+/**
+ * Phase 21B: at-risk students — attendance below 75% and/or grade
+ * average below 50% (the thresholds are backend constants, shared
+ * with the frontend in lib/types.ts). Each row shows the reason.
+ */
+function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
+  const { t } = useLang()
+  if (!rows) return <Spinner />
+  if (rows.length === 0) {
+    return (
+      <Card className="p-5">
+        <EmptyState message={t.atRiskEmpty} />
+      </Card>
+    )
+  }
+  return (
+    <Card className="p-5">
+      <ul className="divide-y divide-border">
+        {rows.map((row) => (
+          <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+            <span>
+              <span className="font-medium text-text">{row.full_name ?? '—'}</span>
+              <span className="text-muted"> · {row.grade_level}</span>
+            </span>
+            <span className="flex flex-wrap gap-1.5">
+              {row.reasons.includes('low_attendance') && (
+                <span className="rounded-full bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-400">
+                  {t.atRiskLowAttendance} ·{' '}
+                  {row.attendance_rate === null ? '—' : `${Math.round(row.attendance_rate * 100)}%`}
+                </span>
+              )}
+              {row.reasons.includes('low_grades') && (
+                <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-400">
+                  {t.atRiskLowGrades} ·{' '}
+                  {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
+                </span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   )
 }
