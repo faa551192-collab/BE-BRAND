@@ -882,6 +882,7 @@ async def list_org_subscriptions(
                 "plan_slug": plan.slug,
                 "trial_ends_at": sub.trial_ends_at,
                 "students_count": students,
+                "landing_public": org.landing_public,
                 "created_at": org.created_at,
             }
         )
