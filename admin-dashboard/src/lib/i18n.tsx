@@ -1089,7 +1089,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     offlineSynced: 'اتزامن الحضور اللي كان مستني',
     offlinePending: '{count} تسجيل حضور مستني المزامنة',
     pushTitle: 'إشعارات التليفون',
-    pushOff: 'الإشعارات الفورية لسه مش مفعّلة على السيرفر (محتاجة مفاتيح VAPID من الإدارة). الإشعارات جوّه التطبيق شغالة عادي.',
+    pushOff: 'إشعارات المتصفح غير مفعلة بعد — الإشعارات داخل التطبيق شغالة عادي.',
     pushEnable: 'فعّل الإشعارات',
     pushEnabled: 'الإشعارات مفعّلة على الجهاز ده',
     pushUnsupported: 'المتصفح ده مش بيدعم الإشعارات الفورية',
@@ -1159,6 +1159,114 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     cheatingIdentical: 'إجابات متطابقة مع: {peers}',
     cheatingSameDevice: 'نفس الجهاز مع: {peers}',
     cheatingCheckBtn: 'فحص إشارات الغش',
+    // Step 5 (shell/leaks): role labels, subtitles, login, profile,
+    // and labels for raw backend values (prep3/partial/starter/…).
+    appSubtitleStudent: 'صفحتك في Be Brand',
+    appSubtitleParent: 'متابعة أولادك في Be Brand',
+    appSubtitleTeacher: 'مساحة عمل المدرس',
+    appSubtitlePlatform: 'إدارة المنصة',
+    roleSuperAdmin: 'مدير المنصة',
+    roleOrganizationOwner: 'صاحب المنظمة',
+    roleAdmin: 'أدمن',
+    roleTeacher: 'مدرس',
+    roleAssistant: 'مساعد',
+    roleStudent: 'طالب',
+    roleParent: 'ولي أمر',
+    loginWelcomeSubtitle: 'أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك',
+    showPassword: 'إظهار كلمة المرور',
+    hidePassword: 'إخفاء كلمة المرور',
+    forgotPassword: 'نسيت كلمة المرور؟',
+    forgotPasswordHint: 'إعادة تعيين كلمة المرور برسالة واتساب لسه مش مفعّلة. كلّم المدرس أو إدارة المركز على واتساب وهيبعتولك كلمة مرور جديدة.',
+    forgotPasswordWhatsapp: 'كلّم المدرس على واتساب',
+    forgotPasswordNoNumber: 'تواصل مع المدرس أو إدارة المركز مباشرة لاستعادة حسابك.',
+    invalidCredentials: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+    studentNoCodeYet: 'الطالب ده لسه مالوش كود. عيّن له كود الأول.',
+    noPermissionOrg: 'مالكش صلاحية على المنظمة دي.',
+    videoMissing: 'ملف الفيديو مش موجود على السيرفر.',
+    videoUnavailable: 'الفيديو ده مش متاح حاليًا.',
+    chooseFile: 'اختر ملفًا',
+    noFileChosen: 'لم يتم اختيار ملف',
+    planStarter: 'الباقة الأساسية',
+    planGrowth: 'باقة النمو',
+    planPro: 'الباقة الاحترافية',
+    paymentCash: 'نقدي',
+    paymentTransfer: 'تحويل',
+    paymentOther: 'أخرى',
+    paymentManual: 'يدوي',
+    examQuizNumber: 'اختبار قصير {n}',
+    demoLessonTitle: 'درس تجريبي',
+    revisionMonthFeeTitle: 'رسوم شهر المراجعة',
+    profile: 'حسابي',
+    profileTitle: 'حسابي',
+    profileName: 'الاسم',
+    profileEmail: 'البريد الإلكتروني',
+    profileRole: 'الدور',
+    profileOrganization: 'المنظمة',
+    profilePasswordNote: 'تغيير كلمة المرور من هنا لسه مش متاح. لو عايز تغيّرها أو نسيتها، كلّم المدرس أو إدارة المركز على واتساب.',
+    profileContactTeacher: 'كلّم المدرس على واتساب',
+    feesRemainingLabel: 'المتبقي',
+    // Step 5 integration: strings extracted from pages (were inline
+    // lang ternaries with TODO(i18n) markers).
+    calendarTodaySuffix: ' · اليوم',
+    substituteFrom: 'من',
+    substituteTo: 'إلى',
+    whatsappOptInWarning: 'ولي الأمر لم يوافق على رسائل واتساب بعد — الرقم موجود، راجع الموافقة قبل الإرسال',
+    nextSessionTitle: 'الحصة الجاية',
+    noScheduleYetParent: 'لسه مفيش حصص جاية مسجلة في التقويم.',
+    noScheduleYetStudent: 'لسه مفيش مواعيد حصص مسجلة — اسأل المستر عن موعد حصتك.',
+    howToPayTitle: 'إزاي تدفع المتبقي؟',
+    howToPayBodyParent: 'المتبقي {amount}. ادفع في السنتر، أو كلّم المستر على واتساب وهو هيقولك طريقة الدفع.',
+    howToPayBodyStudent: 'المتبقي عليك {amount}. ادفع في السنتر، أو كلّم المستر على واتساب وهو هيقولك طريقة الدفع.',
+    payViaWhatsapp: 'كلّم المستر على واتساب',
+    payViaWhatsappStudent: 'كلّم المستر على واتساب',
+    payWhatsappMsgParent: 'أهلاً، أنا ولي أمر {name}. عايز أدفع المتبقي ({amount}). أدفع إزاي؟',
+    payWhatsappMsgStudent: 'أهلاً، أنا {name}. عايز أدفع المتبقي عليّا ({amount}). أدفع إزاي؟',
+    importPanelBody: 'ارفع ملف Excel أو CSV فيه صف لكل طالب. الأعمدة المطلوبة: full_name (الاسم) و grade_level (prep1 أو prep2 أو prep3). اختياري: phone و parent_phone و notes. لو فيه صف غلط، الملف كله بيترفض ومفيش طالب بيتدخل.',
+    importingNow: 'جاري الاستيراد…',
+    importChooseFile: 'اختر الملف',
+    importTemplate: 'نزّل قالب جاهز (CSV)',
+    videoBrokenTitle: 'الفيديو مش شغال دلوقتي',
+    videoBrokenBody: 'ممكن يكون الملف ناقص على السيرفر أو الرابط انتهى. جرّب تاني، ولو لسه مش شغال بلّغ المستر.',
+    videoBrokenEmpty: 'الفيديو ده مش شغال دلوقتي — ممكن يكون الملف ناقص على السيرفر. جرّب تاني، ولو لسه مش شغال بلّغ المستر.',
+    providerManual: 'دفع يدوي',
+    providerPaymob: 'Paymob',
+    studentFeesCollectedLabel: 'رسوم طلاب مُحصَّلة داخل المنظمات',
+    studentFeesCollectedHint: 'فلوس المدرسين من طلابهم — ليست إيراد المنصة',
+    orgPublicPageColumn: 'الصفحة العامة',
+    orgPublicPageToggleTitle: 'إظهار/إخفاء صفحة المنظمة العامة',
+    noOrgMatchesSearch: 'لا توجد منظمة مطابقة لبحثك — جرّب كلمة أخرى أو امسح البحث.',
+    editPrice: 'تعديل السعر',
+    platformRevenueHint: 'إيراد المنصة من اشتراكات المدرسين — مش رسوم الطلاب داخل المنظمات.',
+    conversionNoTrialsYet: 'لا توجد تجارب منتهية بعد',
+    conversionOfEnded: '{converted} من {ended} تجربة منتهية',
+    confirmWarnOrg: 'متأكد؟ سيتم تحذير منظمة «{name}» بالسبب: {reason}',
+    confirmSuspendOrg: 'متأكد؟ سيتم إيقاف منظمة «{name}» بالسبب: {reason}',
+    confirmWarnButton: 'تأكيد التحذير',
+    confirmSuspendButton: 'تأكيد الإيقاف',
+    confirmPublishAnnouncement: 'متأكد؟ الإعلان ده هيوصل لكل المنظمات على المنصة.',
+    confirmPublishButton: 'تأكيد النشر لكل المنظمات',
+    publishToAllOrgs: 'نشر لكل المنظمات',
+    auditEventTime: 'وقت الحدث',
+    noAuditMatchesSearch: 'لا توجد أحداث مطابقة لبحثك — جرّب كلمة أخرى أو امسح البحث.',
+    auditActionAuthLogin: 'تسجيل دخول',
+    auditActionAuthLogout: 'تسجيل خروج',
+    auditActionAuthLoginFailed: 'محاولة دخول فاشلة',
+    auditActionAuthRegister: 'إنشاء حساب',
+    auditActionOrganizationCreated: 'إنشاء منظمة',
+    auditActionOrganizationUpdated: 'تعديل منظمة',
+    auditActionOrganizationWarned: 'تحذير منظمة',
+    auditActionOrganizationSuspended: 'إيقاف منظمة',
+    auditActionSubscriptionCreated: 'إنشاء اشتراك',
+    auditActionSubscriptionUpdated: 'تعديل اشتراك',
+    auditActionPlanCreated: 'إنشاء خطة',
+    auditActionPlanUpdated: 'تعديل خطة',
+    auditActionAnnouncementCreated: 'نشر إعلان',
+    auditActionAnnouncementRetracted: 'سحب إعلان',
+    auditActionStudentCreated: 'إضافة طالب',
+    auditActionStudentImported: 'استيراد طلاب',
+    auditActionPaymentRecorded: 'تسجيل دفعة',
+    auditActionSupportGrantCreated: 'منح صلاحية دعم',
+    auditActionSupportTicketCreated: 'فتح تذكرة دعم',
   },
   en: {
     appName: 'Be Brand',
@@ -2224,7 +2332,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     offlineSynced: 'Pending attendance synced',
     offlinePending: '{count} attendance record(s) waiting to sync',
     pushTitle: 'Phone notifications',
-    pushOff: 'Push notifications are not enabled on the server yet (needs VAPID keys from the platform owner). In-app notifications still work.',
+    pushOff: 'Browser notifications are not enabled yet — in-app notifications still work.',
     pushEnable: 'Enable notifications',
     pushEnabled: 'Notifications enabled on this device',
     pushUnsupported: 'This browser does not support push notifications',
@@ -2294,6 +2402,114 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     cheatingIdentical: 'Identical answers to: {peers}',
     cheatingSameDevice: 'Same device as: {peers}',
     cheatingCheckBtn: 'Check cheating signals',
+    // Step 5 (shell/leaks): role labels, subtitles, login, profile,
+    // and labels for raw backend values (prep3/partial/starter/…).
+    appSubtitleStudent: 'Your Be Brand page',
+    appSubtitleParent: 'Follow your children on Be Brand',
+    appSubtitleTeacher: 'Teacher workspace',
+    appSubtitlePlatform: 'Platform administration',
+    roleSuperAdmin: 'Platform admin',
+    roleOrganizationOwner: 'Organization owner',
+    roleAdmin: 'Admin',
+    roleTeacher: 'Teacher',
+    roleAssistant: 'Assistant',
+    roleStudent: 'Student',
+    roleParent: 'Parent',
+    loginWelcomeSubtitle: 'Welcome — sign in to follow your lessons and grades',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    forgotPassword: 'Forgot your password?',
+    forgotPasswordHint: 'Password reset by WhatsApp message is not enabled yet. Message your teacher or the center on WhatsApp and they will send you a new password.',
+    forgotPasswordWhatsapp: 'Message your teacher on WhatsApp',
+    forgotPasswordNoNumber: 'Contact your teacher or the center directly to recover your account.',
+    invalidCredentials: 'Invalid email or password.',
+    studentNoCodeYet: 'This student has no code yet. Assign a code first.',
+    noPermissionOrg: 'You do not have permission for this organization.',
+    videoMissing: 'The video file is missing on the server.',
+    videoUnavailable: 'This video is not available right now.',
+    chooseFile: 'Choose file',
+    noFileChosen: 'No file chosen',
+    planStarter: 'Starter plan',
+    planGrowth: 'Growth plan',
+    planPro: 'Pro plan',
+    paymentCash: 'Cash',
+    paymentTransfer: 'Transfer',
+    paymentOther: 'Other',
+    paymentManual: 'Manual',
+    examQuizNumber: 'Quiz {n}',
+    demoLessonTitle: 'Demo lesson',
+    revisionMonthFeeTitle: 'Revision month fee',
+    profile: 'My account',
+    profileTitle: 'My account',
+    profileName: 'Name',
+    profileEmail: 'Email',
+    profileRole: 'Role',
+    profileOrganization: 'Organization',
+    profilePasswordNote: 'Changing your password here is not available yet. To change it, or if you forgot it, message your teacher or the center on WhatsApp.',
+    profileContactTeacher: 'Message your teacher on WhatsApp',
+    feesRemainingLabel: 'Remaining',
+    // Step 5 integration: strings extracted from pages (were inline
+    // lang ternaries with TODO(i18n) markers).
+    calendarTodaySuffix: ' · Today',
+    substituteFrom: 'From',
+    substituteTo: 'To',
+    whatsappOptInWarning: 'Parent has not opted in to WhatsApp yet — number exists, check consent before sending',
+    nextSessionTitle: 'Next session',
+    noScheduleYetParent: 'No upcoming sessions recorded in the calendar yet.',
+    noScheduleYetStudent: 'No session schedule recorded yet — ask your teacher.',
+    howToPayTitle: 'How to pay the remaining balance?',
+    howToPayBodyParent: 'Remaining: {amount}. Pay at the center, or message the teacher on WhatsApp.',
+    howToPayBodyStudent: 'You still owe {amount}. Pay at the center, or message your teacher on WhatsApp for payment options.',
+    payViaWhatsapp: 'Message the teacher on WhatsApp',
+    payViaWhatsappStudent: 'Message your teacher on WhatsApp',
+    payWhatsappMsgParent: 'Hello, I am the parent of {name}. I want to pay the remaining balance ({amount}). How can I pay?',
+    payWhatsappMsgStudent: 'Hello, I am {name}. I want to pay my remaining balance ({amount}). How can I pay?',
+    importPanelBody: 'Upload an Excel or CSV file with one row per student. Required columns: full_name and grade_level (prep1, prep2 or prep3). Optional: phone, parent_phone, notes. One bad row rejects the whole file.',
+    importingNow: 'Importing…',
+    importChooseFile: 'Choose file',
+    importTemplate: 'Download template (CSV)',
+    videoBrokenTitle: 'This video is not playing right now',
+    videoBrokenBody: 'The file may be missing on the server or the link expired. Try again, and tell your teacher if it still fails.',
+    videoBrokenEmpty: 'This video is not playing right now — the file may be missing on the server. Try again, and tell your teacher if it still fails.',
+    providerManual: 'Manual payment',
+    providerPaymob: 'Paymob',
+    studentFeesCollectedLabel: 'Student fees collected in orgs',
+    studentFeesCollectedHint: 'Teachers’ money from their students — not platform revenue',
+    orgPublicPageColumn: 'Public page',
+    orgPublicPageToggleTitle: 'Show/hide the org public page',
+    noOrgMatchesSearch: 'No organization matches your search.',
+    editPrice: 'Edit price',
+    platformRevenueHint: 'Platform revenue from teacher subscriptions — not student fees inside orgs.',
+    conversionNoTrialsYet: 'No ended trials yet',
+    conversionOfEnded: '{converted} of {ended} ended trials',
+    confirmWarnOrg: 'Are you sure you want to warn organization “{name}”? Reason: {reason}',
+    confirmSuspendOrg: 'Are you sure you want to suspend organization “{name}”? Reason: {reason}',
+    confirmWarnButton: 'Confirm',
+    confirmSuspendButton: 'Confirm',
+    confirmPublishAnnouncement: 'This announcement will go to every organization. Publish?',
+    confirmPublishButton: 'Confirm publish to all orgs',
+    publishToAllOrgs: 'Publish to all organizations',
+    auditEventTime: 'Event time',
+    noAuditMatchesSearch: 'No audit events match your search.',
+    auditActionAuthLogin: 'Sign in',
+    auditActionAuthLogout: 'Sign out',
+    auditActionAuthLoginFailed: 'Failed sign-in attempt',
+    auditActionAuthRegister: 'Account created',
+    auditActionOrganizationCreated: 'Organization created',
+    auditActionOrganizationUpdated: 'Organization updated',
+    auditActionOrganizationWarned: 'Organization warned',
+    auditActionOrganizationSuspended: 'Organization suspended',
+    auditActionSubscriptionCreated: 'Subscription created',
+    auditActionSubscriptionUpdated: 'Subscription updated',
+    auditActionPlanCreated: 'Plan created',
+    auditActionPlanUpdated: 'Plan updated',
+    auditActionAnnouncementCreated: 'Announcement published',
+    auditActionAnnouncementRetracted: 'Announcement retracted',
+    auditActionStudentCreated: 'Student added',
+    auditActionStudentImported: 'Students imported',
+    auditActionPaymentRecorded: 'Payment recorded',
+    auditActionSupportGrantCreated: 'Support access granted',
+    auditActionSupportTicketCreated: 'Support ticket opened',
   },
 } as const
 
@@ -2398,4 +2614,152 @@ export function useLang(): LangState {
   const ctx = useContext(LangContext)
   if (!ctx) throw new Error('useLang must be used inside LanguageProvider')
   return ctx
+}
+
+/**
+ * Step 5 (shell/leaks) — mapping helpers for raw backend values.
+ *
+ * The API returns machine values (`prep3`, `partial`, `starter`,
+ * `trial`, `manual`, `STUDENT`, seed titles like "Demo Lesson"…).
+ * Pages must never render those raw in the Arabic UI; they pass the
+ * value through one of these helpers with the current `t` record.
+ * Unknown values fall back to the raw text (user-entered names/titles
+ * are data, not leaks) except where noted.
+ */
+
+/** Arabic/English label for a membership role (never the raw enum). */
+export function roleLabel(
+  t: Strings,
+  role: string | null | undefined,
+  isSuperAdmin = false,
+): string {
+  if (isSuperAdmin && !role) return t.roleSuperAdmin
+  switch (role) {
+    case 'SUPER_ADMIN':
+      return t.roleSuperAdmin
+    case 'ORGANIZATION_OWNER':
+      return t.roleOrganizationOwner
+    case 'ADMIN':
+      return t.roleAdmin
+    case 'TEACHER':
+      return t.roleTeacher
+    case 'ASSISTANT':
+      return t.roleAssistant
+    case 'STUDENT':
+      return t.roleStudent
+    case 'PARENT':
+      return t.roleParent
+    default:
+      return role ?? '—'
+  }
+}
+
+/** `prep1|prep2|prep3` (any casing/spacing) → أولى/تانية/تالتة إعدادي. */
+export function gradeLabel(t: Strings, grade: string | null | undefined): string {
+  if (!grade) return t.gradeNone
+  const key = grade.toLowerCase().replace(/[\s_-]/g, '')
+  if (key === 'prep1') return t.gradePrep1
+  if (key === 'prep2') return t.gradePrep2
+  if (key === 'prep3') return t.gradePrep3
+  return grade
+}
+
+/** Fee status: paid / partial / unpaid / none. */
+export function feeStatusLabel(t: Strings, status: string | null | undefined): string {
+  switch (status) {
+    case 'paid':
+      return t.statusPaid
+    case 'partial':
+      return t.statusPartial
+    case 'unpaid':
+      return t.statusUnpaid
+    case 'none':
+      return t.feeStatusNone
+    default:
+      return status ?? '—'
+  }
+}
+
+/** Subscription/org status: trial / active / past_due / suspended / cancelled. */
+export function subscriptionStatusLabel(
+  t: Strings,
+  status: string | null | undefined,
+): string {
+  switch (status) {
+    case 'trial':
+      return t.statusTrial
+    case 'active':
+      return t.statusActive
+    case 'past_due':
+      return t.statusPastDue
+    case 'suspended':
+      return t.statusSuspended
+    case 'cancelled':
+      return t.statusCancelled
+    default:
+      return status ?? '—'
+  }
+}
+
+/** Built-in plan names (starter/growth/pro); custom plan names pass through. */
+export function planNameLabel(t: Strings, name: string | null | undefined): string {
+  switch ((name ?? '').trim().toLowerCase()) {
+    case 'starter':
+      return t.planStarter
+    case 'growth':
+      return t.planGrowth
+    case 'pro':
+      return t.planPro
+    default:
+      return name ?? '—'
+  }
+}
+
+/** Payment method / provider: cash / transfer / other / manual. */
+export function paymentMethodLabel(
+  t: Strings,
+  method: string | null | undefined,
+): string {
+  switch ((method ?? '').trim().toLowerCase()) {
+    case 'cash':
+      return t.paymentCash
+    case 'transfer':
+      return t.paymentTransfer
+    case 'other':
+      return t.paymentOther
+    case 'manual':
+      return t.paymentManual
+    default:
+      return method ?? '—'
+  }
+}
+
+/**
+ * Display label for known seed/machine titles that leaked into the
+ * Arabic UI ("Demo Lesson", "Revision month fee", exam code
+ * "quiz1"). Real teacher-entered titles pass through unchanged.
+ */
+export function displayTextLabel(t: Strings, text: string | null | undefined): string {
+  if (!text) return '—'
+  const trimmed = text.trim()
+  if (trimmed === 'Demo Lesson') return t.demoLessonTitle
+  if (trimmed === 'Revision month fee') return t.revisionMonthFeeTitle
+  const quiz = /^quiz\s*(\d+)$/i.exec(trimmed)
+  if (quiz) return fmt(t.examQuizNumber, { n: quiz[1] })
+  return text
+}
+
+/**
+ * Translate known English backend error messages (the API envelope
+ * message is English) into the current language. Unknown messages
+ * pass through so real server detail is never hidden.
+ */
+export function apiErrorLabel(t: Strings, message: string | null | undefined): string {
+  if (!message) return t.unknownError
+  if (message.startsWith('Invalid email or password')) return t.invalidCredentials
+  if (message.startsWith('This student has no code yet')) return t.studentNoCodeYet
+  if (message.startsWith('You do not have permission')) return t.noPermissionOrg
+  if (message.startsWith('Video file is missing')) return t.videoMissing
+  if (message.startsWith('This video is not available')) return t.videoUnavailable
+  return message
 }
