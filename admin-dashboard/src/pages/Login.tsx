@@ -4,6 +4,7 @@ import { Lightbulb, LogIn } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useLang } from '../lib/i18n'
 import { ApiError } from '../lib/api'
+import { loadLastRouteForDevice } from '../lib/phase23a' // Phase 23A
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
 import {
   fetchLoginIdentity,
@@ -67,7 +68,7 @@ export default function Login() {
     setBusy(true)
     try {
       await login(email.trim(), password)
-      navigate('/', { replace: true })
+      navigate(loadLastRouteForDevice() ?? '/', { replace: true }) // Phase 23A continue
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message)
