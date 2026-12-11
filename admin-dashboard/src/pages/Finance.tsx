@@ -497,7 +497,7 @@ export default function Finance() {
                         {quickPayFee?.id === f.id && (
                           <tr className="border-b border-border bg-surface-muted">
                             <td colSpan={7} className="px-4 py-3">
-                              <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-2">
+                              <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-3">
                                 <Field label={t.payAmountPrefilled}>
                                   <Input
                                     type="number"
@@ -507,7 +507,7 @@ export default function Finance() {
                                     onChange={(e) => setQuickPayAmountEgp(e.target.value)}
                                     required
                                     dir="ltr"
-                                    className="ltr w-36 text-left"
+                                    className="ltr w-44 text-left"
                                   />
                                 </Field>
                                 <Field label={t.paymentMethod}>
@@ -570,9 +570,13 @@ export default function Finance() {
                   </thead>
                   <tbody>
                     {arrears.items.map((row) => {
-                      const wa = row.parent_phone
+                      const parentPhone =
+                        row.parent_phone ??
+                        students.find((st) => st.id === row.student_id)?.parent_phone ??
+                        null
+                      const wa = parentPhone
                         ? whatsappUrl(
-                            row.parent_phone,
+                            parentPhone,
                             buildReminderMessage(
                               {
                                 studentName: row.student_name ?? '',
@@ -605,7 +609,7 @@ export default function Finance() {
                                     title={
                                       row.parent_whatsapp_opted_in
                                         ? undefined
-                                        : t.noParentPhoneForReminder
+                                        : t.whatsappOptInWarning
                                     }
                                   >
                                     <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
@@ -645,7 +649,7 @@ export default function Finance() {
                           {quickPayFee?.id === row.fee_id && tab === 'arrears' && (
                             <tr className="border-b border-border bg-surface-muted">
                               <td colSpan={6} className="px-4 py-3">
-                                <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-2">
+                                <form onSubmit={(e) => void quickPay(e)} className="flex flex-wrap items-end gap-3">
                                   <Field label={t.payAmountPrefilled}>
                                     <Input
                                       type="number"
@@ -655,7 +659,7 @@ export default function Finance() {
                                       onChange={(e) => setQuickPayAmountEgp(e.target.value)}
                                       required
                                       dir="ltr"
-                                      className="ltr w-36 text-left"
+                                      className="ltr w-44 text-left"
                                     />
                                   </Field>
                                   <Field label={t.paymentMethod}>
