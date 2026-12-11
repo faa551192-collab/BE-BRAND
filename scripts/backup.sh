@@ -111,5 +111,5 @@ fi
 # even though the backup itself succeeded.
 echo "verifying archive (first entries):"
 LISTING="$(pg_restore -l "$OUT")"
-printf '%s\n' "$LISTING" | head -5
+printf '%s\n' "$LISTING" | sed -n '1,5p'  # sed reads all input; head would SIGPIPE printf (141) on large listings
 echo "backup OK: $OUT"
