@@ -24,7 +24,9 @@ interface AuthState {
   /** The organization currently selected in the dashboard. */
   org: OrgContext | null
   setOrg: (organizationId: string) => void
-  login: (email: string, password: string) => Promise<void>
+  /** Step 5: resolves with the signed-in user so the login page can
+   *  restore only THIS user's last route (never another account's). */
+  login: (email: string, password: string) => Promise<Me | null>
   logout: () => Promise<void>
   /** Role of the current user inside the selected organization. */
   role: Role | null
@@ -76,14 +78,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // the network), so it can resolve after unmount — never setState then.
   const mountedRef = useRef(true)
 
-  const loadMe = useCallback(async () => {
+  const loadMe = useCallback(async (): Promise<Me | null> => {
     // Phase 17 Step 8 (D-03): no local token to check — the session
     // lives in httpOnly cookies, so just ask the backend who we are.
     // A 401 means no session (the login page shows); the api client
     // already tried one silent refresh before giving up.
     try {
       const me = await api<Me>('/auth/me')
-      if (!mountedRef.current) return
+      if (!mountedRef.current) return me
       setUser(me)
       setOrgState((prev) => {
         if (prev) {
@@ -92,10 +94,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return pickDefaultOrg(me)
       })
+      return me
     } catch {
-      if (!mountedRef.current) return
+      if (!mountedRef.current) return null
       setUser(null)
       setOrgState(null)
+      return null
     } finally {
       if (mountedRef.current) setLoading(false)
     }
@@ -109,11 +113,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [loadMe])
 
-  const login = useCallback(async (email: string, password: string) => {
-    await apiLogin(email, password)
-    setLoading(true)
-    await loadMe()
-  }, [loadMe])
+  const login = useCallback(
+    async (email: string, password: string): Promise<Me | null> => {
+      await apiLogin(email, password)
+      setLoading(true)
+      return loadMe()
+    },
+    [loadMe],
+  )
 
   const logout = useCallback(async () => {
     await apiLogout()
@@ -181,4 +188,49 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   }
   if (!user) return <Navigate to="/login" replace />
   return <>{children}</>
+}
+
+/**
+ * Step 5 (landing route): may this user open `path` at all?
+ *
+ * Root cause of the parent-lands-on-/subscription bug: the login page
+ * restored the last route of the most recent user ON THE DEVICE, so a
+ * parent signing in after the owner was sent to the owner's
+ * /subscription and hit a permission error. The login page now
+ * restores only the signed-in user's own last route, and only when
+ * this check passes; otherwise it lands on '/', where HomeRoute
+ * renders the role's home (parent → أولادي, student → صفحتي,
+ * super admin → platform, teacher → workspace, owner → dashboard).
+ * The same check backs the route guards in App.tsx, so a typed or
+ * stale URL can never land on a permission error either.
+ */
+export function canAccessPath(me: Me | null, path: string): boolean {
+  if (!me) return false
+  if (path === '/' || path === '/profile') return true
+  const role = pickDefaultOrg(me)?.role ?? null
+  if (path === '/platform') return me.is_super_admin
+  // Super admin with no org membership: platform only — every org
+  // page is a dead end ("no organization linked") for them.
+  if (!role) return false
+  if (role === 'STUDENT' || role === 'PARENT') {
+    return (
+      path === '/reports' ||
+      path === '/notifications' ||
+      path === '/calendar' ||
+      path === '/homework' ||
+      path.startsWith('/watch/')
+    )
+  }
+  // Staff (owner/admin/teacher/assistant).
+  if (path === '/subscription' || path === '/organizations' || path === '/finance') {
+    return role === 'ORGANIZATION_OWNER' || role === 'ADMIN'
+  }
+  return true
+}
+
+/** The route to open right after login: the user's own restored
+ *  route when they may open it, else their role home ('/'). */
+export function landingPathFor(me: Me | null, restored: string | null): string {
+  if (me && restored && canAccessPath(me, restored)) return restored
+  return '/'
 }
