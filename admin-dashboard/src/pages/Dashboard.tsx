@@ -55,7 +55,7 @@ export default function Dashboard() {
     return (
       <div>
         <PageHeader title={t.dashboard} subtitle={t.dashboardSubtitle} />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
@@ -109,7 +109,7 @@ export default function Dashboard() {
         </Link>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat label={t.students} value={String(students?.total ?? 0)} />
         <Stat
           label={t.fees}
@@ -198,7 +198,7 @@ export default function Dashboard() {
                   <li key={`${s.group_id}-${s.start_time ?? 'unscheduled'}`} className="flex items-center justify-between gap-2 py-2 text-sm">
                     <span className="font-medium text-text">
                       {s.start_time && (
-                        <span className="me-2 text-sm font-semibold text-accent ltr" dir="ltr">
+                        <span className="me-2 text-sm font-semibold text-muted ltr" dir="ltr">
                           {s.start_time}
                           {s.end_time ? ` – ${s.end_time}` : ''}
                         </span>
