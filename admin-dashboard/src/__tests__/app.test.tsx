@@ -162,7 +162,9 @@ describe('login', () => {
     expect(await screen.findByPlaceholderText('name@example.com')).toBeInTheDocument()
     expect(screen.getByLabelText('كلمة المرور')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /دخول/ })).toBeInTheDocument()
-    expect(screen.getByText('لوحة تحكم Be Brand — إدارة المنظمة')).toBeInTheDocument()
+    // Phase 22B: no org in the link -> the neutral platform login,
+    // not Be Brand's own cinematic login.
+    expect(screen.getByText('منصة إدارة المدرسين — سجّل دخولك')).toBeInTheDocument()
   })
 
   it('shows the backend error on wrong credentials', async () => {
