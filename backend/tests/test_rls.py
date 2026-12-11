@@ -94,6 +94,16 @@ TENANT_TABLES = [
     # organization_id) — platform-wide, SUPER_ADMIN-only via backend
     # RBAC, same precedent as subscription_plans.
     "support_tickets",
+    # Phase 23A smart features tenant tables.
+    "push_subscriptions",
+    "substitute_delegations",
+    "voice_feedback",
+    # Phase 23B (§23.6/§23.10): scheduled messages, pre-session
+    # alert log. exam_attempts (23A deadline + 23B timing/device,
+    # merged) is listed once.
+    "scheduled_messages",
+    "exam_attempts",
+    "pre_session_alerts",
 ]
 
 
