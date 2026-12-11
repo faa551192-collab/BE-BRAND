@@ -344,6 +344,79 @@ async def _check_student_code_unique(
         )
 
 
+# Step 5 (Dec 11 review): students were created codeless unless the
+# teacher typed a code, so every QR card failed with "no code yet".
+# Auto codes are numeric, start at 1001, and continue after the
+# largest numeric code already in the org (a teacher-typed code
+# always wins; the partial unique index stays the backstop).
+AUTO_STUDENT_CODE_START = 1001
+
+
+async def generate_student_codes(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    count: int = 1,
+    *,
+    taken: set[str] | None = None,
+) -> list[str]:
+    """Reserve ``count`` unused auto codes for one org.
+
+    The org row is locked FOR UPDATE for the caller's transaction so
+    two concurrent creations in the same org cannot pick the same
+    code. ``taken`` covers codes assigned earlier in the same
+    transaction but not yet flushed (bulk imports). Caller commits.
+    """
+    if count <= 0:
+        return []
+    await session.execute(
+        select(Organization.id)
+        .where(Organization.id == organization_id)
+        .with_for_update()
+    )
+    existing = set(
+        (
+            await session.execute(
+                select(Student.code).where(
+                    Student.organization_id == organization_id,
+                    Student.code.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    used = existing | (taken or set())
+    numeric = [
+        int(code)
+        for code in used
+        if code.isdigit() and len(code) <= 12
+    ]
+    nxt = max([AUTO_STUDENT_CODE_START - 1, *numeric]) + 1
+    codes: list[str] = []
+    while len(codes) < count:
+        candidate = str(nxt)
+        nxt += 1
+        if candidate not in used:
+            codes.append(candidate)
+            used.add(candidate)
+    return codes
+
+
+async def ensure_student_code(
+    session: AsyncSession, student: Student
+) -> str:
+    """Backfill a codeless student's code in place (no commit —
+    the caller owns the transaction). No-op when a code exists, so
+    the code/QR card survive group transfers unchanged."""
+    if student.code:
+        return student.code
+    (student.code,) = await generate_student_codes(
+        session, student.organization_id
+    )
+    await session.flush()
+    return student.code
+
+
 def _check_not_deleted(row, what: str):
     """A soft-deleted row is 'not found' for active purposes."""
     if getattr(row, "deleted_at", None) is not None:
@@ -757,12 +830,16 @@ async def create_student(
     resolved_branch_id = await resolve_branch_id(
         session, organization_id, branch_id
     )
-    validated_code = (
-        _validate_student_code(code) if code is not None else None
-    )
-    if validated_code is not None:
+    # Step 5: no code typed (None/blank) → auto-generate one, so
+    # every student has a QR card from day one.
+    if code is not None and code.strip():
+        validated_code = _validate_student_code(code)
         await _check_student_code_unique(
             session, organization_id, validated_code
+        )
+    else:
+        (validated_code,) = await generate_student_codes(
+            session, organization_id
         )
     student = Student(
         organization_id=organization_id,
@@ -2949,8 +3026,12 @@ async def import_students(
     default_branch_id = await resolve_branch_id(
         session, organization_id, None
     )
+    # Step 5: imported students get auto codes too (QR-ready).
+    auto_codes = await generate_student_codes(
+        session, organization_id, len(cleaned)
+    )
     created: list[Student] = []
-    for item in cleaned:
+    for item, auto_code in zip(cleaned, auto_codes):
         student = Student(
             organization_id=organization_id,
             branch_id=default_branch_id,
@@ -2959,6 +3040,7 @@ async def import_students(
             phone=item["phone"],
             parent_phone=item["parent_phone"],
             notes=item["notes"],
+            code=auto_code,
         )
         session.add(student)
         created.append(student)
@@ -3504,12 +3586,13 @@ async def get_student_qr(
         session, user=user, organization_id=organization_id, student=student
     )
     if not student.code:
-        raise ApiError(
-            422,
-            "validation_error",
-            "This student has no code yet. Assign a code first, "
-            "then the QR card can be printed.",
-        )
+        # Step 5 backfill: a pre-existing codeless student gets an
+        # auto code on first QR request instead of a dead-end 422.
+        # This is a system repair, not a user write, so it is not
+        # gated on subscription write status.
+        await ensure_student_code(session, student)
+        await session.commit()
+        await session.refresh(student)
     payload = _qr_payload(organization_id, student.code)
     return {
         "student_id": student.id,
