@@ -44,23 +44,19 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Precache the built app shell (JS/CSS/HTML/icons).
+        // Precache the built app shell (JS/CSS/HTML/icons) only.
+        // Phase 21 Priority 1 (launch-blocking privacy fix): API
+        // responses are NEVER cached — the old runtimeCaching entry
+        // for GET /api/v1 (NetworkFirst, cache 'be-brand-api',
+        // 1h) kept student/finance data retrievable from the
+        // cache after logout. It is removed entirely; offline
+        // reads fall back to the app shell, not to stale data.
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
-        runtimeCaching: [
-          {
-            // API reads (GET /api/v1/…): try the network first, fall
-            // back to the last cached response when offline. Only GET
-            // requests are cached — writes always go to the network.
-            urlPattern: /\/api\/v1\//,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'be-brand-api',
-              networkTimeoutSeconds: 5,
-              expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-        ],
+        // Purge caches from older service workers (notably the old
+        // 'be-brand-api' cache) when this worker activates — so
+        // browsers that already installed the old worker drop the
+        // stale API cache on their next visit after deploy.
+        cleanupOutdatedCaches: true,
       },
     }),
   ],
