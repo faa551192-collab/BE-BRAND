@@ -4,7 +4,7 @@ No secret is ever hard-coded here. Local dev values live in backend/.env
 (git-ignored); backend/.env.example shows placeholders only.
 """
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -136,6 +136,16 @@ class Settings(BaseSettings):
     # Empty = no cross-origin access (same-origin / dev-proxy only).
     # Set CORS_ALLOW_ORIGINS in production; never "*".
     cors_allow_origins: str = ""
+    # TRUST_PROXY_HEADERS: True ONLY when the app is reachable
+    # exclusively through a trusted reverse proxy (Railway edge)
+    # that appends the real client IP to X-Forwarded-For. Without
+    # it, request.client is the proxy's own IP for EVERY user, so
+    # per-IP login lockout / API rate limiting would be one shared
+    # bucket for the whole platform. With it on a directly-exposed
+    # app, clients could spoof the header. Default off (fail closed
+    # to the socket IP); set true on Railway. See
+    # app.security.client_ip.
+    trust_proxy_headers: bool = False
 
     # --- Phase B: reliability / observability ---
     # App version reported by /health (bump on releases).
@@ -186,6 +196,12 @@ class Settings(BaseSettings):
     paymob_integration_id: str | None = None
     paymob_iframe_id: str | None = None
     paymob_hmac_secret: str | None = None
+    # Explicit opt-in to the FAKE log-only gateway
+    # (PAYMENTS_ALLOW_LOG_ONLY=true). Default False: when Paymob is
+    # unconfigured, checkout FAILS HONESTLY (503) instead of issuing
+    # a fake payment link — even if APP_ENVIRONMENT was never set on
+    # the host. Staging smoke tests only; NEVER in production.
+    payments_allow_log_only: bool = False
 
     # --- Phase 23A: Web Push (VAPID) ---
     # All three must be set for push to send; otherwise push is OFF
@@ -194,6 +210,30 @@ class Settings(BaseSettings):
     vapid_public_key: str | None = None
     vapid_private_key: str | None = None
     vapid_subject: str | None = None  # e.g. mailto:owner@example.com
+
+    @model_validator(mode="after")
+    def _production_guard(self):
+        # Fail LOUDLY at boot rather than silently running production
+        # on the public dev JWT placeholder (anyone who read the repo
+        # could forge tokens), a short secret, or debug mode (which
+        # re-raises unhandled errors with stack traces).
+        if (self.app_environment or "").strip().lower() == "production":
+            if (
+                self.jwt_secret_key
+                == "dev-only-insecure-secret-change-me-in-production"
+                or len(self.jwt_secret_key or "") < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be a long random secret in "
+                    "production (the dev placeholder is public)."
+                )
+            if self.debug:
+                raise ValueError("DEBUG must be false in production.")
+            if self.payments_allow_log_only:
+                raise ValueError(
+                    "PAYMENTS_ALLOW_LOG_ONLY must never be set in production."
+                )
+        return self
 
 
 settings = Settings()
