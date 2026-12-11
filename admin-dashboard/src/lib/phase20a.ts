@@ -38,17 +38,19 @@ export function formatSchedules(
 }
 
 /** Resolve a relative photo endpoint ("/students/<id>/photo")
- *  against the API origin, for <img src>. Absolute URLs pass
- *  through untouched. */
+ *  against the API base (which carries /api/v1), for <img src>.
+ *  `new URL(path, API_URL)` dropped the /api/v1 prefix for
+ *  absolute paths — the same 404 bug as the org logo. Absolute
+ *  URLs pass through untouched. */
 export function resolvePhotoUrl(
   photoUrl: string | null | undefined,
 ): string | null {
   if (!photoUrl) return null
-  try {
-    return new URL(photoUrl, API_URL).toString()
-  } catch {
-    return photoUrl
+  if (/^https?:\/\//.test(photoUrl)) return photoUrl
+  if (photoUrl.startsWith('/api/v1/')) {
+    return `${API_URL.replace(/\/api\/v1\/?$/, '')}${photoUrl}`
   }
+  return `${API_URL}${photoUrl.startsWith('/') ? '' : '/'}${photoUrl}`
 }
 
 export interface ReminderParams {
