@@ -163,6 +163,38 @@ const MY_GRADE_SUMMARY = {
   per_page: 1,
 }
 
+// Phase 21B: the parent home now reads the full history from the
+// student file (GET /teacher/students/{id}/file) — same numbers as
+// the summary fixtures above (attendance 2/3, average 85%).
+const MY_FILE = {
+  student: MY_STUDENT,
+  groups: [{ id: 'g1', name: 'مجموعة أ', grade_level: 'prep2' }],
+  attendance: {
+    present: 2,
+    absent: 1,
+    late: 0,
+    total: 3,
+    rate_pct: 66.7,
+    recent: [
+      { session_date: '2026-12-08', status: 'present', group_name: 'مجموعة أ' },
+      { session_date: '2026-12-07', status: 'present', group_name: 'مجموعة أ' },
+      { session_date: '2026-12-06', status: 'absent', group_name: 'مجموعة أ' },
+    ],
+  },
+  exams: [
+    {
+      exam_id: 'e1',
+      title: 'امتحان الوحدة 1',
+      total_marks: 10,
+      exam_date: '2026-12-07',
+      marks: 8.5,
+    },
+  ],
+  fees: [],
+  homework: [],
+  notes: [],
+}
+
 const MY_LESSONS = {
   items: [
     {
@@ -255,6 +287,7 @@ function installFetch(
       return jsonResponse(MY_STUDENT)
     }
     if (url.includes('/me/children')) return jsonResponse(children)
+    if (url.includes('/teacher/students/') && url.includes('/file')) return jsonResponse(MY_FILE)
     if (url.includes('/learning-materials/') && url.includes('/watch')) {
       return jsonResponse(WATCH_URL)
     }
