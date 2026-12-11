@@ -10,7 +10,7 @@ authorization is a generic 403 whether the resource exists or not.
 import uuid
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import organizations as org_service
@@ -69,9 +69,9 @@ class UpdateOrgPricingRequest(BaseModel):
     # an explicit null CLEARS that grade's override back to the
     # platform default. The router passes model_fields_set so the
     # service can tell "omitted" from "explicitly cleared".
-    price_prep1_piasters: int | None = None
-    price_prep2_piasters: int | None = None
-    price_prep3_piasters: int | None = None
+    price_prep1_piasters: StrictInt | None = None
+    price_prep2_piasters: StrictInt | None = None
+    price_prep3_piasters: StrictInt | None = None
 
 
 class AddMemberRequest(BaseModel):
