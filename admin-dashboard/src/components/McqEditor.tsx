@@ -51,7 +51,6 @@ export default function McqEditor({
               onChange={(e) => update(qi, { question_text: e.target.value })}
               rows={2}
               disabled={disabled}
-              required
             />
           </Field>
 
@@ -75,7 +74,6 @@ export default function McqEditor({
                   }}
                   placeholder={fmt(t.mcqOption, { n: oi + 1 })}
                   disabled={disabled}
-                  required
                 />
                 <Button
                   type="button"
