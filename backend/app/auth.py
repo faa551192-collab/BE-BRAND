@@ -234,9 +234,11 @@ async def authenticate(
     if user is None:
         verify_password(password, _DUMMY_HASH)
         return None
-    if not user.is_active:
-        return None
-    if not verify_password(password, user.password_hash):
+    # Verify BEFORE the is_active check: returning early for an
+    # inactive account skipped the Argon2 work and leaked (by
+    # timing) that the account exists but is inactive.
+    password_ok = verify_password(password, user.password_hash)
+    if not user.is_active or not password_ok:
         return None
     return user
 
@@ -301,24 +303,42 @@ async def refresh_tokens(
     token family is revoked and a security event is logged.
     """
     token_hash = hash_token(raw_refresh_token)
+    # FOR UPDATE: two concurrent refreshes with the same token must
+    # not both rotate (that would mint two live families and defeat
+    # reuse detection). The loser waits, then sees rotated_at set.
     result = await session.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        select(RefreshToken)
+        .where(RefreshToken.token_hash == token_hash)
+        .with_for_update()
     )
     row = result.scalar_one_or_none()
     now = datetime.now(timezone.utc)
-    if row is None or row.revoked_at is not None or row.expires_at < now:
+    if row is None:
         return None
+    # Reuse check FIRST, before revoked/expired: a rotated token
+    # replayed after it expired (or after a logout revoked that one
+    # row) is still a theft signal — its descendant may be live,
+    # since every rotation extends the family by another 30 days.
     if row.rotated_at is not None:
+        already_revoked = row.revoked_at is not None
         await _revoke_token_family(session, row)
-        await log_audit(
-            session,
-            action="auth.refresh_token_reuse",
-            actor_user_id=row.user_id,
-            target_type="refresh_token",
-            target_id=row.id,
-            details={"token_id": str(row.id)},
-        )
+        if not already_revoked:
+            await log_audit(
+                session,
+                action="auth.refresh_token_reuse",
+                actor_user_id=row.user_id,
+                target_type="refresh_token",
+                target_id=row.id,
+                details={"token_id": str(row.id)},
+            )
         await session.commit()
+        return None
+    if row.revoked_at is not None or row.expires_at < now:
+        return None
+    # A deactivated (or deleted) account must not keep a session
+    # alive by rotating forever.
+    user = await session.get(User, row.user_id)
+    if user is None or not user.is_active:
         return None
     new_raw, new_hash = new_refresh_token()
     new_row = RefreshToken(
@@ -385,6 +405,20 @@ async def request_password_reset(
     user = await _user_by_email(session, email)
     if user is None or not user.is_active:
         return None
+    # Only the newest reset token stays live: issuing a new one
+    # burns every earlier unused token for this account, so spamming
+    # requests cannot stockpile valid tokens.
+    now = datetime.now(timezone.utc)
+    stale = (
+        await session.execute(
+            select(PasswordReset).where(
+                PasswordReset.user_id == user.id,
+                PasswordReset.used_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    for old in stale:
+        old.used_at = now
     raw = secrets.token_urlsafe(32)
     row = PasswordReset(
         user_id=user.id,
@@ -405,11 +439,12 @@ async def confirm_password_reset(
     error = validate_password(new_password)
     if error is not None:
         raise ApiError(422, "validation_error", error)
+    # FOR UPDATE: single-use must hold under concurrent confirms.
     row = (
         await session.execute(
-            select(PasswordReset).where(
-                PasswordReset.token_hash == hash_token(raw_token)
-            )
+            select(PasswordReset)
+            .where(PasswordReset.token_hash == hash_token(raw_token))
+            .with_for_update()
         )
     ).scalar_one_or_none()
     now = datetime.now(timezone.utc)
