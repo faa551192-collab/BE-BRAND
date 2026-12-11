@@ -76,6 +76,9 @@ class ExamCreateRequest(BaseModel):
     mode: str = "manual"
     forms_url: str | None = None
     questions: list[QuestionCreateRequest] | None = None
+    # Phase 21C: 'exam' (regular, default) or 'revision' (a revision
+    # quiz — same builder, same take + auto-grade flow).
+    kind: str = "exam"
 
 
 class ExamOut(BaseModel):
@@ -92,6 +95,8 @@ class ExamOut(BaseModel):
     mode: str = "manual"
     forms_url: str | None = None
     question_count: int = 0
+    # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
+    kind: str = "exam"
     created_at: datetime
     updated_at: datetime
 
@@ -276,6 +281,7 @@ async def create_exam(
             if payload.questions is not None
             else None
         ),
+        kind=payload.kind,
     )
     return ExamOut(**exam)
 
@@ -284,6 +290,7 @@ async def create_exam(
 async def list_exams(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
+    kind: str | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -294,6 +301,7 @@ async def list_exams(
         user=user,
         organization_id=organization_id,
         group_id=group_id,
+        kind=kind,
         page=page,
         per_page=per_page,
     )
