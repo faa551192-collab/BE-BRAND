@@ -56,6 +56,7 @@ evaluated for assistants):
 
 import asyncio
 import csv
+import hashlib  # Phase 23B: device fingerprint hashing
 import io
 import logging
 import os
@@ -83,6 +84,8 @@ from app.models import (
     Branch,
     Exam,
     ExamAnswer,
+    ExamAttempt,
+    SubstituteDelegation,
     ExamQuestion,
     ExamResult,
     Fee,
@@ -197,7 +200,22 @@ async def _teacher_group_ids(
             )
         )
     ).scalars().all()
-    return set(rows)
+    # Phase 23A: an active substitute delegation adds that group to
+    # the substitute's teacher scope (auto-expires at ends_at).
+    from datetime import datetime as _dt, timezone as _tz
+    _now = _dt.now(_tz.utc)
+    delegated = (
+        await session.execute(
+            select(SubstituteDelegation.group_id).where(
+                SubstituteDelegation.organization_id == organization_id,
+                SubstituteDelegation.substitute_user_id == teacher_id,
+                SubstituteDelegation.revoked_at.is_(None),
+                SubstituteDelegation.starts_at <= _now,
+                SubstituteDelegation.ends_at > _now,
+            )
+        )
+    ).scalars().all()
+    return set(rows) | set(delegated)
 
 
 async def _teacher_student_ids(
@@ -393,6 +411,8 @@ async def _group_access(
     if role == "TEACHER":
         if group.teacher_user_id == user.id:
             return
+        if group.id in await _teacher_group_ids(session, organization_id, user.id):
+            return  # Phase 23A active substitute delegation
     elif role == "ASSISTANT":
         if not write:
             return
@@ -3117,6 +3137,8 @@ async def _check_record_scope(
     if role == "TEACHER":
         if group.teacher_user_id == user.id:
             return
+        if group.id in await _teacher_group_ids(session, organization_id, user.id):
+            return  # Phase 23A active substitute delegation
     elif role == "ASSISTANT":
         job = await _assistant_job(session, organization_id, user.id)
         if job is None or job in ("attendance", "all"):
@@ -4173,6 +4195,7 @@ def _exam_out(
         "forms_url": exam.forms_url,
         # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
         "kind": exam.kind,
+        "time_limit_minutes": exam.time_limit_minutes,
         "question_count": question_count,
         "created_at": exam.created_at,
         "updated_at": exam.updated_at,
@@ -4400,6 +4423,7 @@ async def create_exam(
     forms_url: str | None = None,
     questions: list[dict] | None = None,
     kind: str | None = None,
+    time_limit_minutes: int | None = None,
 ) -> dict:
     """Create an exam (API_SPECIFICATION.md §2 Exams & grades).
     group_id NULL = organization-wide exam. OWNER/ADMIN or the group's
@@ -4415,6 +4439,9 @@ async def create_exam(
     # Phase 21C: 'exam' (default) or 'revision' (revision quiz —
     # same builder, same take + auto-grade flow).
     kind = _validate_exam_kind(kind)
+    if time_limit_minutes is not None and not (1 <= time_limit_minutes <= 600):
+        raise ApiError(422, "validation_error",
+                       "time_limit_minutes must be between 1 and 600.")
     clean_questions: list[dict] = []
     clean_forms_url: str | None = None
     if mode == "forms":
@@ -4458,6 +4485,7 @@ async def create_exam(
         mode=mode,
         forms_url=clean_forms_url,
         kind=kind,
+        time_limit_minutes=time_limit_minutes,
     )
     session.add(exam)
     await session.flush()
@@ -5128,6 +5156,60 @@ async def get_exam_take(
             403, "forbidden", "You do not have permission to take exams."
         )
     questions = await _load_exam_questions(session, organization_id, exam.id)
+    # Phase 23 merged exam attempt: ONE exam_attempts row carries
+    # both 23A exam mode (server deadline_at for timed exams) and
+    # 23B cheating-signal timing (started_at stamp). First take-view
+    # stamps started_at; a timed exam also gets deadline_at =
+    # start + limit. Re-opening never resets either; an attempt row
+    # created earlier without a deadline (e.g. submit-first) gains
+    # one from its original start, never from a later re-open.
+    deadline_at = None
+    if student_id is not None:
+        attempt = (
+            await session.execute(
+                select(ExamAttempt).where(
+                    ExamAttempt.organization_id == organization_id,
+                    ExamAttempt.exam_id == exam.id,
+                    ExamAttempt.student_id == student_id,
+                )
+            )
+        ).scalar_one_or_none()
+        _now = datetime.now(timezone.utc)
+        if attempt is None:
+            attempt = ExamAttempt(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                student_id=student_id,
+                started_at=_now,
+                deadline_at=(
+                    _now + timedelta(minutes=exam.time_limit_minutes)
+                    if exam.time_limit_minutes
+                    else None
+                ),
+            )
+            session.add(attempt)
+            await session.commit()
+            await session.refresh(attempt)
+        else:
+            _changed = False
+            if attempt.started_at is None and attempt.submitted_at is None:
+                attempt.started_at = _now
+                _changed = True
+            if (
+                exam.time_limit_minutes
+                and attempt.deadline_at is None
+                and attempt.submitted_at is None
+            ):
+                _start = attempt.started_at or _now
+                if _start.tzinfo is None:
+                    _start = _start.replace(tzinfo=timezone.utc)
+                attempt.deadline_at = _start + timedelta(
+                    minutes=exam.time_limit_minutes
+                )
+                _changed = True
+            if _changed:
+                await session.commit()
+        deadline_at = attempt.deadline_at
     previous_answers: dict[str, int] = {}
     marks: Decimal | None = None
     percentage: float | None = None
@@ -5169,6 +5251,8 @@ async def get_exam_take(
         "questions": [
             _question_out(q, with_answer=False) for q in questions
         ],
+        "time_limit_minutes": exam.time_limit_minutes,
+        "deadline_at": deadline_at,
         "submitted": bool(previous_answers),
         "previous_answers": previous_answers,
         "marks": marks,
@@ -5183,6 +5267,7 @@ async def submit_exam(
     organization_id: uuid.UUID,
     exam_id: uuid.UUID,
     answers: list[dict] | None,
+    device_fingerprint: str | None = None,
 ) -> dict:
     """A student submits their answers to a built-in MCQ exam. The
     exam is auto-graded immediately: marks = correct/total *
@@ -5228,6 +5313,16 @@ async def submit_exam(
             )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
+    # Phase 23A exam mode: server deadline is authoritative.
+    if exam.time_limit_minutes:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        attempt = (await session.execute(select(ExamAttempt).where(
+            ExamAttempt.organization_id == organization_id,
+            ExamAttempt.exam_id == exam.id,
+            ExamAttempt.student_id == student.id))).scalar_one_or_none()
+        if attempt is not None and attempt.deadline_at is not None and _dt.now(_tz.utc) > attempt.deadline_at + _td(seconds=60):
+            raise ApiError(422, "exam_time_expired",
+                           "Exam time has ended; submission is closed.")
     questions = await _load_exam_questions(session, organization_id, exam.id)
     if not questions:
         raise ApiError(
@@ -5270,6 +5365,8 @@ async def submit_exam(
             )
         seen.add(question_id)
         choice = item.get("selected_option")
+        if choice == -1:
+            continue  # Phase 23A auto-submit: unanswered, counts wrong
         if (
             not isinstance(choice, int)
             or isinstance(choice, bool)
@@ -5291,7 +5388,7 @@ async def submit_exam(
     correct = sum(
         1
         for q in questions
-        if selected[q.id] == q.correct_option
+        if selected.get(q.id) == q.correct_option
     )
     marks = (
         Decimal(correct) / Decimal(len(questions)) * exam.total_marks
@@ -5327,6 +5424,8 @@ async def submit_exam(
         )
     )
     for q in questions:
+        if q.id not in selected:
+            continue  # unanswered (auto-submit)
         session.add(
             ExamAnswer(
                 organization_id=organization_id,
@@ -5337,6 +5436,49 @@ async def submit_exam(
                 is_correct=selected[q.id] == q.correct_option,
             )
         )
+    if exam.time_limit_minutes:
+        from datetime import datetime as _dt, timezone as _tz
+        _attempt = (await session.execute(select(ExamAttempt).where(
+            ExamAttempt.organization_id == organization_id,
+            ExamAttempt.exam_id == exam.id,
+            ExamAttempt.student_id == student.id))).scalar_one_or_none()
+        if _attempt is not None:
+            _attempt.submitted_at = _dt.now(_tz.utc)
+    await session.flush()
+    # Phase 23B (§23.7): record submit timing + hashed device.
+    # Flags only — marks above are never changed by this.
+    _now = datetime.now(timezone.utc)
+    _attempt = (
+        await session.execute(
+            select(ExamAttempt).where(
+                ExamAttempt.organization_id == organization_id,
+                ExamAttempt.exam_id == exam.id,
+                ExamAttempt.student_id == student.id,
+            )
+        )
+    ).scalar_one_or_none()
+    _device_hash = (
+        hashlib.sha256(device_fingerprint.strip().encode()).hexdigest()
+        if device_fingerprint and device_fingerprint.strip()
+        else None
+    )
+    if _attempt is None:
+        _attempt = ExamAttempt(
+            organization_id=organization_id,
+            exam_id=exam.id,
+            student_id=student.id,
+        )
+        session.add(_attempt)
+    _attempt.submitted_at = _now
+    if _attempt.started_at is not None:
+        _started = _attempt.started_at
+        if _started.tzinfo is None:
+            _started = _started.replace(tzinfo=timezone.utc)
+        _attempt.duration_seconds = max(
+            0, int((_now - _started).total_seconds())
+        )
+    if _device_hash is not None:
+        _attempt.device_hash = _device_hash
     await session.flush()
     await log_audit(
         session,
@@ -5889,9 +6031,43 @@ async def _homework_read_scope(
     )
 
 
+# Phase 23B (§23.8): model-answer reveal. Staff always see it;
+# students/parents only after the deadline. The deadline is
+# model_answer_visible_at when set, else the end of due_date in
+# Africa/Cairo (the platform's timezone). No due date and no
+# visible_at = never revealed to students. Enforced HERE, in the
+# serializer every homework read goes through — the answer text is
+# simply absent (None) before the deadline, so no client can leak it.
+_HOMEWORK_STAFF_ROLES = {"ORGANIZATION_OWNER", "ADMIN", "TEACHER", "ASSISTANT"}
+
+
+def model_answer_available(homework: Homework, now: datetime | None = None) -> bool:
+    """True when the model answer may be shown to students now."""
+    if not homework.model_answer:
+        return False
+    now = now or datetime.now(timezone.utc)
+    if homework.model_answer_visible_at is not None:
+        visible_at = homework.model_answer_visible_at
+        if visible_at.tzinfo is None:
+            visible_at = visible_at.replace(tzinfo=timezone.utc)
+        return now >= visible_at
+    if homework.due_date is None:
+        return False
+    from zoneinfo import ZoneInfo
+
+    cairo_today = now.astimezone(ZoneInfo("Africa/Cairo")).date()
+    return cairo_today > homework.due_date
+
+
 def _homework_out(
-    homework: Homework, group_name: str | None = None
+    homework: Homework,
+    group_name: str | None = None,
+    viewer_role: str | None = None,
 ) -> dict:
+    available = model_answer_available(homework)
+    show_answer = bool(homework.model_answer) and (
+        viewer_role in _HOMEWORK_STAFF_ROLES or available
+    )
     return {
         "id": homework.id,
         "organization_id": homework.organization_id,
@@ -5901,6 +6077,11 @@ def _homework_out(
         "description": homework.description,
         "due_date": homework.due_date,
         "total_marks": homework.total_marks,
+        # Phase 23B (§23.8): text only when staff or past deadline.
+        "model_answer": homework.model_answer if show_answer else None,
+        "has_model_answer": bool(homework.model_answer),
+        "model_answer_available": available,
+        "model_answer_visible_at": homework.model_answer_visible_at,
         "created_by": homework.created_by,
         "created_at": homework.created_at,
         "updated_at": homework.updated_at,
@@ -5964,6 +6145,23 @@ async def _homework_group(
     return group
 
 
+def _validate_model_answer(value: str | None) -> str | None:
+    """Phase 23B (§23.8): optional model answer, same text cap as a
+    submission. Empty string clears it (None)."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_HOMEWORK_TEXT:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"model_answer must be at most {_MAX_HOMEWORK_TEXT} characters.",
+        )
+    return cleaned
+
+
 async def create_homework(
     session: AsyncSession,
     *,
@@ -5974,6 +6172,8 @@ async def create_homework(
     description: str | None,
     due_date: date | None,
     total_marks,
+    model_answer: str | None = None,
+    model_answer_visible_at: datetime | None = None,
 ) -> dict:
     """Create a homework for one group (POST /homework,
     API_SPECIFICATION.md §2 Homework). OWNER/ADMIN, the group's own
@@ -5991,6 +6191,8 @@ async def create_homework(
             )
     due = _validate_homework_due_date(due_date)
     total = _validate_total_marks(total_marks)
+    # Phase 23B (§23.8)
+    clean_model_answer = _validate_model_answer(model_answer)
     group = await load_org_row(session, Group, group_id, organization_id)
     _check_not_deleted(group, "Group")
     await _homework_write_scope(
@@ -6004,6 +6206,8 @@ async def create_homework(
         description=description,
         due_date=due,
         total_marks=total,
+        model_answer=clean_model_answer,
+        model_answer_visible_at=model_answer_visible_at,
         created_by=user.id,
     )
     session.add(homework)
@@ -6041,7 +6245,10 @@ async def create_homework(
     await session.commit()
     await session.refresh(homework)
     group_names = await _homework_names(session, organization_id, [homework])
-    return _homework_out(homework, group_names.get(homework.group_id))
+    return _homework_out(
+        homework, group_names.get(homework.group_id),
+        viewer_role="ORGANIZATION_OWNER",
+    )
 
 
 async def list_homework(
@@ -6110,7 +6317,8 @@ async def list_homework(
     homeworks = list(rows)
     group_names = await _homework_names(session, organization_id, homeworks)
     return [
-        _homework_out(h, group_names.get(h.group_id)) for h in homeworks
+        _homework_out(h, group_names.get(h.group_id), viewer_role=role)
+        for h in homeworks
     ], total
 
 
@@ -6132,8 +6340,11 @@ async def get_homework(
         group=group,
         strict_group=True,
     )
+    role = await _resolve_role(session, user, organization_id)
     group_names = await _homework_names(session, organization_id, [homework])
-    return _homework_out(homework, group_names.get(homework.group_id))
+    return _homework_out(
+        homework, group_names.get(homework.group_id), viewer_role=role
+    )
 
 
 async def update_homework(
@@ -6146,6 +6357,8 @@ async def update_homework(
     description=_UNSET,
     due_date=_UNSET,
     total_marks=_UNSET,
+    model_answer=_UNSET,
+    model_answer_visible_at=_UNSET,
 ) -> dict:
     """Update a homework (PATCH /homework/{id}). OWNER/ADMIN or the
     group's own teacher. Only the fields present in the payload
@@ -6180,6 +6393,11 @@ async def update_homework(
         homework.due_date = _validate_homework_due_date(due_date)
     if total_marks is not _UNSET:
         homework.total_marks = _validate_total_marks(total_marks)
+    # Phase 23B (§23.8): explicit null/empty clears the model answer.
+    if model_answer is not _UNSET:
+        homework.model_answer = _validate_model_answer(model_answer)
+    if model_answer_visible_at is not _UNSET:
+        homework.model_answer_visible_at = model_answer_visible_at
     await log_audit(
         session,
         action="homework.updated",
@@ -6192,7 +6410,10 @@ async def update_homework(
     await session.commit()
     await session.refresh(homework)
     group_names = await _homework_names(session, organization_id, [homework])
-    return _homework_out(homework, group_names.get(homework.group_id))
+    return _homework_out(
+        homework, group_names.get(homework.group_id),
+        viewer_role="ORGANIZATION_OWNER",
+    )
 
 
 async def delete_homework(
@@ -9649,6 +9870,10 @@ _NOTIFICATION_TYPES = {
     "payment_reversed",
     "homework_created",
     "homework_graded",
+    # Phase 23B (§23.6/§23.10)
+    "scheduled_message",
+    "scheduled_message_due",
+    "pre_session_alert",
 }
 
 
@@ -9734,6 +9959,20 @@ async def _notify_student_and_parents(
                 student_id=student_id,
             )
         )
+    # Phase 23A: mirror to Web Push (grade/lesson/payment events).
+    # No-op without VAPID keys; never raises into the transaction.
+    try:
+        from app.smart import send_push_to_users
+
+        await send_push_to_users(
+            session,
+            organization_id=organization_id,
+            user_ids=recipient_ids,
+            title=title,
+            body=body,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def get_notification_preference(
