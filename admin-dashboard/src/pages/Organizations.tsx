@@ -5,6 +5,7 @@ import { api, qs } from '../lib/api'
 import { useLang } from '../lib/i18n'
 import { useBranches, useInvalidateBranches } from '../lib/queries'
 import type { Branch, Member, Organization, Page } from '../lib/types'
+import OrgIdentityForm from '../components/OrgIdentityForm'
 import {
   Button,
   Card,
@@ -278,6 +279,17 @@ export default function Organizations() {
               <p className="sm:col-span-3">{t.address}: {orgData.address ?? '—'}</p>
             </div>
           </Card>
+
+          {/* Phase 22B (white label): the org's own identity — the
+              owner/admin edits it here; the super admin edits any
+              org's identity from this same form. */}
+          {(canManageOrg || isSuperAdmin) && (
+            <OrgIdentityForm
+              org={orgData}
+              isSuperAdmin={isSuperAdmin}
+              onSaved={() => void load()}
+            />
+          )}
 
           {/* Phase 17 Step 2: branches — every org has one default
               branch; new students/groups without a branch land there. */}
