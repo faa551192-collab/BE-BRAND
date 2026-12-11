@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { ImagePlus, Plus } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../lib/auth'
 import { API_URL, api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
+import { UnsupportedImageError, resizeImageFile } from '../lib/imageUpload'
 import { DictionaryText, VoiceFeedbackWidget } from '../components/SmartWidgets' // Phase 23A
 import type {
   Enrollment,
@@ -118,8 +119,14 @@ export default function HomeworkPage() {
     setSuccess(null)
     setUploadingFile(true)
     try {
+      // Shrink phone photos on-device (1600px keeps handwriting
+      // readable); PDFs pass through untouched.
+      const ready =
+        file.type === 'application/pdf'
+          ? file
+          : await resizeImageFile(file, 1600, 10 * 1024 * 1024)
       const form = new FormData()
-      form.append('file', file)
+      form.append('file', ready)
       const sub = await api<HomeworkSubmission>(
         `/homework/${hw.id}/submissions/file${qs({ organization_id: orgId })}`,
         { method: 'POST', formData: form },
@@ -130,7 +137,13 @@ export default function HomeworkPage() {
       // Refresh the staff submissions list if it is open.
       if (selected?.id === hw.id) await loadSubmissions(hw)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(
+        err instanceof UnsupportedImageError
+          ? t.imageUnsupported
+          : err instanceof Error
+            ? err.message
+            : t.unknownError,
+      )
     } finally {
       setUploadingFile(false)
     }
@@ -565,18 +578,26 @@ export default function HomeworkPage() {
                           void submitFile(hw)
                         }}
                       >
-                        <Field label={t.attachFileLabel}>
-                          <Input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,application/pdf"
-                            onChange={(e) =>
-                              setHwFiles((m) => ({
-                                ...m,
-                                [hw.id]: e.target.files?.[0] ?? null,
-                              }))
-                            }
-                          />
-                        </Field>
+                        <label
+                          htmlFor={`hw-file-${hw.id}`}
+                          className="inline-flex min-h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-base font-bold text-white hover:bg-accent-strong sm:w-auto"
+                        >
+                          <ImagePlus className="h-5 w-5 shrink-0" />
+                          {hwFiles[hw.id]?.name ?? t.homeworkChoosePhoto}
+                        </label>
+                        <input
+                          id={`hw-file-${hw.id}`}
+                          type="file"
+                          accept="image/*,application/pdf"
+                          className="hidden"
+                          aria-label={t.attachFileLabel}
+                          onChange={(e) =>
+                            setHwFiles((m) => ({
+                              ...m,
+                              [hw.id]: e.target.files?.[0] ?? null,
+                            }))
+                          }
+                        />
                         <p className="mt-1 text-xs text-muted">{t.homeworkFileNote}</p>
                         <p className="mt-1 text-xs text-muted">{t.homeworkFileEphemeralNote}</p>
                         <Button
