@@ -31,6 +31,7 @@ import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, Spinner, Text
 import { fmt, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { resolvePhotoUrl } from '../lib/phase20a'
+import PhoneLink from './PhoneLink'
 import { whatsappShareUrl, whatsappUrl } from '../lib/whatsapp'
 import { api, qs } from '../lib/api'
 import type { Group, Guardian, Page } from '../lib/types'
@@ -288,6 +289,22 @@ export default function StudentFileDialog({
                 </a>
               ) : (
                 <span className="text-sm text-faint">{t.noParentPhone}</span>
+              )}
+              {/* Phase 22C: the file shows both phones, tapping one
+                  dials it (display unchanged, href normalized). */}
+              {(student.phone || student.parent_phone) && (
+                <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
+                  {student.phone ? (
+                    <span>
+                      {t.studentPhone}: <PhoneLink value={student.phone} />
+                    </span>
+                  ) : null}
+                  {student.parent_phone ? (
+                    <span>
+                      {t.parentPhone}: <PhoneLink value={student.parent_phone} />
+                    </span>
+                  ) : null}
+                </span>
               )}
               <span className="text-sm text-muted">
                 {file.groups.map((g) => `${g.name} · ${g.grade_level}`).join(', ') || '—'}
