@@ -175,6 +175,10 @@ class Organization(Base, BaseMixin):
     accent_color: Mapped[str | None] = mapped_column(Text, nullable=True)
     welcome_line: Mapped[str | None] = mapped_column(Text, nullable=True)
     signature_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phone-uploaded signature image (ephemeral disk, like the logo).
+    signature_upload_path: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
     signature_name: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
