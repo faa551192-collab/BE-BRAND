@@ -857,6 +857,39 @@ async def _student_fee_totals(
     return out
 
 
+# --- Arabic search normalization (Phase 22C, Small UX batch) --------------
+# A name typed with أ must match a name stored with ا, and vice versa —
+# same for ة/ه and ى/ي. The Python side normalizes the search query;
+# the SQL side normalizes the stored name/code with Postgres
+# translate() using the SAME mapping — keep _ARABIC_SEARCH_FROM /
+# _ARABIC_SEARCH_TO in sync with _ARABIC_SEARCH_TABLE, and both in
+# sync with `normalizeArabicSearch` in admin-dashboard/src/lib/
+# studentForm.ts. Unicode escapes, not literal letters.
+_ARABIC_SEARCH_FROM = "\u0623\u0625\u0622\u0629\u0649"  # أ إ آ ة ى
+_ARABIC_SEARCH_TO = "\u0627\u0627\u0627\u0647\u064a"  # ا ا ا ه ي
+_ARABIC_SEARCH_TABLE = str.maketrans(
+    {
+        "\u0623": "\u0627",  # أ → ا
+        "\u0625": "\u0627",  # إ → ا
+        "\u0622": "\u0627",  # آ → ا
+        "\u0629": "\u0647",  # ة → ه
+        "\u0649": "\u064a",  # ى → ي
+    }
+)
+
+
+def normalize_arabic_search(value: str) -> str:
+    """Normalize Arabic letter variants for student search."""
+    return value.translate(_ARABIC_SEARCH_TABLE)
+
+
+def _arabic_search_column(column):
+    """SQL-side twin of normalize_arabic_search: Postgres translate()
+    maps the same variants on the stored column value, so the query
+    and the compared values are normalized on both sides."""
+    return func.translate(column, _ARABIC_SEARCH_FROM, _ARABIC_SEARCH_TO)
+
+
 async def list_students(
     session: AsyncSession,
     *,
@@ -886,11 +919,14 @@ async def list_students(
         # Phase 18: the search box matches the student name OR the
         # teacher-assigned code, so a code typed in attendance finds
         # the student instantly instead of scrolling names.
-        needle = f"%{q.strip()}%"
+        # Phase 22C: normalize Arabic letter variants on BOTH sides —
+        # the query (Python) and the stored name/code (SQL translate)
+        # — so أ/ا، ة/ه، ى/ي variants match either way.
+        needle = f"%{normalize_arabic_search(q.strip())}%"
         stmt = stmt.where(
             or_(
-                Student.full_name.ilike(needle),
-                Student.code.ilike(needle),
+                _arabic_search_column(Student.full_name).ilike(needle),
+                _arabic_search_column(Student.code).ilike(needle),
             )
         )
     if branch_id is not None:
@@ -2968,11 +3004,12 @@ async def export_students_csv(
         stmt = stmt.where(Student.grade_level == _validate_grade(grade_level))
     if q:
         # Phase 18: same name-or-code search as the list endpoint.
-        needle = f"%{q.strip()}%"
+        # Phase 22C: same Arabic-variant normalization as the list.
+        needle = f"%{normalize_arabic_search(q.strip())}%"
         stmt = stmt.where(
             or_(
-                Student.full_name.ilike(needle),
-                Student.code.ilike(needle),
+                _arabic_search_column(Student.full_name).ilike(needle),
+                _arabic_search_column(Student.code).ilike(needle),
             )
         )
     if group_id is not None:
