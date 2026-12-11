@@ -52,6 +52,7 @@ from app.models import (
     LearningMaterial,
     Organization,
     OrganizationMembership,
+    Payment,
     PlatformAnnouncement,
     Student,
     SupportTicket,
@@ -171,6 +172,16 @@ async def money_overview(session: AsyncSession) -> dict:
     - Churn: orgs cancelled in the last 30 days, and that count as a
       share of ALL orgs (a simple 30-day churn share, not cohort
       churn — stated here so nobody reads more into it).
+    - Step 5 money clarity: ``platform_saas_mrr_piasters`` is the
+      platform's own subscription MRR (same value as
+      ``mrr_piasters``, explicitly named); ``student_fees_collected
+      _piasters`` is student fees collected INSIDE orgs (positive
+      Payment rows, same definition as platform_stats) — teachers'
+      money, NOT platform revenue. The two must never be summed or
+      confused (live review: "100 ج.م received" vs MRR 0).
+      ``trial_to_paid_conversion_status`` explains a null rate:
+      "no_trial_ended_yet" vs "ok", so the UI shows a reason
+      instead of a blank card.
     """
     await set_platform_context(session)
     now = datetime.now(timezone.utc)
@@ -220,14 +231,26 @@ async def money_overview(session: AsyncSession) -> dict:
             )
         )
     ).scalar_one()
+    student_fees_collected = (
+        await session.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                Payment.amount > 0
+            )
+        )
+    ).scalar_one()
     total = len(orgs)
     return {
         "mrr_piasters": mrr,
+        "platform_saas_mrr_piasters": mrr,
+        "student_fees_collected_piasters": int(student_fees_collected),
         "paid_organizations": paid,
         "trial_organizations": trial,
         "total_organizations": total,
         "trial_to_paid_conversion_rate": (
             round(converted / trial_ended, 4) if trial_ended else None
+        ),
+        "trial_to_paid_conversion_status": (
+            "ok" if trial_ended else "no_trial_ended_yet"
         ),
         "trial_ended_organizations": trial_ended,
         "converted_organizations": converted,
@@ -470,43 +493,47 @@ async def churn_prediction(session: AsyncSession) -> list[dict]:
     return sorted(rows, key=lambda r: r["health_score"])
 
 
+_FUNNEL_STAGES = (
+    "created",
+    "group_added",
+    "students_added",
+    "first_attendance",
+)
+
+
 async def onboarding_funnel(session: AsyncSession) -> dict:
     """New-teacher onboarding funnel — orgs by setup stage:
     created → group added → students added → first attendance.
-    Each org counts in exactly ONE stage (its furthest stage)."""
+
+    Step 5 fix: ``stages`` is CUMULATIVE (orgs that REACHED at
+    least that stage), so counts are monotonic non-increasing —
+    the old exclusive furthest-stage counting rendered the demo
+    org as 0/0/0/1, which reads as broken. ``furthest_stages``
+    keeps the old exclusive distribution for anyone who wants it,
+    and each org row still carries its own furthest ``stage``."""
     await set_platform_context(session)
     now = datetime.now(timezone.utc)
-    stages = {
-        "created": 0,
-        "group_added": 0,
-        "students_added": 0,
-        "first_attendance": 0,
-    }
+    furthest_stages = {stage: 0 for stage in _FUNNEL_STAGES}
     per_org = []
     for org in await _all_orgs(session):
         signals = await _org_signals(session, org, now)
-        if signals["recent_attendance"] >= 1 or (
-            signals["last_activity_at"] is not None
-            and signals["students"] >= 1
-            and signals["groups"] >= 1
-        ):
-            # First attendance ever (not just recent) decides the
-            # last stage — check the all-time count.
-            ever = (
-                await session.execute(
-                    select(func.count())
-                    .select_from(AttendanceRecord)
-                    .where(AttendanceRecord.organization_id == org.id)
-                )
-            ).scalar_one()
-            stage = "first_attendance" if ever >= 1 else "students_added"
+        # First attendance EVER (not just recent) is the last stage.
+        ever_attendance = (
+            await session.execute(
+                select(func.count())
+                .select_from(AttendanceRecord)
+                .where(AttendanceRecord.organization_id == org.id)
+            )
+        ).scalar_one()
+        if ever_attendance >= 1:
+            stage = "first_attendance"
         elif signals["students"] >= 1:
             stage = "students_added"
         elif signals["groups"] >= 1:
             stage = "group_added"
         else:
             stage = "created"
-        stages[stage] += 1
+        furthest_stages[stage] += 1
         per_org.append(
             {
                 "organization_id": org.id,
@@ -515,7 +542,17 @@ async def onboarding_funnel(session: AsyncSession) -> dict:
                 "created_at": org.created_at,
             }
         )
-    return {"stages": stages, "total": sum(stages.values()), "organizations": per_org}
+    stages = {}
+    reached = 0
+    for stage in reversed(_FUNNEL_STAGES):
+        reached += furthest_stages[stage]
+        stages[stage] = reached
+    return {
+        "stages": stages,
+        "furthest_stages": furthest_stages,
+        "total": len(per_org),
+        "organizations": per_org,
+    }
 
 
 async def star_teachers(session: AsyncSession, *, limit: int = 10) -> list[dict]:
