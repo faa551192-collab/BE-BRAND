@@ -117,7 +117,7 @@ describe('mobile header / bottom nav overflow', () => {
     expect(actions!.className).toContain('min-w-0')
   })
 
-  it('bottom nav uses the short exams label, not the long one', async () => {
+  it('bottom nav for a super admin shows only the platform (step 5)', async () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
@@ -125,8 +125,10 @@ describe('mobile header / bottom nav overflow', () => {
     await screen.findByText('إحصائيات المنصة')
     const bottomNav = screen.getByRole('navigation', { name: 'التنقل السريع' })
     expect(bottomNav).toBeInTheDocument()
-    expect(bottomNav.textContent).toContain('الامتحانات')
-    expect(bottomNav.textContent).not.toContain('الامتحانات والدرجات')
+    // Step 5: super admin has no org — teacher destinations are
+    // hidden instead of dead-ending.
+    expect(bottomNav.textContent).toContain('المنصة')
+    expect(bottomNav.textContent).not.toContain('الامتحانات')
     // Labels can truncate instead of forcing the row wider.
     const labels = bottomNav.querySelectorAll('span')
     labels.forEach((span) => {
@@ -135,7 +137,7 @@ describe('mobile header / bottom nav overflow', () => {
     })
   })
 
-  it('bottom nav shows the short Exams label in English (LTR)', async () => {
+  it('bottom nav shows only Platform in English for a super admin (step 5)', async () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
@@ -146,7 +148,7 @@ describe('mobile header / bottom nav overflow', () => {
       expect(document.documentElement.dir).toBe('ltr')
     })
     const bottomNav = screen.getByRole('navigation', { name: 'Quick navigation' })
-    expect(bottomNav.textContent).toContain('Exams')
-    expect(bottomNav.textContent).not.toContain('Exams & Grades')
+    expect(bottomNav.textContent).toContain('Platform')
+    expect(bottomNav.textContent).not.toContain('Exams')
   })
 })
