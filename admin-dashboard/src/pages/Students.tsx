@@ -31,6 +31,7 @@ import {
   resolvePhotoUrl,
 } from '../lib/phase20a'
 import { whatsappUrl } from '../lib/whatsapp'
+import { UnsupportedImageError, resizeImageFile } from '../lib/imageUpload'
 import {
   Dialog,
   DialogContent,
@@ -49,7 +50,7 @@ import {
   type LegacyColumnDef,
 } from '@tanstack/react-table/legacy'
 import { useAuth } from '../lib/auth'
-import { fmt, useLang } from '../lib/i18n'
+import { fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, qs, API_URL } from '../lib/api'
 import { useBranches, useInvalidateStudents, useStudents } from '../lib/queries'
@@ -108,7 +109,7 @@ function StudentFormFields({
         <Select {...register('grade_level')}>
           {GRADES.map((g) => (
             <option key={g} value={g}>
-              {g}
+              {gradeLabel(t, g)}
             </option>
           ))}
         </Select>
@@ -125,7 +126,7 @@ function StudentFormFields({
               value={b.id}
               disabled={!b.is_active && b.id !== currentBranchId}
             >
-              {b.name}
+              {b.name === 'Main' ? t.mainBranch : b.name}
               {!b.is_active ? t.inactiveSuffix : ''}
             </option>
           ))}
@@ -283,6 +284,7 @@ export default function Students() {
         header: () => (
           <input
             type="checkbox"
+            className="h-5 w-5 cursor-pointer accent-[#e8112d]"
             aria-label={t.selectAll ?? ''}
             checked={
               (students?.items.length ?? 0) > 0 &&
@@ -301,6 +303,7 @@ export default function Students() {
         cell: (info) => (
           <input
             type="checkbox"
+            className="h-5 w-5 cursor-pointer accent-[#e8112d]"
             aria-label={info.row.original.full_name}
             checked={selectedIds.has(info.row.original.id)}
             onChange={(e) => {
@@ -350,13 +353,20 @@ export default function Students() {
           <span dir="ltr" className="ltr">{info.getValue() ?? '—'}</span>
         ),
       }),
-      helper.accessor('grade_level', { header: t.gradeCol }),
+      helper.accessor('grade_level', {
+        header: t.gradeCol,
+        cell: (info) => gradeLabel(t, info.getValue()),
+      }),
       // Phase 17 Step 2: the branch name ('' when the branch list
       // has not loaded yet — the id is still there).
       helper.accessor('branch_id', {
         header: t.branchLabel,
         cell: (info) =>
-          branches.find((b) => b.id === info.getValue())?.name ?? '—',
+          (() => {
+            const name = branches.find((b) => b.id === info.getValue())?.name
+            if (!name) return '—'
+            return name === 'Main' ? t.mainBranch : name
+          })(),
       }),
       helper.accessor('phone', {
         header: t.phone,
@@ -381,7 +391,7 @@ export default function Students() {
         cell: (info) => (
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-muted hover:bg-surface-muted hover:text-text"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-muted hover:bg-surface-muted hover:text-text"
             onClick={(e) => {
               e.stopPropagation()
               openDetail(info.row.original)
@@ -546,8 +556,9 @@ export default function Students() {
     setPhotoBusy(true)
     setFormError(null)
     try {
+      const ready = await resizeImageFile(file, 512)
       const form = new FormData()
-      form.append('file', file)
+      form.append('file', ready)
       const updated = await api<Student>(
         `/students/${selected.id}/photo${qs({ organization_id: orgId })}`,
         { method: 'POST', formData: form },
@@ -556,7 +567,13 @@ export default function Students() {
       refresh()
       toast.success(t.photoUploaded)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(
+        err instanceof UnsupportedImageError
+          ? t.imageUnsupported
+          : err instanceof Error
+            ? err.message
+            : t.unknownError,
+      )
     } finally {
       setPhotoBusy(false)
     }
@@ -776,7 +793,7 @@ export default function Students() {
 
       <Card className="mb-4 p-4">
         <form
-          className="flex flex-wrap items-center gap-3"
+          className="grid grid-cols-2 items-center gap-3 sm:flex sm:flex-wrap"
           onSubmit={(e) => {
             e.preventDefault()
             // Phase 22C: normalize Arabic letter variants in the query
@@ -786,7 +803,7 @@ export default function Students() {
             setPage(1)
           }}
         >
-          <div className="relative min-w-56 flex-1">
+          <div className="relative col-span-2 min-w-0 flex-1 sm:min-w-56">
             <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
             <Input
               value={qInput}
@@ -795,11 +812,11 @@ export default function Students() {
               className="ps-9"
             />
           </div>
-          <Select value={grade} onChange={(e) => setGrade(e.target.value)} className="w-40">
+          <Select value={grade} onChange={(e) => setGrade(e.target.value)} className="w-full sm:w-40" aria-label={t.gradeCol}>
             <option value="">{t.allGrades}</option>
             {GRADES.map((g) => (
               <option key={g} value={g}>
-                {g}
+                {gradeLabel(t, g)}
               </option>
             ))}
           </Select>
@@ -809,13 +826,13 @@ export default function Students() {
               setBranch(e.target.value)
               setPage(1)
             }}
-            className="w-44"
+            className="w-full sm:w-44"
             aria-label={t.filterByBranch}
           >
             <option value="">{t.allBranches}</option>
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name}
+                {b.name === 'Main' ? t.mainBranch : b.name}
               </option>
             ))}
           </Select>
@@ -826,14 +843,14 @@ export default function Students() {
               setPage(1)
               setSelectedIds(new Set())
             }}
-            className="w-36"
+            className="w-full sm:w-36"
             aria-label={t.showArchived}
           >
             <option value="active">{t.showActive}</option>
             <option value="archived">{t.showArchived}</option>
             <option value="all">{t.showAllStudents}</option>
           </Select>
-          <Button type="submit">{t.searchBtn}</Button>
+          <Button type="submit" className="col-span-2 sm:col-span-1">{t.searchBtn}</Button>
         </form>
       </Card>
 
@@ -920,7 +937,14 @@ export default function Students() {
                     className="border-b border-border text-start text-muted"
                   >
                     {headerGroup.headers.map((header) => (
-                      <th key={header.id} className="px-4 py-3 text-start font-medium">
+                      <th
+                        key={header.id}
+                        className={`px-3 py-3.5 text-start font-medium sm:px-4 ${
+                          ['grade_level', 'branch_id', 'phone', 'parent_phone'].includes(header.column.id)
+                            ? 'hidden md:table-cell'
+                            : ''
+                        }`}
+                      >
                         {header.column.getCanSort() ? (
                           <button
                             type="button"
@@ -960,7 +984,14 @@ export default function Students() {
                     onClick={() => setFileStudent(row.original)}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="px-4 py-3 text-muted">
+                      <td
+                        key={cell.id}
+                        className={`px-3 py-3.5 text-muted sm:px-4 ${
+                          ['grade_level', 'branch_id', 'phone', 'parent_phone'].includes(cell.column.id)
+                            ? 'hidden md:table-cell'
+                            : ''
+                        }`}
+                      >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}
