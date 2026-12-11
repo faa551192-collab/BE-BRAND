@@ -179,16 +179,22 @@ async def test_qr_endpoint_returns_svg_and_payload(client, session):
 
 
 async def test_qr_requires_code(client, session):
+    # Step 5: creation auto-generates a code, so the QR card works
+    # immediately (previously this was a dead-end 422 — Dec 11
+    # review). Codeless legacy rows are backfilled on QR request;
+    # see tests/test_step5_backend.py.
     ctx = await _setup(client, session)
     org, tokens = ctx["org"], ctx["setup"]["tokens"]
     s3 = await make_student_via_api(
         client, tokens, org.id, full_name="No Code Yet"
     )
+    assert s3["code"]
     r = await client.get(
         f"/api/v1/students/{s3['id']}/qr?organization_id={org.id}",
         headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
     )
-    assert r.status_code == 422, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["code"] == s3["code"]
 
 
 async def test_qr_student_reads_own_card_only(client, session):
