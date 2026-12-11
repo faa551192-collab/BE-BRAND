@@ -182,14 +182,17 @@ export function validateMcqQuestions(
   return null
 }
 
-/** Google Forms links only — the backend rejects anything else. */
+/** Google Forms links only — mirrors the backend's _FORMS_HOSTS
+ * exactly (core.py): docs.google.com/forms/…, forms.gle/… (the short
+ * share link Google actually gives teachers) or forms.google.com/….
+ * The old check rejected forms.gle, so pasting the real share link
+ * silently blocked exam creation in the UI while the API accepted it. */
 export function isFormsUrl(url: string): boolean {
   try {
     const u = new URL(url.trim())
-    return (
-      (u.protocol === 'https:' || u.protocol === 'http:') &&
-      (u.hostname === 'forms.google.com' || u.hostname.endsWith('.google.com'))
-    )
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    if (u.hostname === 'docs.google.com') return u.pathname.startsWith('/forms/')
+    return u.hostname === 'forms.gle' || u.hostname === 'forms.google.com'
   } catch {
     return false
   }
