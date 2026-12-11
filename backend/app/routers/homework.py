@@ -295,7 +295,9 @@ async def submit_homework_file(
     homework or PDF). Same rules as the text submit — STUDENT only,
     graded submissions are final. The file ADDS to the submission;
     a text answer already submitted is kept."""
-    data = await file.read()
+    from app.config import settings as _settings
+
+    data = await file.read(_settings.homework_max_upload_bytes + 1)
     row = await core_service.submit_homework_file(
         session,
         user=user,
