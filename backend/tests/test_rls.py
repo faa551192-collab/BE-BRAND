@@ -89,6 +89,11 @@ TENANT_TABLES = [
     "revision_quiz_draft_questions",
     "speaking_tasks",
     "speaking_submissions",
+    # Phase 22A: support inbox (tenant rows). platform_announcements
+    # is deliberately NOT here: it holds no tenant rows (no
+    # organization_id) — platform-wide, SUPER_ADMIN-only via backend
+    # RBAC, same precedent as subscription_plans.
+    "support_tickets",
 ]
 
 
