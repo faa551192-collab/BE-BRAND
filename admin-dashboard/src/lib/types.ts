@@ -411,6 +411,12 @@ export interface Homework {
   description: string | null
   due_date: string | null
   total_marks: number
+  /** Phase 23B (§23.8): null for students until the deadline
+   * (server-enforced); has_model_answer only says one exists. */
+  model_answer?: string | null
+  has_model_answer?: boolean
+  model_answer_available?: boolean
+  model_answer_visible_at?: string | null
   created_by: string
   created_at: string
   updated_at: string
