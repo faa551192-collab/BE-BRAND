@@ -4,6 +4,7 @@ import { useForm, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   EMPTY_STUDENT_FORM,
+  normalizeArabicSearch,
   studentFormToPayload,
   studentSchemaFor,
   type StudentFormValues,
@@ -24,6 +25,7 @@ import {
   Upload,
 } from 'lucide-react'
 import StudentFileDialog from '../components/StudentFileDialog'
+import PhoneLink from '../components/PhoneLink'
 import {
   buildReminderMessage,
   resolvePhotoUrl,
@@ -130,13 +132,16 @@ function StudentFormFields({
         </Select>
       </Field>
       <Field label={t.studentPhone}>
-        <Input {...register('phone')} dir="ltr" className="ltr text-left" />
+        {/* Phase 22C: type="tel" + inputMode="tel" opens the numeric
+            keyboard on phones. Validation/normalization unchanged
+            (Phase 21 Arabic-Indic digits still handled by the schema). */}
+        <Input {...register('phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
         {errors.phone && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.phone.message}</p>
         )}
       </Field>
       <Field label={t.parentPhone}>
-        <Input {...register('parent_phone')} dir="ltr" className="ltr text-left" />
+        <Input {...register('parent_phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
         {errors.parent_phone && (
           <p className="mt-1 text-xs font-medium text-danger">{errors.parent_phone.message}</p>
         )}
@@ -354,12 +359,13 @@ export default function Students() {
       helper.accessor('phone', {
         header: t.phone,
         enableSorting: false,
-        cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
+        // Phase 22C: the number taps to call (display unchanged).
+        cell: (info) => <PhoneLink value={info.getValue()} />,
       }),
       helper.accessor('parent_phone', {
         header: t.parentPhone,
         enableSorting: false,
-        cell: (info) => <span dir="ltr">{info.getValue() ?? '—'}</span>,
+        cell: (info) => <PhoneLink value={info.getValue()} />,
       }),
       // Phase 20A: fee status column (paid/remaining) — only for
       // callers who may see money (owner/admin; the API returns
@@ -729,7 +735,10 @@ export default function Students() {
           className="flex flex-wrap items-center gap-3"
           onSubmit={(e) => {
             e.preventDefault()
-            setQ(qInput)
+            // Phase 22C: normalize Arabic letter variants in the query
+            // (أ/ا، ة/ه، ى/ي) — the backend normalizes the stored
+            // values the same way, so variants match either way.
+            setQ(normalizeArabicSearch(qInput))
             setPage(1)
           }}
         >
@@ -1089,7 +1098,12 @@ export default function Students() {
                     <span className="text-sm font-medium text-text">
                       {s.full_name}
                       <span dir="ltr" className="ms-2 text-muted">
-                        {s.parent_phone ?? t.noParentPhoneShort}
+                        {/* Phase 22C: the parent number taps to call. */}
+                        {s.parent_phone ? (
+                          <PhoneLink value={s.parent_phone} />
+                        ) : (
+                          t.noParentPhoneShort
+                        )}
                       </span>
                     </span>
                     {url ? (
