@@ -37,7 +37,7 @@ from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
@@ -57,7 +57,7 @@ class FeeCreateRequest(BaseModel):
     # derived from the student's grade price in their org (org
     # override, else platform default 130/150 EGP). An explicit
     # amount still overrides the derivation for one student.
-    amount: int | None = Field(default=None, gt=0)
+    amount: StrictInt | None = Field(default=None, gt=0)
     currency: str | None = None
     due_date: date | None = None
     description: str | None = None
@@ -91,7 +91,7 @@ class FeePage(BaseModel):
 
 
 class PaymentCreateRequest(BaseModel):
-    amount: int
+    amount: StrictInt
     method: str
     currency: str | None = None
     reversal_of: uuid.UUID | None = None
@@ -99,7 +99,7 @@ class PaymentCreateRequest(BaseModel):
 
 class WaiveFeeRequest(BaseModel):
     # Omitted = waive the whole remaining balance.
-    amount: int | None = None
+    amount: StrictInt | None = None
     reason: str
 
 
