@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Lightbulb, LogIn } from 'lucide-react'
-import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { Eye, EyeOff, Lightbulb, LogIn } from 'lucide-react'
+import { landingPathFor, useAuth } from '../lib/auth'
+import { apiErrorLabel, useLang } from '../lib/i18n'
 import { ApiError } from '../lib/api'
-import { loadLastRouteForDevice } from '../lib/phase23a' // Phase 23A
+import { loadLastRoute } from '../lib/phase23a' // Phase 23A
+import { whatsappUrl } from '../lib/whatsapp'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
 import {
   fetchLoginIdentity,
@@ -30,7 +31,7 @@ import {
  *   platform login, no teacher's identity.
  */
 export default function Login() {
-  const { t } = useLang()
+  const { t, toggle: toggleLang } = useLang()
   const { login } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -46,6 +47,8 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
+  const [forgotOpen, setForgotOpen] = useState(false)
 
   useEffect(() => {
     if (!orgSlug) return
@@ -67,17 +70,115 @@ export default function Login() {
     setError(null)
     setBusy(true)
     try {
-      await login(email.trim(), password)
-      navigate(loadLastRouteForDevice() ?? '/', { replace: true }) // Phase 23A continue
+      const me = await login(email.trim(), password)
+      // Step 5: restore ONLY this user's last route, and only if
+      // their role may open it. The old device-wide restore sent a
+      // parent to the owner's /subscription permission error.
+      navigate(landingPathFor(me, me ? loadLastRoute(me.id) : null), {
+        replace: true,
+      })
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message)
+        // Step 5: backend messages are English — translate the known
+        // ones («Invalid email or password.» leaked raw).
+        setError(apiErrorLabel(t, err.message))
       } else {
         setError(t.unexpectedError)
       }
     } finally {
       setBusy(false)
     }
+  }
+
+
+  // Step 5: password field with show/hide toggle (dark card + light
+  // branded card share it).
+  const passwordField = (dark: boolean) => (
+    <Field label={t.password}>
+      <div className="relative">
+        <Input
+          type={showPassword ? 'text' : 'password'}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="current-password"
+          required
+          dir="ltr"
+          className={
+            dark
+              ? 'ltr border-white/10 bg-white/5 pe-11 text-left text-white placeholder:text-zinc-500'
+              : 'ltr pe-11 text-left'
+          }
+        />
+        <button
+          type="button"
+          onClick={() => setShowPassword((v) => !v)}
+          aria-label={showPassword ? t.hidePassword : t.showPassword}
+          title={showPassword ? t.hidePassword : t.showPassword}
+          className={`absolute end-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg ${
+            dark ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'
+          }`}
+        >
+          {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+        </button>
+      </div>
+    </Field>
+  )
+
+  // Step 5: forgot-password + language row. HONEST interim flow:
+  // WhatsApp-OTP reset is roadmap step 7 (needs WhatsApp Business
+  // API), so we do NOT fake a reset — the user messages the teacher/
+  // org on WhatsApp (org phone from the login identity when the
+  // link carries an org) and gets a new password from them.
+  const forgotRow = (dark: boolean) => {
+    const orgPhone = identity?.organization?.phone
+    const wa = whatsappUrl(orgPhone, t.forgotPassword)
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setForgotOpen((v) => !v)}
+            className={`text-sm font-medium underline-offset-4 hover:underline ${
+              dark ? 'text-zinc-300' : 'text-zinc-600'
+            }`}
+          >
+            {t.forgotPassword}
+          </button>
+          <button
+            type="button"
+            onClick={toggleLang}
+            className={`text-sm font-medium underline-offset-4 hover:underline ${
+              dark ? 'text-zinc-300' : 'text-zinc-600'
+            }`}
+          >
+            {t.language}
+          </button>
+        </div>
+        {forgotOpen && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-sm ${
+              dark
+                ? 'border-white/10 bg-white/5 text-zinc-300'
+                : 'border-black/10 bg-zinc-50 text-zinc-700'
+            }`}
+          >
+            <p>{t.forgotPasswordHint}</p>
+            {wa ? (
+              <a
+                href={wa}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block font-bold text-[#25d366] underline-offset-4 hover:underline"
+              >
+                {t.forgotPasswordWhatsapp}
+              </a>
+            ) : (
+              <p className="mt-1">{t.forgotPasswordNoNumber}</p>
+            )}
+          </div>
+        )}
+      </div>
+    )
   }
 
   // The form itself is the same in every theme — only the header,
@@ -102,17 +203,7 @@ export default function Login() {
             className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
           />
         </Field>
-        <Field label={t.password}>
-          <Input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-            dir="ltr"
-            className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
-          />
-        </Field>
+        {passwordField(true)}
 
         {error && (
           <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
@@ -129,6 +220,7 @@ export default function Login() {
           <LogIn className="h-4 w-4" />
           {busy ? t.loggingIn : t.loginButton}
         </Button>
+        {forgotRow(true)}
       </form>
       {footer}
     </Card>
@@ -176,7 +268,7 @@ export default function Login() {
               <span className="text-[#e8112d]" aria-hidden="true">.</span>
             </h1>
             <p className="mt-1.5 text-sm text-zinc-400">
-              {org?.welcome_line || t.loginSubtitle}
+              {org?.welcome_line || t.loginWelcomeSubtitle}
             </p>
           </div>,
           '#e8112d',
@@ -343,17 +435,7 @@ export default function Login() {
                   className="ltr text-left"
                 />
               </Field>
-              <Field label={t.password}>
-                <Input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                  dir="ltr"
-                  className="ltr text-left"
-                />
-              </Field>
+              {passwordField(false)}
               {error && (
                 <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
                   {error}
@@ -368,6 +450,7 @@ export default function Login() {
                 <LogIn className="h-4 w-4" />
                 {busy ? t.loggingIn : t.loginButton}
               </Button>
+              {forgotRow(false)}
             </form>
             <p className="mt-6 text-center text-xs text-zinc-400">
               {t.orgPoweredBy}
@@ -394,7 +477,7 @@ export default function Login() {
             {t.loginTitle}
           </h1>
           <p className="mt-1.5 text-sm text-zinc-400">
-            {t.orgLoginNeutralSubtitle}
+            {t.loginWelcomeSubtitle}
           </p>
         </div>,
         '#334155',
