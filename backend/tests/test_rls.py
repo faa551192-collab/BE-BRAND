@@ -84,6 +84,11 @@ TENANT_TABLES = [
     "exam_answers",
     # Phase 20C: real watch segments per student per lesson.
     "lesson_watch_segments",
+    # Phase 21C: revision-quiz drafts + speaking tasks/submissions.
+    "revision_quiz_drafts",
+    "revision_quiz_draft_questions",
+    "speaking_tasks",
+    "speaking_submissions",
 ]
 
 
