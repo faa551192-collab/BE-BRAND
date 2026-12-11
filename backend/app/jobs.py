@@ -114,6 +114,7 @@ JOB_TIMEOUTS = {
     "import_students_job": 300,  # 5 minutes
     "export_group_report_job": 300,  # 5 minutes
     "deliver_notification_job": 120,  # 2 minutes
+    "surface_scheduled_message_job": 120,  # Phase 23B
 }
 # How often the reaper cron runs (arq cron minute set = every 5 min).
 _REAPER_CRON_MINUTES = {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
@@ -1321,6 +1322,45 @@ async def deliver_pending_whatsapp_job(ctx) -> None:
                 await session.commit()
 
 
+# --- Phase 23B (§23.6 scheduled messages + §23.10 pre-session) -------------
+# Both run under the platform RLS sentinel (job_session(None)) and are
+# idempotent, so the 5-minute cron + a deferred exact-time job can
+# safely race. Scheduled messages are NOT auto-sent on WhatsApp (no
+# WhatsApp Business yet): surfacing = in-app notifications + a ready
+# wa.me link for the teacher to tap.
+
+
+async def surface_scheduled_message_job(ctx, message_id: str) -> int:
+    """Deferred arq job enqueued at create time for the exact
+    send_at; the cron sweep below is the backstop."""
+    from app.phase23b import surface_due_scheduled_messages
+
+    async with job_session(None) as session:
+        return await surface_due_scheduled_messages(
+            session, message_id=uuid.UUID(message_id)
+        )
+
+
+async def surface_due_scheduled_messages_job(ctx) -> None:
+    """Cron (every 5 min): surface any due scheduled messages."""
+    from app.phase23b import surface_due_scheduled_messages
+
+    async with job_session(None) as session:
+        count = await surface_due_scheduled_messages(session)
+    if count:
+        logger.info("surfaced %d scheduled message(s)", count)
+
+
+async def pre_session_alerts_job(ctx) -> None:
+    """Cron (every 5 min): 30-min pre-session alerts (idempotent)."""
+    from app.phase23b import send_pre_session_alerts
+
+    async with job_session(None) as session:
+        count = await send_pre_session_alerts(session)
+    if count:
+        logger.info("sent %d pre-session alert(s)", count)
+
+
 class WorkerSettings:
     """arq worker settings — run with ``arq app.jobs.WorkerSettings``
     (or ``python -m backend.worker``)."""
@@ -1338,6 +1378,11 @@ class WorkerSettings:
             deliver_notification_job,
             timeout=JOB_TIMEOUTS["deliver_notification_job"],
         ),
+        # Phase 23B: deferred exact-time scheduled-message surfacing.
+        arq_func(
+            surface_scheduled_message_job,
+            timeout=JOB_TIMEOUTS["surface_scheduled_message_job"],
+        ),
     ]
     # Every 15 minutes: enqueue WhatsApp deliveries for notifications
     # that still need an attempt.
@@ -1346,6 +1391,10 @@ class WorkerSettings:
     cron_jobs = [
         cron(deliver_pending_whatsapp_job, minute={0, 15, 30, 45}),
         cron(reap_stuck_jobs_job, minute=_REAPER_CRON_MINUTES),
+        # Phase 23B: scheduled-message sweep + pre-session alerts,
+        # every 5 minutes (same cadence as the reaper).
+        cron(surface_due_scheduled_messages_job, minute=_REAPER_CRON_MINUTES),
+        cron(pre_session_alerts_job, minute=_REAPER_CRON_MINUTES),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_tries = MAX_TRIES
