@@ -128,8 +128,13 @@ def decode_access_token(token: str) -> dict | None:
     """Decode + verify an access token; None if invalid, expired, or not an
     access token (a refresh token used as a bearer must fail here)."""
     try:
+        # require= : PyJWT only validates exp/iat when present, so a
+        # signed token WITHOUT exp would otherwise never expire.
         payload = jwt.decode(
-            token, settings.jwt_secret_key, algorithms=[ALGORITHM]
+            token,
+            settings.jwt_secret_key,
+            algorithms=[ALGORITHM],
+            options={"require": ["exp", "iat", "sub"]},
         )
     except jwt.PyJWTError:
         return None
@@ -158,10 +163,31 @@ def new_refresh_token() -> tuple[str, str]:
 _login_failures: dict[str, list[datetime]] = {}
 
 
+def client_ip(request) -> str:
+    """The IP rate limiting keys on. Default: the socket peer
+    (``request.client.host``) — a client-supplied X-Forwarded-For is
+    NEVER trusted, so rotating it cannot dodge per-IP limits. Only
+    when TRUST_PROXY_HEADERS is on (app reachable solely through a
+    trusted proxy such as the Railway edge, which APPENDS the real
+    client IP) is XFF read, and then only its LAST entry: earlier
+    entries are whatever the client sent and are spoofable."""
+    if settings.trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        entries = [e.strip() for e in forwarded.split(",") if e.strip()]
+        if entries:
+            return entries[-1]
+    return request.client.host if request.client else "unknown"
+
+
 def _prune(identifier: str, now: datetime) -> list[datetime]:
     window = timedelta(minutes=settings.login_lockout_minutes)
     kept = [t for t in _login_failures.get(identifier, []) if now - t < window]
-    _login_failures[identifier] = kept
+    if kept:
+        _login_failures[identifier] = kept
+    else:
+        # Drop empty buckets so probing many identifiers cannot grow
+        # the dict without bound.
+        _login_failures.pop(identifier, None)
     return kept
 
 
