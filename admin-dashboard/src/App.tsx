@@ -10,6 +10,7 @@ import { ThemeProvider } from './lib/theme'
 import Layout from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
+import { routeImporters } from './lib/routeChunks'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import TeacherHome from './pages/TeacherHome'
@@ -24,27 +25,27 @@ import ParentHome from './pages/ParentHome'
  * The QueryClientProvider lives here (not main.tsx) so tests rendering
  * <App /> directly also get a query client.
  */
-const WatchLesson = lazy(() => import('./pages/WatchLesson'))
-const Organizations = lazy(() => import('./pages/Organizations'))
-const Students = lazy(() => import('./pages/Students'))
-const Groups = lazy(() => import('./pages/Groups'))
-const Attendance = lazy(() => import('./pages/Attendance'))
-const Exams = lazy(() => import('./pages/Exams'))
-const Revision = lazy(() => import('./pages/Revision'))
-const Homework = lazy(() => import('./pages/Homework'))
-const Lessons = lazy(() => import('./pages/Lessons'))
-const Finance = lazy(() => import('./pages/Finance'))
-const Notifications = lazy(() => import('./pages/Notifications'))
-const Reports = lazy(() => import('./pages/Reports'))
-const Platform = lazy(() => import('./pages/Platform'))
-const Subscription = lazy(() => import('./pages/Subscription'))
+const WatchLesson = lazy(routeImporters.watchLesson)
+const Organizations = lazy(routeImporters.organizations)
+const Students = lazy(routeImporters.students)
+const Groups = lazy(routeImporters.groups)
+const Attendance = lazy(routeImporters.attendance)
+const Exams = lazy(routeImporters.exams)
+const Revision = lazy(routeImporters.revision)
+const Homework = lazy(routeImporters.homework)
+const Lessons = lazy(routeImporters.lessons)
+const Finance = lazy(routeImporters.finance)
+const Notifications = lazy(routeImporters.notifications)
+const Reports = lazy(routeImporters.reports)
+const Platform = lazy(routeImporters.platform)
+const Subscription = lazy(routeImporters.subscription)
 // Phase 22B (white label): the public org landing page — no login.
-const OrgLanding = lazy(() => import('./pages/OrgLanding'))
-const Calendar = lazy(() => import('./pages/Calendar')) // Phase 23A
+const OrgLanding = lazy(routeImporters.orgLanding)
+const Calendar = lazy(routeImporters.calendar) // Phase 23A
 // Phase 23B (§23.5/6/9): contacts import, scheduled messages, export.
-const SmartTools = lazy(() => import('./pages/SmartTools'))
+const SmartTools = lazy(routeImporters.smart)
 // Step 5: basic account page (student/parent nav; route for all).
-const Profile = lazy(() => import('./pages/Profile'))
+const Profile = lazy(routeImporters.profile)
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -109,11 +110,17 @@ export default function App() {
             <AppToaster />
           <BrowserRouter>
             <ErrorBoundary>
-              <Suspense fallback={<Spinner />}>
                 <Routes>
                 <Route path="/login" element={<Login />} />
                 {/* Phase 22B: public org landing page — no login. */}
-                <Route path="/o/:slug" element={<OrgLanding />} />
+                <Route
+                  path="/o/:slug"
+                  element={
+                    <Suspense fallback={<Spinner />}>
+                      <OrgLanding />
+                    </Suspense>
+                  }
+                />
                 {/* Phase 22B: the org's own login link — same page as
                     /login?org=<slug>, reached from the landing page. */}
                 <Route path="/o/:slug/login" element={<Login />} />
@@ -156,8 +163,7 @@ export default function App() {
                   <Route path="profile" element={<Guard path="/profile"><Profile /></Guard>} />
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-              </Suspense>
+                </Routes>
             </ErrorBoundary>
           </BrowserRouter>
         </AuthProvider>
