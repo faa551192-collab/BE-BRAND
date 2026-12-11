@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
 import { queryClient } from './lib/queryClient'
 import { AuthProvider, ProtectedRoute, useAuth } from './lib/auth'
+import type { ReactNode } from 'react'
 import { LanguageProvider, useLang } from './lib/i18n'
 import { ThemeProvider } from './lib/theme'
 import Layout from './components/Layout'
@@ -42,6 +43,8 @@ const OrgLanding = lazy(() => import('./pages/OrgLanding'))
 const Calendar = lazy(() => import('./pages/Calendar')) // Phase 23A
 // Phase 23B (§23.5/6/9): contacts import, scheduled messages, export.
 const SmartTools = lazy(() => import('./pages/SmartTools'))
+// Step 5: basic account page (student/parent nav; route for all).
+const Profile = lazy(() => import('./pages/Profile'))
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -52,6 +55,38 @@ function HomeRoute() {
   if (isStudent) return <StudentHome />
   if (isParent) return <ParentHome />
   return isTeacher ? <TeacherHome /> : <Dashboard />
+}
+
+
+/**
+ * Step 5 (landing route): role guard for direct/stale URLs. A route
+ * the signed-in role may not open redirects to '/' (their role home)
+ * instead of rendering a permission error — e.g. a parent opening
+ * /subscription, or a super admin with no org opening /students.
+ * Mirrors canAccessPath in lib/auth.tsx, but reads the CURRENT org.
+ */
+function Guard({ path, children }: { path: string; children: ReactNode }) {
+  const { org, canManageOrg, canSeeFinance, isStudent, isParent, isSuperAdmin } =
+    useAuth()
+  const allowed = (() => {
+    if (path === '/profile') return true
+    if (path === '/platform') return isSuperAdmin
+    if (!org) return false // super admin, no org: platform only
+    if (isStudent || isParent) {
+      return (
+        path === '/reports' ||
+        path === '/notifications' ||
+        path === '/calendar' ||
+        path === '/homework' ||
+        path.startsWith('/watch/')
+      )
+    }
+    if (path === '/subscription' || path === '/organizations') return canManageOrg
+    if (path === '/finance') return canSeeFinance
+    return true
+  })()
+  if (!allowed) return <Navigate to="/" replace />
+  return <>{children}</>
 }
 
 /**
@@ -94,30 +129,31 @@ export default function App() {
                       owners/admins (who land on the Dashboard) can
                       reach it too — teachers/assistants already land
                       on it at /. */}
-                  <Route path="teacher" element={<TeacherHome />} />
+                  <Route path="teacher" element={<Guard path="/teacher"><TeacherHome /></Guard>} />
                   {/* Student video player (Phase 12): signed, expiring watch
                       URL with a name watermark; the backend scopes the
                       material to the caller. */}
-                  <Route path="watch/:materialId" element={<WatchLesson />} />
-                  <Route path="organizations" element={<Organizations />} />
-                  <Route path="students" element={<Students />} />
-                  <Route path="groups" element={<Groups />} />
-                  <Route path="attendance" element={<Attendance />} />
-                  <Route path="exams" element={<Exams />} />
+                  <Route path="watch/:materialId" element={<Guard path="/watch/x"><WatchLesson /></Guard>} />
+                  <Route path="organizations" element={<Guard path="/organizations"><Organizations /></Guard>} />
+                  <Route path="students" element={<Guard path="/students"><Students /></Guard>} />
+                  <Route path="groups" element={<Guard path="/groups"><Groups /></Guard>} />
+                  <Route path="attendance" element={<Guard path="/attendance"><Attendance /></Guard>} />
+                  <Route path="exams" element={<Guard path="/exams"><Exams /></Guard>} />
                   {/* Phase 21C: revision studio — AI drafts, speaking
                       tasks, leaderboard settings (teacher-side). */}
-                  <Route path="revision" element={<Revision />} />
+                  <Route path="revision" element={<Guard path="/revision"><Revision /></Guard>} />
                   {/* Phase 17 Step 7 (D-06): homework + lesson uploads. */}
-                  <Route path="homework" element={<Homework />} />
-                  <Route path="lessons" element={<Lessons />} />
-                  <Route path="finance" element={<Finance />} />
-                  <Route path="notifications" element={<Notifications />} />
-                  <Route path="reports" element={<Reports />} />
-                  <Route path="calendar" element={<Calendar />} />
+                  <Route path="homework" element={<Guard path="/homework"><Homework /></Guard>} />
+                  <Route path="lessons" element={<Guard path="/lessons"><Lessons /></Guard>} />
+                  <Route path="finance" element={<Guard path="/finance"><Finance /></Guard>} />
+                  <Route path="notifications" element={<Guard path="/notifications"><Notifications /></Guard>} />
+                  <Route path="reports" element={<Guard path="/reports"><Reports /></Guard>} />
+                  <Route path="calendar" element={<Guard path="/calendar"><Calendar /></Guard>} />
                   {/* Phase 23B: smart tools (staff only in nav). */}
-                  <Route path="smart" element={<SmartTools />} />
-                  <Route path="platform" element={<Platform />} />
-                  <Route path="subscription" element={<Subscription />} />
+                  <Route path="smart" element={<Guard path="/smart"><SmartTools /></Guard>} />
+                  <Route path="platform" element={<Guard path="/platform"><Platform /></Guard>} />
+                  <Route path="subscription" element={<Guard path="/subscription"><Subscription /></Guard>} />
+                  <Route path="profile" element={<Guard path="/profile"><Profile /></Guard>} />
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
