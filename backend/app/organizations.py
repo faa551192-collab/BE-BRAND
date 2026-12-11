@@ -326,7 +326,7 @@ async def update_org_pricing(
                     f"price for {grade} must be an integer number "
                     "of piasters.",
                 )
-            if value <= 0:
+            if value <= 0 or value > 100_000_000:
                 raise ApiError(
                     422,
                     "validation_error",
