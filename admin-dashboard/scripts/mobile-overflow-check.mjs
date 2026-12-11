@@ -144,7 +144,9 @@ async function login(page) {
   })
   await page.reload({ waitUntil: 'networkidle' })
   await page.getByPlaceholder('name@example.com').fill('admin@platform.example')
-  await page.getByLabel('كلمة المرور').fill('secret123')
+  // exact: the show-password button's aria-label («إظهار كلمة المرور»)
+  // also contains this text, so a substring match resolves to 2 nodes.
+  await page.getByLabel('كلمة المرور', { exact: true }).fill('secret123')
   await page.getByRole('button', { name: /دخول/ }).click()
   await page.getByText('إحصائيات المنصة').waitFor({ timeout: 15000 })
 }
