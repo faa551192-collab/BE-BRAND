@@ -4,6 +4,7 @@ import { PlayCircle, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
+import { DictionaryText } from '../components/SmartWidgets' // Phase 23A
 import type { Group, LearningMaterial, Page } from '../lib/types'
 import {
   Button,
@@ -315,7 +316,7 @@ export default function Lessons() {
                 {materials.items.map((m) => (
                   <tr key={m.id} className="border-b border-border">
                     <td className="px-4 py-3 font-medium text-text">
-                      {m.title}
+                      <DictionaryText text={m.title} />
                       <span className="mt-1 block text-xs font-normal text-muted">
                         {m.source_type === 'drive'
                           ? t.sourceDrive
