@@ -26,6 +26,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     Text,
     Time,
@@ -797,6 +798,12 @@ class Exam(Base, BaseMixin):
     kind: Mapped[str] = mapped_column(
         Text, nullable=False, default="exam", server_default="exam"
     )
+    # Phase 23A (exam mode): optional per-exam time limit in minutes.
+    # NULL = untimed (old behavior). When set, the first student take
+    # starts an ExamAttempt with a server deadline; late submits 422.
+    time_limit_minutes: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
 
 
 class ExamResult(Base, BaseMixin):
@@ -1129,6 +1136,16 @@ class Homework(Base, BaseMixin):
     total_marks: Mapped[Decimal] = mapped_column(
         Numeric(8, 2), nullable=False, server_default="10"
     )
+    # Phase 23B (§23.8): the teacher's model answer. Students/parents
+    # only ever receive it after the deadline — enforced server-side
+    # in core._homework_out, never by UI hiding alone.
+    # model_answer_visible_at NULL = reveal when due_date has passed
+    # (Africa/Cairo); no due_date + no visible_at = never revealed
+    # to students (staff still see it).
+    model_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model_answer_visible_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False
     )
@@ -1438,6 +1455,14 @@ class SupportTicket(Base, BaseMixin):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
+    )
+    # Phase 23A (in-app support): the requester's own message and the
+    # super admin's reply, shown back to the requester. `note` stays
+    # the admin's working note (Phase 22A semantics unchanged).
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 
@@ -1932,4 +1957,216 @@ class WebhookEvent(Base, BaseMixin):
     )
     last_is_voided: Mapped[bool | None] = mapped_column(
         Boolean, nullable=True
+    )
+
+
+# --- Phase 23A (roadmap step 4, plan §22 app-wide smart features) ---
+
+class PushSubscription(Base, BaseMixin):
+    """One browser Web Push subscription (Phase 23A). Tenant row.
+    Sending needs VAPID keys in env (owner input, step 7 hosting);
+    without them subscriptions are stored but nothing is sent."""
+
+    __tablename__ = "push_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_push_subscriptions_id_org"),
+        UniqueConstraint("endpoint", name="uq_push_subscriptions_endpoint"),
+        Index("ix_push_subscriptions_org_user", "organization_id", "user_id"),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    p256dh: Mapped[str] = mapped_column(Text, nullable=False)
+    auth: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class SubstituteDelegation(Base, BaseMixin):
+    """Time-limited substitute-teacher delegation for ONE group
+    (Phase 23A). Active while revoked_at IS NULL and now in
+    [starts_at, ends_at); auto-expires, audit-logged on grant/revoke."""
+
+    __tablename__ = "substitute_delegations"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_substitute_delegations_id_org"),
+        CheckConstraint("ends_at > starts_at", name="ck_substitute_delegations_window"),
+        ForeignKeyConstraint(["group_id", "organization_id"], ["groups.id", "groups.organization_id"]),
+        Index("ix_substitute_delegations_org_sub", "organization_id", "substitute_user_id"),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    substitute_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    granted_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VoiceFeedback(Base, BaseMixin):
+    """Teacher voice-note feedback on a homework or speaking
+    submission (Phase 23A). Audio bytes live IN THE DB (strict cap
+    enforced in app/smart.py) because disk storage is ephemeral
+    until step 7 — DB rows survive redeploys."""
+
+    __tablename__ = "voice_feedback"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_voice_feedback_id_org"),
+        CheckConstraint(
+            "(homework_submission_id IS NULL) <> (speaking_submission_id IS NULL)",
+            name="ck_voice_feedback_one_target",
+        ),
+        ForeignKeyConstraint(["homework_submission_id", "organization_id"], ["homework_submissions.id", "homework_submissions.organization_id"]),
+        ForeignKeyConstraint(["speaking_submission_id", "organization_id"], ["speaking_submissions.id", "speaking_submissions.organization_id"]),
+        ForeignKeyConstraint(["student_id", "organization_id"], ["students.id", "students.organization_id"]),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    homework_submission_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    speaking_submission_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    audio: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class ExamAttempt(Base, BaseMixin):
+    """One student's attempt at one MCQ exam (Phase 23 merged).
+
+    Carries BOTH feature sets on the single exam_attempts table:
+    23A exam mode — ``deadline_at`` is the server-computed deadline
+    for a timed exam (NULL for untimed exams); 23B cheating signals
+    — ``started_at``/``submitted_at``/``duration_seconds`` are
+    server-stamped and the device fingerprint is stored ONLY as a
+    SHA-256 hash (``device_hash``), used solely to FLAG possible
+    cheating to the teacher, never to punish or change marks.
+    """
+
+    __tablename__ = "exam_attempts"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_exam_attempts_id_org"),
+        UniqueConstraint("exam_id", "student_id", name="uq_exam_attempts_exam_student"),
+        CheckConstraint(
+            "duration_seconds IS NULL OR duration_seconds >= 0",
+            name="ck_exam_attempts_duration_non_negative",
+        ),
+        ForeignKeyConstraint(["exam_id", "organization_id"], ["exams.id", "exams.organization_id"]),
+        ForeignKeyConstraint(["student_id", "organization_id"], ["students.id", "students.organization_id"]),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    exam_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    device_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+# --- Phase 23B (§23 problem-solving, Worker B) ------------------------------
+# Tenant tables, all RLS tenant-isolation + FORCE (migration
+# a23b00000001), listed in tests/test_rls.py TENANT_TABLES.
+# ExamAttempt (merged 23A+23B) is defined with the 23A classes above.
+
+
+class ScheduledMessage(Base, BaseMixin):
+    """A message written now, surfaced at ``send_at`` (Phase 23B §23.6).
+
+    HONEST CONSTRAINT: there is no WhatsApp Business API yet (step 7),
+    so nothing is auto-sent on WhatsApp. At due time the arq worker
+    flips status scheduled -> due, creates in-app notifications
+    (creator + student/group recipients), and the teacher gets a
+    ready wa.me link to tap and send manually. ``sent_at`` records
+    that manual tap (mark-sent), never an automatic send.
+    status: scheduled / due / sent / cancelled.
+    """
+
+    __tablename__ = "scheduled_messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_scheduled_messages_id_org"
+        ),
+        CheckConstraint(
+            "status IN ('scheduled', 'due', 'sent', 'cancelled')",
+            name="ck_scheduled_messages_status",
+        ),
+        Index(
+            "ix_scheduled_messages_org_status_send",
+            "organization_id",
+            "status",
+            "send_at",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    student_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    # Optional explicit WhatsApp destination (e.g. a parent number
+    # typed by the teacher). Stored as typed; the wa.me link is only
+    # built when it normalizes to a real Egyptian mobile.
+    recipient_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    send_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="scheduled"
+    )
+    surfaced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class PreSessionAlert(Base, BaseMixin):
+    """Idempotency log for the 30-min pre-session alert (23B §23.10).
+
+    One row per (org, group, session_date, start_time, recipient):
+    the unique constraint is what makes the 5-minute cron safe to
+    re-run — a second run inserts nothing and notifies nobody.
+    """
+
+    __tablename__ = "pre_session_alerts"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_pre_session_alerts_id_org"
+        ),
+        UniqueConstraint(
+            "organization_id",
+            "group_id",
+            "session_date",
+            "start_time",
+            "recipient_user_id",
+            name="uq_pre_session_alerts_session_recipient",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    session_date: Mapped[date] = mapped_column(Date, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    recipient_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+    notification_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
     )
