@@ -14,7 +14,7 @@ import type {
 } from '../lib/types'
 import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
-import { fmt, useLang } from '../lib/i18n'
+import { displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
 import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
 
@@ -224,18 +224,20 @@ export default function Reports() {
               setSelectedStudent(e.target.value)
               setStudentReport(null)
             }}
-            className="mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+            className={`mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent ${
+              isStudent || isParent ? '[color-scheme:dark]' : ''
+            }`}
             aria-label={t.pickStudent}
           >
             <option value="">{t.pickStudent}</option>
             {students.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.full_name} · {s.grade_level}
+                {s.full_name} · {gradeLabel(t, s.grade_level)}
               </option>
             ))}
           </select>
           {studentReport ? (
-            <StudentReportView report={studentReport} onPrint={() => setShowPrint(true)} />
+            <StudentReportView report={studentReport} isStudent={isStudent} onPrint={() => setShowPrint(true)} />
           ) : (
             <Card className="p-5">
               <EmptyState message={t.pickStudent} />
@@ -268,13 +270,15 @@ export default function Reports() {
               setSelectedGroup(e.target.value)
               setGroupReport(null)
             }}
-            className="mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+            className={`mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent ${
+              isStudent || isParent ? '[color-scheme:dark]' : ''
+            }`}
             aria-label={t.pickGroup}
           >
             <option value="">{t.pickGroup}</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} · {g.grade_level}
+                {g.name} · {gradeLabel(t, g.grade_level)}
               </option>
             ))}
           </select>
@@ -331,7 +335,15 @@ export default function Reports() {
   )
 }
 
-function StudentReportView({ report, onPrint }: { report: StudentReport; onPrint: () => void }) {
+function StudentReportView({
+  report,
+  isStudent,
+  onPrint,
+}: {
+  report: StudentReport
+  isStudent: boolean
+  onPrint: () => void
+}) {
   const { t, lang } = useLang()
   const a = report.attendance
   const g = report.grades
@@ -345,7 +357,7 @@ function StudentReportView({ report, onPrint }: { report: StudentReport; onPrint
       <Card className="p-5">
         <h2 className="text-lg font-extrabold text-text">{report.student.full_name}</h2>
         <p className="text-sm text-muted">
-          {report.student.grade_level} · {report.groups.map((gr) => gr.name).join(t.listSeparator) || '—'}
+          {gradeLabel(t, report.student.grade_level)} · {report.groups.map((gr) => gr.name).join(t.listSeparator) || '—'}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl bg-surface-muted p-3 text-center">
@@ -373,11 +385,22 @@ function StudentReportView({ report, onPrint }: { report: StudentReport; onPrint
         <Card className="p-5">
           <div className="mb-3 flex items-center gap-2">
             <Wallet className="h-5 w-5 text-accent" />
-            <h3 className="font-bold text-text">{t.myFees}</h3>
-            <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
-              {t.totalBalance}: {formatEgp(report.finance.total_outstanding, lang)}
-            </span>
+            {/* Step 5: «رسومي/المتبقي عليّ» is the student's own
+                voice — admin/parent views get neutral wording. */}
+            <h3 className="font-bold text-text">{isStudent ? t.myFees : t.fees}</h3>
+            {report.finance.total_fees > 0 && (
+              <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
+                {isStudent ? t.totalBalance : t.feesRemainingLabel}:{' '}
+                {formatEgp(report.finance.total_outstanding, lang)}
+              </span>
+            )}
           </div>
+          {/* Step 5: zero fees said «رسومي: مدفوع» — a contradiction.
+              No fees recorded = say exactly that. */}
+          {report.finance.total_fees === 0 ? (
+            <EmptyState message={t.noFees} />
+          ) : (
+            <>
           <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
               <p className="font-bold text-text ltr" dir="ltr">{formatEgp(report.finance.total_fees, lang)}</p>
@@ -389,21 +412,23 @@ function StudentReportView({ report, onPrint }: { report: StudentReport; onPrint
             </div>
             <div>
               <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding, lang)}</p>
-              <p className="text-xs text-muted">{t.totalBalance}</p>
+              <p className="text-xs text-muted">{isStudent ? t.totalBalance : t.feesRemainingLabel}</p>
             </div>
           </div>
           <ul className="divide-y divide-border">
             {report.finance.fees.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <span className="text-text">
-                  {f.description ?? t.feeFallback} · {f.due_date ?? ''}
+                  {f.description ? displayTextLabel(t, f.description) : t.feeFallback} · {f.due_date ?? ''}
                 </span>
                 <span className="font-bold text-text ltr" dir="ltr">
-                  {formatEgp(f.amount, lang)} · {t.totalPaid} {formatEgp(f.paid, lang)} · {t.totalBalance} {formatEgp(f.balance, lang)}
+                  {formatEgp(f.amount, lang)} · {t.totalPaid} {formatEgp(f.paid, lang)} · {isStudent ? t.totalBalance : t.feesRemainingLabel} {formatEgp(f.balance, lang)}
                 </span>
               </li>
             ))}
           </ul>
+            </>
+          )}
         </Card>
       )}
 
@@ -436,7 +461,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
       <Card className="p-5">
         <h2 className="text-lg font-extrabold text-text">{report.group.name}</h2>
         <p className="text-sm text-muted">
-          {report.group.grade_level} · {fmt(report.group.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: report.group.student_count })}
+          {gradeLabel(t, report.group.grade_level)} · {fmt(report.group.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: report.group.student_count })}
         </p>
         {report.finance && (
           <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
@@ -528,7 +553,7 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
             {rows.map((row) => (
               <tr key={row.group_id} className="border-b border-border">
                 <td className="py-2 pe-2 font-medium text-text">
-                  {row.group_name} · {row.grade_level}
+                  {row.group_name} · {gradeLabel(t, row.grade_level)}
                   <span className="block text-xs font-normal text-muted">
                     {fmt(row.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: row.student_count })}
                   </span>
@@ -579,7 +604,7 @@ function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
           <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
               <span className="font-medium text-text">{row.full_name ?? '—'}</span>
-              <span className="text-muted"> · {row.grade_level}</span>
+              <span className="text-muted"> · {gradeLabel(t, row.grade_level)}</span>
             </span>
             <span className="flex flex-wrap gap-1.5">
               {row.reasons.includes('low_attendance') && (
