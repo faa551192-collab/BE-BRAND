@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
@@ -50,7 +50,7 @@ class GroupCreateRequest(BaseModel):
     schedules: list[ScheduleIn] | None = None
     # Phase 20A: the group's own per-student price (NULL = org
     # grade price) and max students (NULL = unlimited).
-    price_piasters: int | None = None
+    price_piasters: StrictInt | None = None
     capacity: int | None = None
 
 
@@ -64,7 +64,7 @@ class GroupUpdateRequest(BaseModel):
     # Phase 18: omitted = no change; [] clears the weekly schedule.
     schedules: list[ScheduleIn] | None = None
     # Phase 20A: omitted = no change; 0 clears the override/capacity.
-    price_piasters: int | None = None
+    price_piasters: StrictInt | None = None
     capacity: int | None = None
 
 
@@ -82,7 +82,7 @@ class GroupOut(BaseModel):
     # Phase 18: real weekly schedule.
     schedules: list[ScheduleOut] = []
     # Phase 20A: own price override, capacity, resolved price.
-    price_piasters: int | None = None
+    price_piasters: StrictInt | None = None
     capacity: int | None = None
     effective_price_piasters: int | None = None
     created_at: datetime
