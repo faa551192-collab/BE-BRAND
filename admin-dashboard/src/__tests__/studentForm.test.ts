@@ -6,9 +6,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_STUDENT_FORM,
+  normalizeArabicSearch,
   normalizePhoneDigits,
   studentFormToPayload,
   studentSchema,
+  telHref,
 } from '../lib/studentForm'
 
 describe('normalizePhoneDigits', () => {
@@ -87,5 +89,58 @@ describe('studentFormToPayload', () => {
     const payload = studentFormToPayload({ ...EMPTY_STUDENT_FORM, full_name: 'Omar' })
     expect(payload.phone).toBeNull()
     expect(payload.parent_phone).toBeNull()
+  })
+})
+
+describe('normalizeArabicSearch (Phase 22C)', () => {
+  it('maps أ/إ/آ to ا', () => {
+    expect(normalizeArabicSearch('أحمد')).toBe('احمد')
+    expect(normalizeArabicSearch('إيمان')).toBe('ايمان')
+    expect(normalizeArabicSearch('آية')).toBe('ايه')
+  })
+
+  it('maps ة to ه and ى to ي', () => {
+    expect(normalizeArabicSearch('مدرسة')).toBe('مدرسه')
+    expect(normalizeArabicSearch('موسى')).toBe('موسي')
+    expect(normalizeArabicSearch('فاطمة الزهراء')).toBe('فاطمه الزهراء')
+  })
+
+  it('normalizes both directions: plain letters stay plain', () => {
+    // A query typed with plain ا/ه/ي is already normalized, so it
+    // matches a name stored with أ/ة/ى (the backend normalizes the
+    // stored value the same way).
+    expect(normalizeArabicSearch('احمد')).toBe('احمد')
+    expect(normalizeArabicSearch('مدرسه')).toBe('مدرسه')
+    expect(normalizeArabicSearch('موسي')).toBe('موسي')
+  })
+
+  it('normalizes a mixed query with every variant at once', () => {
+    expect(normalizeArabicSearch('أإآةى')).toBe('اااهي')
+  })
+
+  it('leaves other characters untouched', () => {
+    expect(normalizeArabicSearch('Sara 123')).toBe('Sara 123')
+    expect(normalizeArabicSearch('')).toBe('')
+  })
+})
+
+describe('telHref (Phase 22C)', () => {
+  it('builds a tel: link from a plain number', () => {
+    expect(telHref('01123456789')).toBe('tel:01123456789')
+  })
+
+  it('keeps a leading + and strips spaces and dashes', () => {
+    expect(telHref('+20 111 234-5678')).toBe('tel:+201112345678')
+  })
+
+  it('normalizes Arabic-Indic digits for the href', () => {
+    expect(telHref('٠١١٢٣٤٥٦٧٨٩')).toBe('tel:01123456789')
+  })
+
+  it('returns null for null, empty or blank phones', () => {
+    expect(telHref(null)).toBeNull()
+    expect(telHref(undefined)).toBeNull()
+    expect(telHref('')).toBeNull()
+    expect(telHref('  -  ')).toBeNull()
   })
 })
