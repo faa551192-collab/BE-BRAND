@@ -164,7 +164,7 @@ describe('login', () => {
     expect(screen.getByRole('button', { name: /دخول/ })).toBeInTheDocument()
     // Phase 22B: no org in the link -> the neutral platform login,
     // not Be Brand's own cinematic login.
-    expect(screen.getByText('منصة إدارة المدرسين — سجّل دخولك')).toBeInTheDocument()
+    expect(screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك')).toBeInTheDocument()
   })
 
   it('shows the backend error on wrong credentials', async () => {
