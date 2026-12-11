@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarCheck,
   Flame,
+  Mic,
   PlayCircle,
   Star,
   Target,
@@ -14,6 +15,17 @@ import {
 import { useAuth } from '../lib/auth'
 import { api, ApiError, qs } from '../lib/api'
 import { fmt, useLang, type Strings } from '../lib/i18n'
+import {
+  getLeaderboard,
+  listSpeakingSubmissions,
+  listSpeakingTasks,
+  regularExams,
+  revisionQuizzes,
+  submitSpeaking,
+  type Leaderboard,
+  type SpeakingSubmission,
+  type SpeakingTask,
+} from '../lib/phase21c'
 import type {
   AttendanceRecord,
   CollectionHistory,
@@ -256,6 +268,14 @@ export default function StudentHome() {
   // Phase 19: my exams — MCQ (take in-app) / forms (Google Forms link).
   const [myExams, setMyExams] = useState<Exam[]>([])
   const [takeExam, setTakeExam] = useState<Exam | null>(null)
+  // Phase 21C: my speaking tasks + my submissions, and the
+  // leaderboard (top 3 + my own points/rank — never a full ranking).
+  const [speakingTasks, setSpeakingTasks] = useState<SpeakingTask[]>([])
+  const [mySpeakingSubs, setMySpeakingSubs] = useState<Record<string, SpeakingSubmission>>({})
+  const [speakingAnswers, setSpeakingAnswers] = useState<Record<string, string>>({})
+  const [speakingError, setSpeakingError] = useState<string | null>(null)
+  const [speakingSuccess, setSpeakingSuccess] = useState<string | null>(null)
+  const [board, setBoard] = useState<Leaderboard | null>(null)
 
   const orgId = org?.organizationId
 
@@ -347,6 +367,30 @@ export default function StudentHome() {
       } catch {
         setMyExams([])
       }
+      // Phase 21C: my active speaking tasks + my submission per
+      // task, and the leaderboard. Each degrades to empty on
+      // failure — a hidden board (403) just means no board card.
+      try {
+        const taskPage = await listSpeakingTasks(orgId, { active_only: true })
+        setSpeakingTasks(taskPage.items)
+        const subs: Record<string, SpeakingSubmission> = {}
+        for (const task of taskPage.items) {
+          try {
+            const data = await listSpeakingSubmissions(orgId, task.id)
+            if (data.items.length > 0) subs[task.id] = data.items[0]
+          } catch {
+            // One failed task must not hide the rest.
+          }
+        }
+        setMySpeakingSubs(subs)
+      } catch {
+        setSpeakingTasks([])
+      }
+      try {
+        setBoard(await getLeaderboard(orgId))
+      } catch {
+        setBoard(null)
+      }
       const mySummary = sum.items.find((s) => s.student_id === student.id)
       setAverage(mySummary?.average_percentage ?? null)
       // Attendance summary for my own row (rate is a 0..1 fraction).
@@ -364,6 +408,28 @@ export default function StudentHome() {
   useEffect(() => {
     void load()
   }, [load])
+
+  /** Phase 21C: submit (or re-submit while unreviewed) my text
+   * answer for a speaking task. A reviewed submission is final —
+   * the backend rejects resubmission with 422. Voice recording is
+   * parked: answers are text only. */
+  const submitSpeakingAnswer = async (task: SpeakingTask) => {
+    if (!orgId) return
+    const answer = speakingAnswers[task.id]
+    if (!answer || !answer.trim()) {
+      setSpeakingError(t.writeAnswerFirst)
+      return
+    }
+    setSpeakingError(null)
+    setSpeakingSuccess(null)
+    try {
+      const sub = await submitSpeaking(orgId, task.id, answer)
+      setMySpeakingSubs((m) => ({ ...m, [task.id]: sub }))
+      setSpeakingSuccess(t.speakingSubmitted)
+    } catch (err) {
+      setSpeakingError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
 
   /** Phase 17 Step 7 (D-06): submit (or re-submit while ungraded)
    * my answer for one homework. A graded submission is final — the
@@ -430,6 +496,10 @@ export default function StudentHome() {
   const gradeLabel =
     me.grade_level === 'prep1' ? t.gradePrep1 : me.grade_level === 'prep2' ? t.gradePrep2 : t.gradePrep3
   const firstName = me.full_name.split(' ')[0]
+  // Phase 21C: revision quizzes are exam rows with kind='revision' —
+  // they get their own section; the exams card keeps regular exams.
+  const myRevision = revisionQuizzes(myExams)
+  const myRegularExams = regularExams(myExams)
   // Milestone toward excellence (85%): derived from the real average.
   const milestoneTarget = average !== null && average >= 85 ? 100 : 85
   const milestoneProgress =
@@ -632,19 +702,19 @@ export default function StudentHome() {
         </Card>
       </div>
 
-      {/* Phase 19: my exams — MCQ exams open the in-app take flow,
-          Google Forms exams open the form; manual exams show nothing
-          new (their grades already appear in Latest grades above). */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '315ms' }}>
+      {/* Phase 21C: my revision quizzes — same take flow as exams
+          (MCQ in-app, Google Forms link), listed separately so
+          revision feels like practice, not a test. */}
+      <Card className="animate-fade-up p-6" style={{ animationDelay: '310ms' }}>
         <div className="mb-4 flex items-center gap-2">
-          <Trophy className="h-5 w-5 text-accent" />
-          <h2 className="text-lg font-extrabold text-text">{t.myExamsTitle}</h2>
+          <BookOpen className="h-5 w-5 text-accent" />
+          <h2 className="text-lg font-extrabold text-text">{t.myRevisionTitle}</h2>
         </div>
-        {myExams.length === 0 ? (
-          <EmptyState message={t.noExamsStudent} />
+        {myRevision.length === 0 ? (
+          <EmptyState message={t.noRevisionStudent} />
         ) : (
           <ul className="divide-y divide-border">
-            {myExams.map((ex) => (
+            {myRevision.map((ex) => (
               <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="min-w-0">
                   <p className="font-bold text-text">{ex.title}</p>
@@ -672,6 +742,143 @@ export default function StudentHome() {
           </ul>
         )}
       </Card>
+
+      {/* Phase 19: my exams — MCQ exams open the in-app take flow,
+          Google Forms exams open the form; manual exams show nothing
+          new (their grades already appear in Latest grades above). */}
+      <Card className="animate-fade-up p-6" style={{ animationDelay: '315ms' }}>
+        <div className="mb-4 flex items-center gap-2">
+          <Trophy className="h-5 w-5 text-accent" />
+          <h2 className="text-lg font-extrabold text-text">{t.myExamsTitle}</h2>
+        </div>
+        {myRegularExams.length === 0 ? (
+          <EmptyState message={t.noExamsStudent} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {myRegularExams.map((ex) => (
+              <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <p className="font-bold text-text">{ex.title}</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {ex.group_name ?? t.general}
+                    {ex.exam_date ? ` · ${ex.exam_date}` : ''}
+                    {ex.mode === 'mcq' && ex.question_count
+                      ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
+                      : ''}
+                  </p>
+                </div>
+                {ex.mode === 'mcq' ? (
+                  <Button onClick={() => setTakeExam(ex)}>{t.takeExam}</Button>
+                ) : ex.mode === 'forms' && ex.forms_url ? (
+                  <a href={ex.forms_url} target="_blank" rel="noreferrer">
+                    <Button variant="secondary">{t.formsOpenLink} ↗</Button>
+                  </a>
+                ) : (
+                  <span className="rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
+                    {t.examModeBadgeManual}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {/* Phase 21C: my speaking tasks — the current task per group,
+          text answer (voice recording is parked), teacher feedback
+          once reviewed. */}
+      <Card className="animate-fade-up p-6" style={{ animationDelay: '320ms' }}>
+        <div className="mb-4 flex items-center gap-2">
+          <Mic className="h-5 w-5 text-accent" />
+          <h2 className="text-lg font-extrabold text-text">{t.mySpeakingTitle}</h2>
+        </div>
+        <p className="mb-4 text-xs text-muted">{t.speakingVoiceParked}</p>
+        {speakingError && <ErrorBox message={speakingError} />}
+        {speakingSuccess && (
+          <p className="mb-3 rounded-xl bg-surface-muted px-4 py-2 text-sm font-medium text-text">
+            {speakingSuccess}
+          </p>
+        )}
+        {speakingTasks.length === 0 ? (
+          <EmptyState message={t.noSpeakingTask} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {speakingTasks.map((task) => {
+              const sub = mySpeakingSubs[task.id]
+              const reviewed = sub?.status === 'reviewed'
+              return (
+                <li key={task.id} className="py-3">
+                  <p className="font-bold text-text">{task.title}</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {task.group_name ?? t.general}
+                    {task.time_limit_minutes ? ` · ${task.time_limit_minutes} min` : ''}
+                  </p>
+                  {task.instructions && (
+                    <p className="mt-2 text-sm text-text">{task.instructions}</p>
+                  )}
+                  {reviewed ? (
+                    <p className="mt-3 rounded-xl bg-surface-muted px-4 py-2 text-sm text-text">
+                      {t.speakingReviewed} {sub.feedback ? `— ${sub.feedback}` : ''}
+                    </p>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      <Field label={t.speakingAnswerPlaceholder}>
+                        <Textarea
+                          rows={3}
+                          value={speakingAnswers[task.id] ?? sub?.content ?? ''}
+                          onChange={(e) =>
+                            setSpeakingAnswers((m) => ({ ...m, [task.id]: e.target.value }))
+                          }
+                        />
+                      </Field>
+                      <Button onClick={() => void submitSpeakingAnswer(task)}>
+                        {t.submitSpeaking}
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Card>
+
+      {/* Phase 21C: leaderboard — top 3 only, plus my own points
+          and rank. Hidden entirely when the teacher hides it. */}
+      {board && board.visible && (
+        <Card className="animate-fade-up p-6" style={{ animationDelay: '325ms' }}>
+          <div className="mb-4 flex items-center gap-2">
+            <Trophy className="h-5 w-5 text-accent" />
+            <h2 className="text-lg font-extrabold text-text">{t.leaderboardTitle}</h2>
+          </div>
+          <p className="mb-4 text-xs text-muted">{t.leaderboardHint}</p>
+          {board.me && (
+            <p className="mb-4 rounded-xl bg-accent-soft px-4 py-2 text-sm font-bold text-accent-soft-text">
+              {t.myPoints}: {board.me.points} {t.pointsUnit}
+              {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
+            </p>
+          )}
+          {board.entries.length === 0 ? (
+            <EmptyState message={t.noLeaderboardYet} />
+          ) : (
+            <ol className="space-y-2">
+              {board.entries.map((entry) => (
+                <li
+                  key={entry.student_id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-4 py-3"
+                >
+                  <span className="font-bold text-text">
+                    {entry.rank}. {entry.full_name}
+                  </span>
+                  <span className="text-sm text-muted">
+                    {entry.points} {t.pointsUnit}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+      )}
 
       {/* My lessons — big cinematic cards */}
       <Card className="animate-fade-up p-6" style={{ animationDelay: '330ms' }}>
