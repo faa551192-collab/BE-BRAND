@@ -317,19 +317,19 @@ export default function TeacherHome() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <p className="text-sm text-muted">{t.expectedMoney}</p>
-              <p className="text-2xl font-bold text-text ltr" dir="ltr">
+              <p className="text-2xl font-bold text-text text-start">
                 {formatMoney(business.expected_piasters, lang)}
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="text-2xl font-bold text-text ltr" dir="ltr">
+              <p className="text-2xl font-bold text-text text-start">
                 {formatMoney(business.collected_piasters, lang)}
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="text-2xl font-bold text-text ltr" dir="ltr">
+              <p className="text-2xl font-bold text-text text-start">
                 {formatMoney(business.remaining_piasters, lang)}
               </p>
             </div>
@@ -354,13 +354,13 @@ export default function TeacherHome() {
                   {business.per_group.map((g) => (
                     <tr key={g.group_id} className="border-b border-border">
                       <td className="py-2 pe-2 font-medium text-text">{g.name}</td>
-                      <td className="py-2 pe-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 pe-2 text-muted text-start">
                         {formatMoney(g.expected_piasters, lang)}
                       </td>
-                      <td className="py-2 pe-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 pe-2 text-muted text-start">
                         {formatMoney(g.collected_piasters, lang)}
                       </td>
-                      <td className="py-2 pe-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 pe-2 text-muted text-start">
                         {formatMoney(g.remaining_piasters, lang)}
                       </td>
                       <td className="py-2 text-muted">
@@ -572,7 +572,7 @@ export default function TeacherHome() {
             {/* Week summary */}
             <Card className="p-5">
               <h2 className="mb-3 font-bold text-text">{t.weekSummaryTitle}</h2>
-              <p className="mb-3 text-sm text-muted ltr" dir="ltr">
+              <p className="mb-3 text-sm text-muted">
                 {formatDate(hub.week_summary.week_start, lang)} –{' '}
                 {formatDate(hub.week_summary.week_end, lang)}
               </p>
