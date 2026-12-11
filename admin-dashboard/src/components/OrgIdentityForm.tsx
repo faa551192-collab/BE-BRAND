@@ -13,9 +13,13 @@
  * carries ephemeral: true; the UI never promises otherwise.
  */
 import { useState, type FormEvent } from 'react'
-import { Lightbulb } from 'lucide-react'
+import { ImagePlus, Lightbulb } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '../lib/api'
+import {
+  UnsupportedImageError,
+  resizeImageFile,
+} from '../lib/imageUpload'
 import { useLang } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 import {
@@ -122,6 +126,117 @@ function LoginThemePreview({
   )
 }
 
+/** Phone-first image field (owner: «خلي الرفع من التليفون مش من
+ * link»): big tap target + prominent preview FIRST; the hosted
+ * link is a collapsed secondary option below. The image is
+ * shrunk on the phone (resizeImageFile) before it is uploaded. */
+function PhoneImageField({
+  label,
+  preview,
+  previewAlt,
+  placeholder,
+  uploading,
+  uploadingLabel,
+  onFile,
+  urlValue,
+  onUrlChange,
+  urlLabel,
+  urlHint,
+  orPasteLabel,
+  note,
+  widePreview = false,
+}: {
+  label: string
+  preview: string | null
+  previewAlt: string
+  placeholder: string
+  uploading: boolean
+  uploadingLabel: string
+  onFile: (file: File) => void
+  urlValue: string
+  onUrlChange: (value: string) => void
+  urlLabel: string
+  urlHint?: string
+  orPasteLabel: string
+  note?: string
+  widePreview?: boolean
+}) {
+  const [urlOpen, setUrlOpen] = useState(!!urlValue)
+  const inputId = `phone-image-${label}`
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-4">
+        {preview ? (
+          <img
+            key={preview}
+            src={preview}
+            alt={previewAlt}
+            className={
+              widePreview
+                ? 'h-20 w-40 max-w-full rounded-xl border border-border bg-surface object-contain p-1'
+                : 'h-24 w-24 shrink-0 rounded-2xl border border-border bg-surface object-cover'
+            }
+          />
+        ) : (
+          <span
+            className={
+              widePreview
+                ? 'flex h-20 w-40 max-w-full items-center justify-center rounded-xl border border-dashed border-border bg-surface-muted text-2xl font-black text-muted'
+                : 'flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border border-dashed border-border bg-surface-muted text-3xl font-black text-muted'
+            }
+            aria-hidden="true"
+          >
+            {placeholder}
+          </span>
+        )}
+        <label
+          htmlFor={inputId}
+          className={`inline-flex min-h-[52px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-base font-bold text-white hover:bg-accent-strong sm:flex-none ${
+            uploading ? 'pointer-events-none opacity-50' : ''
+          }`}
+        >
+          <ImagePlus className="h-5 w-5 shrink-0" />
+          {uploading ? uploadingLabel : label}
+        </label>
+        <input
+          id={inputId}
+          type="file"
+          accept="image/*"
+          disabled={uploading}
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) onFile(f)
+            e.target.value = ''
+          }}
+        />
+      </div>
+      {note && <p className="mt-2 text-xs text-muted">{note}</p>}
+      <details
+        className="mt-2"
+        open={urlOpen}
+        onToggle={(e) => setUrlOpen((e.target as HTMLDetailsElement).open)}
+      >
+        <summary className="cursor-pointer py-1 text-sm font-medium text-accent">
+          {orPasteLabel}
+        </summary>
+        <div className="mt-2">
+          <Field label={urlLabel}>
+            <Input
+              value={urlValue}
+              onChange={(e) => onUrlChange(e.target.value)}
+              placeholder="https://…"
+              dir="ltr"
+              className="ltr text-left"
+            />
+          </Field>
+          {urlHint && <p className="mt-1 text-xs text-muted">{urlHint}</p>}
+        </div>
+      </details>
+    </div>
+  )
+}
+
 export default function OrgIdentityForm({
   org,
   isSuperAdmin,
@@ -147,11 +262,15 @@ export default function OrgIdentityForm({
     org.landing_public ?? true,
   )
   const [brandOrg, setBrandOrg] = useState(org.is_brand_org ?? false)
-  const [uploading, setUploading] = useState(false)
-  const [uploaded, setUploaded] = useState(false)
-  // The public logo endpoint for a logo just uploaded in this
-  // form (the parent org row reloads only on save).
+  const [uploadingKind, setUploadingKind] = useState<
+    'logo' | 'signature' | null
+  >(null)
+  // The public endpoints for images just uploaded in this form
+  // (the parent org row reloads only on save).
   const [uploadedLogo, setUploadedLogo] = useState<string | null>(null)
+  const [uploadedSignature, setUploadedSignature] = useState<
+    string | null
+  >(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -160,10 +279,17 @@ export default function OrgIdentityForm({
   // The effective logo mirrors the backend: the hosted link wins,
   // otherwise the uploaded file (just uploaded here, or the org's
   // stored upload) served from the public logo endpoint.
+  const previewSignature = logoSrc(
+    signatureUrl.trim() ||
+      uploadedSignature ||
+      (org.signature_upload_path
+        ? `/api/v1/public/orgs/${org.slug}/signature`
+        : null),
+  )
   const previewLogo = logoSrc(
     logoUrl.trim() ||
       uploadedLogo ||
-      (org.logo_upload_path ? `/public/orgs/${org.slug}/logo` : null),
+      (org.logo_upload_path ? `/api/v1/public/orgs/${org.slug}/logo` : null),
   )
 
   const applyPreset = (id: ThemePresetId) => {
@@ -172,29 +298,49 @@ export default function OrgIdentityForm({
     setAccent(THEME_PRESETS[id].accent)
   }
 
-  const uploadLogo = async (file: File) => {
-    setUploading(true)
+  const uploadImage = async (kind: 'logo' | 'signature', file: File) => {
+    setUploadingKind(kind)
     setError(null)
     try {
+      // Shrink on the phone first so a normal gallery photo
+      // passes the server's 2 MB cap; HEIC gets plain guidance.
+      const ready = await resizeImageFile(file, 512)
       const form = new FormData()
-      form.append('file', file)
-      const res = await api<{ logo_url: string | null; ephemeral: boolean }>(
-        `/organizations/${org.id}/logo`,
-        { method: 'POST', formData: form },
-      )
-      setUploaded(true)
-      // The uploaded file is served from the public logo endpoint;
-      // clear the hosted link so the upload is what shows (the
-      // link wins when both are set).
-      if (res.logo_url) {
-        setUploadedLogo(res.logo_url)
-        setLogoUrl('')
+      form.append('file', ready)
+      const res = await api<{
+        logo_url: string | null
+        signature_url: string | null
+        ephemeral: boolean
+      }>(`/organizations/${org.id}/${kind}`, {
+        method: 'POST',
+        formData: form,
+      })
+      const url = kind === 'logo' ? res.logo_url : res.signature_url
+      if (url) {
+        // Cache-bust the preview only: a re-upload reuses the
+        // same public URL, and the browser would show the old one.
+        const busted = `${url}?v=${Date.now()}`
+        if (kind === 'logo') {
+          setUploadedLogo(busted)
+          setLogoUrl('')
+        } else {
+          setUploadedSignature(busted)
+          setSignatureUrl('')
+        }
       }
-      toast.success(t.orgLogoUploaded)
+      toast.success(
+        kind === 'logo' ? t.orgLogoUploaded : t.orgSignatureUploaded,
+      )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(
+        err instanceof UnsupportedImageError
+          ? t.imageUnsupported
+          : err instanceof Error
+            ? err.message
+            : t.unknownError,
+      )
     } finally {
-      setUploading(false)
+      setUploadingKind(null)
     }
   }
 
@@ -255,49 +401,22 @@ export default function OrgIdentityForm({
       )}
 
       <form onSubmit={save} className="mt-4 space-y-5">
-        {/* Logo */}
-        <div>
-          <Field label={t.orgLogoUrl}>
-            <Input
-              value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
-              placeholder="https://…"
-              dir="ltr"
-              className="ltr text-left"
-            />
-          </Field>
-          <p className="mt-1 text-xs text-muted">{t.orgLogoUrlHint}</p>
-          <div className="mt-3">
-            <label className="mb-1 block text-sm font-medium text-text">
-              {t.orgLogoUpload}
-            </label>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              disabled={uploading}
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void uploadLogo(f)
-                e.target.value = ''
-              }}
-              className="block w-full text-sm text-muted"
-            />
-            <p className="mt-1 text-xs text-muted">{t.orgLogoUploadNote}</p>
-            {uploaded && (
-              <p className="mt-1 text-xs text-muted">{t.orgLogoUploaded}</p>
-            )}
-            {previewLogo && (
-              <img
-                src={previewLogo}
-                alt={org.name}
-                className="mt-2 h-14 w-14 rounded-full object-cover"
-                onError={(e) => {
-                  ;(e.target as HTMLImageElement).style.display = 'none'
-                }}
-              />
-            )}
-          </div>
-        </div>
+        {/* Logo — phone upload first, link secondary. */}
+        <PhoneImageField
+          label={t.orgLogoUpload}
+          preview={previewLogo}
+          previewAlt={org.name}
+          placeholder={org.name.trim().charAt(0) || 'B'}
+          uploading={uploadingKind === 'logo'}
+          uploadingLabel={t.imageUploading}
+          onFile={(f) => void uploadImage('logo', f)}
+          urlValue={logoUrl}
+          onUrlChange={setLogoUrl}
+          urlLabel={t.orgLogoUrl}
+          urlHint={t.orgLogoUrlHint}
+          orPasteLabel={t.orgLogoOrPasteLink}
+          note={t.orgLogoUploadNote}
+        />
 
         {/* Colors + preset */}
         <div>
@@ -444,25 +563,33 @@ export default function OrgIdentityForm({
           </div>
         </div>
 
-        {/* Signature */}
+        {/* Signature — phone upload first, link secondary. */}
         <div>
-          <Field label={t.orgSignatureUrl}>
-            <Input
-              value={signatureUrl}
-              onChange={(e) => setSignatureUrl(e.target.value)}
-              placeholder="https://…"
-              dir="ltr"
-              className="ltr text-left"
-            />
-          </Field>
-          <Field label={t.orgSignatureName}>
-            <Input
-              value={signatureName}
-              onChange={(e) => setSignatureName(e.target.value)}
-              maxLength={100}
-            />
-          </Field>
-          <p className="mt-1 text-xs text-muted">{t.orgSignatureHint}</p>
+          <PhoneImageField
+            label={t.orgSignatureUpload}
+            preview={previewSignature}
+            previewAlt={t.orgSignatureName}
+            placeholder="✎"
+            widePreview
+            uploading={uploadingKind === 'signature'}
+            uploadingLabel={t.imageUploading}
+            onFile={(f) => void uploadImage('signature', f)}
+            urlValue={signatureUrl}
+            onUrlChange={setSignatureUrl}
+            urlLabel={t.orgSignatureUrl}
+            orPasteLabel={t.orgLogoOrPasteLink}
+            note={t.orgLogoUploadNote}
+          />
+          <div className="mt-3">
+            <Field label={t.orgSignatureName}>
+              <Input
+                value={signatureName}
+                onChange={(e) => setSignatureName(e.target.value)}
+                maxLength={100}
+              />
+            </Field>
+            <p className="mt-1 text-xs text-muted">{t.orgSignatureHint}</p>
+          </div>
         </div>
 
         {/* Public links */}
