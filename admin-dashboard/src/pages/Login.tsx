@@ -1,25 +1,65 @@
-import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { LogIn } from 'lucide-react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Lightbulb, LogIn } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useLang } from '../lib/i18n'
 import { ApiError } from '../lib/api'
-import { Button, Card, Field, Input } from '../components/ui'
+import { Button, Card, Field, Input, Spinner } from '../components/ui'
+import {
+  fetchLoginIdentity,
+  logoSrc,
+  orgColors,
+  resolveLoginTheme,
+  type LoginIdentity,
+} from '../lib/whiteLabel'
 
 /**
- * Login (redesigned): Be Brand cinema — near-black stage, red glow,
- * the teacher's photo as the anchor, huge BE BRAND wordmark. An
- * original design; the HULK reference's split-screen poster login was
- * the level bar, not the layout to copy.
+ * Login (Phase 22B, white label) — the page reads the org from the
+ * link BEFORE rendering (?org=<slug>), so each teacher's students
+ * see their own identity:
+ * - 'cinematic' — Be Brand's own cinema login (teacher photo + BE
+ *   BRAND wordmark). ONLY for the brand org; no other org ever
+ *   renders it (the backend rejects 'cinematic' for them).
+ * - 'branded' — the org's own logo, name, welcome line and colors.
+ * - 'lamp' — the pull-lamp login (an ADDITIONAL theme, not a
+ *   replacement: the cinematic login stays; the final call on
+ *   replacing it is still OPEN for the owner). Dark stage, a hanging
+ *   lamp; pull the cord and the light comes on with the form.
+ * - 'neutral' — no org in the link (or an unknown slug): a plain
+ *   platform login, no teacher's identity.
  */
 export default function Login() {
   const { t } = useLang()
   const { login } = useAuth()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  // The org comes from /o/:slug/login or from ?org=<slug> — the
+  // landing page links the first form, shared links the second.
+  const { slug: paramSlug } = useParams<{ slug: string }>()
+  const orgSlug = paramSlug ?? params.get('org')
+  const [identity, setIdentity] = useState<LoginIdentity | null | undefined>(
+    orgSlug ? undefined : null,
+  )
+  const [lampOn, setLampOn] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!orgSlug) return
+    let cancelled = false
+    fetchLoginIdentity(orgSlug)
+      .then((data) => {
+        if (!cancelled) setIdentity(data)
+      })
+      .catch(() => {
+        if (!cancelled) setIdentity(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [orgSlug])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -39,78 +79,326 @@ export default function Login() {
     }
   }
 
-  return (
-    // `dark` scope: this page lives outside Layout, so the token
-    // classes (labels, borders, surfaces) resolve to their dark values.
-    <div className="dark relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0a0a0c] px-4 py-10">
-      <span
-        className="cinema-word absolute top-6 start-0 whitespace-nowrap text-[96px] leading-none sm:text-[150px]"
-        aria-hidden="true"
-      >
-        BE BRAND
-      </span>
-      <div className="cinema-glow pointer-events-none absolute -top-24 start-1/4 h-80 w-80 rounded-full" aria-hidden="true" />
-      <div className="cinema-glow pointer-events-none absolute -bottom-32 end-0 h-80 w-80 rounded-full" aria-hidden="true" />
-
-      <Card className="animate-fade-up relative w-full max-w-md border-white/10 bg-[#141416] p-8 shadow-2xl">
-        <div className="mb-6 text-center">
-          <img
-            src="/brand/teacher.jpg"
-            alt={t.teacherName}
-            className="mx-auto h-20 w-20 rounded-full object-cover ring-2 ring-[#e8112d] ring-offset-4 ring-offset-[#141416]"
+  // The form itself is the same in every theme — only the header,
+  // the button color and the stage around it change.
+  const formCard = (
+    header: ReactNode,
+    accent: string,
+    footer?: ReactNode,
+  ) => (
+    <Card className="animate-fade-up relative w-full max-w-md border-white/10 bg-[#141416] p-8 shadow-2xl">
+      {header}
+      <form onSubmit={submit} className="space-y-4">
+        <Field label={t.email}>
+          <Input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@example.com"
+            autoComplete="email"
+            required
+            dir="ltr"
+            className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
           />
-          <h1 className="mt-5 text-3xl font-black tracking-tight text-white">
-            {t.appName}
-            <span className="text-[#e8112d]" aria-hidden="true">.</span>
-          </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">{t.loginSubtitle}</p>
+        </Field>
+        <Field label={t.password}>
+          <Input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+            dir="ltr"
+            className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
+          />
+        </Field>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+
+        <Button
+          type="submit"
+          className="w-full text-base font-extrabold text-white shadow-lg"
+          style={{ backgroundColor: accent }}
+          disabled={busy}
+        >
+          <LogIn className="h-4 w-4" />
+          {busy ? t.loggingIn : t.loginButton}
+        </Button>
+      </form>
+      {footer}
+    </Card>
+  )
+
+  const poweredBy = (
+    <p className="mt-6 text-center text-xs text-zinc-400">{t.orgPoweredBy}</p>
+  )
+
+  // Still resolving ?org=… — never flash the wrong identity.
+  if (identity === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0a0a0c]">
+        <Spinner />
+      </div>
+    )
+  }
+
+  const org = identity?.organization ?? null
+  const theme = resolveLoginTheme(org)
+
+  if (theme === 'cinematic') {
+    return (
+      // `dark` scope: this page lives outside Layout, so the token
+      // classes (labels, borders, surfaces) resolve to their dark values.
+      <div className="dark relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0a0a0c] px-4 py-10">
+        <span
+          className="cinema-word absolute top-6 start-0 whitespace-nowrap text-[96px] leading-none sm:text-[150px]"
+          aria-hidden="true"
+        >
+          BE BRAND
+        </span>
+        <div className="cinema-glow pointer-events-none absolute -top-24 start-1/4 h-80 w-80 rounded-full" aria-hidden="true" />
+        <div className="cinema-glow pointer-events-none absolute -bottom-32 end-0 h-80 w-80 rounded-full" aria-hidden="true" />
+
+        {formCard(
+          <div className="mb-6 text-center">
+            <img
+              src="/brand/teacher.jpg"
+              alt={t.teacherName}
+              className="mx-auto h-20 w-20 rounded-full object-cover ring-2 ring-[#e8112d] ring-offset-4 ring-offset-[#141416]"
+            />
+            <h1 className="mt-5 text-3xl font-black tracking-tight text-white">
+              {t.appName}
+              <span className="text-[#e8112d]" aria-hidden="true">.</span>
+            </h1>
+            <p className="mt-1.5 text-sm text-zinc-400">
+              {org?.welcome_line || t.loginSubtitle}
+            </p>
+          </div>,
+          '#e8112d',
+          <p className="mt-6 text-center text-xs text-zinc-400">
+            {t.teacherTagline}
+          </p>,
+        )}
+      </div>
+    )
+  }
+
+  if (theme === 'lamp') {
+    const colors = orgColors(org)
+    const src = logoSrc(org?.logo_url)
+    return (
+      <div
+        className="dark relative flex min-h-screen flex-col items-center overflow-hidden px-4 transition-colors duration-700"
+        style={{
+          background: lampOn
+            ? 'radial-gradient(ellipse 90% 55% at 50% 0%, rgba(251,191,36,0.28), transparent 65%), #171208'
+            : '#08080a',
+        }}
+      >
+        {/* The hanging lamp: cord, bulb, and a pull cord beside it.
+            The cord handle is THE pull target (one button, one
+            accessible name) — the bulb itself is not a button. Pull
+            the cord and the light comes on with the form. */}
+        <div className="relative flex flex-col items-center pt-0">
+          <span className="h-24 w-px bg-zinc-600" aria-hidden="true" />
+          <span
+            className="relative -mt-1 flex h-12 w-12 items-center justify-center rounded-full transition-all duration-500"
+            style={{
+              backgroundColor: lampOn ? '#fde68a' : '#27272a',
+              boxShadow: lampOn
+                ? '0 0 60px 24px rgba(252,211,77,0.55)'
+                : 'none',
+            }}
+            aria-hidden="true"
+          >
+            <Lightbulb
+              className={`h-6 w-6 ${lampOn ? 'text-amber-900' : 'text-zinc-500'}`}
+            />
+          </span>
+          <button
+            type="button"
+            onClick={() => setLampOn((v) => !v)}
+            aria-label={t.orgLampPull}
+            className="mt-0 flex flex-col items-center"
+          >
+            <span className="h-10 w-px bg-zinc-600" aria-hidden="true" />
+            <span
+              className="flex h-6 w-6 items-center justify-center rounded-full border border-zinc-500 bg-zinc-800 text-[10px] text-zinc-300 transition-transform active:translate-y-1"
+              aria-hidden="true"
+            >
+              ↓
+            </span>
+          </button>
         </div>
 
-        <form onSubmit={submit} className="space-y-4">
-          <Field label={t.email}>
-            <Input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com"
-              autoComplete="email"
-              required
-              dir="ltr"
-              className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
-            />
-          </Field>
-          <Field label={t.password}>
-            <Input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              dir="ltr"
-              className="ltr border-white/10 bg-white/5 text-left text-white placeholder:text-zinc-500"
-            />
-          </Field>
-
-          {error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
-              {error}
-            </div>
-          )}
-
-          <Button
-            type="submit"
-            className="w-full bg-[#e8112d] text-base font-extrabold text-white shadow-lg shadow-red-950/50 hover:bg-[#b30d24]"
-            disabled={busy}
-          >
-            <LogIn className="h-4 w-4" />
-            {busy ? t.loggingIn : t.loginButton}
-          </Button>
-        </form>
-
-        <p className="mt-6 text-center text-xs text-zinc-400">
-          {t.teacherTagline}
+        <p className="mt-6 text-center text-lg font-bold text-zinc-200">
+          {lampOn ? t.orgLampOnHint : t.orgLampPullHint}
         </p>
-      </Card>
+        {org?.welcome_line && lampOn && (
+          <p className="mt-1 text-center text-sm text-zinc-400">
+            {org.welcome_line}
+          </p>
+        )}
+
+        <div
+          className={`mt-8 flex w-full justify-center transition-all duration-500 ${
+            lampOn
+              ? 'translate-y-0 opacity-100'
+              : 'pointer-events-none translate-y-4 opacity-0'
+          }`}
+        >
+          {lampOn &&
+            formCard(
+              <div className="mb-6 text-center">
+                {src ? (
+                  <img
+                    src={src}
+                    alt={org?.name ?? ''}
+                    className="mx-auto h-20 w-20 rounded-full object-cover"
+                    style={{ border: `2px solid ${colors.primary}` }}
+                  />
+                ) : (
+                  <span
+                    className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black text-white"
+                    style={{ backgroundColor: colors.primary }}
+                    aria-hidden="true"
+                  >
+                    {(org?.name ?? 'B').trim().charAt(0)}
+                  </span>
+                )}
+                <h1 className="mt-5 text-2xl font-black tracking-tight text-white">
+                  {org?.name ?? t.appName}
+                </h1>
+                <p className="mt-1.5 text-sm text-zinc-400">
+                  {org?.welcome_line || t.orgLoginOrgHint.replace('{org}', org?.name ?? '')}
+                </p>
+              </div>,
+              colors.primary,
+              poweredBy,
+            )}
+        </div>
+        {!lampOn && (
+          <p className="mt-6 text-center text-xs text-zinc-500">
+            {org?.name ?? ''} · {t.orgPoweredBy}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (theme === 'branded' && org) {
+    const colors = orgColors(org)
+    const src = logoSrc(org.logo_url)
+    return (
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#faf9f7] px-4 py-10">
+        <div
+          className="pointer-events-none absolute -top-24 start-1/4 h-80 w-80 rounded-full opacity-20 blur-3xl"
+          style={{ backgroundColor: colors.primary }}
+          aria-hidden="true"
+        />
+        <div className="relative w-full max-w-md">
+          <div className="rounded-2xl border border-black/10 bg-white p-8 shadow-2xl">
+            <div className="mb-6 text-center">
+              {src ? (
+                <img
+                  src={src}
+                  alt={org.name}
+                  className="mx-auto h-20 w-20 rounded-full object-cover"
+                />
+              ) : (
+                <span
+                  className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black text-white"
+                  style={{ backgroundColor: colors.primary }}
+                  aria-hidden="true"
+                >
+                  {org.name.trim().charAt(0)}
+                </span>
+              )}
+              <h1
+                className="mt-5 text-3xl font-black tracking-tight"
+                style={{ color: colors.primary }}
+              >
+                {org.name}
+              </h1>
+              <p className="mt-1.5 text-sm text-zinc-500">
+                {org.welcome_line ||
+                  t.orgLoginOrgHint.replace('{org}', org.name)}
+              </p>
+            </div>
+            <form onSubmit={submit} className="space-y-4">
+              <Field label={t.email}>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  autoComplete="email"
+                  required
+                  dir="ltr"
+                  className="ltr text-left"
+                />
+              </Field>
+              <Field label={t.password}>
+                <Input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  dir="ltr"
+                  className="ltr text-left"
+                />
+              </Field>
+              {error && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
+                  {error}
+                </div>
+              )}
+              <Button
+                type="submit"
+                className="w-full text-base font-extrabold text-white shadow-lg"
+                style={{ backgroundColor: colors.primary }}
+                disabled={busy}
+              >
+                <LogIn className="h-4 w-4" />
+                {busy ? t.loggingIn : t.loginButton}
+              </Button>
+            </form>
+            <p className="mt-6 text-center text-xs text-zinc-400">
+              {t.orgPoweredBy}
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Neutral platform login — no org in the link (or unknown slug).
+  return (
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0f1115] px-4 py-10">
+      {formCard(
+        <div className="mb-6 text-center">
+          <span
+            className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-2xl font-black text-white"
+            style={{ backgroundColor: '#334155' }}
+            aria-hidden="true"
+          >
+            BE
+          </span>
+          <h1 className="mt-5 text-3xl font-black tracking-tight text-white">
+            {t.loginTitle}
+          </h1>
+          <p className="mt-1.5 text-sm text-zinc-400">
+            {t.orgLoginNeutralSubtitle}
+          </p>
+        </div>,
+        '#334155',
+        poweredBy,
+      )}
     </div>
   )
 }
