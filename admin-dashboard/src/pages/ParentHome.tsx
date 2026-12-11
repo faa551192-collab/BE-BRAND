@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
@@ -11,8 +12,11 @@ import type {
   Page,
   Student,
 } from '../lib/types'
-import { formatEgp } from '../lib/types'
-import { Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { formatEgp, type Organization } from '../lib/types'
+import { formatDate } from '../lib/format'
+import { whatsappUrl } from '../lib/whatsapp'
+import { fetchCalendar, type CalendarEvent } from '../lib/phase23a'
+import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
 interface ChildGrade {
   id: string
@@ -91,6 +95,8 @@ export default function ParentHome() {
   // linked children, so a parent only ever sees their own children).
   const [childHomework, setChildHomework] = useState<Record<string, ChildHomeworkRow[]>>({})
   const [hwLoading, setHwLoading] = useState<Record<string, boolean>>({})
+  const [orgPhone, setOrgPhone] = useState<string | null>(null)
+  const [nextEvent, setNextEvent] = useState<CalendarEvent | null>(null)
 
   const orgId = org?.organizationId
 
@@ -172,6 +178,30 @@ export default function ParentHome() {
         }),
       )
       setChildren(data)
+      // Step 5: next session (role-scoped calendar) + the REAL org
+      // WhatsApp for how-to-pay. Both best-effort, never blocking.
+      try {
+        const now = new Date()
+        const months = [0, 1].map((add) => {
+          const d = new Date(now.getFullYear(), now.getMonth() + add, 1)
+          return fetchCalendar(orgId, d.getFullYear(), d.getMonth() + 1)
+        })
+        const settled = await Promise.allSettled(months)
+        const todayIso = now.toISOString().slice(0, 10)
+        const upcoming = settled
+          .flatMap((r) => (r.status === 'fulfilled' ? r.value.events : []))
+          .filter((e) => e.type === 'session' && e.date >= todayIso)
+          .sort((a, b) => a.date.localeCompare(b.date))
+        setNextEvent(upcoming[0] ?? null)
+      } catch {
+        setNextEvent(null)
+      }
+      try {
+        const orgData = await api<Organization>(`/organizations/${orgId}`)
+        setOrgPhone(orgData.phone ?? null)
+      } catch {
+        setOrgPhone(null)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
@@ -220,6 +250,24 @@ export default function ParentHome() {
         </div>
       </div>
 
+      {/* Step 5: next session with a REAL date + calendar. */}
+      <Card className="animate-fade-up flex flex-wrap items-center gap-3 p-5">
+        <CalendarCheck className="h-8 w-8 shrink-0 text-accent" />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-extrabold text-text">
+            {t.nextSessionTitle}
+          </h2>
+          <p className="text-sm text-muted">
+            {nextEvent
+              ? `${nextEvent.title} · ${new Date(`${nextEvent.date}T00:00:00`).toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { weekday: 'long' })} ${formatDate(nextEvent.date, lang)}${nextEvent.start_time ? ` · ${nextEvent.start_time.slice(0, 5)}` : ''}`
+              : t.noScheduleYetParent}
+          </p>
+        </div>
+        <Link to="/calendar">
+          <Button variant="secondary">{t.calendar}</Button>
+        </Link>
+      </Card>
+
       {children.length === 0 ? (
         <Card className="p-6">
           <EmptyState message={t.noChildren} />
@@ -258,11 +306,11 @@ export default function ParentHome() {
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
                     <CalendarCheck className="h-4 w-4" />
-                    {t.attendanceLabel} {pct(child.attendanceRate)}
+                    {t.attendanceLabel} <bdi dir="ltr">{pct(child.attendanceRate)}</bdi>
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300">
                     <GraduationCap className="h-4 w-4" />
-                    {t.averageLabel} {child.average === null ? '—' : `${child.average}%`}
+                    {t.averageLabel} <bdi dir="ltr">{child.average === null ? '—' : `${child.average}%`}</bdi>
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300">
                     <Wallet className="h-4 w-4" />
@@ -313,13 +361,15 @@ export default function ParentHome() {
                                 key={r.id}
                                 className="flex items-center justify-between gap-2 text-sm"
                               >
-                                <span className="text-text">
+                                <span className="min-w-0 break-words text-text">
                                   {r.title}
-                                  {r.exam_date ? ` · ${r.exam_date}` : ''}
+                                  {r.exam_date ? ` · ${formatDate(r.exam_date, lang)}` : ''}
                                 </span>
-                                <span className="font-bold text-text ltr" dir="ltr">
-                                  {r.marks} / {r.total_marks}
-                                  {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                                <span className="shrink-0 font-bold text-text">
+                                  <bdi dir="ltr">
+                                    {r.marks} / {r.total_marks}
+                                    {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                                  </bdi>
                                 </span>
                               </li>
                             ))}
@@ -340,8 +390,9 @@ export default function ParentHome() {
                                 key={r.id}
                                 className="flex items-center justify-between gap-2 text-sm"
                               >
-                                <span className="text-text">
-                                  {r.session_date} · {r.group_name ?? ''}
+                                <span className="min-w-0 break-words text-text">
+                                  {formatDate(r.session_date, lang)}
+                                  {r.group_name ? ` · ${r.group_name}` : ''}
                                 </span>
                                 <span
                                   className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -382,7 +433,7 @@ export default function ParentHome() {
                             >
                               <span className="text-text">
                                 {hw.title}
-                                {hw.due_date ? ` · ${fmt(t.dueBefore, { date: hw.due_date })}` : ''}
+                                {hw.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(hw.due_date, lang) })}` : ''}
                               </span>
                               <span
                                 className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -418,16 +469,45 @@ export default function ParentHome() {
                               key={f.id}
                               className="flex flex-wrap items-center justify-between gap-2 text-sm"
                             >
-                              <span className="text-text">
+                              <span className="min-w-0 break-words text-text">
                                 {f.description ?? t.feeFallback}
-                                {f.due_date ? ` · ${fmt(t.feeDue, { date: f.due_date })}` : ''}
+                                {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                               </span>
-                              <span className="font-bold text-text ltr" dir="ltr">
+                              <span className="shrink-0 font-bold text-text">
                                 {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
                               </span>
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {child.feesBalance > 0 && (
+                        <div className="mt-4 rounded-2xl border border-border bg-surface-muted p-4">
+                          <p className="font-bold text-text">
+                            {t.howToPayTitle}
+                          </p>
+                          <p className="mt-1 text-sm text-muted">
+                            {fmt(t.howToPayBodyParent, { amount: formatEgp(child.feesBalance, lang) })}
+                          </p>
+                          {orgPhone &&
+                            whatsappUrl(
+                              orgPhone,
+                              fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) }),
+                            ) && (
+                              <a
+                                href={
+                                  whatsappUrl(
+                                    orgPhone,
+                                    fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) }),
+                                  ) as string
+                                }
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                              >
+                                {t.payViaWhatsapp}
+                              </a>
+                            )}
+                        </div>
                       )}
                     </div>
                   </div>
