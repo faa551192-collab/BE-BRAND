@@ -32,6 +32,42 @@ export function normalizePhoneDigits(value: string): string {
   })
 }
 
+/** Phase 22C (Small UX batch): Arabic search normalization. A name
+ *  typed with أ must match a name stored with ا, and vice versa —
+ *  same for ة/ه and ى/ي. Normalizes BOTH the search query and the
+ *  compared values (the backend does the same mapping server-side,
+ *  see `normalize_arabic_search` in backend/app/core.py — keep the
+ *  two mappings in sync). Unicode escapes, not literal letters, for
+ *  the same step-9 guard reason as above: \u0623 = أ, \u0625 = إ,
+ *  \u0622 = آ, \u0627 = ا, \u0629 = ة, \u0647 = ه, \u0649 = ى,
+ *  \u064a = ي. */
+export function normalizeArabicSearch(value: string): string {
+  return value.replace(/[\u0623\u0625\u0622\u0629\u0649]/g, (ch) => {
+    switch (ch) {
+      case '\u0623': // أ
+      case '\u0625': // إ
+      case '\u0622': // آ
+        return '\u0627' // ا
+      case '\u0629': // ة
+        return '\u0647' // ه
+      default: // \u0649 ى
+        return '\u064a' // ي
+    }
+  })
+}
+
+/** Phase 22C: a phone number as a `tel:` link target. The displayed
+ *  number stays exactly as stored; the href uses the normalized
+ *  ASCII digits (Arabic-Indic digits mapped, spaces/dashes stripped,
+ *  leading + kept) so tapping dials. Null when there is nothing to
+ *  call. */
+export function telHref(phone: string | null | undefined): string | null {
+  if (!phone) return null
+  const digits = normalizePhoneDigits(phone).replace(/[\s-]/g, '')
+  if (!digits) return null
+  return `tel:${digits}`
+}
+
 const GRADES = [
   '1', '2', '3', '4', '5', '6',
   'prep1', 'prep2', 'prep3',
