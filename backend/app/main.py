@@ -39,6 +39,7 @@ from app.routers import payments as payments_router
 from app.routers import platform_admin as platform_admin_router
 from app.routers import organizations as organizations_router
 from app.routers import reports as reports_router
+from app.routers import smart as smart_router  # Phase 23A
 from app.routers import revision as revision_router
 from app.routers import stream as stream_router
 from app.routers import speaking as speaking_router
@@ -46,6 +47,9 @@ from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
 from app.routers import teacher as teacher_router
 from app.routers import white_label as white_label_router
+# Phase 23B (§23 items 5-7, 9): contacts import, scheduled
+# messages, cheating flags, org Excel export.
+from app.routers import phase23b as phase23b_router
 
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
@@ -212,6 +216,9 @@ app.include_router(teacher_router.public_router, prefix="/api/v1")
 # Phase 22B (white label): org identity + public org pages.
 app.include_router(white_label_router.router, prefix="/api/v1")
 app.include_router(white_label_router.public_router, prefix="/api/v1")
+app.include_router(smart_router.router, prefix="/api/v1")  # Phase 23A
+# Phase 23B (smart features, Worker B).
+app.include_router(phase23b_router.router, prefix="/api/v1")
 
 
 @app.get("/health")
