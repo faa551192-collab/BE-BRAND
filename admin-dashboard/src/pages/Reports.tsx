@@ -15,7 +15,7 @@ import type {
 import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
-import { formatDateTime } from '../lib/format'
+import { formatDate, formatDateTime } from '../lib/format'
 import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
 
 /**
@@ -403,15 +403,15 @@ function StudentReportView({
             <>
           <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-text ltr" dir="ltr">{formatEgp(report.finance.total_fees, lang)}</p>
+              <p className="font-bold text-text"><bdi>{formatEgp(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid, lang)}</p>
+              <p className="font-bold text-emerald-700"><bdi>{formatEgp(report.finance.total_paid, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding, lang)}</p>
+              <p className="font-bold text-rose-700"><bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{isStudent ? t.totalBalance : t.feesRemainingLabel}</p>
             </div>
           </div>
@@ -419,10 +419,14 @@ function StudentReportView({
             {report.finance.fees.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <span className="text-text">
-                  {f.description ? displayTextLabel(t, f.description) : t.feeFallback} · {f.due_date ?? ''}
+                  {f.description ? displayTextLabel(t, f.description) : t.feeFallback}
+                  {f.due_date ? ` · ${formatDate(f.due_date, lang)}` : ''}
                 </span>
-                <span className="font-bold text-text ltr" dir="ltr">
-                  {formatEgp(f.amount, lang)} · {t.totalPaid} {formatEgp(f.paid, lang)} · {isStudent ? t.totalBalance : t.feesRemainingLabel} {formatEgp(f.balance, lang)}
+                <span className="font-bold text-text">
+                  <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
+                  <bdi>{formatEgp(f.paid, lang)}</bdi> ·{' '}
+                  {isStudent ? t.totalBalance : t.feesRemainingLabel}{' '}
+                  <bdi>{formatEgp(f.balance, lang)}</bdi>
                 </span>
               </li>
             ))}
@@ -466,15 +470,15 @@ function GroupReportView({ report }: { report: GroupReport }) {
         {report.finance && (
           <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-text ltr" dir="ltr">{formatEgp(report.finance.total_fees, lang)}</p>
+              <p className="font-bold text-text"><bdi>{formatEgp(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700 ltr" dir="ltr">{formatEgp(report.finance.total_paid, lang)}</p>
+              <p className="font-bold text-emerald-700"><bdi>{formatEgp(report.finance.total_paid, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700 ltr" dir="ltr">{formatEgp(report.finance.total_outstanding, lang)}</p>
+              <p className="font-bold text-rose-700"><bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalBalance}</p>
             </div>
           </div>
@@ -564,14 +568,14 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
                 <td className="py-2 pe-2 text-text ltr" dir="ltr">
                   {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
                 </td>
-                <td className="py-2 pe-2 text-muted ltr" dir="ltr">
-                  {row.finance ? formatEgp(row.finance.total_fees, lang) : '—'}
+                <td className="px-3 py-3 text-muted">
+                  {row.finance ? <bdi>{formatEgp(row.finance.total_fees, lang)}</bdi> : '—'}
                 </td>
-                <td className="py-2 pe-2 font-medium text-emerald-700 ltr" dir="ltr">
-                  {row.finance ? formatEgp(row.finance.total_paid, lang) : '—'}
+                <td className="px-3 py-3 font-medium text-emerald-700">
+                  {row.finance ? <bdi>{formatEgp(row.finance.total_paid, lang)}</bdi> : '—'}
                 </td>
-                <td className="py-2 font-medium text-rose-700 ltr" dir="ltr">
-                  {row.finance ? formatEgp(row.finance.total_outstanding, lang) : '—'}
+                <td className="px-3 py-3 font-medium text-rose-700">
+                  {row.finance ? <bdi>{formatEgp(row.finance.total_outstanding, lang)}</bdi> : '—'}
                 </td>
               </tr>
             ))}
