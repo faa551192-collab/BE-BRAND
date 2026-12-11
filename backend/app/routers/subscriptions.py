@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import subscriptions as sub_service
@@ -50,13 +50,13 @@ class PlanCreateRequest(BaseModel):
     # Phase 17 Step 1: a grade plan prices one grade ('prep1' /
     # 'prep2' / 'prep3'); NULL = org-wide plan.
     grade_level: str | None = None
-    price_monthly_piasters: int = 0
+    price_monthly_piasters: StrictInt = 0
     currency: str = "EGP"
-    trial_days: int = 30
-    max_students: int | None = None
-    max_groups: int | None = None
-    max_teachers: int | None = None
-    max_video_lessons: int | None = None
+    trial_days: StrictInt = 30
+    max_students: StrictInt | None = None
+    max_groups: StrictInt | None = None
+    max_teachers: StrictInt | None = None
+    max_video_lessons: StrictInt | None = None
     is_default: bool = False
 
 
@@ -64,13 +64,13 @@ class PlanUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     grade_level: str | None = None
-    price_monthly_piasters: int | None = None
+    price_monthly_piasters: StrictInt | None = None
     currency: str | None = None
-    trial_days: int | None = None
-    max_students: int | None = None
-    max_groups: int | None = None
-    max_teachers: int | None = None
-    max_video_lessons: int | None = None
+    trial_days: StrictInt | None = None
+    max_students: StrictInt | None = None
+    max_groups: StrictInt | None = None
+    max_teachers: StrictInt | None = None
+    max_video_lessons: StrictInt | None = None
     is_active: bool | None = None
     is_default: bool | None = None
 
