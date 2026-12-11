@@ -474,6 +474,11 @@ describe('platform command center (Phase 22A)', () => {
     await user.selectOptions(screen.getAllByLabelText('المنظمة')[0], ORG_ID)
     await user.type(screen.getByLabelText('سبب التحذير / الإيقاف'), 'رسائل مزعجة')
     await user.click(screen.getByRole('button', { name: 'تحذير' }))
+    // Step 5: warn/suspend now needs an explicit confirm step that
+    // names the org and the reason before anything is sent.
+    expect(await screen.findByText(/متأكد؟ سيتم تحذير منظمة/)).toBeInTheDocument()
+    expect(screen.getByText(/رسائل مزعجة/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'تأكيد التحذير' }))
     await waitFor(() => {
       expect(
         calls.some(
@@ -496,7 +501,14 @@ describe('platform command center (Phase 22A)', () => {
     await user.click(screen.getByRole('button', { name: 'إعلان جديد' }))
     await user.type(screen.getByLabelText('العنوان'), 'تحديث مهم')
     await user.type(screen.getByLabelText('النص'), 'اقرأ التفاصيل')
-    await user.click(screen.getAllByRole('button', { name: 'حفظ' })[0])
+    // Step 5: publishing to ALL orgs needs an explicit confirm step.
+    await user.click(screen.getByRole('button', { name: 'نشر لكل المنظمات' }))
+    expect(
+      await screen.findByText(/الإعلان ده هيوصل لكل المنظمات/),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'تأكيد النشر لكل المنظمات' }),
+    )
     await waitFor(() => {
       expect(
         calls.some(
