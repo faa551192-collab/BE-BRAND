@@ -295,7 +295,7 @@ describe('login page: org-aware themes', () => {
     render(<App />)
     expect(await screen.findByText('تسجيل الدخول')).toBeInTheDocument()
     expect(
-      screen.getByText('منصة إدارة المدرسين — سجّل دخولك'),
+      screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
     ).toBeInTheDocument()
     expect(screen.queryByText('BE BRAND')).not.toBeInTheDocument()
   })
@@ -306,7 +306,7 @@ describe('login page: org-aware themes', () => {
     render(<App />)
     expect(await screen.findByText('تسجيل الدخول')).toBeInTheDocument()
     expect(
-      screen.getByText('منصة إدارة المدرسين — سجّل دخولك'),
+      screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
     ).toBeInTheDocument()
   })
 
