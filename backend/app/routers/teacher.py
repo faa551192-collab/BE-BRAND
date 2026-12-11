@@ -71,15 +71,20 @@ async def teacher_hub(
 async def student_file(
     student_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
+    attendance_limit: int = Query(30, ge=1, le=500),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """The full student file in one click (Phase 18, plan §5)."""
+    """The full student file in one click (Phase 18, plan §5).
+    Phase 21B: `attendance_limit` raises the cap on the recent
+    attendance list (default 30) — the parent home asks for 200 so
+    it shows the full history from day one."""
     return await teacher_service.get_student_file(
         session,
         user=user,
         organization_id=organization_id,
         student_id=student_id,
+        attendance_limit=attendance_limit,
     )
 
 
