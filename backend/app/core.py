@@ -58,6 +58,7 @@ import asyncio
 import csv
 import io
 import logging
+import os
 import re
 import shutil
 import uuid
@@ -99,6 +100,10 @@ from app.models import (
     OrganizationMembership,
     Payment,
     PaymentIntent,
+    RevisionQuizDraft,
+    RevisionQuizDraftQuestion,
+    SpeakingSubmission,
+    SpeakingTask,
     Student,
     StudentLink,
     User,
@@ -2543,6 +2548,11 @@ async def group_summary(
                         "full_name": names.get(sid),
                         "total_fees": ft["total_fees"],
                         "paid": ft["total_paid"],
+                        # Phase 21B: waivers travel with the row so
+                        # the who-paid list can show a waived student
+                        # as waived, not as "paid", and a student with
+                        # no fees at all as "no fee recorded".
+                        "waived": ft["waived"],
                         "remaining": ft["remaining"],
                         "status": ft["status"],
                     }
@@ -4124,6 +4134,8 @@ def _exam_out(
         # Phase 19: two modes alongside manual grade entry.
         "mode": exam.mode,
         "forms_url": exam.forms_url,
+        # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
+        "kind": exam.kind,
         "question_count": question_count,
         "created_at": exam.created_at,
         "updated_at": exam.updated_at,
@@ -4199,6 +4211,21 @@ async def _exam_names(
 # --- exams two modes (Phase 19) --------------------------------------------
 
 EXAM_MODES = ("manual", "forms", "mcq")
+
+# Phase 21C (student ideas — revision quizzes): 'exam' is a regular
+# exam; 'revision' is a revision quiz. Same table, same flows.
+EXAM_KINDS = ("exam", "revision")
+
+
+def _validate_exam_kind(kind: str | None) -> str:
+    value = (kind or "exam").strip().lower()
+    if value not in EXAM_KINDS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "kind must be one of: exam, revision.",
+        )
+    return value
 
 _FORMS_HOSTS = ("docs.google.com", "forms.gle", "forms.google.com")
 
@@ -4335,6 +4362,7 @@ async def create_exam(
     mode: str | None = None,
     forms_url: str | None = None,
     questions: list[dict] | None = None,
+    kind: str | None = None,
 ) -> dict:
     """Create an exam (API_SPECIFICATION.md §2 Exams & grades).
     group_id NULL = organization-wide exam. OWNER/ADMIN or the group's
@@ -4347,6 +4375,9 @@ async def create_exam(
     title = _validate_name(title, "title")
     total = _validate_total_marks(total_marks)
     mode = _validate_exam_mode(mode)
+    # Phase 21C: 'exam' (default) or 'revision' (revision quiz —
+    # same builder, same take + auto-grade flow).
+    kind = _validate_exam_kind(kind)
     clean_questions: list[dict] = []
     clean_forms_url: str | None = None
     if mode == "forms":
@@ -4389,6 +4420,7 @@ async def create_exam(
         exam_date=exam_date,
         mode=mode,
         forms_url=clean_forms_url,
+        kind=kind,
     )
     session.add(exam)
     await session.flush()
@@ -4416,6 +4448,7 @@ async def create_exam(
             "title": title,
             "total_marks": str(total),
             "mode": mode,
+            "kind": kind,
         },
     )
     # Phase 13: notify the students who will sit this exam (the
@@ -4715,6 +4748,7 @@ async def list_exams(
     user: User,
     organization_id: uuid.UUID,
     group_id: uuid.UUID | None = None,
+    kind: str | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
@@ -4736,6 +4770,11 @@ async def list_exams(
         group=group,
     )
     stmt = scoped_select(Exam, organization_id)
+    if kind is not None:
+        # Phase 21C: filter revision quizzes ('revision') vs regular
+        # exams ('exam'); an invalid value is a 422, not a silent
+        # empty list.
+        stmt = stmt.where(Exam.kind == _validate_exam_kind(kind))
     if group_id is not None:
         stmt = stmt.where(Exam.group_id == group_id)
     elif role == "TEACHER":
@@ -10089,6 +10128,435 @@ async def group_report(
     }
 
 
+# --- Phase 21B: reports improvements + dashboard data -----------------------
+#
+# At-risk thresholds (owner-approved Dec 10, 2026, roadmap step 2):
+# a student is flagged when their attendance rate is below 75% OR
+# their grade average is below 50%. Both thresholds are constants
+# here so the Reports page and the tests share one definition.
+
+AT_RISK_ATTENDANCE_RATE = 0.75
+AT_RISK_AVERAGE_PCT = 50.0
+
+
+def _egyptian_week_bounds(today: date) -> tuple[date, date]:
+    """The Egyptian week (Saturday..Friday) containing `today` —
+    same rule as teacher._week_bounds, duplicated here because
+    teacher.py imports this module (importing it back would be a
+    cycle)."""
+    start = today - timedelta(days=(today.weekday() + 2) % 7)
+    return start, start + timedelta(days=6)
+
+
+async def _all_summary_rows(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    which: str,
+) -> list[dict]:
+    """Every row of attendance_summary / grades_summary for the
+    caller's scope, paging through in 100s (one page is not enough
+    for a real org). The summary functions do their own scoping
+    (OWNER/ADMIN org-wide, TEACHER their own students)."""
+    fn = attendance_summary if which == "attendance" else grades_summary
+    rows: list[dict] = []
+    page = 1
+    while True:
+        batch, total = await fn(
+            session, user=user, organization_id=organization_id,
+            page=page, per_page=100,
+        )
+        rows.extend(batch)
+        if len(rows) >= total or not batch:
+            break
+        page += 1
+    return rows
+
+
+async def at_risk_students(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> list[dict]:
+    """Phase 21B: students who need follow-up — attendance rate
+    below AT_RISK_ATTENDANCE_RATE (75%) and/or grade average below
+    AT_RISK_AVERAGE_PCT (50%), with the reason(s) shown. A student
+    with no attendance and no grades is NOT flagged (nothing to
+    judge yet). Scope: OWNER/ADMIN org-wide, TEACHER their own
+    students; students/parents/assistants get 403 (they have no
+    org-wide student list to flag from)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to view at-risk students.",
+        )
+    att_rows = await _all_summary_rows(
+        session, user=user, organization_id=organization_id,
+        which="attendance",
+    )
+    grade_rows = await _all_summary_rows(
+        session, user=user, organization_id=organization_id,
+        which="grades",
+    )
+    att_by_id = {r["student_id"]: r for r in att_rows}
+    grade_by_id = {r["student_id"]: r for r in grade_rows}
+    flagged: list[dict] = []
+    for student_id, att in att_by_id.items():
+        grd = grade_by_id.get(student_id, {})
+        reasons: list[str] = []
+        rate = att.get("rate")
+        if rate is not None and rate < AT_RISK_ATTENDANCE_RATE:
+            reasons.append("low_attendance")
+        avg = grd.get("average_percentage")
+        if avg is not None and float(avg) < AT_RISK_AVERAGE_PCT:
+            reasons.append("low_grades")
+        if not reasons:
+            continue
+        flagged.append(
+            {
+                "student_id": student_id,
+                "full_name": att.get("full_name"),
+                "grade_level": att.get("grade_level"),
+                "attendance_rate": rate,
+                "attendance_total": att.get("total", 0),
+                "present": att.get("present", 0),
+                "absent": att.get("absent", 0),
+                "exams_taken": grd.get("exams_taken", 0),
+                "average_percentage": avg,
+                "reasons": reasons,
+            }
+        )
+    flagged.sort(key=lambda r: (r["full_name"] or "").lower())
+    return flagged
+
+
+async def groups_compare(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> list[dict]:
+    """Phase 21B: group-vs-group comparison — attendance rate,
+    average grade, and money (expected / collected / remaining)
+    side by side for the org's groups. Scope: OWNER/ADMIN see all
+    groups; a TEACHER sees only their own groups (and no money —
+    the Phase 13 rule); students/parents/assistants get 403."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to compare groups.",
+        )
+    groups = (
+        await session.execute(
+            scoped_select(Group, organization_id).where(
+                Group.deleted_at.is_(None)
+            ).order_by(Group.created_at)
+        )
+    ).scalars().all()
+    if role == "TEACHER":
+        mine = await _teacher_group_ids(session, organization_id, user.id)
+        groups = [g for g in groups if g.id in mine]
+    rows: list[dict] = []
+    for group in groups:
+        att_rows, _ = await attendance_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id, page=1, per_page=100,
+        )
+        total_sessions = sum(r["total"] for r in att_rows)
+        total_present = sum(r["present"] + r["late"] for r in att_rows)
+        rate = (
+            round(100 * total_present / total_sessions, 1)
+            if total_sessions > 0
+            else None
+        )
+        grade_rows, _ = await grades_summary(
+            session, user=user, organization_id=organization_id,
+            group_id=group.id, page=1, per_page=100,
+        )
+        obtained = sum(float(r["total_obtained"]) for r in grade_rows)
+        marks = sum(float(r["total_marks"]) for r in grade_rows)
+        average = round(100 * obtained / marks, 1) if marks > 0 else None
+        enrolled = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+        money = None
+        if role in _MANAGE_ROLES:
+            totals = await _student_finance_totals(
+                session, organization_id=organization_id,
+                student_ids=set(enrolled),
+            )
+            money = {
+                "total_fees": totals["total_fees"],
+                "total_paid": totals["total_paid"],
+                "total_outstanding": totals["total_outstanding"],
+            }
+        counts = await _group_student_counts(
+            session, organization_id, [group.id]
+        )
+        rows.append(
+            {
+                "group_id": group.id,
+                "group_name": group.name,
+                "grade_level": group.grade_level,
+                "student_count": counts.get(group.id, 0),
+                "attendance_rate_pct": rate,
+                "average_percentage": average,
+                "exams_taken": sum(r["exams_taken"] for r in grade_rows),
+                "finance": money,
+            }
+        )
+    return rows
+
+
+async def weekly_trend(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> dict:
+    """Phase 21B: the dashboard's 4-week chart — attendance rate +
+    income (net payments received, waiver rows excluded, same rule
+    as monthly_summary) for the current Egyptian week and the 3
+    before it — plus the top 3 students of the current week (best
+    attendance rate this week, at least 1 session, ties broken by
+    overall grade average, then name). OWNER/ADMIN only (org-level
+    money); a fees/all assistant may read it too via _finance_scope.
+    """
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    today = date.today()
+    week_starts: list[date] = []
+    start, _ = _egyptian_week_bounds(today)
+    for i in range(3, -1, -1):
+        week_starts.append(start - timedelta(days=7 * i))
+    weeks: list[dict] = []
+    for w_start in week_starts:
+        w_end = w_start + timedelta(days=6)
+        att_rows = (
+            await session.execute(
+                select(AttendanceRecord.status, func.count()).where(
+                    AttendanceRecord.organization_id == organization_id,
+                    AttendanceRecord.session_date >= w_start,
+                    AttendanceRecord.session_date <= w_end,
+                ).group_by(AttendanceRecord.status)
+            )
+        ).all()
+        counts = {status: int(n) for status, n in att_rows}
+        total = sum(counts.values())
+        rate = (
+            round(
+                100.0 * (counts.get("present", 0) + counts.get("late", 0)) / total,
+                1,
+            )
+            if total
+            else None
+        )
+        collected = (
+            await session.execute(
+                select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                    Payment.organization_id == organization_id,
+                    Payment.method != "waiver",
+                    Payment.received_at
+                    >= datetime(w_start.year, w_start.month, w_start.day, tzinfo=timezone.utc),
+                    Payment.received_at
+                    < datetime(w_end.year, w_end.month, w_end.day, tzinfo=timezone.utc)
+                    + timedelta(days=1),
+                )
+            )
+        ).scalar_one()
+        weeks.append(
+            {
+                "week_start": w_start,
+                "week_end": w_end,
+                "attendance_rate_pct": rate,
+                "sessions": total,
+                "collected_piasters": int(collected),
+            }
+        )
+    # Top 3 of the current week.
+    cur_start, cur_end = week_starts[-1], week_starts[-1] + timedelta(days=6)
+    per_student = (
+        await session.execute(
+            select(
+                AttendanceRecord.student_id,
+                AttendanceRecord.status,
+                func.count(),
+            ).where(
+                AttendanceRecord.organization_id == organization_id,
+                AttendanceRecord.session_date >= cur_start,
+                AttendanceRecord.session_date <= cur_end,
+            ).group_by(AttendanceRecord.student_id, AttendanceRecord.status)
+        )
+    ).all()
+    by_student: dict[uuid.UUID, dict[str, int]] = {}
+    for sid, status, n in per_student:
+        by_student.setdefault(sid, {})[status] = int(n)
+    grade_rows = await _all_summary_rows(
+        session, user=user, organization_id=organization_id,
+        which="grades",
+    )
+    avg_by_id = {
+        r["student_id"]: r.get("average_percentage") for r in grade_rows
+    }
+    names = await _student_names(
+        session, organization_id, set(by_student.keys())
+    )
+    ranked = []
+    for sid, counts in by_student.items():
+        total = sum(counts.values())
+        if total == 0:
+            continue
+        rate = (counts.get("present", 0) + counts.get("late", 0)) / total
+        # A "top student" attended at least once — a student absent
+        # every session this week never tops the list.
+        if rate == 0:
+            continue
+        ranked.append(
+            {
+                "student_id": sid,
+                "full_name": names.get(sid),
+                "attendance_rate_pct": round(100 * rate, 1),
+                "sessions": total,
+                "average_percentage": avg_by_id.get(sid),
+            }
+        )
+    ranked.sort(
+        key=lambda r: (
+            -r["attendance_rate_pct"],
+            -r["sessions"],
+            -(r["average_percentage"] if r["average_percentage"] is not None else -1),
+            (r["full_name"] or "").lower(),
+        )
+    )
+    return {"weeks": weeks, "top_students": ranked[:3]}
+
+
+async def attention_items(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> dict:
+    """Phase 21B: the dashboard's "needs your attention" list.
+    OWNER/ADMIN only (org-level aggregates, same rule as the weekly
+    trend).
+    - groups_without_video: groups with no learning material of
+      their own and no org-wide (group_id NULL) material.
+    - students_without_fees: active students with no fee row at all.
+    - ungraded_exams: group exams where at least one currently
+      enrolled student has no result yet (org-wide exams have no
+      group to attribute, so they are not listed).
+    Each list is capped at 50 rows (a dashboard list, not a report).
+    """
+    await _finance_scope(session, user=user, organization_id=organization_id)
+    groups = (
+        await session.execute(
+            scoped_select(Group, organization_id).where(
+                Group.deleted_at.is_(None)
+            ).order_by(Group.created_at)
+        )
+    ).scalars().all()
+    material_group_ids = set(
+        (
+            await session.execute(
+                select(LearningMaterial.group_id).where(
+                    LearningMaterial.organization_id == organization_id,
+                    LearningMaterial.group_id.is_not(None),
+                )
+            )
+        ).scalars().all()
+    )
+    has_org_wide_material = (
+        await session.execute(
+            select(func.count()).select_from(LearningMaterial).where(
+                LearningMaterial.organization_id == organization_id,
+                LearningMaterial.group_id.is_(None),
+            )
+        )
+    ).scalar_one() > 0
+    groups_without_video = [
+        {
+            "group_id": g.id,
+            "group_name": g.name,
+            "grade_level": g.grade_level,
+        }
+        for g in groups
+        if g.id not in material_group_ids and not has_org_wide_material
+    ][:50]
+    students = (
+        await session.execute(
+            scoped_select(Student, organization_id).where(
+                Student.deleted_at.is_(None),
+                Student.archived_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    fee_student_ids = set(
+        (
+            await session.execute(
+                select(Fee.student_id).where(
+                    Fee.organization_id == organization_id
+                ).distinct()
+            )
+        ).scalars().all()
+    )
+    students_without_fees = [
+        {
+            "student_id": s.id,
+            "full_name": s.full_name,
+            "grade_level": s.grade_level,
+        }
+        for s in students
+        if s.id not in fee_student_ids
+    ][:50]
+    exams = (
+        await session.execute(
+            scoped_select(Exam, organization_id).where(
+                Exam.group_id.is_not(None)
+            ).order_by(Exam.created_at.desc())
+        )
+    ).scalars().all()
+    group_names = {g.id: g.name for g in groups}
+    ungraded: list[dict] = []
+    for exam in exams:
+        enrolled = await _enrolled_student_ids(
+            session, organization_id, exam.group_id
+        )
+        if not enrolled:
+            continue
+        graded_ids = set(
+            (
+                await session.execute(
+                    select(ExamResult.student_id).where(
+                        ExamResult.organization_id == organization_id,
+                        ExamResult.exam_id == exam.id,
+                    )
+                )
+            ).scalars().all()
+        )
+        missing = len(enrolled - graded_ids)
+        if missing > 0:
+            ungraded.append(
+                {
+                    "exam_id": exam.id,
+                    "title": exam.title,
+                    "group_id": exam.group_id,
+                    "group_name": group_names.get(exam.group_id),
+                    "missing_count": missing,
+                }
+            )
+    return {
+        "groups_without_video": groups_without_video,
+        "students_without_fees": students_without_fees,
+        "ungraded_exams": ungraded[:50],
+    }
+
+
 async def list_audit_logs(
     session: AsyncSession,
     *,
@@ -10147,3 +10615,1581 @@ async def list_audit_logs(
         ],
         total,
     )
+
+
+# --- Phase 21C: student ideas ----------------------------------------------
+# Revision quizzes (three authoring options, all MCQ only, all stored
+# in OUR system), speaking tasks (text only — voice recording is
+# PARKED by the owner), and the leaderboard (points computed from
+# real records on every read — never stored, never awarded by hand).
+#
+# REVISION QUIZZES
+#   (a) Teacher-built MCQ: NO new builder. A revision quiz IS an
+#       exam row with kind='revision' (see _validate_exam_kind) —
+#       created through the existing Phase 19 MCQ builder, taken
+#       through the existing /take + /submit flow, auto-graded into
+#       the student file like any exam.
+#   (b) AI-generated from lesson text: the teacher pastes lesson
+#       text into a draft; the generate step needs an LLM provider
+#       key, which the platform does NOT have (no OPENAI_API_KEY /
+#       ANTHROPIC_API_KEY / GEMINI_API_KEY in the environment), so
+#       generate returns an honest 501 and the draft waits in
+#       'awaiting_generation'. The teacher then writes/edits the
+#       questions by hand in the MCQ editor and publishes — publish
+#       is an explicit teacher action that creates a real
+#       'revision'/'mcq' exam. NOTHING is ever auto-published and
+#       no question is ever faked.
+#   (c) Google Forms link: NO new flow. A revision quiz with
+#       mode='forms' reuses the Phase 19 Forms exam (link field,
+#       students take it on Google Forms, grades entered afterwards).
+#
+# LEADERBOARD POINTS (computed, never stored):
+#   attendance: present = 2, late = 1, absent = 0 (per record)
+#   homework: submitted on time = 3, late = 1 (per submission;
+#       on time = submitted on/before the due date, or no due date)
+#   exam/quiz result: round(percentage / 10) per result (0-10)
+#   speaking task: submitted (or reviewed) = 3 per task
+# Students see only the top 3 (or top 10 when the teacher turns the
+# top-3-only toggle off) plus their own points/rank — never a full
+# ranking with low scorers shamed.
+
+_MAX_LESSON_TEXT = 20000
+_MAX_SPEAKING_TEXT = 10000
+_MAX_SPEAKING_INSTRUCTIONS = 5000
+
+# Leaderboard: how many rows a student may ever see.
+LEADERBOARD_TOP_ONLY_N = 3
+LEADERBOARD_TOP_EXTENDED_N = 10
+
+# Points per real action (see the header above).
+_POINTS_ATTENDANCE_PRESENT = 2
+_POINTS_ATTENDANCE_LATE = 1
+_POINTS_HOMEWORK_ON_TIME = 3
+_POINTS_HOMEWORK_LATE = 1
+_POINTS_SPEAKING_SUBMITTED = 3
+
+# Env var NAMES only — the values are never read into logs or
+# responses. No LLM provider key exists in this environment, so the
+# generate step returns an honest 501 (see generate_revision_draft).
+_LLM_KEY_ENV_VARS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")
+
+
+def _llm_provider_configured() -> bool:
+    """True when ANY supported LLM provider key is present in the
+    environment. Only the presence is checked — the value is never
+    read, logged or sent anywhere."""
+    return any(os.environ.get(name) for name in _LLM_KEY_ENV_VARS)
+
+
+# --- revision-quiz drafts ---------------------------------------------------
+
+def _draft_out(
+    draft: RevisionQuizDraft,
+    group_name: str | None = None,
+    question_count: int = 0,
+) -> dict:
+    return {
+        "id": draft.id,
+        "organization_id": draft.organization_id,
+        "group_id": draft.group_id,
+        "group_name": group_name,
+        "title": draft.title,
+        "lesson_text": draft.lesson_text,
+        "status": draft.status,
+        "total_marks": draft.total_marks,
+        "published_exam_id": draft.published_exam_id,
+        "question_count": question_count,
+        "created_by": draft.created_by,
+        "created_at": draft.created_at,
+        "updated_at": draft.updated_at,
+    }
+
+
+def _draft_question_out(question: RevisionQuizDraftQuestion) -> dict:
+    # Drafts are teacher-only, so the correct answer is included —
+    # the teacher is reviewing/editing it. Students never see drafts.
+    return {
+        "id": question.id,
+        "draft_id": question.draft_id,
+        "position": question.position,
+        "question_text": question.question_text,
+        "options": list(question.options),
+        "correct_option": question.correct_option,
+    }
+
+
+async def _load_draft_questions(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+) -> list[RevisionQuizDraftQuestion]:
+    rows = (
+        await session.execute(
+            select(RevisionQuizDraftQuestion)
+            .where(
+                RevisionQuizDraftQuestion.organization_id == organization_id,
+                RevisionQuizDraftQuestion.draft_id == draft_id,
+            )
+            .order_by(RevisionQuizDraftQuestion.position)
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def _draft_question_counts(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    draft_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    if not draft_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(RevisionQuizDraftQuestion.draft_id, func.count())
+            .where(
+                RevisionQuizDraftQuestion.organization_id == organization_id,
+                RevisionQuizDraftQuestion.draft_id.in_(draft_ids),
+            )
+            .group_by(RevisionQuizDraftQuestion.draft_id)
+        )
+    ).all()
+    return {draft_id: count for draft_id, count in rows}
+
+
+async def _load_draft_group(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    draft: RevisionQuizDraft,
+) -> Group | None:
+    if draft.group_id is None:
+        return None
+    group = await load_org_row(
+        session, Group, draft.group_id, organization_id
+    )
+    _check_not_deleted(group, "Group")
+    return group
+
+
+async def create_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    title: str,
+    lesson_text: str,
+    total_marks,
+) -> dict:
+    """Create an AI-revision-quiz draft: the teacher pastes lesson
+    text (and a title). Same write scope as creating an exam
+    (OWNER/ADMIN, the group's own teacher, or a grades-job
+    assistant). The draft holds the lesson text only — questions
+    come from the generate step (501 without a provider key) or
+    from the teacher's own hand in the MCQ editor."""
+    title = _validate_name(title, "title")
+    text = (lesson_text or "").strip()
+    if not text:
+        raise ApiError(
+            422, "validation_error", "lesson_text must not be empty."
+        )
+    if len(text) > _MAX_LESSON_TEXT:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"lesson_text must be at most {_MAX_LESSON_TEXT} characters.",
+        )
+    total = _validate_total_marks(total_marks)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    draft = RevisionQuizDraft(
+        organization_id=organization_id,
+        group_id=group.id if group is not None else None,
+        title=title,
+        lesson_text=text,
+        status="draft",
+        total_marks=total,
+        created_by=user.id,
+    )
+    session.add(draft)
+    await session.flush()
+    await log_audit(
+        session,
+        action="revision_drafts.created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="revision_quiz_draft",
+        target_id=draft.id,
+        details={"title": title},
+    )
+    await session.commit()
+    await session.refresh(draft)
+    return _draft_out(draft, group.name if group else None, 0)
+
+
+async def list_revision_drafts(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Teacher-only list of revision-quiz drafts. Students and
+    parents get a 403 — drafts hold lesson text and draft answers
+    that must never reach a student view. A teacher sees only their
+    own groups' drafts (plus org-wide ones); OWNER/ADMIN and a
+    grades-job assistant see org-wide."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in ("STUDENT", "PARENT"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Revision quiz drafts are for teachers only.",
+        )
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    if role == "TEACHER" and group is not None:
+        if group.teacher_user_id != user.id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission for this group.",
+            )
+    elif role == "ASSISTANT":
+        job = await _assistant_job(session, organization_id, user.id)
+        if job not in ("grades", "all"):
+            raise ApiError(
+                403,
+                "forbidden",
+                "Revision quiz drafts are for teachers only.",
+            )
+    stmt = scoped_select(RevisionQuizDraft, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(RevisionQuizDraft.group_id == group_id)
+    elif role == "TEACHER":
+        own_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        stmt = stmt.where(
+            (RevisionQuizDraft.group_id.is_(None))
+            | (RevisionQuizDraft.group_id.in_(own_groups))
+            if own_groups
+            else (RevisionQuizDraft.group_id.is_(None))
+        )
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(RevisionQuizDraft.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    drafts = list(rows)
+    group_ids = {d.group_id for d in drafts if d.group_id is not None}
+    group_names: dict = {}
+    if group_ids:
+        name_rows = (
+            await session.execute(
+                select(Group.id, Group.name).where(
+                    Group.organization_id == organization_id,
+                    Group.id.in_(group_ids),
+                )
+            )
+        ).all()
+        group_names = {row[0]: row[1] for row in name_rows}
+    counts = await _draft_question_counts(
+        session, organization_id, [d.id for d in drafts]
+    )
+    return [
+        _draft_out(
+            d,
+            group_names.get(d.group_id),
+            counts.get(d.id, 0),
+        )
+        for d in drafts
+    ], total
+
+
+async def get_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+) -> dict:
+    """One draft WITH its questions (teacher-only, with answers —
+    the teacher is reviewing them)."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    questions = await _load_draft_questions(session, organization_id, draft.id)
+    out = _draft_out(
+        draft, group.name if group else None, len(questions)
+    )
+    out["questions"] = [_draft_question_out(q) for q in questions]
+    return out
+
+
+async def generate_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+) -> dict:
+    """Ask the AI to generate MCQ questions from the draft's lesson
+    text. HONEST LIMIT: no LLM provider key is configured in this
+    environment (no OPENAI_API_KEY / ANTHROPIC_API_KEY /
+    GEMINI_API_KEY), so generation is UNAVAILABLE — the endpoint
+    records the attempt (status 'awaiting_generation') and returns
+    a clear 501 telling the teacher to ask the owner to connect a
+    provider key. It NEVER returns faked questions, and NOTHING is
+    auto-published: the teacher writes/edits the questions by hand
+    and publishes explicitly. If a key is ever present, the provider
+    call plugs in here (server-side only — the key never reaches
+    the frontend); until then this stays a 501."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if draft.status == "published":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This draft is already published as a revision quiz.",
+        )
+    await require_writes_allowed(session, organization_id)
+    if not _llm_provider_configured():
+        draft.status = "awaiting_generation"
+        await session.commit()
+        await session.refresh(draft)
+        raise ApiError(
+            501,
+            "ai_generation_unavailable",
+            "AI generation needs an LLM provider key — ask the owner "
+            "to connect one. You can still write the questions by "
+            "hand in the MCQ editor and publish the quiz.",
+        )
+    # A key is present but no provider client is wired yet: say so
+    # plainly instead of pretending generation worked.
+    draft.status = "awaiting_generation"
+    await session.commit()
+    await session.refresh(draft)
+    raise ApiError(
+        501,
+        "ai_generation_unavailable",
+        "An LLM provider key is present, but AI generation is not "
+        "wired to a provider yet — ask the owner to finish the "
+        "connection. You can still write the questions by hand in "
+        "the MCQ editor and publish the quiz.",
+    )
+
+
+async def replace_draft_questions(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+    questions: list[dict] | None,
+) -> dict:
+    """Replace all questions of a draft (the teacher's review/edit
+    step, in the same MCQ editor as Phase 19 exams). Locked once
+    the draft is published — the published exam is then edited
+    through the exam's own question flow, if at all."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if draft.status == "published":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This draft is already published and its questions are locked.",
+        )
+    await require_writes_allowed(session, organization_id)
+    clean = _validate_questions(questions)
+    await session.execute(
+        delete(RevisionQuizDraftQuestion).where(
+            RevisionQuizDraftQuestion.organization_id == organization_id,
+            RevisionQuizDraftQuestion.draft_id == draft.id,
+        )
+    )
+    for q in clean:
+        session.add(
+            RevisionQuizDraftQuestion(
+                organization_id=organization_id,
+                draft_id=draft.id,
+                position=q["position"],
+                question_text=q["question_text"],
+                options=q["options"],
+                correct_option=q["correct_option"],
+            )
+        )
+    draft.status = "ready"
+    await session.flush()
+    await log_audit(
+        session,
+        action="revision_drafts.questions_replaced",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="revision_quiz_draft",
+        target_id=draft.id,
+        details={"question_count": len(clean)},
+    )
+    await session.commit()
+    # The status change expired the draft's server-side updated_at
+    # (onupdate=func.now()): refresh it async BEFORE touching any
+    # attribute — a plain re-load would leave the expired column to
+    # a sync lazy load, which an async session cannot do
+    # (MissingGreenlet). The group was not mutated, so its name is
+    # still loaded.
+    await session.refresh(draft)
+    questions = await _load_draft_questions(session, organization_id, draft.id)
+    out = _draft_out(
+        draft, group.name if group else None, len(questions)
+    )
+    out["questions"] = [_draft_question_out(q) for q in questions]
+    return out
+
+
+async def publish_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+) -> dict:
+    """Publish a draft: the teacher has reviewed the questions, so
+    they become a real 'revision'/'mcq' exam — takeable in-app,
+    auto-graded, results in the student file. The draft is marked
+    published and points at the exam; students are notified like
+    any new exam."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if draft.status == "published":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This draft is already published as a revision quiz.",
+        )
+    await require_writes_allowed(session, organization_id)
+    questions = await _load_draft_questions(session, organization_id, draft.id)
+    if not questions:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Add at least one question before publishing.",
+        )
+    exam = Exam(
+        organization_id=organization_id,
+        group_id=group.id if group is not None else None,
+        title=draft.title,
+        total_marks=draft.total_marks,
+        exam_date=None,
+        mode="mcq",
+        forms_url=None,
+        kind="revision",
+    )
+    session.add(exam)
+    await session.flush()
+    for q in questions:
+        session.add(
+            ExamQuestion(
+                organization_id=organization_id,
+                exam_id=exam.id,
+                position=q.position,
+                question_text=q.question_text,
+                options=list(q.options),
+                correct_option=q.correct_option,
+            )
+        )
+    draft.status = "published"
+    draft.published_exam_id = exam.id
+    await session.flush()
+    await log_audit(
+        session,
+        action="revision_drafts.published",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="revision_quiz_draft",
+        target_id=draft.id,
+        details={
+            "exam_id": str(exam.id),
+            "question_count": len(questions),
+        },
+    )
+    if group is not None:
+        exam_student_ids = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+    else:
+        exam_rows = (
+            await session.execute(
+                select(Student.id).where(
+                    Student.organization_id == organization_id,
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        exam_student_ids = set(exam_rows)
+    for sid in exam_student_ids:
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=sid,
+            type="exam_created",
+            title=f"مراجعة جديدة — {draft.title}",
+            body=(
+                f"تم نشر مراجعة {draft.title} "
+                + (
+                    f"لمجموعة {group.name}."
+                    if group is not None
+                    else " لكل طلاب المنظمة."
+                )
+            ),
+            entity_type="exam",
+            entity_id=exam.id,
+        )
+    await session.commit()
+    await session.refresh(exam)
+    return _exam_out(exam, group.name if group else None, len(questions))
+
+
+async def delete_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+) -> None:
+    """Delete an unpublished draft (with its draft questions). A
+    published draft cannot be deleted — the exam it became stands
+    on its own."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if draft.status == "published":
+        raise ApiError(
+            422,
+            "validation_error",
+            "A published draft cannot be deleted — the revision quiz "
+            "it became stands on its own.",
+        )
+    await require_writes_allowed(session, organization_id)
+    await session.execute(
+        delete(RevisionQuizDraftQuestion).where(
+            RevisionQuizDraftQuestion.organization_id == organization_id,
+            RevisionQuizDraftQuestion.draft_id == draft.id,
+        )
+    )
+    await session.delete(draft)
+    await log_audit(
+        session,
+        action="revision_drafts.deleted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="revision_quiz_draft",
+        target_id=draft.id,
+        details={"title": draft.title},
+    )
+    await session.commit()
+
+
+# --- speaking tasks (Phase 21C) ---------------------------------------------
+# The teacher defines the task (title, instructions, optional time
+# limit) and can change it each time by creating a new one — creating
+# a task deactivates the previous active task in the same group, so
+# students always see exactly one current task per group. Voice
+# recording is PARKED by the owner (Dec 10): submissions are TEXT
+# responses only. The teacher reviews each submission (feedback +
+# reviewed status); a reviewed submission is final.
+
+async def _speaking_write_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> None:
+    """Who may create a speaking task: OWNER/ADMIN, the group's own
+    teacher, or an assistant (same reading as homework creation —
+    no assistant↔group link exists, so an assistant creates
+    org-wide)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER" and group.teacher_user_id == user.id:
+        return
+    if role == "ASSISTANT":
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to create speaking tasks for this group.",
+    )
+
+
+async def _speaking_manage_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group,
+) -> None:
+    """Who may review a speaking submission: OWNER/ADMIN or the
+    group's own teacher. Assistants may create tasks but never
+    review submissions (the exam/homework pattern)."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES:
+        return
+    if role == "TEACHER" and group.teacher_user_id == user.id:
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to review speaking tasks for this group.",
+    )
+
+
+async def _speaking_read_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group: Group | None = None,
+    student: Student | None = None,
+    strict_group: bool = False,
+) -> None:
+    """Role check for reading speaking tasks and submissions.
+    Mirrors _homework_read_scope: a task always belongs to exactly
+    one group, so the group check IS the branch check."""
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES or role == "ASSISTANT":
+        return
+    if role == "TEACHER":
+        if group is not None:
+            if group.teacher_user_id == user.id:
+                return
+        elif student is not None:
+            allowed = await _teacher_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        else:
+            return
+    elif role == "PARENT":
+        if student is not None:
+            allowed = await _parent_student_ids(
+                session, organization_id, user.id
+            )
+            if student.id in allowed:
+                return
+        elif group is not None:
+            if strict_group:
+                allowed = await _parent_group_ids(
+                    session, organization_id, user.id
+                )
+                if group.id in allowed:
+                    return
+            else:
+                return
+        else:
+            return
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if student is not None:
+            if linked is not None and student.id == linked:
+                return
+        elif group is not None:
+            if strict_group:
+                if linked is not None:
+                    enrolled = await _student_group_ids(
+                        session, organization_id, linked
+                    )
+                    if group.id in enrolled:
+                        return
+            else:
+                return
+        else:
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to read speaking tasks.",
+    )
+
+
+def _speaking_task_out(
+    task: SpeakingTask, group_name: str | None = None
+) -> dict:
+    return {
+        "id": task.id,
+        "organization_id": task.organization_id,
+        "group_id": task.group_id,
+        "group_name": group_name,
+        "title": task.title,
+        "instructions": task.instructions,
+        "time_limit_minutes": task.time_limit_minutes,
+        "is_active": task.is_active,
+        "created_by": task.created_by,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+    }
+
+
+def _speaking_submission_out(
+    row: SpeakingSubmission,
+    student_name: str | None = None,
+    task_title: str | None = None,
+) -> dict:
+    return {
+        "id": row.id,
+        "organization_id": row.organization_id,
+        "speaking_task_id": row.speaking_task_id,
+        "task_title": task_title,
+        "student_id": row.student_id,
+        "student_name": student_name,
+        "content": row.content,
+        "status": row.status,
+        "feedback": row.feedback,
+        "reviewed_by": row.reviewed_by,
+        "reviewed_at": row.reviewed_at,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+async def _speaking_task_group(
+    session: AsyncSession, organization_id: uuid.UUID, task: SpeakingTask
+) -> Group:
+    group = await load_org_row(
+        session, Group, task.group_id, organization_id
+    )
+    _check_not_deleted(group, "Group")
+    return group
+
+
+async def create_speaking_task(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    title: str,
+    instructions: str | None,
+    time_limit_minutes: int | None,
+) -> dict:
+    """Create a speaking task for one group. Creating a new task
+    deactivates the previous active task in the same group — the
+    teacher changes the task each time by creating a new one, and
+    students always see exactly one current task per group."""
+    title = _validate_name(title, "title")
+    clean_instructions: str | None = None
+    if instructions is not None:
+        clean_instructions = instructions.strip() or None
+        if (
+            clean_instructions is not None
+            and len(clean_instructions) > _MAX_SPEAKING_INSTRUCTIONS
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                "instructions must be at most "
+                f"{_MAX_SPEAKING_INSTRUCTIONS} characters.",
+            )
+    if time_limit_minutes is not None and time_limit_minutes <= 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "time_limit_minutes must be positive.",
+        )
+    group = await load_org_row(session, Group, group_id, organization_id)
+    _check_not_deleted(group, "Group")
+    await _speaking_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    # The new task replaces the current one in this group.
+    await session.execute(
+        update(SpeakingTask)
+        .where(
+            SpeakingTask.organization_id == organization_id,
+            SpeakingTask.group_id == group.id,
+            SpeakingTask.is_active.is_(True),
+        )
+        .values(is_active=False)
+    )
+    task = SpeakingTask(
+        organization_id=organization_id,
+        group_id=group.id,
+        title=title,
+        instructions=clean_instructions,
+        time_limit_minutes=time_limit_minutes,
+        is_active=True,
+        created_by=user.id,
+    )
+    session.add(task)
+    await session.flush()
+    await log_audit(
+        session,
+        action="speaking_tasks.created",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="speaking_task",
+        target_id=task.id,
+        details={"group_id": str(group.id), "title": title},
+    )
+    await session.commit()
+    await session.refresh(task)
+    return _speaking_task_out(task, group.name)
+
+
+async def list_speaking_tasks(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    active_only: bool = False,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """List speaking tasks. Staff see all in scope; students and
+    parents see only ACTIVE tasks of their own groups (the current
+    task — old ones are history the teacher keeps, not something
+    a student still answers)."""
+    role = await _resolve_role(session, user, organization_id)
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+    await _speaking_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+    )
+    stmt = scoped_select(SpeakingTask, organization_id)
+    if group_id is not None:
+        stmt = stmt.where(SpeakingTask.group_id == group_id)
+    elif role == "TEACHER":
+        own_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        stmt = stmt.where(
+            SpeakingTask.group_id.in_(own_groups) if own_groups else False
+        )
+    elif role == "PARENT":
+        allowed_groups = await _parent_group_ids(
+            session, organization_id, user.id
+        )
+        stmt = stmt.where(
+            SpeakingTask.group_id.in_(allowed_groups)
+            if allowed_groups
+            else False
+        )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        own_groups = await _student_group_ids(
+            session, organization_id, linked
+        )
+        stmt = stmt.where(
+            SpeakingTask.group_id.in_(own_groups) if own_groups else False
+        )
+    if active_only or role in ("STUDENT", "PARENT"):
+        stmt = stmt.where(SpeakingTask.is_active.is_(True))
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(SpeakingTask.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    tasks = list(rows)
+    group_ids = {t.group_id for t in tasks}
+    group_names: dict = {}
+    if group_ids:
+        name_rows = (
+            await session.execute(
+                select(Group.id, Group.name).where(
+                    Group.organization_id == organization_id,
+                    Group.id.in_(group_ids),
+                )
+            )
+        ).all()
+        group_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _speaking_task_out(t, group_names.get(t.group_id)) for t in tasks
+    ], total
+
+
+async def get_speaking_task(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    task_id: uuid.UUID,
+) -> dict:
+    task = await load_org_row(
+        session, SpeakingTask, task_id, organization_id
+    )
+    group = await _speaking_task_group(session, organization_id, task)
+    await _speaking_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    return _speaking_task_out(task, group.name)
+
+
+async def submit_speaking(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    task_id: uuid.UUID,
+    content: str,
+) -> dict:
+    """Submit (or re-submit) a TEXT response to a speaking task.
+    STUDENT only, own linked record, enrolled in the task's group.
+    Re-submitting replaces the answer while the submission is not
+    yet reviewed; a reviewed submission is final. Voice recording
+    is PARKED — this is a written response, not audio."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only students submit speaking tasks.",
+        )
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Your account is not linked to a student record.",
+        )
+    text = _validate_homework_text(content, "content", _MAX_SPEAKING_TEXT)
+    task = await load_org_row(
+        session, SpeakingTask, task_id, organization_id
+    )
+    group = await _speaking_task_group(session, organization_id, task)
+    await _speaking_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    if not task.is_active:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This speaking task is no longer active.",
+        )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(SpeakingSubmission).where(
+                SpeakingSubmission.organization_id == organization_id,
+                SpeakingSubmission.speaking_task_id == task.id,
+                SpeakingSubmission.student_id == linked,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is not None and row.status == "reviewed":
+        raise ApiError(
+            422,
+            "validation_error",
+            "This speaking task has already been reviewed and cannot "
+            "be resubmitted.",
+        )
+    if row is None:
+        row = SpeakingSubmission(
+            organization_id=organization_id,
+            speaking_task_id=task.id,
+            student_id=linked,
+            status="submitted",
+            content=text,
+        )
+        session.add(row)
+    else:
+        row.content = text
+        row.status = "submitted"
+    await session.flush()
+    await log_audit(
+        session,
+        action="speaking_submissions.submitted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="speaking_submission",
+        target_id=row.id,
+        details={"speaking_task_id": str(task.id)},
+    )
+    await session.commit()
+    await session.refresh(row)
+    student = await load_org_row(session, Student, linked, organization_id)
+    return _speaking_submission_out(row, student.full_name, task.title)
+
+
+async def list_speaking_submissions(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    task_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
+) -> tuple[list[dict], int]:
+    """Read one task's submissions. Staff see every submission;
+    PARENT only linked children; STUDENT only their own row."""
+    task = await load_org_row(
+        session, SpeakingTask, task_id, organization_id
+    )
+    group = await _speaking_task_group(session, organization_id, task)
+    await _speaking_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+    )
+    role = await _resolve_role(session, user, organization_id)
+    stmt = scoped_select(SpeakingSubmission, organization_id).where(
+        SpeakingSubmission.speaking_task_id == task.id
+    )
+    if role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if not allowed:
+            return [], 0
+        stmt = stmt.where(SpeakingSubmission.student_id.in_(allowed))
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return [], 0
+        stmt = stmt.where(SpeakingSubmission.student_id == linked)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(stmt.subquery())
+        )
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            stmt.order_by(SpeakingSubmission.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
+    submissions = list(rows)
+    student_names: dict = {}
+    student_ids = {r.student_id for r in submissions}
+    if student_ids:
+        name_rows = (
+            await session.execute(
+                select(Student.id, Student.full_name).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                )
+            )
+        ).all()
+        student_names = {row[0]: row[1] for row in name_rows}
+    return [
+        _speaking_submission_out(
+            r, student_names.get(r.student_id), task.title
+        )
+        for r in submissions
+    ], total
+
+
+async def review_speaking_submission(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    task_id: uuid.UUID,
+    student_id: uuid.UUID,
+    feedback: str | None,
+) -> dict:
+    """Review one submission: optional written feedback + reviewed
+    status. OWNER/ADMIN or the group's own teacher; the submission
+    must already exist (404, not an upsert — the exam-result
+    pattern). A reviewed submission is final."""
+    task = await load_org_row(
+        session, SpeakingTask, task_id, organization_id
+    )
+    group = await _speaking_task_group(session, organization_id, task)
+    await _speaking_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(SpeakingSubmission).where(
+                SpeakingSubmission.organization_id == organization_id,
+                SpeakingSubmission.speaking_task_id == task.id,
+                SpeakingSubmission.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(
+            404, "not_found", "Speaking submission not found."
+        )
+    clean_feedback: str | None = None
+    if feedback is not None:
+        clean_feedback = feedback.strip() or None
+        if (
+            clean_feedback is not None
+            and len(clean_feedback) > _MAX_SPEAKING_INSTRUCTIONS
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                "feedback must be at most "
+                f"{_MAX_SPEAKING_INSTRUCTIONS} characters.",
+            )
+    row.feedback = clean_feedback
+    row.status = "reviewed"
+    row.reviewed_by = user.id
+    row.reviewed_at = datetime.now(timezone.utc)
+    await log_audit(
+        session,
+        action="speaking_submissions.reviewed",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="speaking_submission",
+        target_id=row.id,
+        details={"speaking_task_id": str(task.id)},
+    )
+    await session.commit()
+    await session.refresh(row)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    return _speaking_submission_out(row, student.full_name, task.title)
+
+
+# --- leaderboard (Phase 21C) ------------------------------------------------
+# Points are computed from the source records on every read — there
+# is NO stored points column anywhere, so points can never be
+# awarded by hand, gamed, or go stale. The rules live in the module
+# header (attendance 2/1/0, homework 3/1, exam round(pct/10),
+# speaking 3).
+
+async def _load_org(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> Organization:
+    """Load the organization row itself. load_org_row() cannot be
+    used here — Organization has no organization_id column (it IS
+    the org). Membership is already verified by _resolve_role()
+    before this is called, so a missing row is a plain 404."""
+    org = await session.get(Organization, organization_id)
+    if org is None:
+        raise ApiError(404, "not_found", "Organization not found.")
+    return org
+
+
+async def get_leaderboard_settings(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+) -> dict:
+    """Any org member may read the leaderboard settings (students
+    need them to know whether the board is shown at all)."""
+    await _resolve_role(session, user, organization_id)
+    org = await _load_org(session, organization_id)
+    return {
+        "organization_id": org.id,
+        "leaderboard_visible": org.leaderboard_visible,
+        "leaderboard_top_only": org.leaderboard_top_only,
+    }
+
+
+async def update_leaderboard_settings(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    leaderboard_visible: bool | None = None,
+    leaderboard_top_only: bool | None = None,
+) -> dict:
+    """The teacher controls the leaderboard: show/hide it, and top-3
+    only vs a longer (still capped) list. OWNER/ADMIN or any teacher
+    of the org; the setting is org-wide, not per group."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner, an admin or a teacher "
+            "controls the leaderboard.",
+        )
+    await require_writes_allowed(session, organization_id)
+    org = await _load_org(session, organization_id)
+    if leaderboard_visible is not None:
+        org.leaderboard_visible = bool(leaderboard_visible)
+    if leaderboard_top_only is not None:
+        org.leaderboard_top_only = bool(leaderboard_top_only)
+    await log_audit(
+        session,
+        action="leaderboard.settings_updated",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="organization",
+        target_id=org.id,
+        details={
+            "leaderboard_visible": org.leaderboard_visible,
+            "leaderboard_top_only": org.leaderboard_top_only,
+        },
+    )
+    await session.commit()
+    await session.refresh(org)
+    return {
+        "organization_id": org.id,
+        "leaderboard_visible": org.leaderboard_visible,
+        "leaderboard_top_only": org.leaderboard_top_only,
+    }
+
+
+async def get_leaderboard(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None = None,
+    days: int = 7,
+) -> dict:
+    """Compute the leaderboard from the real records. Window: the
+    last ``days`` days (default 7 — "hero of the week"), 1-90.
+    Students and parents get a 403 when the teacher hid the board;
+    staff still see it (with visible=false) so they can manage it.
+    The response carries only the top N rows (3 when top-3-only is
+    on, else 10) plus — for a student caller — their own points and
+    rank, so a student can see where they stand without a full
+    ranking ever being shown."""
+    if days < 1 or days > 90:
+        raise ApiError(
+            422, "validation_error", "days must be between 1 and 90."
+        )
+    role = await _resolve_role(session, user, organization_id)
+    org = await _load_org(session, organization_id)
+    if not org.leaderboard_visible and role in ("STUDENT", "PARENT"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "The leaderboard is hidden by the teacher.",
+        )
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        if role == "STUDENT":
+            linked = await _linked_student_id(
+                session, organization_id, user.id
+            )
+            if linked is None:
+                return _leaderboard_out(
+                    org, group, days, entries=[], me=None
+                )
+            enrolled = await _student_group_ids(
+                session, organization_id, linked
+            )
+            if group.id not in enrolled:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission for this group.",
+                )
+        elif role == "TEACHER":
+            if group.teacher_user_id != user.id:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission for this group.",
+                )
+        elif role == "PARENT":
+            allowed = await _parent_group_ids(
+                session, organization_id, user.id
+            )
+            if group.id not in allowed:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission for this group.",
+                )
+    scope_group_ids: set[uuid.UUID]
+    if group is not None:
+        scope_group_ids = {group.id}
+    elif role == "TEACHER":
+        scope_group_ids = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+    elif role == "PARENT":
+        scope_group_ids = await _parent_group_ids(
+            session, organization_id, user.id
+        )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None:
+            return _leaderboard_out(org, group, days, entries=[], me=None)
+        scope_group_ids = await _student_group_ids(
+            session, organization_id, linked
+        )
+    else:
+        rows = (
+            await session.execute(
+                select(Group.id).where(
+                    Group.organization_id == organization_id,
+                    Group.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        scope_group_ids = set(rows)
+    if not scope_group_ids:
+        return _leaderboard_out(org, group, days, entries=[], me=None)
+    # The scoped students: active enrollments in the scope groups.
+    student_rows = (
+        await session.execute(
+            select(Student.id, Student.full_name)
+            .join(
+                GroupEnrollment,
+                GroupEnrollment.student_id == Student.id,
+            )
+            .where(
+                Student.organization_id == organization_id,
+                Student.deleted_at.is_(None),
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.group_id.in_(scope_group_ids),
+                GroupEnrollment.ended_at.is_(None),
+            )
+            .distinct()
+        )
+    ).all()
+    names = {row[0]: row[1] for row in student_rows}
+    student_ids = set(names)
+    points: dict[uuid.UUID, dict[str, int]] = {
+        sid: {
+            "attendance": 0,
+            "homework": 0,
+            "exams": 0,
+            "speaking": 0,
+            "total": 0,
+        }
+        for sid in student_ids
+    }
+    window_start_date = date.today() - timedelta(days=days - 1)
+    window_start = datetime.combine(
+        window_start_date, time.min, tzinfo=timezone.utc
+    )
+    # 1) Attendance: present = 2, late = 1, absent = 0.
+    att_rows = (
+        await session.execute(
+            select(AttendanceRecord.student_id, AttendanceRecord.status)
+            .where(
+                AttendanceRecord.organization_id == organization_id,
+                AttendanceRecord.group_id.in_(scope_group_ids),
+                AttendanceRecord.session_date >= window_start_date,
+                AttendanceRecord.student_id.in_(student_ids)
+                if student_ids
+                else False,
+            )
+        )
+    ).all()
+    for sid, status in att_rows:
+        if sid not in points:
+            continue
+        if status == "present":
+            points[sid]["attendance"] += _POINTS_ATTENDANCE_PRESENT
+        elif status == "late":
+            points[sid]["attendance"] += _POINTS_ATTENDANCE_LATE
+    # 2) Homework: submitted on time = 3, late = 1. A submission
+    #    counts once (the row is unique per homework+student).
+    hw_rows = (
+        await session.execute(
+            select(
+                HomeworkSubmission.student_id,
+                HomeworkSubmission.created_at,
+                Homework.due_date,
+            )
+            .join(
+                Homework,
+                Homework.id == HomeworkSubmission.homework_id,
+            )
+            .where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.status.in_(("submitted", "graded")),
+                HomeworkSubmission.created_at >= window_start,
+                Homework.group_id.in_(scope_group_ids),
+                HomeworkSubmission.student_id.in_(student_ids)
+                if student_ids
+                else False,
+            )
+        )
+    ).all()
+    for sid, submitted_at, due_date in hw_rows:
+        if sid not in points:
+            continue
+        on_time = due_date is None or submitted_at.date() <= due_date
+        points[sid]["homework"] += (
+            _POINTS_HOMEWORK_ON_TIME if on_time else _POINTS_HOMEWORK_LATE
+        )
+    # 3) Exam/quiz results: round(percentage / 10) per result (0-10).
+    exam_rows = (
+        await session.execute(
+            select(
+                ExamResult.student_id,
+                ExamResult.marks,
+                Exam.total_marks,
+            )
+            .join(Exam, Exam.id == ExamResult.exam_id)
+            .where(
+                ExamResult.organization_id == organization_id,
+                ExamResult.created_at >= window_start,
+                Exam.group_id.in_(scope_group_ids)
+                | Exam.group_id.is_(None)
+                if group_id is None
+                else Exam.group_id.in_(scope_group_ids),
+                ExamResult.student_id.in_(student_ids)
+                if student_ids
+                else False,
+            )
+        )
+    ).all()
+    for sid, marks, total_marks in exam_rows:
+        if sid not in points:
+            continue
+        if total_marks and total_marks > 0:
+            pct = float(marks) / float(total_marks) * 100
+            points[sid]["exams"] += round(pct / 10)
+    # 4) Speaking: 3 per submitted (or reviewed) task response.
+    sp_rows = (
+        await session.execute(
+            select(SpeakingSubmission.student_id)
+            .join(
+                SpeakingTask,
+                SpeakingTask.id == SpeakingSubmission.speaking_task_id,
+            )
+            .where(
+                SpeakingSubmission.organization_id == organization_id,
+                SpeakingSubmission.status.in_(("submitted", "reviewed")),
+                SpeakingSubmission.created_at >= window_start,
+                SpeakingTask.group_id.in_(scope_group_ids),
+                SpeakingSubmission.student_id.in_(student_ids)
+                if student_ids
+                else False,
+            )
+        )
+    ).all()
+    for (sid,) in sp_rows:
+        if sid in points:
+            points[sid]["speaking"] += _POINTS_SPEAKING_SUBMITTED
+    for sid in points:
+        row = points[sid]
+        row["total"] = (
+            row["attendance"] + row["homework"] + row["exams"] + row["speaking"]
+        )
+    ranked = sorted(
+        points.items(),
+        key=lambda item: (-item[1]["total"], names[item[0]]),
+    )
+    top_n = (
+        LEADERBOARD_TOP_ONLY_N
+        if org.leaderboard_top_only
+        else LEADERBOARD_TOP_EXTENDED_N
+    )
+    entries = []
+    for rank, (sid, row) in enumerate(ranked[:top_n], start=1):
+        entries.append(
+            {
+                "rank": rank,
+                "student_id": sid,
+                "full_name": names[sid],
+                "points": row["total"],
+                "attendance_points": row["attendance"],
+                "homework_points": row["homework"],
+                "exam_points": row["exams"],
+                "speaking_points": row["speaking"],
+            }
+        )
+    me = None
+    if role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is not None and linked in points:
+            rank = next(
+                (
+                    i + 1
+                    for i, (sid, _row) in enumerate(ranked)
+                    if sid == linked
+                ),
+                None,
+            )
+            me = {
+                "student_id": linked,
+                "points": points[linked]["total"],
+                "rank": rank,
+            }
+    return _leaderboard_out(org, group, days, entries=entries, me=me)
+
+
+def _leaderboard_out(
+    org: Organization,
+    group: Group | None,
+    days: int,
+    *,
+    entries: list[dict],
+    me: dict | None,
+) -> dict:
+    return {
+        "organization_id": org.id,
+        "group_id": group.id if group is not None else None,
+        "group_name": group.name if group is not None else None,
+        "days": days,
+        "visible": org.leaderboard_visible,
+        "top_only": org.leaderboard_top_only,
+        "entries": entries,
+        "me": me,
+    }
