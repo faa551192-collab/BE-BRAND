@@ -271,6 +271,36 @@ const ORG = {
   settings: {},
 }
 
+// Phase 21B: the parent home now reads the full history from the
+// student file (GET /teacher/students/{id}/file) instead of the old
+// 3-results / 5-records caps — same numbers as STUDENT_REPORT above.
+const STUDENT_FILE = {
+  student: STUDENT_S1,
+  groups: [{ id: 'g1', name: 'مجموعة أ', grade_level: 'prep2' }],
+  attendance: {
+    present: 2,
+    absent: 1,
+    late: 0,
+    total: 3,
+    rate_pct: 66.7,
+    recent: [
+      { session_date: '2026-12-08', status: 'present', group_name: 'مجموعة أ' },
+    ],
+  },
+  exams: [
+    {
+      exam_id: 'e1',
+      title: 'امتحان الرياضيات',
+      total_marks: 10,
+      exam_date: '2026-12-07',
+      marks: 8.5,
+    },
+  ],
+  fees: FEES_PAGE.items,
+  homework: [],
+  notes: [],
+}
+
 const EMPTY_PAGE = { items: [], total: 0, page: 1, per_page: 20 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -302,6 +332,7 @@ function installFetch(me: typeof ME_OWNER | typeof ME_STUDENT | typeof ME_PARENT
     }
     if (url.includes('/notifications')) return jsonResponse(NOTIFICATIONS_PAGE)
     if (url.includes('/reports/students/')) return jsonResponse(STUDENT_REPORT)
+    if (url.includes('/teacher/students/') && url.includes('/file')) return jsonResponse(STUDENT_FILE)
     if (url.includes('/reports/groups/')) return jsonResponse(GROUP_REPORT)
     if (url.includes('/audit-logs')) return jsonResponse(AUDIT_PAGE)
     if (url.includes('/me/student')) return jsonResponse(STUDENT_S1)
