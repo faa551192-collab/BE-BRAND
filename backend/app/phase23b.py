@@ -293,6 +293,16 @@ async def import_contacts(
     branch_id = group.branch_id if group else await resolve_branch_id(
         session, organization_id, None
     )
+    # Step 5: rows without a typed code get auto codes (typed
+    # codes in this same import are reserved via ``taken``).
+    auto_codes = iter(
+        await core_service.generate_student_codes(
+            session,
+            organization_id,
+            sum(1 for row in ready if not row["code"]),
+            taken={row["code"] for row in ready if row["code"]},
+        )
+    )
     created: list[Student] = []
     for row in ready:
         student = Student(
@@ -303,7 +313,7 @@ async def import_contacts(
             phone=row["phone"],
             parent_phone=row["parent_phone"],
             notes=row["notes"],
-            code=row["code"],
+            code=row["code"] or next(auto_codes),
         )
         session.add(student)
         created.append(student)
