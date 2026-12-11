@@ -176,6 +176,8 @@ export default function Students() {
   const [fileStudent, setFileStudent] = useState<Student | null>(null)
   const [guardians, setGuardians] = useState<Guardian[]>([])
   const [importResult, setImportResult] = useState<string | null>(null)
+  const [showImport, setShowImport] = useState(false)
+  const [importing, setImporting] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   // Phase 20A: bulk selection (ids of the loaded page).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -659,6 +661,7 @@ export default function Students() {
     if (!orgId) return
     setImportResult(null)
     setFormError(null)
+    setImporting(true)
     const form = new FormData()
     form.append('file', file)
     try {
@@ -667,10 +670,27 @@ export default function Students() {
         { method: 'POST', formData: form },
       )
       setImportResult(fmt(result.created === 1 ? t.studentsImportedOne : t.studentsImportedOther, { count: result.created }))
+      setShowImport(false)
       refresh()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setImporting(false)
     }
+  }
+
+  // Step 5: a ready-made template with the exact columns the
+  // backend validator accepts (full_name + grade_level required).
+  const downloadImportTemplate = () => {
+    const csv =
+      'full_name,grade_level,phone,parent_phone,notes\n' +
+      'Ahmed Hassan,prep3,01000000000,01100000000,\n'
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'students-import-template.csv'
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   if (!orgId) {
@@ -689,7 +709,11 @@ export default function Students() {
             </Button>
             {canManageOrg && (
               <>
-                <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+                <Button
+                  variant="secondary"
+                  aria-expanded={showImport}
+                  onClick={() => setShowImport((v) => !v)}
+                >
                   <Upload className="h-4 w-4" /> {t.importExcel}
                 </Button>
                 <input
@@ -719,6 +743,26 @@ export default function Students() {
         }
       />
 
+      {showImport && canManageOrg && (
+        <Card className="mb-4 p-4">
+          <h2 className="mb-1 font-bold text-text">{t.importExcel}</h2>
+          <p className="mb-3 text-sm text-muted">
+            {t.importPanelBody}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={importing} onClick={() => fileRef.current?.click()}>
+              <Upload className="h-4 w-4" />{' '}
+              {importing ? t.importingNow : t.importChooseFile}
+            </Button>
+            <Button variant="secondary" onClick={downloadImportTemplate}>
+              {t.importTemplate}
+            </Button>
+            <Button variant="ghost" onClick={() => setShowImport(false)}>
+              {t.cancel}
+            </Button>
+          </div>
+        </Card>
+      )}
       {importResult && (
         <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {importResult}
