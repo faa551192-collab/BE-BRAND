@@ -36,6 +36,7 @@ from app.routers import me as me_router
 from app.routers import notifications as notifications_router
 from app.routers import notification_preferences as notification_preferences_router
 from app.routers import payments as payments_router
+from app.routers import platform_admin as platform_admin_router
 from app.routers import organizations as organizations_router
 from app.routers import reports as reports_router
 from app.routers import revision as revision_router
@@ -44,6 +45,7 @@ from app.routers import speaking as speaking_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
 from app.routers import teacher as teacher_router
+from app.routers import white_label as white_label_router
 
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
@@ -202,9 +204,14 @@ app.include_router(payments_router.webhook_router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(reports_router.audit_router, prefix="/api/v1")
 app.include_router(subscriptions_router.router, prefix="/api/v1")
+app.include_router(platform_admin_router.router, prefix="/api/v1")
+app.include_router(platform_admin_router.org_router, prefix="/api/v1")
 app.include_router(subscriptions_router.org_router, prefix="/api/v1")
 app.include_router(teacher_router.router, prefix="/api/v1")
 app.include_router(teacher_router.public_router, prefix="/api/v1")
+# Phase 22B (white label): org identity + public org pages.
+app.include_router(white_label_router.router, prefix="/api/v1")
+app.include_router(white_label_router.public_router, prefix="/api/v1")
 
 
 @app.get("/health")
