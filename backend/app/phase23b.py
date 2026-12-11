@@ -804,7 +804,10 @@ async def cheating_flags(
 
 def _excel_cell(value):
     """Neutralize spreadsheet formula injection in text cells."""
-    if isinstance(value, str) and value.lstrip(" \t")[:1] in ("=", "+", "-", "@"):
+    if isinstance(value, str) and (
+        value.lstrip(" \t")[:1] in ("=", "+", "-", "@")
+        or value[:1] in ("\t", "\r")
+    ):
         return "'" + value
     return value
 
