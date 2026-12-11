@@ -10,8 +10,15 @@
 //   cross-origin in production via CORS allow-credentials + an
 //   explicit allowed origin).
 // - Writes (POST/PUT/PATCH/DELETE) also send the CSRF token
-//   (double-submit cookie: the readable `be-brand-csrf` cookie value
-//   echoed back in the `X-CSRF-Token` header). Reads need none.
+//   (double-submit cookie: the CSRF cookie value echoed back in the
+//   `X-CSRF-Token` header). Reads need none. The token is kept in
+//   memory and read from the GET /auth/csrf response BODY — in
+//   production the frontend and API are different sites
+//   (*.up.railway.app subdomains; up.railway.app is a public
+//   suffix), so document.cookie on the frontend origin can never
+//   see the API-origin CSRF cookie. Reading it from document.cookie
+//   (the old code) meant no header was ever sent live and every
+//   write 403'd; locally it worked because cookies ignore ports.
 // - A 401 triggers one silent refresh (POST /auth/refresh, cookie +
 //   CSRF header) and a single retry. The client never sees a token.
 
@@ -42,8 +49,13 @@ function readError(body: unknown, status: number): ApiError {
   return new ApiError(status, 'error', fmt(translateOutsideReact('serverError'), { status }))
 }
 
-/** Read the CSRF token from its (readable, non-httpOnly) cookie. */
-export function getCsrfToken(): string | null {
+/** The CSRF token, held in memory. The cookie itself lives on the
+ *  API origin; cross-site (production) document.cookie cannot see
+ *  it, so the value comes from the GET /auth/csrf response body,
+ *  which the backend fills with the current cookie token. */
+let csrfTokenMemory: string | null = null
+
+function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null
   for (const part of document.cookie.split(';')) {
     const [name, ...rest] = part.trim().split('=')
@@ -52,35 +64,49 @@ export function getCsrfToken(): string | null {
   return null
 }
 
-/** Mint a CSRF cookie when the browser has none (e.g. after the user
- *  cleared cookies mid-session): GET /auth/csrf sets it. Never throws —
- *  callers proceed without a header and the server answers 403. */
-async function ensureCsrfToken(): Promise<string | null> {
-  const existing = getCsrfToken()
-  if (existing) return existing
-  try {
-    await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' })
-  } catch {
-    // Offline / unreachable: the real request below surfaces the error.
-  }
-  return getCsrfToken()
+/** Current CSRF token: memory first, same-origin cookie as a
+ *  fallback (dev, where the Vite proxy makes them one origin). */
+export function getCsrfToken(): string | null {
+  return csrfTokenMemory ?? readCsrfCookie()
 }
 
-/** Phase 21 Priority 1: force a FRESH CSRF token after a stale
- *  mid-session token fails with 403 csrf_failed. GET /auth/csrf
- *  re-uses the existing cookie token when one is present (backend
- *  auth.py: token = cookie or new), so a true re-mint requires first
- *  expiring the stale cookie and THEN calling GET /auth/csrf.
- *  Returns the fresh token, or null on failure. Never throws. */
-export async function forceRefreshCsrfToken(): Promise<string | null> {
+/** Fetch GET /auth/csrf and take the token from the JSON body
+ *  ({"csrf_token": ...} — the backend returns the current cookie
+ *  token, minting one only when the cookie is absent). Updates the
+ *  in-memory copy. Never throws — returns null on failure and the
+ *  real request below surfaces the error. */
+async function fetchCsrfToken(): Promise<string | null> {
   try {
-    if (typeof document === 'undefined') return null
-    document.cookie = `${CSRF_COOKIE}=; Max-Age=0; path=/`
-    await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' })
-    return getCsrfToken()
+    const res = await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' })
+    const data: unknown = await res.json().catch(() => null)
+    const token =
+      data && typeof data === 'object' && 'csrf_token' in data
+        ? (data as { csrf_token?: unknown }).csrf_token
+        : null
+    if (typeof token === 'string' && token) {
+      csrfTokenMemory = token
+      return token
+    }
   } catch {
-    return null
+    // Offline / unreachable: fall through to the cookie fallback.
   }
+  return readCsrfCookie()
+}
+
+/** Token for a write: memory, else same-origin cookie, else fetch
+ *  it from /auth/csrf. Never throws. */
+async function ensureCsrfToken(): Promise<string | null> {
+  return getCsrfToken() ?? fetchCsrfToken()
+}
+
+/** Re-sync the in-memory token with the cookie after a 403
+ *  csrf_failed (e.g. login in another tab rotated the cookie):
+ *  GET /auth/csrf returns the cookie's current token in its body,
+ *  so the retry's header matches the cookie the browser sends.
+ *  (The old document.cookie expiry hack cannot work cross-site —
+ *  the cookie is on the API origin.) Never throws. */
+export async function forceRefreshCsrfToken(): Promise<string | null> {
+  return fetchCsrfToken()
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -102,7 +128,9 @@ async function refreshSession(): Promise<boolean> {
   // mid-session) mints a token and retries once.
   let res = await attempt(getCsrfToken())
   if (res.status === 403) {
-    const csrf = await ensureCsrfToken()
+    // The in-memory token may be stale against the cookie (rotated
+    // elsewhere) — re-sync from /auth/csrf, not just ensure.
+    const csrf = await forceRefreshCsrfToken()
     if (csrf) res = await attempt(csrf)
   }
   return res.ok
@@ -225,6 +253,12 @@ export async function login(
   })
   const data: unknown = await res.json().catch(() => null)
   if (!res.ok) throw readError(data, res.status)
+  // Login rotates the CSRF cookie (set_auth_cookies mints a fresh
+  // token), so any in-memory token from before login is now stale.
+  // Drop it and re-sync from /auth/csrf; if that fetch fails the
+  // next write's ensureCsrfToken fetches it instead.
+  csrfTokenMemory = null
+  await fetchCsrfToken()
   return data as { expires_in: number }
 }
 
@@ -239,9 +273,11 @@ export async function logout(): Promise<void> {
       headers,
     })
   } finally {
-    // The server clears the cookies; there is no local token state
-    // left to clean up (the selected-org preference lives in
-    // auth.tsx and is cleared there).
+    // The server clears the cookies; drop the in-memory CSRF token
+    // too so it can never be sent against a future session's cookie
+    // (the selected-org preference lives in auth.tsx and is cleared
+    // there).
+    csrfTokenMemory = null
     // Phase 21 Priority 1: wipe every CacheStorage entry (the old
     // service worker cached API responses) so no student/finance
     // data stays retrievable from cache after logout. Never throws.
