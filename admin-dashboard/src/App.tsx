@@ -39,6 +39,9 @@ const Platform = lazy(() => import('./pages/Platform'))
 const Subscription = lazy(() => import('./pages/Subscription'))
 // Phase 22B (white label): the public org landing page — no login.
 const OrgLanding = lazy(() => import('./pages/OrgLanding'))
+const Calendar = lazy(() => import('./pages/Calendar')) // Phase 23A
+// Phase 23B (§23.5/6/9): contacts import, scheduled messages, export.
+const SmartTools = lazy(() => import('./pages/SmartTools'))
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -110,6 +113,9 @@ export default function App() {
                   <Route path="finance" element={<Finance />} />
                   <Route path="notifications" element={<Notifications />} />
                   <Route path="reports" element={<Reports />} />
+                  <Route path="calendar" element={<Calendar />} />
+                  {/* Phase 23B: smart tools (staff only in nav). */}
+                  <Route path="smart" element={<SmartTools />} />
                   <Route path="platform" element={<Platform />} />
                   <Route path="subscription" element={<Subscription />} />
                 </Route>
