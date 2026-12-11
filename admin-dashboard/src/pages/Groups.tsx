@@ -852,9 +852,18 @@ export default function Groups() {
                           <li key={row.student_id} className="flex items-center justify-between py-1">
                             <span className="text-text">{row.full_name ?? '—'}</span>
                             <span className={row.remaining > 0 ? 'font-medium text-danger' : 'text-muted'}>
-                              {row.remaining > 0
-                                ? fmt(t.feeRemainingShort, { amount: formatEgp(row.remaining, lang) })
-                                : t.statusPaid}
+                              {/* Phase 21B: a student with no fees at
+                                  all is NOT "paid" — and a fully
+                                  waived student shows as waived, not
+                                  paid (the backend now sends `waived`
+                                  and `status` per student). */}
+                              {row.status === 'none'
+                                ? t.noFeeRecorded
+                                : row.remaining > 0
+                                  ? fmt(t.feeRemainingShort, { amount: formatEgp(row.remaining, lang) })
+                                  : (row.waived ?? 0) > 0
+                                    ? fmt(t.waivedShort, { amount: formatEgp(row.waived ?? 0, lang) })
+                                    : t.statusPaid}
                             </span>
                           </li>
                         ))}
