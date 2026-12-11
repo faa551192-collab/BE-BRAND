@@ -440,3 +440,45 @@ async def test_cross_org_student_attempts_leave_org_b_unchanged(client, session)
     assert response.status_code == 200
     assert response.json()["full_name"] == "B Student"
     assert response.json()["grade_level"] == "prep1"
+
+
+# --- Arabic-Indic phone digits (Phase 21 Priority 1) ----------------------
+# Phones typed on an Arabic keyboard (٠١٢٣٤٥٦٧٨٩ / ۰۱۲۳۴۵۶۷۸۹) must be
+# stored as ASCII digits, on create and on update, so API clients
+# benefit from the same normalization as the dashboard form.
+
+
+async def test_create_student_arabic_indic_phone_normalized(client, session):
+    setup = await org_with_roles(session, client)
+    org = setup["org"]
+    owner = setup["tokens"]["ORGANIZATION_OWNER"]
+    response = await client.post(
+        _url(org.id),
+        json={
+            "full_name": "Laila",
+            "grade_level": "prep1",
+            "phone": "٠١١٢٣٤٥٦٧٨٩",
+            "parent_phone": "۰۱۲۳۴۵۶۷۸۹",
+        },
+        headers=auth_headers(owner),
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["phone"] == "01123456789"
+    assert body["parent_phone"] == "0123456789"
+
+
+async def test_update_student_arabic_indic_phone_normalized(client, session):
+    setup = await org_with_roles(session, client)
+    org = setup["org"]
+    owner = setup["tokens"]["ORGANIZATION_OWNER"]
+    student = await make_student_via_api(
+        client, setup["tokens"], org.id, full_name="Karim", grade_level="prep2"
+    )
+    response = await client.patch(
+        _item_url(org.id, student["id"]),
+        json={"phone": "٠١٠٠٩٨٧٦٥٤٣"},
+        headers=auth_headers(owner),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["phone"] == "01009876543"
