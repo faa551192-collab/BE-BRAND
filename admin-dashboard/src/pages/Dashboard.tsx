@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { fmt, useLang } from '../lib/i18n'
+import { fmt, roleLabel, useLang } from '../lib/i18n'
 import { useDashboard } from '../lib/queries'
 import { formatEgp } from '../lib/types'
 import { formatDate } from '../lib/format'
@@ -24,6 +24,7 @@ import {
  * see no money; students/parents never land here). Nothing here is
  * mock data: every number comes from the API.
  */
+
 export default function Dashboard() {
   const { org, canManageStudents } = useAuth()
   const { t, lang } = useLang()
@@ -120,7 +121,7 @@ export default function Dashboard() {
           value={arrears ? formatEgp(arrears.total_outstanding, lang) : '—'}
           sub={arrears ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total }) : t.notAvailableForRole}
         />
-        <Stat label={t.organization} value={org?.role ?? '—'} sub={t.yourRoleInOrg} />
+        <Stat label={t.yourRoleInOrg} value={org ? roleLabel(t, org.role) : '—'} />
       </div>
 
       {/* Phase 21B (1): money at a glance — the hub's business
@@ -136,19 +137,19 @@ export default function Dashboard() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <p className="text-sm text-muted">{t.expectedMoney}</p>
-              <p className="text-2xl font-bold text-text ltr" dir="ltr">
+              <p className="text-2xl font-bold text-text text-start">
                 {formatEgp(business.expected_piasters, lang)}
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="text-2xl font-bold text-emerald-700 ltr" dir="ltr">
+              <p className="text-2xl font-bold text-emerald-700 text-start">
                 {formatEgp(business.collected_piasters, lang)}
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="text-2xl font-bold text-rose-700 ltr" dir="ltr">
+              <p className="text-2xl font-bold text-rose-700 text-start">
                 {formatEgp(business.remaining_piasters, lang)}
               </p>
             </div>
@@ -202,7 +203,7 @@ export default function Dashboard() {
                           {s.end_time ? ` – ${s.end_time}` : ''}
                         </span>
                       )}
-                      {s.name} · {s.grade_level}
+                      {s.name} · {s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}
                     </span>
                     <span className={s.recorded ? 'text-emerald-700' : 'text-amber-700'}>
                       {s.recorded ? t.recordedToday : t.notRecordedYet}
@@ -286,7 +287,7 @@ export default function Dashboard() {
             <div className="space-y-3">
               {weeklyTrend.weeks.map((w) => (
                 <div key={w.week_start} className="text-sm">
-                  <p className="mb-1 text-xs text-muted ltr" dir="ltr">
+                  <p className="mb-1 text-xs text-muted">
                     {formatDate(w.week_start, lang)} – {formatDate(w.week_end, lang)}
                   </p>
                   <div className="flex items-center gap-2">
@@ -332,8 +333,8 @@ export default function Dashboard() {
                   {s.full_name ?? '—'}
                 </span>
                 <span className="text-muted">
-                  {t.attendanceLabel} {s.attendance_rate_pct}%
-                  {s.average_percentage !== null ? ` · ${t.averageLabel} ${s.average_percentage}%` : ''}
+                  {t.attendanceLabel} <bdi dir="ltr">{s.attendance_rate_pct}%</bdi>
+                  {s.average_percentage !== null ? <> · {t.averageLabel} <bdi dir="ltr">{s.average_percentage}%</bdi></> : ''}
                 </span>
               </li>
             ))}
@@ -360,7 +361,7 @@ export default function Dashboard() {
                   <ul className="divide-y divide-border">
                     {attention.groups_without_video.map((g) => (
                       <li key={g.group_id} className="flex items-center justify-between py-2 text-sm">
-                        <span className="text-text">{g.group_name} · {g.grade_level}</span>
+                        <span className="text-text">{g.group_name} · {g.grade_level === 'prep1' ? t.gradePrep1 : g.grade_level === 'prep2' ? t.gradePrep2 : g.grade_level === 'prep3' ? t.gradePrep3 : g.grade_level}</span>
                         <Link to="/lessons" className="font-medium text-accent hover:underline">
                           {t.lessons}
                         </Link>
@@ -377,7 +378,7 @@ export default function Dashboard() {
                   <ul className="divide-y divide-border">
                     {attention.students_without_fees.map((s) => (
                       <li key={s.student_id} className="flex items-center justify-between py-2 text-sm">
-                        <span className="text-text">{s.full_name} · {s.grade_level}</span>
+                        <span className="text-text">{s.full_name} · {s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}</span>
                         <Link to="/finance" className="font-medium text-accent hover:underline">
                           {t.addFee}
                         </Link>
@@ -424,7 +425,7 @@ export default function Dashboard() {
               {students.items.map((s) => (
                 <li key={s.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="font-medium text-text">{s.full_name}</span>
-                  <span className="text-muted">{s.grade_level}</span>
+                  <span className="text-muted">{s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}</span>
                 </li>
               ))}
             </ul>
@@ -446,7 +447,7 @@ export default function Dashboard() {
                 <li key={f.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="font-medium text-text">{f.student_name ?? '—'}</span>
                   <span className="text-muted">
-                    {formatEgp(f.amount, lang)} · {f.status}
+                    {formatEgp(f.amount, lang)} · {f.status === 'paid' ? t.paidBare : f.status === 'partial' ? t.statusPartial : f.status === 'unpaid' ? t.remainingBare : f.status}
                   </span>
                 </li>
               ))}
