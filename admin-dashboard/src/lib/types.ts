@@ -46,6 +46,21 @@ export interface Organization {
   address: string | null
   subscription_status: string
   settings: Record<string, unknown>
+  // Phase 22B (white label): the org's own identity. logo_url is
+  // the hosted link (durable); logo_upload_path is the optional
+  // ephemeral upload (vanishes on redeploy — the UI says so).
+  logo_url: string | null
+  logo_upload_path: string | null
+  primary_color: string | null
+  accent_color: string | null
+  welcome_line: string | null
+  signature_url: string | null
+  signature_name: string | null
+  login_theme: string
+  theme_preset: string | null
+  landing_public: boolean
+  is_brand_org: boolean
+  public_links: Record<string, string>
 }
 
 export interface Member {
@@ -684,6 +699,9 @@ export interface PlatformOrgRow {
   plan_slug: string
   trial_ends_at: string | null
   students_count: number
+  // Phase 22B (white label): whether the org's public landing page
+  // is visible; the super admin hides it from the Platform page.
+  landing_public: boolean
   created_at: string
 }
 
@@ -697,3 +715,155 @@ export interface PlatformStats {
   total_payments_received_piasters: number
   total_plans: number
 }
+
+/** Phase 22A: Super Admin command center. Money is integer piasters;
+ * EGP only at the display boundary (formatEgp). */
+export interface MoneyOverview {
+  mrr_piasters: number
+  paid_organizations: number
+  trial_organizations: number
+  total_organizations: number
+  trial_to_paid_conversion_rate: number | null
+  trial_ended_organizations: number
+  converted_organizations: number
+  churned_last_30d: number
+  churn_rate_30d: number | null
+  top_paying_organizations: {
+    organization_id: string
+    name: string
+    monthly_piasters: number
+  }[]
+}
+
+export interface OrgHealthRow {
+  organization_id: string
+  name: string
+  slug: string
+  health_score: number
+  status: 'live' | 'dead' | 'at_risk' | string
+  subscription_status: string
+  students_count: number
+  groups_count: number
+  last_activity_at: string | null
+  trial_ends_at: string | null
+  created_at: string
+}
+
+export interface ChurnRow {
+  organization_id: string
+  name: string
+  health_score: number
+  reason: string
+  suggested_action: string
+  subscription_status: string
+  last_activity_at: string | null
+  trial_ends_at: string | null
+}
+
+export interface OnboardingFunnel {
+  stages: Record<string, number>
+  total: number
+  organizations: { organization_id: string; name: string; stage: string; created_at: string }[]
+}
+
+export interface StarTeacherRow {
+  organization_id: string
+  organization_name: string
+  teacher_name: string
+  activity_score: number
+  attendance_marks: number
+  exams_created: number
+  homework_created: number
+  lessons_uploaded: number
+}
+
+export interface SupportTicket {
+  id: string
+  organization_id: string
+  organization_name: string
+  subject: string
+  note: string | null
+  status: string
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SupportGrant {
+  organization_id: string | null
+  organization_name: string
+  granted_by: string | null
+  granted_by_name: string
+  starts_at: string | null
+  ends_at: string | null
+  reason: string
+}
+
+export interface AbuseFlags {
+  flagged_organizations: {
+    organization_id: string
+    name: string
+    students_count: number
+    reasons: string[]
+    created_at: string
+  }[]
+  login_lockouts_24h: number
+}
+
+export interface PlatformAnnouncement {
+  id: string
+  title: string
+  body: string
+  audience: string
+  is_active: boolean
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SystemHealth {
+  database_ok: boolean
+  jobs: {
+    failed_count: number
+    queued_count: number
+    running_count: number
+    failed: {
+      id: string
+      organization_id: string | null
+      job_name: string
+      error: string | null
+      attempts: number
+      created_at: string
+    }[]
+  }
+  recent_errors: { job_id: string; job_name: string; error: string | null; created_at: string }[]
+  storage: {
+    path: string
+    disk_total_bytes: number
+    disk_used_bytes: number
+    disk_free_bytes: number
+    storage_dir_bytes: number
+    storage_dir_files: number
+    storage_dir_truncated: boolean
+  }
+}
+
+export interface PlatformAuditLogRow {
+  id: string
+  organization_id: string | null
+  organization_name: string
+  actor_user_id: string | null
+  actor_name: string | null
+  actor_email: string | null
+  action: string
+  target_type: string | null
+  target_id: string | null
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export interface OrgPricing {
+  organization_id: string
+  prices: Record<string, { override_piasters: number | null; effective_piasters: number; source: string }>
+}
+
