@@ -267,7 +267,7 @@ describe('login page identity', () => {
     window.history.pushState({}, '', '/login')
     render(<App />)
     expect(
-      await screen.findByText('منصة إدارة المدرسين — سجّل دخولك'),
+      await screen.findByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
     ).toBeInTheDocument()
     expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
   })
@@ -318,7 +318,7 @@ describe('login page identity', () => {
     window.history.pushState({}, '', '/login?org=no-such-org')
     render(<App />)
     expect(
-      await screen.findByText('منصة إدارة المدرسين — سجّل دخولك'),
+      await screen.findByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
     ).toBeInTheDocument()
   })
 })
