@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Copy, Plus } from 'lucide-react'
 import {
@@ -48,8 +48,8 @@ import {
 type Tab = 'list' | 'summary'
 
 export default function Exams() {
-  const { org, canManageStudents } = useAuth()
-  const { t } = useLang()
+  const { org, canManageStudents, role, assistantJob, user } = useAuth()
+  const { t, lang } = useLang()
   const [tab, setTab] = useState<Tab>('list')
   const [exams, setExams] = useState<Page<Exam> | null>(null)
   const [page, setPage] = useState(1)
@@ -60,6 +60,9 @@ export default function Exams() {
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const createFormRef = useRef<HTMLDivElement>(null)
+  const titleInputRef = useRef<HTMLInputElement>(null)
 
   // Create exam form.
   const [title, setTitle] = useState('')
@@ -94,6 +97,54 @@ export default function Exams() {
   const [sumPage, setSumPage] = useState(1)
 
   const orgId = org?.organizationId
+
+  // Owner bug Dec 11: who may create, mirrored from the backend
+  // (_exam_write_scope): OWNER/ADMIN any exam, TEACHER only their own
+  // group's exam (an organization-wide "general" exam is a 403 for a
+  // teacher), a grades/all assistant org-wide. The form used to
+  // default EVERYONE to the general exam, so a teacher's save was
+  // rejected — with the error in a banner above the form, off-screen
+  // on a phone. Offer only what the backend will accept.
+  const canCreateExam =
+    canManageStudents ||
+    (role === 'ASSISTANT' && (assistantJob === 'grades' || assistantJob === 'all'))
+  const isTeacherOnly = role === 'TEACHER'
+  const selectableGroups = isTeacherOnly
+    ? groups.filter((g) => g.teacher_user_id === user?.id)
+    : groups
+
+  const openCreate = () => {
+    setFormError(null)
+    // Preset today so the native mm/dd/yyyy date field is never a
+    // field he must fight before saving (it stays optional).
+    if (!examDate) setExamDate(new Date().toISOString().slice(0, 10))
+    setSuccess(null)
+    // Teacher: preselect their own group instead of the forbidden
+    // general exam (groups may still be loading — the effect below
+    // fills it in when they arrive).
+    if (isTeacherOnly && !examGroupId && selectableGroups.length > 0) {
+      setExamGroupId(selectableGroups[0].id)
+    }
+    setShowCreate(true)
+  }
+
+  // When the form opens, bring it into view and focus the title —
+  // on a phone it renders below the tabs + group filter, so a tap on
+  // «إضافة امتحان» could look like nothing happened.
+  useEffect(() => {
+    if (!showCreate) return
+    const el = createFormRef.current
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    titleInputRef.current?.focus({ preventScroll: true })
+  }, [showCreate])
+
+  useEffect(() => {
+    if (showCreate && isTeacherOnly && !examGroupId && selectableGroups.length > 0) {
+      setExamGroupId(selectableGroups[0].id)
+    }
+  }, [showCreate, isTeacherOnly, examGroupId, selectableGroups])
 
   const loadGroups = useCallback(async () => {
     if (!orgId) return
@@ -259,25 +310,47 @@ export default function Exams() {
 
   const createExam = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
-    setFormError(null)
+    if (!orgId || saving) return
+    // Owner bug Dec 11: validate here, in plain words, and show the
+    // error INSIDE the form next to Save. Native `required` bubbles
+    // point at a field that may be scrolled off-screen on a phone,
+    // so tapping Save looked like it did nothing.
+    const fail = (message: string) => {
+      setFormError(message)
+      toast.error(message)
+    }
+    if (!title.trim()) {
+      fail(t.examTitleRequired)
+      titleInputRef.current?.focus()
+      return
+    }
+    if (!(Number(totalMarks) > 0)) {
+      fail(t.examTotalMarksRequired)
+      return
+    }
+    if (isTeacherOnly && !examGroupId) {
+      fail(selectableGroups.length === 0 ? t.examNoOwnGroup : t.examGroupRequired)
+      return
+    }
     // Phase 19: mode-specific validation before the request.
     if (examMode === 'forms' && !isFormsUrl(formsUrl)) {
-      setFormError(t.mcqInvalidUrl)
+      fail(t.mcqInvalidUrl)
       return
     }
     if (examMode === 'mcq') {
       const err = validateMcqQuestions(mcqQuestions)
       if (err) {
-        setFormError(mcqErrorText(err))
+        fail(mcqErrorText(err))
         return
       }
     }
+    setFormError(null)
+    setSaving(true)
     try {
-      await api<Exam>(`/exams${qs({ organization_id: orgId })}`, {
+      const created = await api<Exam>(`/exams${qs({ organization_id: orgId })}`, {
         method: 'POST',
         body: {
-          title,
+          title: title.trim(),
           total_marks: Number(totalMarks),
           exam_date: examDate || null,
           group_id: examGroupId || null,
@@ -296,9 +369,22 @@ export default function Exams() {
       setFormsUrl('')
       setMcqQuestions([blankQuestion()])
       setShowCreate(false)
-      await loadExams()
+      // Visible proof it worked, and land on the list where the new
+      // exam actually shows (a group filter / summary tab / later
+      // page used to hide the just-created exam completely).
+      toast.success(
+        fmt(t.examCreated, { title: created.title }) +
+          (created.mode === 'manual' ? ` — ${t.examCreatedManualNext}` : ''),
+      )
+      const needsReset = tab !== 'list' || groupFilter !== '' || page !== 1
+      setTab('list')
+      setGroupFilter('')
+      setPage(1)
+      if (!needsReset) await loadExams()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      fail(err instanceof Error ? err.message : t.unknownError)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -351,13 +437,8 @@ export default function Exams() {
         title={t.exams}
         subtitle={t.examsSubtitle}
         actions={
-          canManageStudents ? (
-            <Button
-              onClick={() => {
-                setTitle('')
-                setShowCreate((v) => !v)
-              }}
-            >
+          canCreateExam ? (
+            <Button onClick={openCreate}>
               <Plus className="h-4 w-4" /> {t.addExam}
             </Button>
           ) : undefined
@@ -386,7 +467,7 @@ export default function Exams() {
         </Field>
       </Card>
 
-      {formError && (
+      {formError && !showCreate && (
         <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
@@ -398,12 +479,19 @@ export default function Exams() {
       )}
 
       {showCreate && (
-        <Card className="mb-4 p-5">
+        <Card className="mb-4 scroll-mt-24 p-5">
+          <div ref={createFormRef} className="scroll-mt-24" />
           <h2 className="mb-4 font-bold text-text">{t.addExamTitle}</h2>
-          <form onSubmit={createExam} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label={t.examTitle}>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
-            </Field>
+          <form onSubmit={createExam} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="col-span-2">
+              <Field label={t.examTitle}>
+                <Input
+                  ref={titleInputRef}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </Field>
+            </div>
             <Field label={t.totalMarks}>
               <Input
                 type="number"
@@ -411,7 +499,6 @@ export default function Exams() {
                 step="0.01"
                 value={totalMarks}
                 onChange={(e) => setTotalMarks(e.target.value)}
-                required
                 dir="ltr"
                 className="ltr text-left"
               />
@@ -419,22 +506,33 @@ export default function Exams() {
             <Field label={t.examDate}>
               <Input
                 type="date"
+                lang={lang === 'ar' ? 'ar-EG' : 'en'}
                 value={examDate}
                 onChange={(e) => setExamDate(e.target.value)}
                 dir="ltr"
                 className="ltr text-left"
               />
             </Field>
+            <p className="col-span-2 -mt-1 text-xs text-muted lg:col-span-4">
+              {t.examDateHint}
+            </p>
+            <div className="col-span-2">
             <Field label={t.groupOrGeneral}>
               <Select value={examGroupId} onChange={(e) => setExamGroupId(e.target.value)}>
-                <option value="">{t.generalExam}</option>
-                {groups.map((g) => (
+                {isTeacherOnly ? (
+                  <option value="">{t.examPickGroup}</option>
+                ) : (
+                  <option value="">{t.generalExam}</option>
+                )}
+                {selectableGroups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name} · {g.grade_level}
                   </option>
                 ))}
               </Select>
             </Field>
+            </div>
+            <div className="col-span-2">
             <Field label={t.examMode}>
               <Select
                 value={examMode}
@@ -446,8 +544,25 @@ export default function Exams() {
                 <option value="mcq">{t.examModeMcq}</option>
               </Select>
             </Field>
+            </div>
+            {examMode === 'manual' && (
+              <p className="col-span-2 text-xs text-muted lg:col-span-4">
+                {t.examModeManualHint}
+              </p>
+            )}
+            {examMode === 'mcq' && (
+              <p className="col-span-2 text-xs text-muted lg:col-span-4">
+                {t.examModeMcqHint}
+              </p>
+            )}
+            {isTeacherOnly && selectableGroups.length === 0 && (
+              <p className="col-span-2 text-xs font-semibold text-danger lg:col-span-4">
+                {t.examNoOwnGroup}
+              </p>
+            )}
             {/* Phase 21C: regular exam or revision quiz — same
                 builder, the kind only decides the student's view. */}
+            <div className="col-span-2">
             <Field label={t.examKind}>
               <Select
                 value={examKind}
@@ -458,30 +573,40 @@ export default function Exams() {
                 <option value="revision">{t.examKindRevision}</option>
               </Select>
             </Field>
+            </div>
             {examMode === 'forms' && (
-              <div className="sm:col-span-2 lg:col-span-4">
+              <div className="col-span-2 lg:col-span-4">
                 <Field label={t.formsUrlLabel}>
                   <Input
                     type="url"
                     value={formsUrl}
                     onChange={(e) => setFormsUrl(e.target.value)}
-                    placeholder="https://forms.google.com/…"
+                    placeholder="https://forms.gle/…"
                     dir="ltr"
                     className="ltr text-left"
-                    required
                   />
                 </Field>
                 <p className="mt-1 text-xs text-muted">{t.formsUrlHint}</p>
               </div>
             )}
             {examMode === 'mcq' && (
-              <div className="sm:col-span-2 lg:col-span-4">
+              <div className="col-span-2 lg:col-span-4">
                 <h3 className="mb-2 font-semibold text-text">{t.mcqQuestions}</h3>
                 <McqEditor value={mcqQuestions} onChange={setMcqQuestions} />
               </div>
             )}
-            <div className="flex items-end gap-2">
-              <Button type="submit">{t.saveExam}</Button>
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger col-span-2 lg:col-span-4"
+              >
+                {formError}
+              </div>
+            )}
+            <div className="sticky bottom-20 col-span-2 flex items-end gap-2 bg-surface py-2 lg:bottom-4 lg:col-span-4">
+              <Button type="submit" disabled={saving}>
+                {t.saveExam}
+              </Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
