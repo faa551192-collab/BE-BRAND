@@ -166,6 +166,137 @@ describe('cookie api client', () => {
   })
 })
 
+describe('CSRF retry on 403 csrf_failed (Phase 21 Priority 1)', () => {
+  // The live failure: saving a plan failed with 403 csrf_failed after
+  // the CSRF cookie went stale mid-session. api() must force a fresh
+  // token (expire the stale cookie first — GET /auth/csrf re-uses an
+  // existing cookie token) and retry the write exactly once.
+  // The mocked /auth/csrf below sets the cookie itself, as the real
+  // server's Set-Cookie header would in a browser.
+  function csrfRetryFetch(planCalls: Array<Record<string, string> | undefined>) {
+    let planAttempts = 0
+    let csrfCalls = 0
+    return {
+      fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          document.cookie = 'be-brand-csrf=fresh-token; path=/'
+          return jsonResponse({ csrf_token: 'fresh-token' })
+        }
+        if (url.endsWith('/platform/plans')) {
+          planAttempts += 1
+          planCalls.push(init?.headers as Record<string, string> | undefined)
+          return planAttempts === 1
+            ? jsonResponse(
+                { error: { code: 'csrf_failed', message: 'Missing or invalid CSRF token.' } },
+                403,
+              )
+            : jsonResponse({ id: 'plan-1', name: 'Growth' }, 201)
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'x' } }, 404)
+      }),
+      counts: () => ({ planAttempts, csrfCalls }),
+    }
+  }
+
+  it('a write refused with 403 csrf_failed succeeds after re-mint + one retry', async () => {
+    document.cookie = 'be-brand-csrf=stale-token; path=/'
+    const planCalls: Array<Record<string, string> | undefined> = []
+    const { fetch, counts } = csrfRetryFetch(planCalls)
+    vi.stubGlobal('fetch', fetch)
+
+    const plan = await api<{ id: string }>('/platform/plans', {
+      method: 'POST',
+      body: { name: 'Growth' },
+    })
+    expect(plan).toEqual({ id: 'plan-1', name: 'Growth' })
+    expect(counts()).toEqual({ planAttempts: 2, csrfCalls: 1 })
+    // First attempt used the stale token, the retry the fresh one.
+    expect(planCalls[0]?.['X-CSRF-Token']).toBe('stale-token')
+    expect(planCalls[1]?.['X-CSRF-Token']).toBe('fresh-token')
+  })
+
+  it('a second consecutive 403 csrf_failed surfaces the error (no infinite retry)', async () => {
+    document.cookie = 'be-brand-csrf=stale-token; path=/'
+    let planAttempts = 0
+    let csrfCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          document.cookie = 'be-brand-csrf=fresh-token; path=/'
+          return jsonResponse({ csrf_token: 'fresh-token' })
+        }
+        if (url.endsWith('/platform/plans')) {
+          planAttempts += 1
+          return jsonResponse(
+            { error: { code: 'csrf_failed', message: 'Missing or invalid CSRF token.' } },
+            403,
+          )
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'x' } }, 404)
+      }),
+    )
+
+    await expect(
+      api('/platform/plans', { method: 'POST', body: { name: 'Growth' } }),
+    ).rejects.toMatchObject({ status: 403, code: 'csrf_failed' })
+    expect(planAttempts).toBe(2)
+    expect(csrfCalls).toBe(1)
+  })
+
+  it('a non-CSRF 403 is NOT retried', async () => {
+    document.cookie = 'be-brand-csrf=stale-token; path=/'
+    let planAttempts = 0
+    let csrfCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/auth/csrf')) {
+          csrfCalls += 1
+          return jsonResponse({ csrf_token: 'fresh-token' })
+        }
+        if (url.endsWith('/platform/plans')) {
+          planAttempts += 1
+          return jsonResponse(
+            { error: { code: 'forbidden', message: 'Not allowed.' } },
+            403,
+          )
+        }
+        return jsonResponse({ error: { code: 'not_found', message: 'x' } }, 404)
+      }),
+    )
+
+    await expect(
+      api('/platform/plans', { method: 'POST', body: { name: 'Growth' } }),
+    ).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    expect(planAttempts).toBe(1)
+    expect(csrfCalls).toBe(0)
+  })
+
+  it('logout clears every CacheStorage entry (Phase 21 privacy fix)', async () => {
+    document.cookie = 'be-brand-csrf=csrf-xyz; path=/'
+    const deleted: string[] = []
+    vi.stubGlobal('caches', {
+      keys: vi.fn(async () => ['be-brand-api', 'workbox-precache-v2']),
+      delete: vi.fn(async (name: string) => {
+        deleted.push(name)
+        return true
+      }),
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ status: 'ok' })),
+    )
+    await logout()
+    expect(deleted.sort()).toEqual(['be-brand-api', 'workbox-precache-v2'])
+  })
+})
+
 describe('login page (cookie session)', () => {
   it('UI login leaves no token in localStorage', async () => {
     let loggedIn = false
