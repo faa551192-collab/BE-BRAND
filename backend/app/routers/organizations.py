@@ -104,6 +104,21 @@ class OrganizationOut(BaseModel):
     address: str | None
     subscription_status: str
     settings: dict
+    # Phase 22B (white label): the org's own identity. logo_url is
+    # the hosted link (durable); logo_upload_path is the optional
+    # ephemeral upload (vanishes on redeploy — the UI says so).
+    logo_url: str | None = None
+    logo_upload_path: str | None = None
+    primary_color: str | None = None
+    accent_color: str | None = None
+    welcome_line: str | None = None
+    signature_url: str | None = None
+    signature_name: str | None = None
+    login_theme: str = "branded"
+    theme_preset: str | None = None
+    landing_public: bool = True
+    is_brand_org: bool = False
+    public_links: dict = {}
 
 
 class MemberOut(BaseModel):
