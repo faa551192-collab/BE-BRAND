@@ -16,6 +16,7 @@
 //   CSRF header) and a single retry. The client never sees a token.
 
 import { fmt, translateOutsideReact } from './i18n'
+import { clearAllCaches } from './cache'
 
 export const API_URL =
   import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api/v1'
@@ -65,6 +66,23 @@ async function ensureCsrfToken(): Promise<string | null> {
   return getCsrfToken()
 }
 
+/** Phase 21 Priority 1: force a FRESH CSRF token after a stale
+ *  mid-session token fails with 403 csrf_failed. GET /auth/csrf
+ *  re-uses the existing cookie token when one is present (backend
+ *  auth.py: token = cookie or new), so a true re-mint requires first
+ *  expiring the stale cookie and THEN calling GET /auth/csrf.
+ *  Returns the fresh token, or null on failure. Never throws. */
+export async function forceRefreshCsrfToken(): Promise<string | null> {
+  try {
+    if (typeof document === 'undefined') return null
+    document.cookie = `${CSRF_COOKIE}=; Max-Age=0; path=/`
+    await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' })
+    return getCsrfToken()
+  } catch {
+    return null
+  }
+}
+
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 async function refreshSession(): Promise<boolean> {
@@ -99,6 +117,10 @@ export interface RequestOptions {
   formData?: FormData
   /** Retry once after a silent refresh on 401. */
   _retried?: boolean
+  /** Retry once after a forced CSRF re-mint on 403 csrf_failed.
+   *  Independent from _retried: a request may legitimately need
+   *  both a 401 refresh and a CSRF retry. */
+  _csrfRetried?: boolean
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -128,6 +150,40 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     const refreshed = await refreshSession()
     if (refreshed) return api<T>(path, { ...options, _retried: true })
     throw new ApiError(401, 'unauthorized', translateOutsideReact('sessionExpired'))
+  }
+
+  // Phase 21 Priority 1: a write refused with 403 csrf_failed means
+  // the CSRF cookie went stale mid-session (e.g. the 15-min access
+  // token rotated under it). Force a fresh token and retry the exact
+  // same request ONCE — same method/body/headers. A second
+  // consecutive csrf_failed surfaces the error (no infinite loop),
+  // and a non-CSRF 403 is never retried. Reads never reach here:
+  // only writes carry a CSRF header, so only writes can fail this way.
+  if (res.status === 403 && WRITE_METHODS.has(method) && !options._csrfRetried) {
+    const contentType = res.headers.get('content-type') ?? ''
+    if (contentType.includes('application/json')) {
+      let data: unknown = null
+      try {
+        data = await res.json()
+      } catch {
+        data = null
+      }
+      let code: string | undefined
+      if (data && typeof data === 'object' && 'error' in data) {
+        code = (data as { error: { code?: string } }).error.code
+      }
+      if (code === 'csrf_failed') {
+        const fresh = await forceRefreshCsrfToken()
+        if (fresh) return api<T>(path, { ...options, _csrfRetried: true })
+        // Re-mint failed: surface the original error, no retry loop.
+      }
+      // Non-CSRF 403, or csrf_failed with a failed re-mint: the
+      // body is already consumed, so throw here (the generic
+      // handling below would try to read it a second time).
+      if (data !== null) throw readError(data, res.status)
+      throw new ApiError(res.status, 'error', fmt(translateOutsideReact('serverError'), { status: res.status }))
+    }
+    // Non-JSON 403: body unread — fall through to generic handling.
   }
 
   if (res.status === 204) return undefined as T
@@ -186,6 +242,14 @@ export async function logout(): Promise<void> {
     // The server clears the cookies; there is no local token state
     // left to clean up (the selected-org preference lives in
     // auth.tsx and is cleared there).
+    // Phase 21 Priority 1: wipe every CacheStorage entry (the old
+    // service worker cached API responses) so no student/finance
+    // data stays retrievable from cache after logout. Never throws.
+    try {
+      await clearAllCaches()
+    } catch {
+      // Logout already succeeded; a cache failure must not undo it.
+    }
   }
 }
 
