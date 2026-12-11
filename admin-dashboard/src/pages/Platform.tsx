@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { useLang } from '../lib/i18n'
+import { fmt, useLang } from '../lib/i18n'
+import { formatDateTime } from '../lib/format'
 import {
   formatEgp,
   type AbuseFlags,
@@ -83,6 +84,30 @@ const ABUSE_REASON_LABEL: Record<string, string> = {
   suspicious_name: 'abuseReasonSuspiciousName',
 }
 
+// Audit event code -> i18n key (auditAction*); unknown codes fall
+// back to the raw code (honest, never hidden).
+const AUDIT_ACTION_LABEL: Record<string, string> = {
+  'auth.login': 'auditActionAuthLogin',
+  'auth.logout': 'auditActionAuthLogout',
+  'auth.login_failed': 'auditActionAuthLoginFailed',
+  'auth.register': 'auditActionAuthRegister',
+  'organization.created': 'auditActionOrganizationCreated',
+  'organization.updated': 'auditActionOrganizationUpdated',
+  'organization.warned': 'auditActionOrganizationWarned',
+  'organization.suspended': 'auditActionOrganizationSuspended',
+  'subscription.created': 'auditActionSubscriptionCreated',
+  'subscription.updated': 'auditActionSubscriptionUpdated',
+  'plan.created': 'auditActionPlanCreated',
+  'plan.updated': 'auditActionPlanUpdated',
+  'announcement.created': 'auditActionAnnouncementCreated',
+  'announcement.retracted': 'auditActionAnnouncementRetracted',
+  'student.created': 'auditActionStudentCreated',
+  'student.imported': 'auditActionStudentImported',
+  'payment.recorded': 'auditActionPaymentRecorded',
+  'support.grant_created': 'auditActionSupportGrantCreated',
+  'support.ticket_created': 'auditActionSupportTicketCreated',
+}
+
 function fmtDate(value: string | null | undefined, lang: string): string {
   if (!value) return ''
   return new Date(value).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')
@@ -136,6 +161,16 @@ export default function Platform() {
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState('')
   const [search, setSearch] = useState('')
+  // Step 5: the inputs own their text; the query value follows
+  // after a short debounce, and a reload never unmounts the page
+  // (the old full-page Spinner stole focus after one keystroke).
+  const [searchInput, setSearchInput] = useState('')
+  const [auditInput, setAuditInput] = useState('')
+  const [pendingControl, setPendingControl] = useState<'warn' | 'suspend' | null>(null)
+  const [confirmAnnouncement, setConfirmAnnouncement] = useState(false)
+  const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null)
+  const [planEdit, setPlanEdit] = useState({ price_egp: '', trial_days: '' })
+  const firstLoadDone = useRef(false)
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<PlatformOrgRow | null>(null)
   const [editPlanId, setEditPlanId] = useState('')
@@ -161,7 +196,10 @@ export default function Platform() {
   const [planError, setPlanError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    setLoading(true)
+    // Only the very first load shows the full-page spinner; later
+    // reloads (search, mutations) keep the page — and the focused
+    // search input — mounted.
+    if (!firstLoadDone.current) setLoading(true)
     setError(null)
     try {
       // Core three (stats/orgs/plans) must load; the command-center
@@ -210,6 +248,7 @@ export default function Platform() {
     } catch (err) {
       setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
+      firstLoadDone.current = true
       setLoading(false)
     }
   }, [statusFilter, search, page, auditAction])
@@ -217,6 +256,19 @@ export default function Platform() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setSearch(searchInput.trim())
+      setPage(1)
+    }, 350)
+    return () => window.clearTimeout(id)
+  }, [searchInput])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setAuditAction(auditInput.trim()), 350)
+    return () => window.clearTimeout(id)
+  }, [auditInput])
 
   if (!isSuperAdmin) {
     return <PageHeader title={t.platform} subtitle={t.error} />
@@ -333,6 +385,7 @@ export default function Platform() {
       setControlDone(
         action === 'warn' ? t.warnOrg : t.suspendOrg,
       )
+      setPendingControl(null)
       setControlReason('')
       await load()
     } catch (err) {
@@ -348,6 +401,7 @@ export default function Platform() {
         body: { title: newAnnouncement.title.trim(), body: newAnnouncement.body.trim() },
       })
       setShowNewAnnouncement(false)
+      setConfirmAnnouncement(false)
       setNewAnnouncement({ title: '', body: '' })
       await load()
     } catch (err) {
@@ -457,6 +511,29 @@ export default function Platform() {
     }
   }
 
+  // Step 5: edit an EXISTING plan's price/trial. Assumption
+  // (stated in the report): PATCH /platform/plans/{id} — already
+  // used below for is_default/is_active — accepts
+  // price_monthly_piasters + trial_days. EGP in the form,
+  // piasters only at the API boundary.
+  const savePlanEdit = async () => {
+    if (!editingPlan) return
+    setPlanError(null)
+    try {
+      await api<SubscriptionPlan>(`/platform/plans/${editingPlan.id}`, {
+        method: 'PATCH',
+        body: {
+          price_monthly_piasters: Math.round(Number(planEdit.price_egp || 0) * 100),
+          trial_days: Number(planEdit.trial_days || 0),
+        },
+      })
+      setEditingPlan(null)
+      await load()
+    } catch (err) {
+      setPlanError(err instanceof Error ? err.message : t.unknownError)
+    }
+  }
+
   const togglePlanActive = async (plan: SubscriptionPlan) => {
     try {
       await api<SubscriptionPlan>(`/platform/plans/${plan.id}`, {
@@ -479,8 +556,9 @@ export default function Platform() {
           <Stat label={t.totalStudents} value={String(stats.total_students)} />
           <Stat label={t.totalGroups} value={String(stats.total_groups)} />
           <Stat
-            label={t.totalPaymentsReceived}
+            label={t.studentFeesCollectedLabel}
             value={formatEgp(stats.total_payments_received_piasters, lang)}
+            sub={t.studentFeesCollectedHint}
           />
         </div>
       )}
@@ -491,11 +569,8 @@ export default function Platform() {
           <div className="ms-auto flex flex-wrap items-center gap-2">
             <Input
               placeholder={t.search}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value)
-                setPage(1)
-              }}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               className="w-44"
             />
             <Select
@@ -518,16 +593,16 @@ export default function Platform() {
         {orgs && orgs.items.length > 0 ? (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[720px] text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 pe-3 text-start font-medium">{t.organization}</th>
                     <th className="py-2 text-start font-medium">{t.plan}</th>
                     <th className="py-2 text-start font-medium">{t.orgStatus}</th>
                     <th className="py-2 text-start font-medium">{t.students}</th>
                     {/* Phase 22B: the public landing page switch — the
                         super admin hides an abusive org's page here. */}
-                    <th className="py-2 text-start font-medium">{t.orgLandingLink}</th>
+                    <th className="py-2 pe-3 text-start font-medium">{t.orgPublicPageColumn}</th>
                     <th className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
@@ -539,12 +614,15 @@ export default function Platform() {
                       <td className="py-2 text-muted">
                         {t[STATUS_LABEL[row.subscription_status]] ?? row.subscription_status}
                       </td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 pe-3 text-muted text-start">
                         {row.students_count}
                       </td>
-                      <td className="py-2">
+                      <td className="py-2 pe-3">
                         <Button
                           variant="secondary"
+                          className="whitespace-nowrap"
+                          aria-pressed={row.landing_public}
+                          title={t.orgPublicPageToggleTitle}
                           onClick={() => void toggleLanding(row)}
                         >
                           {row.landing_public
@@ -565,7 +643,13 @@ export default function Platform() {
             <Pagination page={orgs.page} perPage={orgs.per_page} total={orgs.total} onPage={setPage} />
           </>
         ) : (
-          <EmptyState />
+          <EmptyState
+            message={
+              search || statusFilter
+                ? t.noOrgMatchesSearch
+                : undefined
+            }
+          />
         )}
       </Card>
 
@@ -772,7 +856,19 @@ export default function Platform() {
                       {p.max_video_lessons ?? '∞'}
                     </td>
                     <td className="py-2">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setEditingPlan(p)
+                            setPlanEdit({
+                              price_egp: String(p.price_monthly_piasters / 100),
+                              trial_days: String(p.trial_days),
+                            })
+                          }}
+                        >
+                          {t.editPrice}
+                        </Button>
                         {!p.is_default && (
                           <Button variant="secondary" onClick={() => void setDefaultPlan(p)}>
                             {t.planDefault}
@@ -791,6 +887,36 @@ export default function Platform() {
         ) : (
           <EmptyState message={t.noPlans} />
         )}
+        {editingPlan && (
+          <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
+            <p className="font-bold text-text sm:col-span-2">
+              {t.edit} — {editingPlan.name}
+            </p>
+            <Field label={t.priceMonthlyEgp}>
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={planEdit.price_egp}
+                onChange={(e) => setPlanEdit({ ...planEdit, price_egp: e.target.value })}
+              />
+            </Field>
+            <Field label={t.trialDays}>
+              <Input
+                type="number"
+                min={0}
+                value={planEdit.trial_days}
+                onChange={(e) => setPlanEdit({ ...planEdit, trial_days: e.target.value })}
+              />
+            </Field>
+            <div className="flex gap-2 sm:col-span-2">
+              <Button onClick={() => void savePlanEdit()}>{t.save}</Button>
+              <Button variant="secondary" onClick={() => setEditingPlan(null)}>
+                {t.cancel}
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Phase 22A — Super Admin command center. Every section below
@@ -798,9 +924,12 @@ export default function Platform() {
           stays hidden instead of breaking the page. */}
       {money && (
         <Card className="mt-6 p-5">
-          <h2 className="mb-4 font-bold text-text">{t.money}</h2>
+          <h2 className="mb-1 font-bold text-text">{t.money}</h2>
+          <p className="mb-4 text-sm text-muted">
+            {t.platformRevenueHint}
+          </p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label={t.mrr} value={formatEgp(money.mrr_piasters, lang)} />
+            <Stat label={t.mrr} value={formatEgp(money.platform_saas_mrr_piasters ?? money.mrr_piasters, lang)} />
             <Stat
               label={t.paidOrganizations}
               value={`${money.paid_organizations} / ${money.total_organizations}`}
@@ -809,11 +938,28 @@ export default function Platform() {
             <Stat
               label={t.conversionRate}
               value={
-                money.trial_to_paid_conversion_rate === null
-                  ? '—'
+                money.trial_to_paid_conversion_status === 'no_trial_ended_yet' ||
+                money.trial_to_paid_conversion_rate === null ||
+                money.trial_to_paid_conversion_rate === undefined
+                  ? t.conversionNoTrialsYet
                   : `${(money.trial_to_paid_conversion_rate * 100).toFixed(1)}%`
               }
+              sub={
+                money.trial_ended_organizations !== undefined
+                  ? fmt(t.conversionOfEnded, {
+                      converted: money.converted_organizations ?? 0,
+                      ended: money.trial_ended_organizations,
+                    })
+                  : undefined
+              }
             />
+            {money.student_fees_collected_piasters !== undefined && (
+              <Stat
+                label={t.studentFeesCollectedLabel}
+                value={formatEgp(money.student_fees_collected_piasters, lang)}
+                sub={t.studentFeesCollectedHint}
+              />
+            )}
             <Stat
               label={t.churn30d}
               value={`${money.churned_last_30d}${money.churn_rate_30d === null ? '' : ` (${(money.churn_rate_30d * 100).toFixed(1)}%)`}`}
@@ -864,8 +1010,8 @@ export default function Platform() {
                 {orgHealth.map((row) => (
                   <tr key={row.organization_id} className="border-b border-border">
                     <td className="py-2 font-medium text-text">{row.name}</td>
-                    <td className="py-2 text-muted ltr" dir="ltr">
-                      {row.health_score}
+                    <td className="py-2 pe-3 text-muted text-start whitespace-nowrap">
+                      <span>{row.health_score}</span> <span className="text-faint">/ 100</span>
                     </td>
                     <td className="py-2 text-muted">
                       {t[HEALTH_LABEL[row.status]] ?? row.status}
@@ -902,8 +1048,8 @@ export default function Platform() {
                   {churn.map((row) => (
                     <tr key={row.organization_id} className="border-b border-border">
                       <td className="py-2 font-medium text-text">{row.name}</td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
-                        {row.health_score}
+                      <td className="py-2 pe-3 text-muted text-start whitespace-nowrap">
+                        <span>{row.health_score}</span> <span className="text-faint">/ 100</span>
                       </td>
                       <td className="py-2 text-muted">
                         {t[CHURN_REASON_LABEL[row.reason]] ?? row.reason}
@@ -1143,14 +1289,43 @@ export default function Platform() {
               />
             </Field>
           </div>
-          <div className="mt-4 flex gap-2">
-            <Button variant="secondary" onClick={() => void controlAction('warn')}>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              disabled={!controlOrgId || !controlReason.trim()}
+              onClick={() => setPendingControl('warn')}
+            >
               {t.warnOrg}
             </Button>
-            <Button variant="secondary" onClick={() => void controlAction('suspend')}>
+            <Button
+              variant="secondary"
+              disabled={!controlOrgId || !controlReason.trim()}
+              onClick={() => setPendingControl('suspend')}
+            >
               {t.suspendOrg}
             </Button>
           </div>
+          {pendingControl && (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p className="mb-2">
+                {fmt(
+                  pendingControl === 'warn' ? t.confirmWarnOrg : t.confirmSuspendOrg,
+                  {
+                    name: (orgs?.items ?? []).find((o) => o.organization_id === controlOrgId)?.name ?? '',
+                    reason: controlReason.trim(),
+                  },
+                )}
+              </p>
+              <div className="flex gap-2">
+                <Button onClick={() => void controlAction(pendingControl)}>
+                  {pendingControl === 'warn' ? t.confirmWarnButton : t.confirmSuspendButton}
+                </Button>
+                <Button variant="secondary" onClick={() => setPendingControl(null)}>
+                  {t.cancel}
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -1177,14 +1352,39 @@ export default function Platform() {
                   onChange={(e) => setNewAnnouncement({ ...newAnnouncement, body: e.target.value })}
                 />
               </Field>
-              <div>
-                <Button
-                  onClick={() => void createAnnouncement()}
-                  disabled={!newAnnouncement.title.trim() || !newAnnouncement.body.trim()}
-                >
-                  {t.save}
-                </Button>
-              </div>
+              {confirmAnnouncement ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <p className="mb-2">
+                    {t.confirmPublishAnnouncement}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => void createAnnouncement()}>
+                      {t.confirmPublishButton}
+                    </Button>
+                    <Button variant="secondary" onClick={() => setConfirmAnnouncement(false)}>
+                      {t.cancel}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={() => setConfirmAnnouncement(true)}
+                    disabled={!newAnnouncement.title.trim() || !newAnnouncement.body.trim()}
+                  >
+                    {t.publishToAllOrgs}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setShowNewAnnouncement(false)
+                      setNewAnnouncement({ title: '', body: '' })
+                    }}
+                  >
+                    {t.cancel}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
           {announcements.length > 0 ? (
@@ -1260,8 +1460,8 @@ export default function Platform() {
             <div className="ms-auto flex gap-2">
               <Input
                 placeholder={t.auditLog}
-                value={auditAction}
-                onChange={(e) => setAuditAction(e.target.value)}
+                value={auditInput}
+                onChange={(e) => setAuditInput(e.target.value)}
                 className="w-44"
               />
               <Button variant="secondary" onClick={() => void load()}>
@@ -1271,33 +1471,43 @@ export default function Platform() {
           </div>
           {auditRows.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[680px] text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.email}</th>
-                    <th className="py-2 text-start font-medium">{t.auditLog}</th>
-                    <th className="py-2 text-start font-medium">{t.lastActivity}</th>
+                    <th className="py-2 pe-3 text-start font-medium">{t.organization}</th>
+                    <th className="py-2 pe-3 text-start font-medium">{t.email}</th>
+                    <th className="py-2 pe-3 text-start font-medium">{t.auditLog}</th>
+                    <th className="py-2 text-start font-medium">{t.auditEventTime}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {auditRows.map((row) => (
                     <tr key={row.id} className="border-b border-border">
-                      <td className="py-2 font-medium text-text">
+                      <td className="py-2 pe-3 font-medium text-text">
                         {row.organization_name || '—'}
                       </td>
-                      <td className="py-2 text-muted">{row.actor_email ?? ''}</td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
-                        {row.action}
+                      <td className="py-2 pe-3 text-muted">
+                        <bdi dir="ltr">{row.actor_email ?? ''}</bdi>
                       </td>
-                      <td className="py-2 text-muted">{fmtDate(row.created_at, lang)}</td>
+                      <td className="py-2 pe-3 text-muted">
+                        {t[AUDIT_ACTION_LABEL[row.action]] ?? row.action}
+                      </td>
+                      <td className="py-2 text-muted whitespace-nowrap">
+                        {formatDateTime(row.created_at, lang === 'en' ? 'en' : 'ar')}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <EmptyState />
+            <EmptyState
+              message={
+                auditAction
+                  ? t.noAuditMatchesSearch
+                  : undefined
+              }
+            />
           )}
         </Card>
       )}
