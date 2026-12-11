@@ -252,10 +252,10 @@ export default function Reports() {
         <AtRiskView rows={atRiskRows} />
       )}
 
-      {showPrint && studentReport && (
+      {showPrint && studentReport && orgId && (
         <StudentReportPrintDialog
           report={studentReport}
-          orgName={null}
+          orgId={orgId}
           onClose={() => setShowPrint(false)}
         />
       )}
