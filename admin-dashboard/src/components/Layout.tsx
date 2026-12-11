@@ -16,6 +16,7 @@ import {
   Moon,
   NotebookPen,
   School,
+  Sparkles,
   Sun,
   Users,
   Video,
@@ -53,6 +54,10 @@ const NAV = [
   { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
   { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
   { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+  // Phase 21C: revision studio — AI drafts, speaking tasks,
+  // leaderboard settings. Students/parents never see it (sidebar
+  // filter below); their revision quizzes live on their home page.
+  { to: '/revision', labelKey: 'revisionStudio' as const, icon: Sparkles },
   // Phase 17 Step 7 (D-06): homework + lesson uploads. Students and
   // parents never see these items (sidebar filter below) — their
   // homework lives on their home pages.
