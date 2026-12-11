@@ -3,7 +3,7 @@
 // answers; POST /exams/{id}/submit auto-grades and returns the result
 // instantly. All questions are required. Re-submit replaces the
 // previous attempt (the backend says so, and the UI says so too).
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -43,6 +43,8 @@ export default function ExamTakeDialog({
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
+  const autoSubmitted = useRef(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -62,16 +64,48 @@ export default function ExamTakeDialog({
     void load()
   }, [load])
 
-  const submit = async () => {
+  // Phase 23A exam mode: countdown to the SERVER deadline, no
+  // navigation away (beforeunload + dialog close blocked), and
+  // auto-submit at zero.
+  const timed = Boolean(take?.deadline_at) && !result
+  useEffect(() => {
+    if (!take?.deadline_at || result) return
+    const deadline = new Date(take.deadline_at).getTime()
+    const tick = () => setSecondsLeft(Math.max(0, Math.floor((deadline - Date.now()) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    const block = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', block)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('beforeunload', block)
+    }
+  }, [take?.deadline_at, result])
+  useEffect(() => {
+    if (secondsLeft === 0 && timed && !autoSubmitted.current) {
+      autoSubmitted.current = true
+      toast.info(t.examAutoSubmit)
+      void submit(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft, timed])
+
+  const submit = async (auto = false) => {
     if (!take) return
-    if (!allQuestionsAnswered(take, answers)) {
+    if (!auto && !allQuestionsAnswered(take, answers)) {
       setFormError(t.answerAllQuestions)
       return
     }
     setFormError(null)
     setBusy(true)
     try {
-      const res = await submitExam(orgId, examId, buildSubmitAnswers(answers))
+      const payload = auto
+        ? take.questions.map((q) => ({
+            question_id: q.id,
+            selected_option: answers[q.id] ?? -1, // unanswered counts wrong
+          }))
+        : buildSubmitAnswers(answers)
+      const res = await submitExam(orgId, examId, payload)
       setResult(res)
       toast.success(t.examSubmitted)
       onSubmitted?.()
@@ -83,7 +117,7 @@ export default function ExamTakeDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && !timed && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{take?.title ?? examTitle}</DialogTitle>
@@ -112,6 +146,12 @@ export default function ExamTakeDialog({
               {take.submitted && (
                 <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
                   {take.submitted ? t.alreadySubmitted : t.previousAnswersKept}
+                </p>
+              )}
+              {timed && secondsLeft !== null && (
+                <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-800" role="timer">
+                  {t.examTimeLeft}: {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
+                  {' · '}{t.examNoLeave}
                 </p>
               )}
               {formError && (
@@ -144,9 +184,11 @@ export default function ExamTakeDialog({
                 <Button onClick={() => void submit()} disabled={busy}>
                   {t.submitExam}
                 </Button>
-                <Button variant="secondary" onClick={onClose}>
-                  {t.cancel}
-                </Button>
+                {!timed && (
+                  <Button variant="secondary" onClick={onClose}>
+                    {t.cancel}
+                  </Button>
+                )}
               </div>
             </div>
           )
