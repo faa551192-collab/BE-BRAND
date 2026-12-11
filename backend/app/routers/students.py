@@ -539,7 +539,8 @@ async def get_student_qr(
     session: AsyncSession = Depends(get_session),
 ):
     """The student's QR attendance card: payload + printable SVG.
-    A student without a code yet gets a 422 (assign a code first)."""
+    Step 5: a legacy codeless student is backfilled an auto code
+    on this request instead of a dead-end 422."""
     qr = await core_service.get_student_qr(
         session,
         user=user,
