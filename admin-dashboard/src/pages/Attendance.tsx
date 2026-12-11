@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
 import { scanAttendance, type ScanResult } from '../lib/phase19'
+import { pendingAttendance, queueAttendance } from '../lib/offlineQueue' // Phase 23A
 import QrScanner from '../components/QrScanner'
 import QrCardDialog from '../components/QrCardDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
@@ -274,7 +275,18 @@ export default function Attendance() {
       })
       setSuccess(fmt(t[recordsBody.length === 1 ? 'attendanceRecordedOne' : 'attendanceRecordedOther'], { count: recordsBody.length }))
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      // Phase 23A offline mode: network failure (or browser offline)
+      // queues the session in IndexedDB; Layout replays on reconnect.
+      const offline = typeof navigator !== 'undefined' && !navigator.onLine
+      if (offline || err instanceof TypeError) {
+        await queueAttendance({
+          organizationId: orgId, groupId, sessionDate, records: recordsBody,
+        })
+        const pending = await pendingAttendance()
+        setSuccess(fmt(t.offlineQueued, { count: pending.length }))
+      } else {
+        setFormError(err instanceof Error ? err.message : t.unknownError)
+      }
     }
   }
 
