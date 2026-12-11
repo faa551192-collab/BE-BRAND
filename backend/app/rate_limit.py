@@ -15,7 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.security import check_api_rate_limit
+from app.security import check_api_rate_limit, client_ip
 
 # Health checks must never be rate-limited. OPTIONS preflights are
 # exempt too: they carry no auth, do no work, and browsers send them
@@ -30,8 +30,10 @@ class ApiRateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.url.path in _EXEMPT_PATHS or request.method == "OPTIONS":
             return await call_next(request)
-        ip = request.client.host if request.client else "unknown"
-        retry_after = check_api_rate_limit(ip)
+        # client_ip: socket peer by default; last X-Forwarded-For
+        # entry only behind a configured trusted proxy — otherwise
+        # every user shares the proxy's single rate-limit bucket.
+        retry_after = check_api_rate_limit(client_ip(request))
         if retry_after is not None:
             return JSONResponse(
                 status_code=429,
