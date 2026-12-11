@@ -112,7 +112,11 @@ from app.models import (
     User,
     WebhookEvent,
 )
-from app.payment_gateways import GatewayError, get_payment_gateway
+from app.payment_gateways import (
+    GatewayError,
+    GatewayMisconfigured,
+    get_payment_gateway,
+)
 from app.signed_urls import sign_watch_token
 from app.subscriptions import (
     check_limit,
@@ -708,7 +712,10 @@ def _validate_group_price(value: int | None) -> int | None:
     positive integer."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if (
+        isinstance(value, bool) or not isinstance(value, int)
+        or value <= 0 or value > 100_000_000
+    ):
         raise ApiError(
             422,
             "validation_error",
@@ -975,6 +982,18 @@ _ARABIC_SEARCH_TABLE = str.maketrans(
 )
 
 
+def _escape_like(value: str) -> str:
+    """Escape LIKE/ILIKE pattern syntax in user search text: ``%``
+    and ``_`` typed in a search box are literal characters, not
+    wildcards (otherwise q='%' lists every student in scope).
+    Pair with ``ilike(..., escape='\\\\')``. The value itself is
+    always a bound parameter, so this is wildcard hygiene, not
+    SQL-injection defense."""
+    return (
+        value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+
+
 def normalize_arabic_search(value: str) -> str:
     """Normalize Arabic letter variants for student search."""
     return value.translate(_ARABIC_SEARCH_TABLE)
@@ -1019,11 +1038,15 @@ async def list_students(
         # Phase 22C: normalize Arabic letter variants on BOTH sides —
         # the query (Python) and the stored name/code (SQL translate)
         # — so أ/ا، ة/ه، ى/ي variants match either way.
-        needle = f"%{normalize_arabic_search(q.strip())}%"
+        needle = f"%{_escape_like(normalize_arabic_search(q.strip()))}%"
         stmt = stmt.where(
             or_(
-                _arabic_search_column(Student.full_name).ilike(needle),
-                _arabic_search_column(Student.code).ilike(needle),
+                _arabic_search_column(Student.full_name).ilike(
+                    needle, escape="\\"
+                ),
+                _arabic_search_column(Student.code).ilike(
+                    needle, escape="\\"
+                ),
             )
         )
     if branch_id is not None:
@@ -1998,7 +2021,9 @@ async def list_groups(
     if grade_level is not None:
         stmt = stmt.where(Group.grade_level == _validate_grade(grade_level))
     if q:
-        stmt = stmt.where(Group.name.ilike(f"%{q.strip()}%"))
+        stmt = stmt.where(
+            Group.name.ilike(f"%{_escape_like(q.strip())}%", escape="\\")
+        )
     if teacher_user_id is not None:
         stmt = stmt.where(Group.teacher_user_id == teacher_user_id)
     if branch_id is not None:
@@ -3107,11 +3132,15 @@ async def export_students_csv(
     if q:
         # Phase 18: same name-or-code search as the list endpoint.
         # Phase 22C: same Arabic-variant normalization as the list.
-        needle = f"%{normalize_arabic_search(q.strip())}%"
+        needle = f"%{_escape_like(normalize_arabic_search(q.strip()))}%"
         stmt = stmt.where(
             or_(
-                _arabic_search_column(Student.full_name).ilike(needle),
-                _arabic_search_column(Student.code).ilike(needle),
+                _arabic_search_column(Student.full_name).ilike(
+                    needle, escape="\\"
+                ),
+                _arabic_search_column(Student.code).ilike(
+                    needle, escape="\\"
+                ),
             )
         )
     if group_id is not None:
@@ -5212,6 +5241,18 @@ async def get_exam_take(
         )
     role = await _resolve_role(session, user, organization_id)
     student_id: uuid.UUID | None = None
+    if role == "STUDENT" and exam.exam_date is not None:
+        # Security gate C: a future-dated exam's questions must not
+        # leak to students before the exam day (staff preview ok).
+        from zoneinfo import ZoneInfo
+
+        _today = datetime.now(timezone.utc).astimezone(
+            ZoneInfo("Africa/Cairo")
+        ).date()
+        if exam.exam_date > _today:
+            raise ApiError(
+                403, "forbidden", "This exam has not started yet."
+            )
     if role == "STUDENT":
         linked = await _linked_student_id(session, organization_id, user.id)
         if linked is None:
@@ -5394,6 +5435,16 @@ async def submit_exam(
                 "forbidden",
                 "You do not have permission to take this exam.",
             )
+    if exam.exam_date is not None:
+        from zoneinfo import ZoneInfo
+
+        _today = datetime.now(timezone.utc).astimezone(
+            ZoneInfo("Africa/Cairo")
+        ).date()
+        if exam.exam_date > _today:
+            raise ApiError(
+                403, "forbidden", "This exam has not started yet."
+            )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     # Phase 23A exam mode: server deadline is authoritative.
@@ -5403,7 +5454,17 @@ async def submit_exam(
             ExamAttempt.organization_id == organization_id,
             ExamAttempt.exam_id == exam.id,
             ExamAttempt.student_id == student.id))).scalar_one_or_none()
-        if attempt is not None and attempt.deadline_at is not None and _dt.now(_tz.utc) > attempt.deadline_at + _td(seconds=60):
+        # Security gate C: submit-first never started the clock, so
+        # there was no deadline at all; and a timed exam is
+        # single-submit (re-submit + correct_count = brute force).
+        # Untimed/revision re-submit stays as designed.
+        if attempt is None or attempt.deadline_at is None:
+            raise ApiError(422, "exam_not_started",
+                           "Open the exam first; the timer starts then.")
+        if attempt.submitted_at is not None:
+            raise ApiError(422, "exam_already_submitted",
+                           "This timed exam was already submitted.")
+        if _dt.now(_tz.utc) > attempt.deadline_at + _td(seconds=60):
             raise ApiError(422, "exam_time_expired",
                            "Exam time has ended; submission is closed.")
     questions = await _load_exam_questions(session, organization_id, exam.id)
@@ -5935,6 +5996,15 @@ _HW_FILE_MIME_TYPES = {
     "image/png": ".png",
     "image/webp": ".webp",
     "application/pdf": ".pdf",
+}
+# Security gate C: magic bytes, same pattern as student photo/logo —
+# the declared content-type alone let HTML/SVG/exe bytes be stored
+# and later served inline to the teacher.
+_HW_FILE_MAGIC = {
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/webp": b"RIFF",
+    "application/pdf": b"%PDF-",
 }
 # Watch tracking (Phase 20C): playback above this rate is flagged.
 _HIGH_SPEED_RATE = 1.5
@@ -6695,6 +6765,18 @@ async def submit_homework_file(
         )
     if not data:
         raise ApiError(422, "validation_error", "The file is empty.")
+    _mime = (mime_type or "").lower()
+    _magic = _HW_FILE_MAGIC[_mime]
+    _magic_ok = (
+        data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+        if _mime == "image/webp"
+        else data.startswith(_magic)
+    )
+    if not _magic_ok:
+        raise ApiError(
+            422, "validation_error",
+            "File content does not match its declared type.",
+        )
     if len(data) > settings.homework_max_upload_bytes:
         raise ApiError(
             422,
@@ -6752,7 +6834,12 @@ async def submit_homework_file(
         row.file_storage_key = storage_key
         row.file_mime_type = mime_type.lower()
         # Keep only the bare filename the student sent (no path).
-        row.file_original_name = Path(filename or "homework").name[:200]
+        # Bare name only, and no quote/CRLF (Content-Disposition).
+        row.file_original_name = (
+            Path(filename or "homework").name
+            .replace('"', "").replace("\r", "").replace("\n", "")[:200]
+            or "homework"
+        )
         row.file_size_bytes = len(data)
         row.status = "submitted"
         await session.flush()
@@ -7082,6 +7169,12 @@ def _derive_fee_status(amount: int, paid: int, waived: int = 0) -> str:
     return "paid"
 
 
+# Security gate C: sanity ceiling for any single money amount
+# (1,000,000 EGP). Above this is a typo/attack, and values past
+# int32 would 500 at the DB instead of a clean 422.
+MAX_PIASTERS = 100_000_000
+
+
 def _validate_fee_amount(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ApiError(
@@ -7089,9 +7182,10 @@ def _validate_fee_amount(value) -> int:
             "validation_error",
             "amount must be an integer number of piasters.",
         )
-    if value <= 0:
+    if value <= 0 or value > MAX_PIASTERS:
         raise ApiError(
-            422, "validation_error", "amount must be greater than 0."
+            422, "validation_error",
+            f"amount must be between 1 and {MAX_PIASTERS} piasters.",
         )
     return value
 
@@ -7103,9 +7197,10 @@ def _validate_payment_amount(value) -> int:
             "validation_error",
             "amount must be an integer number of piasters.",
         )
-    if value == 0:
+    if value == 0 or abs(value) > MAX_PIASTERS:
         raise ApiError(
-            422, "validation_error", "amount must not be 0."
+            422, "validation_error",
+            f"amount must be non-zero and at most {MAX_PIASTERS} piasters.",
         )
     return value
 
@@ -7541,6 +7636,12 @@ async def create_online_checkout(
             customer_email=user.email,
             customer_phone=user.phone,
         )
+    except GatewayMisconfigured as exc:
+        # No real gateway configured: honest 503, no fake link,
+        # no intent row (the gateway is called before it is made).
+        raise ApiError(
+            503, "payment_gateway_not_configured", str(exc)
+        ) from exc
     except GatewayError as exc:
         raise ApiError(
             502, "gateway_error", f"Payment gateway failed: {exc}"
@@ -8210,6 +8311,32 @@ async def record_payment(
     if original is not None:
         await session.execute(
             select(Payment).where(Payment.id == original.id).with_for_update()
+        )
+        # Security gate C: a reversal may only undo real money that
+        # actually arrived — never a waiver/reversal row, and the
+        # cumulative reversed total may not exceed the original.
+        if original.amount <= 0 or original.method == "waiver":
+            raise ApiError(
+                422, "validation_error",
+                "reversal_of must reference a positive payment.",
+            )
+        already_reversed = (
+            await session.execute(
+                select(func.coalesce(func.sum(-Payment.amount), 0)).where(
+                    Payment.organization_id == organization_id,
+                    Payment.reversal_of == original.id,
+                )
+            )
+        ).scalar_one()
+        if int(already_reversed) + (-amount) > original.amount:
+            raise ApiError(
+                422, "validation_error",
+                "Reversal exceeds the original payment amount.",
+            )
+    if currency != fee.currency:
+        raise ApiError(
+            422, "validation_error",
+            "Payment currency must match the fee currency.",
         )
     payment = Payment(
         organization_id=organization_id,
