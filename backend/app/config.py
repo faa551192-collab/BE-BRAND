@@ -187,5 +187,13 @@ class Settings(BaseSettings):
     paymob_iframe_id: str | None = None
     paymob_hmac_secret: str | None = None
 
+    # --- Phase 23A: Web Push (VAPID) ---
+    # All three must be set for push to send; otherwise push is OFF
+    # and the UI explains it (like Sentry DSN). Owner generates a
+    # VAPID keypair and sets these on Railway (step 7). Never hardcode.
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str | None = None  # e.g. mailto:owner@example.com
+
 
 settings = Settings()
