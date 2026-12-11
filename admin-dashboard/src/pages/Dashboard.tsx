@@ -3,7 +3,9 @@ import { useAuth } from '../lib/auth'
 import { fmt, useLang } from '../lib/i18n'
 import { useDashboard } from '../lib/queries'
 import { formatEgp } from '../lib/types'
+import { formatDate } from '../lib/format'
 import {
+  Button,
   Card,
   EmptyState,
   ErrorBox,
@@ -13,17 +15,30 @@ import {
   Stat,
 } from '../components/ui'
 
+/**
+ * Owner/admin dashboard (Phase 21B additions reuse the Teacher Hub
+ * instead of duplicating it: money-at-a-glance, today's sessions,
+ * quick alerts, pending homework — plus the 4-week chart, the top 3
+ * students of the week, the needs-attention list, and quick-action
+ * shortcuts. Sections hide when their data is absent (assistants
+ * see no money; students/parents never land here). Nothing here is
+ * mock data: every number comes from the API.
+ */
 export default function Dashboard() {
-  const { org } = useAuth()
+  const { org, canManageStudents } = useAuth()
   const { t, lang } = useLang()
   const orgId = org?.organizationId
-  // Phase H1: one cached query for the four parallel calls — a revisit
+  // Phase H1: one cached query for the parallel calls — a revisit
   // within 30s renders instantly from cache, no spinner, no refetch.
   const { data, isPending, isError, error, refetch } = useDashboard(orgId)
   const students = data?.students ?? null
   const arrears = data?.arrears ?? null
   const fees = data?.fees ?? null
   const subscription = data?.subscription ?? null
+  const hub = data?.hub ?? null
+  const weeklyTrend = data?.weeklyTrend ?? null
+  const attention = data?.attention ?? null
+  const business = hub?.business ?? null
 
   if (!orgId) {
     return (
@@ -56,6 +71,11 @@ export default function Dashboard() {
         onRetry={() => void refetch()}
       />
     )
+
+  const maxIncome = Math.max(
+    0,
+    ...(weeklyTrend?.weeks.map((w) => w.collected_piasters) ?? [0]),
+  )
 
   return (
     <div>
@@ -102,6 +122,294 @@ export default function Dashboard() {
         />
         <Stat label={t.organization} value={org?.role ?? '—'} sub={t.yourRoleInOrg} />
       </div>
+
+      {/* Phase 21B (1): money at a glance — the hub's business
+          overview; the full per-group breakdown lives on /teacher. */}
+      {business && (
+        <Card className="mt-6 p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-bold text-text">{t.moneyAtGlance}</h2>
+            <Link to="/teacher" className="text-sm font-medium text-accent hover:underline">
+              {t.viewBusinessOverview}
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <p className="text-sm text-muted">{t.expectedMoney}</p>
+              <p className="text-2xl font-bold text-text ltr" dir="ltr">
+                {formatEgp(business.expected_piasters, lang)}
+              </p>
+            </div>
+            <div>
+              <p className="text-sm text-muted">{t.collectedMoney}</p>
+              <p className="text-2xl font-bold text-emerald-700 ltr" dir="ltr">
+                {formatEgp(business.collected_piasters, lang)}
+              </p>
+            </div>
+            <div>
+              <p className="text-sm text-muted">{t.remainingMoney}</p>
+              <p className="text-2xl font-bold text-rose-700 ltr" dir="ltr">
+                {formatEgp(business.remaining_piasters, lang)}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 text-sm text-muted">
+            {t.paidStudentsLabel}: {business.paid_students} · {t.unpaidStudentsLabel}:{' '}
+            {business.unpaid_students}
+          </p>
+        </Card>
+      )}
+
+      {/* Phase 21B (6): quick-action shortcuts. */}
+      {canManageStudents && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-3 font-bold text-text">{t.quickActions}</h2>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/students">
+              <Button variant="secondary">{t.addStudent}</Button>
+            </Link>
+            <Link to="/attendance">
+              <Button variant="secondary">{t.recordAttendanceBtn}</Button>
+            </Link>
+            <Link to="/exams">
+              <Button variant="secondary">{t.createExamShort}</Button>
+            </Link>
+            <Link to="/finance">
+              <Button variant="secondary">{t.addFee}</Button>
+            </Link>
+          </div>
+        </Card>
+      )}
+
+      {/* Phase 21B (2)+(3): today's sessions + quick alerts. */}
+      {hub && (
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card className="p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-bold text-text">{t.todaySessionsTitle}</h2>
+              <Link to="/attendance" className="text-sm font-medium text-accent hover:underline">
+                {t.attendancePageLink}
+              </Link>
+            </div>
+            {hub.today_sessions.length > 0 ? (
+              <ul className="divide-y divide-border">
+                {hub.today_sessions.map((s) => (
+                  <li key={`${s.group_id}-${s.start_time ?? 'unscheduled'}`} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <span className="font-medium text-text">
+                      {s.start_time && (
+                        <span className="me-2 text-sm font-semibold text-accent ltr" dir="ltr">
+                          {s.start_time}
+                          {s.end_time ? ` – ${s.end_time}` : ''}
+                        </span>
+                      )}
+                      {s.name} · {s.grade_level}
+                    </span>
+                    <span className={s.recorded ? 'text-emerald-700' : 'text-amber-700'}>
+                      {s.recorded ? t.recordedToday : t.notRecordedYet}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState message={t.noSessionsToday} />
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-bold text-text">{t.quickAlertsTitle}</h2>
+              <Link to="/teacher" className="text-sm font-medium text-accent hover:underline">
+                {t.needsFollowUpTitle}
+              </Link>
+            </div>
+            {hub.alerts.late_payers.length === 0 &&
+            hub.alerts.many_absences.length === 0 ? (
+              <EmptyState message={t.noAlerts} />
+            ) : (
+              <ul className="divide-y divide-border">
+                {hub.alerts.late_payers.map((a) => (
+                  <li key={`late-${a.student_id}`} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <span className="font-medium text-text">{a.full_name ?? '—'}</span>
+                    <span className="text-muted">
+                      {t.latePayersTitle}
+                      {a.balance_piasters !== undefined ? ` · ${formatEgp(a.balance_piasters, lang)}` : ''}
+                    </span>
+                  </li>
+                ))}
+                {hub.alerts.many_absences.map((a) => (
+                  <li key={`abs-${a.student_id}`} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <span className="font-medium text-text">{a.full_name ?? '—'}</span>
+                    <span className="text-muted">
+                      {t.manyAbsencesTitle}
+                      {a.absences_30d !== undefined ? ` · ${fmt(t.absences30d, { count: a.absences_30d })}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Phase 21B (4): pending homework + the 4-week chart. */}
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {hub && (
+          <Card className="p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-bold text-text">{t.pendingHomeworkTitle}</h2>
+              <Link to="/homework" className="text-sm font-medium text-accent hover:underline">
+                {t.openHomeworkPage}
+              </Link>
+            </div>
+            {hub.pending_homework.items.length > 0 ? (
+              <ul className="divide-y divide-border">
+                {hub.pending_homework.items.map((item) => (
+                  <li key={item.homework_id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <span className="font-medium text-text">{item.title}</span>
+                    <span className="text-muted">
+                      {fmt(t.pendingHomeworkCount, { count: item.ungraded_count })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState message={t.noPendingHomework} />
+            )}
+          </Card>
+        )}
+
+        {/* Phase 21B (5): attendance rate + income over the last 4
+            weeks — plain CSS bars, no chart library. */}
+        {weeklyTrend && (
+          <Card className="p-5">
+            <h2 className="mb-3 font-bold text-text">{t.weeklyTrendTitle}</h2>
+            <div className="space-y-3">
+              {weeklyTrend.weeks.map((w) => (
+                <div key={w.week_start} className="text-sm">
+                  <p className="mb-1 text-xs text-muted ltr" dir="ltr">
+                    {formatDate(w.week_start, lang)} – {formatDate(w.week_end, lang)}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className="w-16 shrink-0 text-xs text-muted">{t.trendAttendance}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                      <div
+                        className="h-full rounded-full bg-accent"
+                        style={{ width: `${w.attendance_rate_pct ?? 0}%` }}
+                      />
+                    </div>
+                    <span className="w-10 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
+                      {w.attendance_rate_pct === null ? '—' : `${w.attendance_rate_pct}%`}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="w-16 shrink-0 text-xs text-muted">{t.trendIncome}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                      <div
+                        className="h-full rounded-full bg-emerald-500"
+                        style={{ width: `${maxIncome > 0 ? (w.collected_piasters / maxIncome) * 100 : 0}%` }}
+                      />
+                    </div>
+                    <span className="w-16 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
+                      {formatEgp(w.collected_piasters, lang)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+      </div>
+
+      {/* Phase 21B (7): top 3 students of the week. */}
+      {weeklyTrend && weeklyTrend.top_students.length > 0 && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-3 font-bold text-text">{t.topStudentsWeek}</h2>
+          <ol className="space-y-2">
+            {weeklyTrend.top_students.map((s, i) => (
+              <li key={s.student_id} className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-medium text-text">
+                  <span className="me-2 font-black text-accent ltr" dir="ltr">{i + 1}.</span>
+                  {s.full_name ?? '—'}
+                </span>
+                <span className="text-muted">
+                  {t.attendanceLabel} {s.attendance_rate_pct}%
+                  {s.average_percentage !== null ? ` · ${t.averageLabel} ${s.average_percentage}%` : ''}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
+
+      {/* Phase 21B (8): needs your attention — groups with no video,
+          students with no fee recorded, ungraded exams. */}
+      {attention && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-3 font-bold text-text">{t.attentionTitle}</h2>
+          {attention.groups_without_video.length === 0 &&
+          attention.students_without_fees.length === 0 &&
+          attention.ungraded_exams.length === 0 ? (
+            <EmptyState message={t.noAlerts} />
+          ) : (
+            <div className="space-y-4">
+              {attention.groups_without_video.length > 0 && (
+                <div>
+                  <h3 className="mb-1 text-sm font-semibold text-text">
+                    {t.groupsNoVideo} ({attention.groups_without_video.length})
+                  </h3>
+                  <ul className="divide-y divide-border">
+                    {attention.groups_without_video.map((g) => (
+                      <li key={g.group_id} className="flex items-center justify-between py-2 text-sm">
+                        <span className="text-text">{g.group_name} · {g.grade_level}</span>
+                        <Link to="/lessons" className="font-medium text-accent hover:underline">
+                          {t.lessons}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {attention.students_without_fees.length > 0 && (
+                <div>
+                  <h3 className="mb-1 text-sm font-semibold text-text">
+                    {t.studentsNoFee} ({attention.students_without_fees.length})
+                  </h3>
+                  <ul className="divide-y divide-border">
+                    {attention.students_without_fees.map((s) => (
+                      <li key={s.student_id} className="flex items-center justify-between py-2 text-sm">
+                        <span className="text-text">{s.full_name} · {s.grade_level}</span>
+                        <Link to="/finance" className="font-medium text-accent hover:underline">
+                          {t.addFee}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {attention.ungraded_exams.length > 0 && (
+                <div>
+                  <h3 className="mb-1 text-sm font-semibold text-text">
+                    {t.ungradedExams} ({attention.ungraded_exams.length})
+                  </h3>
+                  <ul className="divide-y divide-border">
+                    {attention.ungraded_exams.map((e) => (
+                      <li key={e.exam_id} className="flex items-center justify-between py-2 text-sm">
+                        <span className="text-text">
+                          {e.title}
+                          {e.group_name ? ` · ${e.group_name}` : ''}
+                        </span>
+                        <Link to="/exams" className="font-medium text-accent hover:underline">
+                          {fmt(t.ungradedMissing, { count: e.missing_count })}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-5">
