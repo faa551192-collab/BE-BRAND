@@ -67,12 +67,19 @@ export default function Calendar() {
   if (!orgId) return <PageHeader title={t.calendar} subtitle={t.noOrgMember} />
   return (
     <div>
-      <PageHeader title={t.calendar} subtitle={monthName} />
+      <PageHeader title={t.calendar} />
       {!isStudent && !isParent && <TodayDigestBanner orgId={orgId} />}
       <div className="mb-3 flex items-center gap-2">
-        <Button type="button" onClick={() => move(-1)}>‹</Button>
-        <span className="font-bold">{monthName}</span>
-        <Button type="button" onClick={() => move(1)}>›</Button>
+        <Button type="button" variant="secondary" aria-label={t.previous} onClick={() => move(-1)}>‹</Button>
+        <span className="flex-1 text-center text-lg font-extrabold text-text">{monthName}</span>
+        <Button type="button" variant="secondary" aria-label={t.next} onClick={() => move(1)}>›</Button>
+      </div>
+      <div className="mb-4 flex flex-wrap gap-2" aria-label={t.calendar}>
+        {(['session', 'exam', 'homework', 'fee'] as const).map((type) => (
+          <span key={type} className={`rounded-full px-3 py-1.5 text-xs font-semibold leading-5 ${TYPE_STYLE[type]}`}>
+            {typeLabel(type)}
+          </span>
+        ))}
       </div>
       {error ? <ErrorBox message={error} onRetry={() => void load()} />
         : events === null ? <Spinner />
@@ -95,14 +102,14 @@ export default function Calendar() {
               return (
                 <Card
                   key={iso}
-                  className={`min-h-20 p-1 ${isToday ? 'ring-2 ring-accent' : ''}`}
+                  className={`min-h-20 p-1.5 sm:p-2 ${isToday ? 'ring-2 ring-accent' : ''}`}
                 >
                   <p className={`text-xs font-bold ${isToday ? 'text-accent' : ''}`}>
                     {day}
                     {isToday ? t.calendarTodaySuffix : ''}
                   </p>
                   {dayEvents.map((e, j) => (
-                    <p key={j} className={`mt-0.5 truncate rounded px-1 text-[11px] ${TYPE_STYLE[e.type]}`}
+                    <p key={j} className={`mt-1 break-words rounded-md px-1.5 py-1 text-xs font-medium leading-5 ${TYPE_STYLE[e.type]}`}
                       title={`${typeLabel(e.type)}: ${e.title}`}>
                       {e.start_time ? `${e.start_time.slice(0, 5)} ` : ''}{e.title}
                     </p>
