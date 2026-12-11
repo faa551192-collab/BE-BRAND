@@ -1190,10 +1190,10 @@ export default function StudentHome() {
                   {payments.map((p) => (
                     <li key={p.id} className="flex items-center justify-between py-2 text-sm">
                       <span className="text-muted">
-                        {p.method} · {p.received_at.slice(0, 10)}
+                        {p.method} · {formatDate(p.received_at, lang)}
                       </span>
-                      <span className="font-bold text-emerald-400 ltr" dir="ltr">
-                        {formatEgp(p.amount, lang)}
+                      <span className="font-bold text-emerald-400">
+                        <bdi>{formatEgp(p.amount, lang)}</bdi>
                       </span>
                     </li>
                   ))}
