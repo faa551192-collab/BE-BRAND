@@ -27,7 +27,13 @@ export interface PaletteItem {
 // Finance is OWNER/ADMIN only (canSeeFinance), Students/Groups/
 // Attendance/Exams are teacher-and-up. There is no "lessons list" item:
 // lessons open only from the student home via /watch/:materialId.
-type Audience = 'all' | 'manageStudents' | 'manageOrg' | 'superAdmin' | 'finance'
+type Audience =
+  | 'all'
+  | 'manageStudents'
+  | 'manageOrg'
+  | 'superAdmin'
+  | 'finance'
+  | 'studentParent' // Step 5: account page
 
 // Labels are i18n keys (resolved to the current language in
 // useCommandPaletteItems), so the palette follows the language
@@ -44,13 +50,34 @@ const ALL_ITEMS: Array<{ labelKey: string; path: string; audience: Audience }> =
   { labelKey: 'platform', path: '/platform', audience: 'superAdmin' },
   { labelKey: 'mySubscription', path: '/subscription', audience: 'manageOrg' },
   { labelKey: 'organizations', path: '/organizations', audience: 'manageOrg' },
+  { labelKey: 'calendar', path: '/calendar', audience: 'all' },
+  { labelKey: 'profile', path: '/profile', audience: 'studentParent' },
 ]
 
 export function useCommandPaletteItems(): PaletteItem[] {
-  const { canManageStudents, canManageOrg, canSeeFinance, isSuperAdmin } = useAuth()
+  const {
+    org,
+    canManageStudents,
+    canManageOrg,
+    canSeeFinance,
+    isSuperAdmin,
+    isStudent,
+    isParent,
+    isTeacher,
+  } = useAuth()
   const { t } = useLang()
   return useMemo(() => {
+    // Step 5: super admin with no org — platform only (the teacher
+    // destinations were dead ends). Student/parent — only their own
+    // pages, mirroring the sidebar.
+    const superNoOrg = isSuperAdmin && !org
     const roleOk = (item: (typeof ALL_ITEMS)[number]) => {
+      if (superNoOrg) return item.path === '/platform'
+      if (isStudent || isParent) {
+        return ['/', '/reports', '/calendar', '/notifications', '/profile'].includes(
+          item.path,
+        )
+      }
       switch (item.audience) {
         case 'all':
           return true
@@ -62,13 +89,35 @@ export function useCommandPaletteItems(): PaletteItem[] {
           return isSuperAdmin
         case 'finance':
           return canSeeFinance
+        case 'studentParent':
+          return false
       }
     }
     return ALL_ITEMS.filter(roleOk).map(({ labelKey, path }) => ({
-      label: t[labelKey] ?? labelKey,
+      // Step 5: home is صفحتي/أولادي/مجموعاتي by role, not «لوحة التحكم».
+      label:
+        path === '/'
+          ? isStudent
+            ? t.studentHome
+            : isParent
+              ? t.parentHome
+              : isTeacher
+                ? t.teacherHome
+                : t.dashboard
+          : (t[labelKey] ?? labelKey),
       path,
     }))
-  }, [canManageStudents, canManageOrg, canSeeFinance, isSuperAdmin, t])
+  }, [
+    org,
+    canManageStudents,
+    canManageOrg,
+    canSeeFinance,
+    isSuperAdmin,
+    isStudent,
+    isParent,
+    isTeacher,
+    t,
+  ])
 }
 
 export default function CommandPalette({
@@ -80,6 +129,10 @@ export default function CommandPalette({
 }) {
   const navigate = useNavigate()
   const { t } = useLang()
+  const { isStudent, isParent } = useAuth()
+  // Step 5: raw paths (/, /reports) are internal leaks for
+  // student/parent — staff keep them as a power-user hint.
+  const showPaths = !isStudent && !isParent
   const items = useCommandPaletteItems()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -158,9 +211,11 @@ export default function CommandPalette({
                   }`}
                 >
                   <span>{item.label}</span>
-                  <span className="text-xs text-faint" dir="ltr">
-                    {item.path}
-                  </span>
+                  {showPaths && (
+                    <span className="text-xs text-faint" dir="ltr">
+                      {item.path}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
