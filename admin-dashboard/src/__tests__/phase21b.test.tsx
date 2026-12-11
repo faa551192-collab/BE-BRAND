@@ -436,9 +436,10 @@ describe('parent home: full history', () => {
     await user.click(await screen.findByRole('button', { name: /أحمد محمد/ }))
     // All three attendance records (the old page capped at 5, but
     // the point is the full list renders — here 3 of 3).
-    expect(await screen.findByText(/2026-12-01/)).toBeInTheDocument()
-    expect(screen.getByText(/2026-12-03/)).toBeInTheDocument()
-    expect(screen.getByText(/2026-12-08/)).toBeInTheDocument()
+    // Step 5: dates render localized (01/12/2026), not raw ISO.
+    expect(await screen.findByText(/01.?\/12.?\/2026/)).toBeInTheDocument()
+    expect(screen.getByText(/03.?\/12.?\/2026/)).toBeInTheDocument()
+    expect(screen.getByText(/08.?\/12.?\/2026/)).toBeInTheDocument()
     // Both exams, with titles (the old page showed dates only).
     expect(screen.getByText(/امتحان الوحدة 1/)).toBeInTheDocument()
     expect(screen.getByText(/امتحان الوحدة 2/)).toBeInTheDocument()
