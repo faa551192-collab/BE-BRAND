@@ -306,11 +306,24 @@ async def test_onboarding_funnel_stages(client, session):
     response = await client.get(f"{PLATFORM}/onboarding", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
-    # Deltas: earlier tests already put orgs in every stage.
-    assert body["stages"]["created"] - before["stages"]["created"] == 1
-    assert body["stages"]["group_added"] - before["stages"]["group_added"] == 1
-    assert body["stages"]["students_added"] - before["stages"]["students_added"] == 1
+    # Step 5: stages are CUMULATIVE reached counts (monotonic),
+    # furthest_stages is the exclusive distribution. Deltas:
+    # earlier tests already put orgs in every stage.
+    assert body["stages"]["created"] - before["stages"]["created"] == 4
+    assert body["stages"]["group_added"] - before["stages"]["group_added"] == 3
+    assert body["stages"]["students_added"] - before["stages"]["students_added"] == 2
     assert body["stages"]["first_attendance"] - before["stages"]["first_attendance"] == 1
+    for stage in ("created", "group_added", "students_added", "first_attendance"):
+        assert (
+            body["furthest_stages"][stage]
+            - before["furthest_stages"][stage]
+            == 1
+        )
+    ordered = [
+        body["stages"][s]
+        for s in ("created", "group_added", "students_added", "first_attendance")
+    ]
+    assert ordered == sorted(ordered, reverse=True)
     assert body["total"] - before["total"] == 4
 
 
