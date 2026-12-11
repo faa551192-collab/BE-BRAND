@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { useLang } from '../lib/i18n'
+import { roleLabel, useLang } from '../lib/i18n'
 import { useBranches, useInvalidateBranches } from '../lib/queries'
 import type { Branch, Member, Organization, Page } from '../lib/types'
 import OrgIdentityForm from '../components/OrgIdentityForm'
@@ -401,12 +401,12 @@ export default function Organizations() {
                               >
                                 {ROLES.map((r) => (
                                   <option key={r} value={r}>
-                                    {r}
+                                    {roleLabel(t, r)}
                                   </option>
                                 ))}
                               </Select>
                             ) : (
-                              m.role
+                              roleLabel(t, m.role)
                             )}
                           </td>
                           <td className="py-2">
@@ -458,7 +458,7 @@ export default function Organizations() {
                     <Select value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
                       {ROLES.map((r) => (
                         <option key={r} value={r}>
-                          {r}
+                          {roleLabel(t, r)}
                         </option>
                       ))}
                     </Select>
