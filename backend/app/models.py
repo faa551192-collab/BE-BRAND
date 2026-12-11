@@ -118,6 +118,16 @@ class Organization(Base, BaseMixin):
     price_prep3_piasters: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
+    # Phase 21C (student ideas — leaderboard): the teacher controls
+    # whether students see the leaderboard at all, and whether they
+    # see only the top 3 or a longer (still capped) list. Defaults:
+    # visible, top 3 only. Students never see a full ranking.
+    leaderboard_visible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    leaderboard_top_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
 
 
 class Branch(Base, BaseMixin):
@@ -690,6 +700,11 @@ class Exam(Base, BaseMixin):
             "id", "organization_id", name="uq_exams_id_organization_id"
         ),
         CheckConstraint("total_marks > 0", name="ck_exams_total_marks_positive"),
+        # Phase 21C: kind is 'exam' (regular) or 'revision' (quiz).
+        CheckConstraint(
+            "kind IN ('exam', 'revision')",
+            name="ck_exams_kind_valid",
+        ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
             ["groups.id", "groups.organization_id"],
@@ -712,6 +727,14 @@ class Exam(Base, BaseMixin):
     # auto-graded from exam_questions/exam_answers.
     mode: Mapped[str] = mapped_column(Text, nullable=False, default="manual")
     forms_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Phase 21C (student ideas — revision quizzes): 'exam' is a
+    # regular exam; 'revision' is a revision quiz. Same table, same
+    # MCQ builder / Forms link / take + auto-grade flow — the kind
+    # only decides where the student sees it (revision section vs
+    # exams section). Default 'exam' keeps every existing exam one.
+    kind: Mapped[str] = mapped_column(
+        Text, nullable=False, default="exam", server_default="exam"
+    )
 
 
 class ExamResult(Base, BaseMixin):
@@ -834,6 +857,188 @@ class ExamAnswer(Base, BaseMixin):
     selected_option: Mapped[int] = mapped_column(Integer, nullable=False)
     is_correct: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
+    )
+
+
+class RevisionQuizDraft(Base, BaseMixin):
+    """An AI-revision-quiz draft (Phase 21C). The teacher pastes
+    lesson text; the draft holds it until questions exist. The
+    generation step itself needs an LLM provider key, which the
+    platform does NOT have — so generation returns an honest 501
+    and the draft stays in 'awaiting_generation' until the teacher
+    writes/edits the questions by hand in the MCQ editor and
+    publishes. NOTHING is ever auto-published: publish only happens
+    through the teacher's explicit publish call, which creates a
+    real 'revision'/'mcq' exam from the draft questions.
+
+    status: 'draft' (lesson text only) / 'awaiting_generation'
+    (generation was requested but no provider is configured) /
+    'ready' (questions edited, waiting for publish) / 'published'.
+    """
+
+    __tablename__ = "revision_quiz_drafts"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_revision_quiz_drafts_id_organization_id",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    lesson_text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="draft", server_default="draft"
+    )
+    total_marks: Mapped[Decimal] = mapped_column(
+        Numeric(8, 2), nullable=False, server_default="10"
+    )
+    published_exam_id: Mapped[uuid.UUID | None] = mapped_column(
+        nullable=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+
+
+class RevisionQuizDraftQuestion(Base, BaseMixin):
+    """One draft MCQ question of a revision-quiz draft (Phase 21C).
+    Same shape as ExamQuestion (2-6 options, correct_option index);
+    the teacher reviews/edits these before publishing. Correct
+    answers are NEVER sent to students — drafts are teacher-only."""
+
+    __tablename__ = "revision_quiz_draft_questions"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_revision_quiz_draft_questions_id_org",
+        ),
+        UniqueConstraint(
+            "draft_id",
+            "position",
+            name="uq_draft_questions_draft_position",
+        ),
+        CheckConstraint(
+            "position >= 0",
+            name="ck_draft_questions_position_non_negative",
+        ),
+        CheckConstraint(
+            "correct_option >= 0",
+            name="ck_draft_questions_correct_option_non_negative",
+        ),
+        ForeignKeyConstraint(
+            ["draft_id", "organization_id"],
+            ["revision_quiz_drafts.id", "revision_quiz_drafts.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    draft_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    options: Mapped[list] = mapped_column(JSONB, nullable=False)
+    correct_option: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SpeakingTask(Base, BaseMixin):
+    """A speaking task (Phase 21C). The teacher defines it (title,
+    instructions, optional time limit in minutes) and can change it
+    each time by creating a new task — creating one deactivates the
+    previous active task in the same group, so students always see
+    exactly one current task per group. Voice recording is PARKED
+    by the owner (Dec 10): submissions are TEXT responses only."""
+
+    __tablename__ = "speaking_tasks"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_speaking_tasks_id_organization_id",
+        ),
+        CheckConstraint(
+            "time_limit_minutes IS NULL OR time_limit_minutes > 0",
+            name="ck_speaking_tasks_time_limit_positive",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    time_limit_minutes: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+
+
+class SpeakingSubmission(Base, BaseMixin):
+    """One student's TEXT response to a speaking task (Phase 21C).
+    One row per (task, student). The student may re-submit while
+    the submission is unreviewed; once the teacher reviews it
+    (status 'reviewed', with optional feedback) it is final.
+    status: 'submitted' / 'reviewed'."""
+
+    __tablename__ = "speaking_submissions"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_speaking_submissions_id_organization_id",
+        ),
+        UniqueConstraint(
+            "speaking_task_id",
+            "student_id",
+            name="uq_speaking_submissions_task_student",
+        ),
+        ForeignKeyConstraint(
+            ["speaking_task_id", "organization_id"],
+            ["speaking_tasks.id", "speaking_tasks.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    speaking_task_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="submitted", server_default="submitted"
+    )
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 
