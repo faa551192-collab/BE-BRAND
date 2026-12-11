@@ -14,6 +14,9 @@ export interface ParentReportTextParams {
   attendancePct: number | null
   averagePct: number | null
   balanceText: string
+  /** Phase 22B: the message goes out under the org's own name
+   *  (the {org} slot in the template); 'Be Brand' when unknown. */
+  orgName?: string
 }
 
 /** One short line the parent can read at a glance in WhatsApp. */
@@ -30,4 +33,5 @@ export function buildParentReportText(
     .replace('{attendance}', attendance)
     .replace('{average}', average)
     .replace('{balance}', params.balanceText)
+    .replace('{org}', params.orgName ?? 'Be Brand')
 }
