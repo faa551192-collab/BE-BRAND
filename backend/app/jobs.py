@@ -161,14 +161,16 @@ async def enqueue_job(
     real pool is created from ``settings.redis_url``. Raises
     ``QueueUnavailable`` when Redis cannot be reached."""
     own_pool = pool is None
-    if own_pool:
-        pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
     try:
+        if own_pool:
+            pool = await create_pool(
+                RedisSettings.from_dsn(settings.redis_url)
+            )
         await pool.enqueue_job(job_name, str(job_id), **kwargs)
     except Exception as exc:
         raise QueueUnavailable(f"Redis queue unavailable: {exc}") from exc
     finally:
-        if own_pool:
+        if own_pool and pool is not None:
             await pool.aclose()
 
 
@@ -428,7 +430,7 @@ async def _import_effect_applied(
     Returns the would-be result when every row already exists,
     else None. A missing/unreadable staged file returns None too:
     the import then runs and fails loudly instead of guessing."""
-    staged = staging_dir(job_id) / filename
+    staged = staging_dir(job_id) / Path(filename or "").name
     try:
         data = staged.read_bytes()
     except OSError:
@@ -794,7 +796,7 @@ async def import_students_job(
     job_uuid = uuid.UUID(job_id)
     org_uuid = uuid.UUID(organization_id)
     user_uuid = uuid.UUID(user_id)
-    staged = staging_dir(job_uuid) / filename
+    staged = staging_dir(job_uuid) / Path(filename or "").name
 
     async def work(session: AsyncSession) -> dict:
         user = await _load_user(session, user_uuid)
