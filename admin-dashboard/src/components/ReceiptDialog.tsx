@@ -21,6 +21,8 @@ import { formatDate } from '../lib/format'
 import { formatEgp, type FeeReceipt } from '../lib/types'
 import { buildReceiptText } from '../lib/phase20a'
 import { whatsappUrl } from '../lib/whatsapp'
+import { identityFromOrg, useOrgIdentity } from '../lib/whiteLabel'
+import { OrgBrandHeader, OrgSignature } from './OrgBrandHeader'
 
 export default function ReceiptDialog({
   orgId,
@@ -35,6 +37,10 @@ export default function ReceiptDialog({
   const [receipt, setReceipt] = useState<FeeReceipt | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Phase 22B: the receipt wears the org's own identity (logo,
+  // name, colors) and the teacher's signature.
+  const { data: org } = useOrgIdentity(orgId)
+  const identity = identityFromOrg(org)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -100,12 +106,10 @@ export default function ReceiptDialog({
         ) : receipt ? (
           <>
             <div className="print-sheet rounded-xl border border-border p-5">
-              <h2 className="mb-1 text-lg font-bold text-text">
-                {receipt.organization_name ?? 'Be Brand'}
-              </h2>
-              <p className="mb-4 text-sm text-muted">
-                {t.receiptTitle} · {formatDate(receipt.issued_at, lang)}
-              </p>
+              <OrgBrandHeader
+                identity={identity}
+                subtitle={`${t.receiptTitle} · ${formatDate(receipt.issued_at, lang)}`}
+              />
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <dt className="text-muted">{t.receiptStudent}</dt>
@@ -155,6 +159,7 @@ export default function ReceiptDialog({
                   </ul>
                 </div>
               )}
+              <OrgSignature identity={identity} label={t.orgGradeCardSignature} />
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" onClick={() => window.print()}>
