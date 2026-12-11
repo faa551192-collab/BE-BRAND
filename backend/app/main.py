@@ -30,6 +30,7 @@ from app.routers import finance as finance_router
 from app.routers import groups as groups_router
 from app.routers import homework as homework_router
 from app.routers import jobs as jobs_router
+from app.routers import leaderboard as leaderboard_router
 from app.routers import learning as learning_router
 from app.routers import me as me_router
 from app.routers import notifications as notifications_router
@@ -37,7 +38,9 @@ from app.routers import notification_preferences as notification_preferences_rou
 from app.routers import payments as payments_router
 from app.routers import organizations as organizations_router
 from app.routers import reports as reports_router
+from app.routers import revision as revision_router
 from app.routers import stream as stream_router
+from app.routers import speaking as speaking_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
 from app.routers import teacher as teacher_router
@@ -181,6 +184,11 @@ app.include_router(homework_router.router, prefix="/api/v1")
 app.include_router(attendance_router.router, prefix="/api/v1")
 app.include_router(exams_router.router, prefix="/api/v1")
 app.include_router(exams_router.student_router, prefix="/api/v1")
+# Phase 21C: student ideas — revision-quiz drafts, speaking tasks,
+# leaderboard. No push to GitHub, no Railway touch: local copy only.
+app.include_router(revision_router.router, prefix="/api/v1")
+app.include_router(speaking_router.router, prefix="/api/v1")
+app.include_router(leaderboard_router.router, prefix="/api/v1")
 app.include_router(finance_router.router, prefix="/api/v1")
 app.include_router(finance_router.finance_router, prefix="/api/v1")
 app.include_router(me_router.router, prefix="/api/v1")
