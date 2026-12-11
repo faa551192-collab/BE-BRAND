@@ -79,6 +79,7 @@ class ExamCreateRequest(BaseModel):
     # Phase 21C: 'exam' (regular, default) or 'revision' (a revision
     # quiz — same builder, same take + auto-grade flow).
     kind: str = "exam"
+    time_limit_minutes: int | None = None
 
 
 class ExamOut(BaseModel):
@@ -97,6 +98,7 @@ class ExamOut(BaseModel):
     question_count: int = 0
     # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
     kind: str = "exam"
+    time_limit_minutes: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -144,6 +146,8 @@ class TakeOut(BaseModel):
     previous_answers: dict[str, int]
     marks: DecimalNumber | None
     percentage: float | None
+    time_limit_minutes: int | None = None
+    deadline_at: datetime | None = None
 
 
 class AnswerSubmitRequest(BaseModel):
@@ -153,6 +157,9 @@ class AnswerSubmitRequest(BaseModel):
 
 class SubmitRequest(BaseModel):
     answers: list[AnswerSubmitRequest]
+    # Phase 23B (§23.7): opaque client device id; stored only as a
+    # SHA-256 hash, used solely for same-device cheating FLAGS.
+    device_fingerprint: str | None = None
 
 
 class SubmitOut(BaseModel):
@@ -282,6 +289,7 @@ async def create_exam(
             else None
         ),
         kind=payload.kind,
+        time_limit_minutes=payload.time_limit_minutes,
     )
     return ExamOut(**exam)
 
@@ -432,6 +440,7 @@ async def submit_exam(
         organization_id=organization_id,
         exam_id=exam_id,
         answers=[a.model_dump() for a in payload.answers],
+        device_fingerprint=payload.device_fingerprint,
     )
     return SubmitOut(**result)
 
