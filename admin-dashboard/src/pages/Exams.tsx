@@ -13,6 +13,7 @@ import { api, ApiError, qs } from '../lib/api'
 import { fmt, useLang } from '../lib/i18n'
 import { duplicateExam } from '../lib/teacherHub'
 import McqEditor from '../components/McqEditor'
+import CheatingFlagsPanel from '../components/CheatingFlagsPanel' // Phase 23B
 import {
   blankQuestion,
   getExamQuestions,
@@ -638,6 +639,11 @@ export default function Exams() {
                 </a>
                 <p className="mt-1 text-sm text-muted">{t.formsGradesHint}</p>
               </div>
+            )}
+
+            {/* Phase 23B (§23.7): cheating flags, review only. */}
+            {selected.mode === 'mcq' && orgId && (
+              <CheatingFlagsPanel orgId={orgId} examId={selected.id} />
             )}
 
             {/* Phase 19: MCQ questions with answers (teacher view) —
