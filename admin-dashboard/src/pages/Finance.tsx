@@ -316,6 +316,13 @@ export default function Finance() {
     partial: t.statusPartial,
     paid: t.statusPaid,
   }
+  // Color + label (never color alone): paid green, partial amber,
+  // unpaid red-soft — the three states read at a glance.
+  const statusBadge: Record<string, string> = {
+    unpaid: 'bg-accent-soft text-accent-soft-text',
+    partial: 'bg-warning-soft text-warning',
+    paid: 'bg-success-soft text-success-soft-text',
+  }
 
   const methodLabel = (method: string) =>
     method === 'waiver'
@@ -443,13 +450,13 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.dueLabel}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
+                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStudent}</th>
+                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.amountLabel}</th>
+                      <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.totalPaid}</th>
+                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.remaining}</th>
+                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStatus}</th>
+                      <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.dueLabel}</th>
+                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -459,15 +466,19 @@ export default function Finance() {
                           className="cursor-pointer border-b border-border hover:bg-surface-muted"
                           onClick={() => openFee(f)}
                         >
-                          <td className="px-4 py-3 font-medium text-text">{f.student_name ?? '—'}</td>
-                          <td className="px-4 py-3 text-muted">{formatEgp(f.amount, lang)}</td>
-                          <td className="px-4 py-3 text-muted">{formatEgp(f.paid, lang)}</td>
-                          <td className="px-4 py-3 text-muted">{formatEgp(f.balance, lang)}</td>
-                          <td className="px-4 py-3 text-muted">{statusLabel[f.status] ?? f.status}</td>
-                          <td className="px-4 py-3 ltr text-left" dir="ltr">
-                            {f.due_date ?? '—'}
+                          <td className="px-3 py-3.5 font-medium text-text sm:px-4">{f.student_name ?? '—'}</td>
+                          <td className="px-3 py-3.5 text-muted sm:px-4"><bdi>{formatEgp(f.amount, lang)}</bdi></td>
+                          <td className="hidden px-4 py-3.5 text-muted md:table-cell"><bdi>{formatEgp(f.paid, lang)}</bdi></td>
+                          <td className="px-3 py-3.5 font-semibold text-text sm:px-4"><bdi>{formatEgp(f.balance, lang)}</bdi></td>
+                          <td className="px-3 py-3.5 sm:px-4">
+                            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold leading-5 ${statusBadge[f.status] ?? 'bg-surface-muted text-muted'}`}>
+                              {statusLabel[f.status] ?? f.status}
+                            </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="hidden px-4 py-3.5 text-muted md:table-cell">
+                            {f.due_date ? formatDate(f.due_date, lang) : '—'}
+                          </td>
+                          <td className="px-3 py-3.5 sm:px-4">
                             <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
                               {f.balance > 0 && (
                                 <Button
@@ -488,6 +499,7 @@ export default function Finance() {
                                 aria-label={t.receiptBtn}
                               >
                                 <ReceiptIcon className="h-4 w-4" />
+                                <span className="hidden sm:inline">{t.receiptBtn}</span>
                               </Button>
                             </div>
                           </td>
@@ -537,6 +549,17 @@ export default function Finance() {
                       </Fragment>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-border bg-surface-muted/60 font-bold text-text">
+                      <td className="px-3 py-3.5 sm:px-4">{t.total}</td>
+                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.amount, 0), lang)}</bdi></td>
+                      <td className="hidden px-4 py-3.5 md:table-cell"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.paid, 0), lang)}</bdi></td>
+                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.balance, 0), lang)}</bdi></td>
+                      <td className="px-3 py-3.5 sm:px-4" />
+                      <td className="hidden px-4 py-3.5 md:table-cell" />
+                      <td className="px-3 py-3.5 sm:px-4" />
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
               <Pagination page={page} perPage={20} total={fees.total} onPage={setPage} />
