@@ -113,6 +113,7 @@ class OrganizationOut(BaseModel):
     accent_color: str | None = None
     welcome_line: str | None = None
     signature_url: str | None = None
+    signature_upload_path: str | None = None
     signature_name: str | None = None
     login_theme: str = "branded"
     theme_preset: str | None = None
