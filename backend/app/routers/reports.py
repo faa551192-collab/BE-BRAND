@@ -296,10 +296,20 @@ async def export_group_report(
     GET /reports/groups/{id} endpoint is unchanged."""
     # Membership first: it also sets the RLS org context, without
     # which the background_jobs INSERT is rejected by its WITH CHECK
-    # policy. (The finer-grained report authorization runs again in
-    # the worker via core.group_report; a job that fails it ends as
-    # a dead-letter with the error on the row.)
+    # policy.
     await require_org_member(session, user.id, organization_id)
+    # Security gate (IDOR): authorize the GROUP before queueing —
+    # membership alone let any member queue an export for another
+    # org's (or another teacher's) group id and rely on the worker
+    # to refuse later. The worker still re-checks via
+    # core.group_report (defense in depth).
+    from app.models import Group
+    from app.tenancy import load_org_row
+
+    group = await load_org_row(session, Group, group_id, organization_id)
+    await core_service._group_access(
+        session, user=user, organization_id=organization_id, group=group
+    )
     row = await create_job_row(
         session,
         job_name="export_group_report_job",
