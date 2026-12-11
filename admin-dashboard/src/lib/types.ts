@@ -193,6 +193,8 @@ export interface Exam {
   mode?: string
   forms_url?: string | null
   question_count?: number
+  /** Phase 21C: 'exam' (regular, default) | 'revision' (revision quiz). */
+  kind?: string
   created_at: string
   updated_at: string
 }
@@ -305,6 +307,8 @@ export interface GroupSummaryStudent {
   full_name: string | null
   total_fees: number
   paid: number
+  /** Phase 21B: what was forgiven (waiver rows, not money in). */
+  waived?: number
   remaining: number
   status: string
 }
@@ -534,6 +538,76 @@ export interface AuditLogEntry {
   target_id: string | null
   details: Record<string, unknown>
   created_at: string
+}
+
+/**
+ * Phase 21B: at-risk thresholds — one definition shared by backend
+ * and frontend. A student is flagged when their attendance rate is
+ * below 75% and/or their grade average is below 50%.
+ */
+export const AT_RISK_ATTENDANCE_PCT = 75
+export const AT_RISK_AVERAGE_PCT = 50
+
+/** Phase 21B: GET /reports/at-risk — one flagged student. */
+export interface AtRiskStudent {
+  student_id: string
+  full_name: string | null
+  grade_level: string
+  attendance_rate: number | null
+  attendance_total: number
+  present: number
+  absent: number
+  exams_taken: number
+  average_percentage: number | null
+  reasons: ('low_attendance' | 'low_grades')[]
+}
+
+/** Phase 21B: GET /reports/groups/compare — one group, side by side. */
+export interface GroupCompareRow {
+  group_id: string
+  group_name: string
+  grade_level: string
+  student_count: number
+  attendance_rate_pct: number | null
+  average_percentage: number | null
+  exams_taken: number
+  finance: { total_fees: number; total_paid: number; total_outstanding: number } | null
+}
+
+/** Phase 21B: GET /reports/weekly-trend — one Egyptian week. */
+export interface WeeklyTrendWeek {
+  week_start: string
+  week_end: string
+  attendance_rate_pct: number | null
+  sessions: number
+  collected_piasters: number
+}
+
+/** Phase 21B: top student of the current week. */
+export interface WeeklyTopStudent {
+  student_id: string
+  full_name: string | null
+  attendance_rate_pct: number
+  sessions: number
+  average_percentage: number | null
+}
+
+export interface WeeklyTrend {
+  weeks: WeeklyTrendWeek[]
+  top_students: WeeklyTopStudent[]
+}
+
+/** Phase 21B: GET /reports/attention — what needs doing. */
+export interface AttentionItems {
+  groups_without_video: { group_id: string; group_name: string; grade_level: string }[]
+  students_without_fees: { student_id: string; full_name: string; grade_level: string }[]
+  ungraded_exams: {
+    exam_id: string
+    title: string
+    group_id: string
+    group_name: string | null
+    missing_count: number
+  }[]
 }
 
 /** Phase 14: subscription plans + subscriptions. Money is integer
