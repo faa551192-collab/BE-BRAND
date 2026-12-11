@@ -196,9 +196,12 @@ export async function getHub(orgId: string): Promise<TeacherHub> {
 export async function getStudentFile(
   orgId: string,
   studentId: string,
+  // Phase 21B: raise the recent-attendance cap (default 30) — the
+  // parent home asks for 200 so it shows the full history.
+  attendanceLimit?: number,
 ): Promise<StudentFile> {
   return api<StudentFile>(
-    `/teacher/students/${studentId}/file${qs({ organization_id: orgId })}`,
+    `/teacher/students/${studentId}/file${qs({ organization_id: orgId, attendance_limit: attendanceLimit ?? null })}`,
   )
 }
 
