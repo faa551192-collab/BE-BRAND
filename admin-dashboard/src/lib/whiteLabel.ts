@@ -120,7 +120,11 @@ export function orgColors(identity: PublicIdentity | null | undefined): {
 }
 
 /** Resolve a logo_url to a loadable src: absolute links as-is, a
- * relative path (the uploaded logo) against the API origin. */
+ * relative path (the uploaded logo) against the API. The backend
+ * returns "/api/v1/public/orgs/<slug>/logo" (the router mount
+ * prefix included — omitting it was the Dec 11 live 404 bug);
+ * a legacy "/public/..." path from a cached response gets the
+ * prefix restored instead of 404ing. */
 export function logoSrc(
   logoUrl: string | null | undefined,
 ): string | null {
@@ -128,7 +132,8 @@ export function logoSrc(
   if (logoUrl.startsWith('http://') || logoUrl.startsWith('https://')) {
     return logoUrl
   }
-  return `${apiOrigin()}${logoUrl}`
+  if (logoUrl.startsWith('/api/v1/')) return `${apiOrigin()}${logoUrl}`
+  return `${API_URL}${logoUrl.startsWith('/') ? '' : '/'}${logoUrl}`
 }
 
 /** The org's public landing page URL (route /o/:slug). */
@@ -188,7 +193,7 @@ export function identityFromOrg(
     logo_url:
       org.logo_url ??
       (org.logo_upload_path
-        ? `/public/orgs/${org.slug}/logo`
+        ? `/api/v1/public/orgs/${org.slug}/logo`
         : null),
     primary_color: org.primary_color ?? null,
     accent_color: org.accent_color ?? null,
@@ -200,7 +205,11 @@ export function identityFromOrg(
     public_links: org.public_links ?? {},
     phone: org.phone ?? null,
     address: org.address ?? null,
-    signature_url: org.signature_url ?? null,
+    signature_url:
+      org.signature_url ??
+      (org.signature_upload_path
+        ? `/api/v1/public/orgs/${org.slug}/signature`
+        : null),
     signature_name: org.signature_name ?? null,
   }
 }
