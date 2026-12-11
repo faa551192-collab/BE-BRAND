@@ -99,7 +99,8 @@ class LoginIdentityOut(BaseModel):
 
 
 class LogoUploadOut(BaseModel):
-    logo_url: str | None
+    logo_url: str | None = None
+    signature_url: str | None = None
     # True: this file lives on ephemeral disk and disappears on
     # redeploy — a hosted logo_url is the durable option.
     ephemeral: bool
@@ -129,6 +130,20 @@ async def org_logo(
     session: AsyncSession = Depends(get_session),
 ):
     path, media_type = await wl_service.get_org_logo_file(
+        session, slug=slug
+    )
+    return FileResponse(
+        path, media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@public_router.get("/{slug}/signature")
+async def org_signature(
+    slug: str,
+    session: AsyncSession = Depends(get_session),
+):
+    path, media_type = await wl_service.get_org_signature_file(
         session, slug=slug
     )
     return FileResponse(
@@ -173,6 +188,26 @@ async def upload_logo(
         user=user,
         organization_id=organization_id,
         filename=file.filename or "logo",
+        mime_type=file.content_type or "",
+        data=data,
+    )
+
+
+@router.post(
+    "/{organization_id}/signature", response_model=LogoUploadOut
+)
+async def upload_signature(
+    organization_id: uuid.UUID,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    data = await file.read(2 * 1024 * 1024 + 1)
+    return await wl_service.upload_org_signature(
+        session,
+        user=user,
+        organization_id=organization_id,
+        filename=file.filename or "signature",
         mime_type=file.content_type or "",
         data=data,
     )
