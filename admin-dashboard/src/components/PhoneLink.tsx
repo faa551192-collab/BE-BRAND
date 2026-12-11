@@ -16,7 +16,7 @@ export default function PhoneLink({ value }: { value: string | null | undefined 
     <a
       href={href}
       dir="ltr"
-      className="ltr text-accent hover:underline"
+      className="ltr inline-flex min-h-11 items-center font-medium text-text underline-offset-4 hover:underline"
       onClick={(e: MouseEvent) => e.stopPropagation()}
     >
       {value}
