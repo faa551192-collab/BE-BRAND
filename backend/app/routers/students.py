@@ -29,6 +29,25 @@ from app.tenancy import require_org_role
 router = APIRouter(prefix="/students", tags=["students"])
 
 
+# --- phone normalization (Phase 21 Priority 1) -------------------------
+# Arabic keyboards type Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩, U+0660–U+0669)
+# or Eastern Arabic-Indic / Persian digits (۰۱۲۳۴۵۶۷۸۹, U+06F0–U+06F9).
+# The backend has no phone regex (plain `str | None`), so such values
+# would be stored verbatim; normalize defensively here so API clients
+# (not just the dashboard form) store ASCII digits. No schema change,
+# values only — no migration needed.
+_ARABIC_INDIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"
+)
+
+
+def normalize_phone_digits(value: str | None) -> str | None:
+    """Map Arabic-Indic and Eastern Arabic-Indic digits to ASCII 0-9."""
+    if value is None:
+        return None
+    return value.translate(_ARABIC_INDIC_DIGITS)
+
+
 # --- schemas ---------------------------------------------------------------
 
 class StudentCreateRequest(BaseModel):
@@ -190,8 +209,8 @@ async def create_student(
         organization_id=organization_id,
         full_name=payload.full_name,
         grade_level=payload.grade_level,
-        phone=payload.phone,
-        parent_phone=payload.parent_phone,
+        phone=normalize_phone_digits(payload.phone),
+        parent_phone=normalize_phone_digits(payload.parent_phone),
         notes=payload.notes,
         branch_id=payload.branch_id,
         parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
@@ -380,8 +399,8 @@ async def update_student(
         organization_id=organization_id,
         student_id=student_id,
         full_name=payload.full_name,
-        phone=payload.phone,
-        parent_phone=payload.parent_phone,
+        phone=normalize_phone_digits(payload.phone),
+        parent_phone=normalize_phone_digits(payload.parent_phone),
         grade_level=payload.grade_level,
         notes=payload.notes,
         branch_id=payload.branch_id,
