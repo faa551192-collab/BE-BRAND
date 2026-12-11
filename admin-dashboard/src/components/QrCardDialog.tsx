@@ -13,6 +13,12 @@ import {
 import { Button, ErrorBox, Spinner } from './ui'
 import { useLang } from '../lib/i18n'
 import { getStudentQr, type StudentQr } from '../lib/phase19'
+import {
+  identityFromOrg,
+  logoSrc,
+  orgColors,
+  useOrgIdentity,
+} from '../lib/whiteLabel'
 
 export default function QrCardDialog({
   orgId,
@@ -31,6 +37,12 @@ export default function QrCardDialog({
   const [qr, setQr] = useState<StudentQr | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Phase 22B: the card wears the org's own identity instead of a
+  // hardcoded "BE BRAND" header.
+  const { data: org } = useOrgIdentity(orgId)
+  const identity = identityFromOrg(org)
+  const colors = orgColors(identity)
+  const logo = logoSrc(identity?.logo_url)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -67,7 +79,21 @@ export default function QrCardDialog({
                 server-generated), so dangerouslySetInnerHTML is the
                 intended render path — same as an <img src>. */}
             <div className="print-sheet qr-card mx-auto w-fit rounded-2xl border border-border bg-white p-6 text-center text-black">
-              <p className="text-sm font-bold tracking-wide text-black">BE BRAND</p>
+              <div className="flex items-center justify-center gap-2">
+                {logo ? (
+                  <img
+                    src={logo}
+                    alt={identity?.name ?? ''}
+                    className="h-8 w-8 rounded-full object-cover"
+                  />
+                ) : null}
+                <p
+                  className="text-sm font-bold tracking-wide"
+                  style={{ color: colors.primary }}
+                >
+                  {identity?.name ?? 'BE BRAND'}
+                </p>
+              </div>
               <p className="mt-1 text-xl font-extrabold text-black">{qr.full_name}</p>
               {groupName && <p className="text-sm text-black/70">{groupName}</p>}
               <div
