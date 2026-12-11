@@ -4,6 +4,7 @@
 // query param; tenant isolation is server-side.
 
 import { api, qs } from './api'
+import { deviceFingerprint } from './phase23b'
 import type { AttendanceRecord } from './types'
 
 export type ExamMode = 'manual' | 'forms' | 'mcq'
@@ -71,6 +72,8 @@ export interface ExamTake {
   previous_answers: Record<string, number>
   marks: number | null
   percentage: number | null
+  time_limit_minutes?: number | null
+  deadline_at?: string | null
 }
 
 export interface SubmitResult {
@@ -140,7 +143,8 @@ export async function submitExam(
 ): Promise<SubmitResult> {
   return api<SubmitResult>(`/exams/${examId}/submit${qs({ organization_id: orgId })}`, {
     method: 'POST',
-    body: { answers },
+    // Phase 23B (§23.7): hashed server-side, same-device FLAGS only.
+    body: { answers, device_fingerprint: deviceFingerprint() },
   })
 }
 
