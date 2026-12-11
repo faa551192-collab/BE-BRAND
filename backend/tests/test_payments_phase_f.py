@@ -351,7 +351,12 @@ def test_paymob_parse_webhook():
         gateway.parse_webhook({"no": "obj"})
 
 
-async def test_log_only_gateway_returns_fake_checkout():
+async def test_log_only_gateway_returns_fake_checkout(monkeypatch):
+    # Security gate (Worker D): fake checkout ONLY with the explicit
+    # PAYMENTS_ALLOW_LOG_ONLY opt-in; unconfigured = honest 503.
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "payments_allow_log_only", True)
     gateway = LogOnlyGateway()
     result = await gateway.create_checkout(
         amount_piasters=15000,
