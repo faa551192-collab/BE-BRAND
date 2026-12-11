@@ -188,6 +188,47 @@ async def test_list_students_owner_sees_all_and_filters(client, session):
     assert response.status_code == 422
 
 
+async def test_list_search_normalizes_arabic_variants(client, session):
+    """Phase 22C: أ/ا، ة/ه، ى/ي variants match in BOTH directions —
+    a query typed with أ finds a name stored with ا, and a query
+    typed with ا finds a name stored with أ (same for ة/ه and ى/ي).
+    The query is normalized in Python, the stored values in SQL."""
+    setup = await org_with_roles(session, client)
+    org = setup["org"]
+    owner = setup["tokens"]["ORGANIZATION_OWNER"]
+    # Stored with the plain letters ا / ه / ي.
+    await make_student_via_api(
+        client, setup["tokens"], org.id, full_name="احمد محمد", grade_level="prep1"
+    )
+    await make_student_via_api(
+        client, setup["tokens"], org.id, full_name="مدرسه النور", grade_level="prep1"
+    )
+    await make_student_via_api(
+        client, setup["tokens"], org.id, full_name="موسي علي", grade_level="prep1"
+    )
+    # Stored with the variant letters أ / ة / ى.
+    await make_student_via_api(
+        client, setup["tokens"], org.id, full_name="إيمان سارة", grade_level="prep1"
+    )
+
+    async def search(q: str) -> list[str]:
+        response = await client.get(
+            _url(org.id) + f"&q={q}", headers=auth_headers(owner)
+        )
+        assert response.status_code == 200, response.text
+        return [item["full_name"] for item in response.json()["items"]]
+
+    # Query with variants finds plain-stored names.
+    assert await search("أحمد") == ["احمد محمد"]
+    assert await search("مدرسة") == ["مدرسه النور"]
+    assert await search("موسى") == ["موسي علي"]
+    # Query with plain letters finds variant-stored names.
+    assert await search("ايمان") == ["إيمان سارة"]
+    assert await search("احمد") == ["احمد محمد"]
+    # Unrelated names still do not match.
+    assert await search("خالد") == []
+
+
 async def test_list_students_teacher_only_own_groups(client, session):
     setup = await org_with_roles(session, client)
     org = setup["org"]
