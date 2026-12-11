@@ -413,7 +413,7 @@ async def test_logo_upload_and_public_serve(client, session, ctx):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ephemeral"] is True
-    assert body["logo_url"] == f"/public/orgs/{org.slug}/logo"
+    assert body["logo_url"] == f"/api/v1/public/orgs/{org.slug}/logo"
     # The public logo endpoint serves the file (no auth).
     r = await client.get(f"/api/v1/public/orgs/{org.slug}/logo")
     assert r.status_code == 200, r.text
@@ -422,7 +422,7 @@ async def test_logo_upload_and_public_serve(client, session, ctx):
     # And the landing page now shows the uploaded logo.
     r = await client.get(f"/api/v1/public/orgs/{org.slug}")
     assert r.json()["organization"]["logo_url"] == (
-        f"/public/orgs/{org.slug}/logo"
+        f"/api/v1/public/orgs/{org.slug}/logo"
     )
 
 
@@ -487,3 +487,50 @@ async def test_logo_endpoint_no_upload_404(client, session, ctx):
     org = ctx["org"]
     r = await client.get(f"/api/v1/public/orgs/{org.slug}/logo")
     assert r.status_code == 404, r.text
+
+
+async def test_logo_returned_url_is_fetchable_verbatim(client, session, ctx):
+    """Regression (live Dec 11): upload said success but the preview
+    404'd — the returned logo_url omitted the /api/v1 mount prefix,
+    so fetching it exactly as returned must return the image."""
+    org = ctx["org"]
+    owner = auth_headers(ctx["tokens"]["ORGANIZATION_OWNER"])
+    r = await client.post(
+        f"/api/v1/organizations/{org.id}/logo",
+        files={"file": ("logo.png", PNG_BYTES, "image/png")},
+        headers=owner,
+    )
+    assert r.status_code == 200, r.text
+    url = r.json()["logo_url"]
+    r = await client.get(url)  # verbatim — no prefix added by hand
+    assert r.status_code == 200, r.text
+    assert r.content == PNG_BYTES
+
+
+async def test_signature_upload_and_public_serve(client, session, ctx):
+    org = ctx["org"]
+    owner = auth_headers(ctx["tokens"]["ORGANIZATION_OWNER"])
+    r = await client.post(
+        f"/api/v1/organizations/{org.id}/signature",
+        files={"file": ("sig.png", PNG_BYTES, "image/png")},
+        headers=owner,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["ephemeral"] is True
+    url = r.json()["signature_url"]
+    assert url == f"/api/v1/public/orgs/{org.slug}/signature"
+    r = await client.get(url)
+    assert r.status_code == 200 and r.content == PNG_BYTES
+    # Bad file + teacher are refused, same as the logo.
+    r = await client.post(
+        f"/api/v1/organizations/{org.id}/signature",
+        files={"file": ("x.exe", b"MZ" + b"\x00" * 8, "image/png")},
+        headers=owner,
+    )
+    assert r.status_code == 422, r.text
+    r = await client.post(
+        f"/api/v1/organizations/{org.id}/signature",
+        files={"file": ("sig.png", PNG_BYTES, "image/png")},
+        headers=auth_headers(ctx["tokens"]["TEACHER"]),
+    )
+    assert r.status_code == 403, r.text
