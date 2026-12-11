@@ -418,12 +418,19 @@ describe('parent home', () => {
     await loginAs(user, 'parent@example.com')
     expect(await screen.findByRole('heading', { name: 'أولادي' })).toBeInTheDocument()
     expect(screen.getByText('أحمد محمد')).toBeInTheDocument()
-    expect(screen.getByText(/الحضور 67%/)).toBeInTheDocument()
-    expect(screen.getByText(/المتوسط 85%/)).toBeInTheDocument()
+    // Step 5: the % sits in a <bdi dir="ltr"> inside the chip, so
+    // match the chip span by its full text content.
+    const chip = (label: string) =>
+      screen.getByText(
+        (_content, el) =>
+          el?.tagName === 'SPAN' && el.textContent?.trim() === label,
+      )
+    expect(chip('الحضور 67%')).toBeInTheDocument()
+    expect(chip('المتوسط 85%')).toBeInTheDocument()
     // Expand the child card to see recent results and attendance.
     await user.click(screen.getByRole('button', { name: /أحمد محمد/ }))
     expect(screen.getByText(/8.5 \/ 10/)).toBeInTheDocument()
-    expect(screen.getByText(/2026-12-08 · مجموعة أ/)).toBeInTheDocument()
+    expect(screen.getByText(/08.?\/12.?\/2026 · مجموعة أ/)).toBeInTheDocument()
   })
 
   it('shows the empty state when no children are linked yet', async () => {
