@@ -357,14 +357,14 @@ describe('command palette (Ctrl+K)', () => {
 })
 
 describe('44px touch targets and mobile bottom nav', () => {
-  it('gives the shared Button a 44px minimum height', async () => {
+  it('gives the shared Button a 48px minimum height', async () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
     await openStudentsPage(user)
     const addButton = screen.getByRole('button', { name: /إضافة طالب/ })
-    expect(addButton.className).toContain('min-h-11')
+    expect(addButton.className).toContain('min-h-12')
   })
 
   it('shows the five teacher destinations in the bottom nav for an owner', async () => {
