@@ -131,7 +131,10 @@ async def org_logo(
     path, media_type = await wl_service.get_org_logo_file(
         session, slug=slug
     )
-    return FileResponse(path, media_type=media_type)
+    return FileResponse(
+        path, media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 # --- authenticated (org settings) ------------------------------------------
@@ -164,7 +167,7 @@ async def upload_logo(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    data = await file.read()
+    data = await file.read(2 * 1024 * 1024 + 1)
     return await wl_service.upload_org_logo(
         session,
         user=user,
