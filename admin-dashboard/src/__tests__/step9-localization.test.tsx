@@ -111,6 +111,9 @@ describe('hardcoded-Arabic guard', () => {
     const offenders: string[] = []
     for (const [path, text] of Object.entries(sources)) {
       if (path.endsWith('lib/i18n.tsx')) continue
+      // Phase 23A: lib/dictionary.ts is a data table (EN->AR wordlist),
+      // same category as the i18n tables — not hardcoded UI strings.
+      if (path.endsWith('lib/dictionary.ts')) continue
       let inBlock = false
       text.split('\n').forEach((rawLine, i) => {
         let line = rawLine
@@ -132,6 +135,13 @@ describe('hardcoded-Arabic guard', () => {
         // Subscription.tsx) — strip it before scanning; any Arabic
         // letter left after that is a hardcoded UI string.
         line = line.replaceAll('ج.م', '')
+        // Arabic comma as a list separator (CheatingFlagsPanel peer
+        // names) is punctuation, not a UI string.
+        line = line.replaceAll('،', '')
+        // Phase 23B: Arabic CSV/vCard header aliases in phase23b.ts are
+        // PARSING data (recognizing teachers' exported files), not
+        // rendered UI text.
+        if (/'[^']+':\s*'(full_name|phone|parent_phone|code)'/.test(line)) return
         if (arabicRun.test(line)) {
           offenders.push(`${path}:${i + 1}: ${rawLine.trim()}`)
         }
