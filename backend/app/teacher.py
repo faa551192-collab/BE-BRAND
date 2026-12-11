@@ -1464,6 +1464,10 @@ async def redeem_invite(
         branch_id = await resolve_branch_id(
             session, organization_id, group.branch_id
         )
+        # Step 5: invite-registered students get an auto code.
+        (auto_code,) = await core_service.generate_student_codes(
+            session, organization_id
+        )
         student = Student(
             organization_id=organization_id,
             branch_id=branch_id,
@@ -1471,9 +1475,12 @@ async def redeem_invite(
             grade_level=group.grade_level,
             phone=phone.strip() if phone else None,
             parent_phone=parent_phone.strip() if parent_phone else None,
+            code=auto_code,
         )
         session.add(student)
         await session.flush()
+    # Step 5: backfill a pre-existing codeless student too.
+    await core_service.ensure_student_code(session, student)
     existing = (
         await session.execute(
             select(GroupEnrollment).where(
