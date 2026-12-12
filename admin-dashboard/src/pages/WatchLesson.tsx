@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock, PlayCircle, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { API_URL, api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import type { LearningMaterial, Page, Student, WatchProgress, WatchUrl } from '../lib/types'
 import { resolveWatchUrl } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
@@ -248,7 +248,7 @@ export default function WatchLesson() {
         setStudentName(user?.full_name ?? null)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -400,7 +400,7 @@ export default function WatchLesson() {
         <div className="relative">
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-300 transition hover:text-white"
+            className="inline-flex min-h-12 items-center gap-1.5 text-sm font-semibold text-slate-200 underline-offset-4 transition hover:text-white hover:underline"
           >
             <ArrowRight className="h-4 w-4" />
             {t.backToMyPage}
