@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Award,
@@ -13,35 +13,34 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, ApiError, qs } from '../lib/api'
+import { ApiError } from '../lib/api'
 import { apiErrorLabel, fmt, paymentMethodLabel, useLang, type Strings, gradeLabel } from '../lib/i18n'
 import {
-  getLeaderboard,
-  listSpeakingSubmissions,
-  listSpeakingTasks,
   regularExams,
   revisionQuizzes,
-  submitSpeaking,
-  type Leaderboard,
-  type SpeakingSubmission,
   type SpeakingTask,
 } from '../lib/phase21c'
-import type {
-  AttendanceRecord,
-  CollectionHistory,
-  Exam,
-  ExamResult,
-  Fee,
-  GradeSummaryRow,
-  Group,
-  Homework,
-  HomeworkSubmission,
-  LearningMaterial,
-  Page,
-  Student,
-} from '../lib/types'
-import { formatEgp, type Organization } from '../lib/types'
-import { formatDate } from '../lib/format'
+import {
+  useMyAttendance,
+  useMyAttendanceRate,
+  useMyAverage,
+  useMyExams,
+  useMyFees,
+  useMyHomework,
+  useMyLeaderboard,
+  useMyLessons,
+  useMyPayments,
+  useMyResults,
+  useMySpeaking,
+  useMyStudent,
+  useOrgGroups,
+  useOrganization,
+  useRefreshStudentHome,
+  useSubmitHomework,
+  useSubmitSpeaking,
+} from '../lib/queries-student'
+import type { AttendanceRecord, Exam, Group, Homework } from '../lib/types'
+import { formatDate, formatFileSize, formatMoney, formatPercent } from '../lib/format'
 import { whatsappUrl } from '../lib/whatsapp'
 import {
   Button,
@@ -56,10 +55,10 @@ import {
 import ExamTakeDialog from '../components/ExamTakeDialog'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 
-/** Attendance rate is a 0..1 fraction from the API; display as %. */
-function pct(rate: number | null): string {
-  if (rate === null) return '—'
-  return `${Math.round(rate * 100)}%`
+/** Attendance rate is a 0..1 fraction from the API; display via the
+ *  unified formatting layer (lib/format) — never hand-glued %. */
+function pct(rate: number | null, lang: 'ar' | 'en'): string {
+  return formatPercent(rate, lang)
 }
 
 /** Consecutive attended days (present or late), counting back from the
@@ -180,6 +179,7 @@ function Ring({
   // The arc sweeps from 0 to its value on mount (plain CSS
   // transition); the label always shows the real value so tests and
   // screen readers never see a transient 0%.
+  const { lang } = useLang()
   const [swept, setSwept] = useState(false)
   useEffect(() => {
     const t = requestAnimationFrame(() => setSwept(true))
@@ -216,7 +216,7 @@ function Ring({
           />
         </svg>
         <span className="absolute inset-0 flex items-center justify-center text-lg font-extrabold text-text ltr" dir="ltr">
-          {value === null ? '—' : `${shown}%`}
+          {formatPercent(value, lang)}
         </span>
       </div>
       <span className="mt-2 text-xs font-medium text-muted">{label}</span>
@@ -272,185 +272,86 @@ function nextSession(groups: Group[]): { date: Date; group: Group; start: string
 export default function StudentHome() {
   const { org, user } = useAuth()
   const { t, lang } = useLang()
-  const [me, setMe] = useState<Student | null>(null)
-  const [notLinked, setNotLinked] = useState(false)
-  const [groups, setGroups] = useState<Group[]>([])
-  const [records, setRecords] = useState<AttendanceRecord[]>([])
-  const [results, setResults] = useState<ExamResult[]>([])
-  const [average, setAverage] = useState<number | null>(null)
-  const [attendanceRate, setAttendanceRate] = useState<number | null>(null)
-  const [lessons, setLessons] = useState<LearningMaterial[]>([])
-  // Phase 17 Step 7 (D-06): my homework + my submission per homework.
-  const [homework, setHomework] = useState<Homework[]>([])
-  const [mySubmissions, setMySubmissions] = useState<Record<string, HomeworkSubmission>>({})
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [hwError, setHwError] = useState<string | null>(null)
   const [hwSuccess, setHwSuccess] = useState<string | null>(null)
-  const [submitBusy, setSubmitBusy] = useState(false)
-  const [fees, setFees] = useState<Fee[]>([])
   const [payFeeId, setPayFeeId] = useState<string | null>(null)
-  const [payments, setPayments] = useState<CollectionHistory['items']>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  // Phase 19: my exams — MCQ (take in-app) / forms (Google Forms link).
-  const [myExams, setMyExams] = useState<Exam[]>([])
   const [takeExam, setTakeExam] = useState<Exam | null>(null)
-  // Phase 21C: my speaking tasks + my submissions, and the
-  // leaderboard (top 3 + my own points/rank — never a full ranking).
-  const [speakingTasks, setSpeakingTasks] = useState<SpeakingTask[]>([])
-  const [mySpeakingSubs, setMySpeakingSubs] = useState<Record<string, SpeakingSubmission>>({})
   const [speakingAnswers, setSpeakingAnswers] = useState<Record<string, string>>({})
   const [speakingError, setSpeakingError] = useState<string | null>(null)
   const [speakingSuccess, setSpeakingSuccess] = useState<string | null>(null)
-  const [board, setBoard] = useState<Leaderboard | null>(null)
-  const [orgPhone, setOrgPhone] = useState<string | null>(null)
   const [openResult, setOpenResult] = useState<string | null>(null)
 
   const orgId = org?.organizationId
 
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    setNotLinked(false)
-    // Only a 404 from /me/student means "not linked yet" — a 404 from
-    // any later call (groups, fees, …) is a real error, not an unlinked
-    // account, so the link check runs on its own first.
-    let student: Student
-    try {
-      student = await api<Student>(`/me/student${qs({ organization_id: orgId })}`)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setNotLinked(true)
-        setLoading(false)
-        return
-      }
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      setLoading(false)
-      return
-    }
-    setMe(student)
-    try {
-      const [g, att, res, sum, mat, feePage, payPage] = await Promise.all([
-        api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
-        api<Page<AttendanceRecord>>(
-          `/attendance${qs({ organization_id: orgId, per_page: 100 })}`,
-        ),
-        api<Page<ExamResult>>(
-          `/students/${student.id}/results${qs({ organization_id: orgId, per_page: 5 })}`,
-        ),
-        api<Page<GradeSummaryRow>>(
-          `/exams/summary${qs({ organization_id: orgId, per_page: 1 })}`,
-        ),
-        api<Page<LearningMaterial>>(
-          `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
-        ),
-        // Phase 13: my own fees + payment history (owner-approved
-        // rule 4 change — the backend scopes these to my record).
-        api<Page<Fee>>(
-          `/fees${qs({ organization_id: orgId, student_id: student.id, per_page: 20 })}`,
-        ),
-        api<CollectionHistory>(
-          `/finance/collection-history${qs({ organization_id: orgId, student_id: student.id, per_page: 10 })}`,
-        ),
-      ])
-      setGroups(g.items)
-      setRecords(att.items)
-      setResults(res.items)
-      setLessons(mat.items)
-      setFees(feePage.items)
-      setPayments(payPage.items)
-      // Phase 17 Step 7 (D-06): my groups' homework (backend-scoped).
-      // Fetched OUTSIDE the Promise.all above on purpose: a homework
-      // failure must degrade to an empty homework section, never to
-      // an error page for the whole home.
-      try {
-        const hwPage = await api<Page<Homework>>(
-          `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
-        )
-        setHomework(hwPage.items)
-        // My submission per homework (backend returns only my row).
-        const subs: Record<string, HomeworkSubmission> = {}
-        for (const hw of hwPage.items) {
-          try {
-            const data = await api<Page<HomeworkSubmission>>(
-              `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 1 })}`,
-            )
-            if (data.items.length > 0) subs[hw.id] = data.items[0]
-          } catch {
-            // One failed homework must not hide the rest.
-          }
-        }
-        setMySubmissions(subs)
-      } catch {
-        setHomework([])
-      }
-      // Phase 19: my groups' exams (backend-scoped to my record).
-      // Fetched on its own so an exams failure degrades to an empty
-      // exams section, never to an error page for the whole home.
-      try {
-        const exPage = await api<Page<Exam>>(
-          `/exams${qs({ organization_id: orgId, per_page: 20 })}`,
-        )
-        setMyExams(exPage.items)
-      } catch {
-        setMyExams([])
-      }
-      // Phase 21C: my active speaking tasks + my submission per
-      // task, and the leaderboard. Each degrades to empty on
-      // failure — a hidden board (403) just means no board card.
-      try {
-        const taskPage = await listSpeakingTasks(orgId, { active_only: true })
-        setSpeakingTasks(taskPage.items)
-        const subs: Record<string, SpeakingSubmission> = {}
-        for (const task of taskPage.items) {
-          try {
-            const data = await listSpeakingSubmissions(orgId, task.id)
-            if (data.items.length > 0) subs[task.id] = data.items[0]
-          } catch {
-            // One failed task must not hide the rest.
-          }
-        }
-        setMySpeakingSubs(subs)
-      } catch {
-        setSpeakingTasks([])
-      }
-      try {
-        setBoard(await getLeaderboard(orgId))
-      } catch {
-        setBoard(null)
-      }
-      // Org WhatsApp for how-to-pay — the REAL org number only;
-      // never a placeholder. Best-effort: no number, no button.
-      try {
-        const orgData = await api<Organization>(`/organizations/${orgId}`)
-        setOrgPhone(orgData.phone ?? null)
-      } catch {
-        setOrgPhone(null)
-      }
-      const mySummary = sum.items.find((s) => s.student_id === student.id)
-      setAverage(mySummary?.average_percentage ?? null)
-      // Attendance summary for my own row (rate is a 0..1 fraction).
-      const attSummary = await api<Page<{ rate: number | null }>>(
-        `/attendance/summary${qs({ organization_id: orgId, per_page: 1 })}`,
-      )
-      setAttendanceRate(attSummary.items[0]?.rate ?? null)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId])
+  // Per-resource hooks (Dashboard pattern): core sections load/fail
+  // together as the old Promise.all did; homework/exams/speaking/
+  // leaderboard/org-phone degrade to empty, as before. Only a 404
+  // from /me/student means "not linked yet".
+  const meQ = useMyStudent(orgId)
+  const me = meQ.data ?? null
+  const notLinked =
+    meQ.isError && meQ.error instanceof ApiError && meQ.error.status === 404
+  const groupsQ = useOrgGroups(orgId)
+  const recordsQ = useMyAttendance(orgId)
+  const resultsQ = useMyResults(orgId, me?.id)
+  const averageQ = useMyAverage(orgId, me?.id)
+  const lessonsQ = useMyLessons(orgId)
+  const feesQ = useMyFees(orgId, me?.id)
+  const paymentsQ = useMyPayments(orgId, me?.id)
+  const attendanceRateQ = useMyAttendanceRate(orgId)
+  const homeworkQ = useMyHomework(orgId)
+  const examsQ = useMyExams(orgId)
+  const speakingQ = useMySpeaking(orgId)
+  const boardQ = useMyLeaderboard(orgId)
+  const orgQ = useOrganization(orgId)
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const groups = groupsQ.data ?? []
+  const records = recordsQ.data ?? []
+  const results = resultsQ.data ?? []
+  const average = averageQ.data ?? null
+  const attendanceRate = attendanceRateQ.data ?? null
+  const lessons = lessonsQ.data ?? []
+  const homework = homeworkQ.data?.homework ?? []
+  const mySubmissions = homeworkQ.data?.submissions ?? {}
+  const fees = feesQ.data ?? []
+  const payments = paymentsQ.data ?? []
+  const myExams = examsQ.data ?? []
+  const speakingTasks = speakingQ.data?.tasks ?? []
+  const mySpeakingSubs = speakingQ.data?.submissions ?? {}
+  const board = boardQ.data ?? null
+  const orgPhone = orgQ.data?.phone ?? null
+
+  const coreQs = [
+    groupsQ, recordsQ, resultsQ, averageQ, lessonsQ, feesQ, paymentsQ,
+    attendanceRateQ,
+  ]
+  const loading =
+    !!orgId && (meQ.isPending || (!notLinked && !!me && coreQs.some((q) => q.isPending)))
+  const coreError = notLinked
+    ? null
+    : (meQ.isError ? meQ.error : coreQs.find((q) => q.isError)?.error)
+  const error = coreError
+    ? coreError instanceof Error
+      ? apiErrorLabel(t, coreError.message)
+      : t.unknownError
+    : null
+  const refreshHome = useRefreshStudentHome(orgId)
+  const load = async () => {
+    await meQ.refetch()
+    await refreshHome()
+  }
+
+  const submitSpeakingMutation = useSubmitSpeaking(orgId)
+  const submitHomeworkMutation = useSubmitHomework(orgId)
+  const submitBusy =
+    submitSpeakingMutation.isPending || submitHomeworkMutation.isPending
 
   /** Phase 21C: submit (or re-submit while unreviewed) my text
    * answer for a speaking task. A reviewed submission is final —
    * the backend rejects resubmission with 422. Voice recording is
    * parked: answers are text only. */
-  const submitSpeakingAnswer = async (task: SpeakingTask) => {
+  const submitSpeakingAnswer = (task: SpeakingTask) => {
     if (!orgId || submitBusy) return
     const answer = speakingAnswers[task.id]
     if (!answer || !answer.trim()) {
@@ -459,22 +360,22 @@ export default function StudentHome() {
     }
     setSpeakingError(null)
     setSpeakingSuccess(null)
-    setSubmitBusy(true)
-    try {
-      const sub = await submitSpeaking(orgId, task.id, answer)
-      setMySpeakingSubs((m) => ({ ...m, [task.id]: sub }))
-      setSpeakingSuccess(t.speakingSubmitted)
-    } catch (err) {
-      setSpeakingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setSubmitBusy(false)
-    }
+    submitSpeakingMutation.mutate(
+      { taskId: task.id, content: answer },
+      {
+        onSuccess: () => setSpeakingSuccess(t.speakingSubmitted),
+        onError: (err) =>
+          setSpeakingError(
+            err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+          ),
+      },
+    )
   }
 
   /** Phase 17 Step 7 (D-06): submit (or re-submit while ungraded)
    * my answer for one homework. A graded submission is final — the
    * backend rejects resubmission with 422. */
-  const submitHomework = async (hw: Homework) => {
+  const submitHomework = (hw: Homework) => {
     if (!orgId || submitBusy) return
     const answer = answers[hw.id]
     if (!answer || !answer.trim()) {
@@ -483,19 +384,16 @@ export default function StudentHome() {
     }
     setHwError(null)
     setHwSuccess(null)
-    setSubmitBusy(true)
-    try {
-      const sub = await api<HomeworkSubmission>(
-        `/homework/${hw.id}/submissions${qs({ organization_id: orgId })}`,
-        { method: 'POST', body: { content: answer } },
-      )
-      setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
-      setHwSuccess(t.homeworkSubmitted)
-    } catch (err) {
-      setHwError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setSubmitBusy(false)
-    }
+    submitHomeworkMutation.mutate(
+      { homeworkId: hw.id, content: answer },
+      {
+        onSuccess: () => setHwSuccess(t.homeworkSubmitted),
+        onError: (err) =>
+          setHwError(
+            err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+          ),
+      },
+    )
   }
 
   const streak = useMemo(() => attendanceStreak(records), [records])
@@ -551,7 +449,7 @@ export default function StudentHome() {
     feesBalance > 0 && orgPhone
       ? whatsappUrl(
           orgPhone,
-          fmt(t.payWhatsappMsgStudent, { name: me.full_name, amount: formatEgp(feesBalance, lang) }),
+          fmt(t.payWhatsappMsgStudent, { name: me.full_name, amount: formatMoney(feesBalance, lang) }),
         )
       : null
 
@@ -704,7 +602,7 @@ export default function StudentHome() {
               {average >= 85 ? t.reachedExcellence : t.roadToExcellence}
             </h2>
             <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-bold text-accent-soft-text ltr" dir="ltr">
-              {average}% / {milestoneTarget}%
+              {formatPercent(average / 100, lang)} / {formatPercent(milestoneTarget / 100, lang)}
             </span>
           </div>
           <div className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted">
@@ -757,7 +655,7 @@ export default function StudentHome() {
             <h2 className="text-lg font-extrabold text-text">{t.myLatestGrades}</h2>
             {average !== null && (
               <span className="ms-auto rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300 ltr" dir="ltr">
-                {t.averageLabel} {average}%
+                {t.averageLabel} {formatPercent(average / 100, lang)}
               </span>
             )}
           </div>
@@ -769,7 +667,7 @@ export default function StudentHome() {
                 <li key={r.id}>
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-2 text-start text-sm"
+                    className="flex min-h-12 w-full items-center justify-between gap-2 text-start text-sm"
                     aria-expanded={openResult === r.id}
                     onClick={() => setOpenResult(openResult === r.id ? null : r.id)}
                   >
@@ -780,7 +678,7 @@ export default function StudentHome() {
                     <span className="shrink-0 font-bold text-text">
                       <bdi dir="ltr">
                         {r.marks} / {r.total_marks}
-                        {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                        {r.percentage !== null ? ` · ${formatPercent(r.percentage / 100, lang)}` : ''}
                       </bdi>
                     </span>
                   </button>
@@ -788,7 +686,7 @@ export default function StudentHome() {
                     <p className="mt-1 text-xs text-muted">
                       {r.exam_date ? `${formatDate(r.exam_date, lang)} · ` : ''}
                       {t.averageLabel}:{' '}
-                      <bdi dir="ltr">{r.percentage !== null ? `${r.percentage}%` : '—'}</bdi>
+                      <bdi dir="ltr">{formatPercent(r.percentage === null ? null : r.percentage / 100, lang)}</bdi>
                       {' · '}
                       {r.marks} / {r.total_marks}
                     </p>
@@ -915,7 +813,7 @@ export default function StudentHome() {
                   <p className="font-bold text-text">{task.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {task.group_name ?? t.general}
-                    {task.time_limit_minutes ? ` · ${task.time_limit_minutes} min` : ''}
+                    {task.time_limit_minutes ? ` · ${task.time_limit_minutes} ${t.minutesUnit}` : ''}
                   </p>
                   {task.instructions && (
                     <p className="mt-2 text-sm text-text">{task.instructions}</p>
@@ -935,7 +833,7 @@ export default function StudentHome() {
                           }
                         />
                       </Field>
-                      <Button disabled={submitBusy} onClick={() => void submitSpeakingAnswer(task)}>
+                      <Button disabled={submitBusy} onClick={() => submitSpeakingAnswer(task)}>
                         {t.submitSpeaking}
                       </Button>
                     </div>
@@ -1025,7 +923,7 @@ export default function StudentHome() {
                       <p className="mt-1.5 text-xs text-muted">
                         {m.group_name ?? t.general}
                         {m.file_size_bytes !== null && m.file_size_bytes > 0
-                          ? ` · ${(m.file_size_bytes / 1024 / 1024).toFixed(1)} MB`
+                          ? ` · ${formatFileSize(m.file_size_bytes, lang)}`
                           : ''}
                       </p>
                       <span className="mt-4 inline-flex min-h-12 items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
@@ -1106,7 +1004,7 @@ export default function StudentHome() {
                       className="mt-3"
                       onSubmit={(e) => {
                         e.preventDefault()
-                        void submitHomework(hw)
+                        submitHomework(hw)
                       }}
                     >
                       <Field label={t.answerLabel}>
@@ -1137,7 +1035,7 @@ export default function StudentHome() {
           <Wallet className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myFees}</h2>
           <span className="ms-auto rounded-full bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300">
-            {t.totalBalance}: {formatEgp(feesBalance, lang)}
+            {t.totalBalance}: {formatMoney(feesBalance, lang)}
           </span>
         </div>
         {fees.length === 0 ? (
@@ -1147,8 +1045,8 @@ export default function StudentHome() {
             {feesTotal > 0 && (
               <div className="mb-4">
                 <div className="flex justify-between text-xs font-medium text-muted">
-                  <span>{t.paidBare} {formatEgp(feesTotal - feesBalance, lang)}</span>
-                  <span>{t.total} {formatEgp(feesTotal, lang)}</span>
+                  <span>{t.paidBare} {formatMoney(feesTotal - feesBalance, lang)}</span>
+                  <span>{t.total} {formatMoney(feesTotal, lang)}</span>
                 </div>
                 <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-surface-muted">
                   <div
@@ -1166,7 +1064,7 @@ export default function StudentHome() {
                     {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                   </span>
                   <span className="font-bold text-text">
-                    {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
+                    {formatMoney(f.amount, lang)} · {t.paidBare} {formatMoney(f.paid, lang)} · {t.remainingBare} {formatMoney(f.balance, lang)}
                   </span>
                   {f.status !== 'paid' && (
                     <Button
@@ -1186,14 +1084,14 @@ export default function StudentHome() {
                   {t.howToPayTitle}
                 </p>
                 <p className="mt-1 text-sm text-muted">
-                  {fmt(t.howToPayBodyStudent, { amount: formatEgp(feesBalance, lang) })}
+                  {fmt(t.howToPayBodyStudent, { amount: formatMoney(feesBalance, lang) })}
                 </p>
                 {payWa && (
                   <a
                     href={payWa}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-3 inline-flex items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                    className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
                   >
                     {t.payViaWhatsappStudent}
                   </a>
@@ -1218,7 +1116,7 @@ export default function StudentHome() {
                         {paymentMethodLabel(t, p.method)} · {formatDate(p.received_at, lang)}
                       </span>
                       <span className="font-bold text-emerald-400">
-                        <bdi>{formatEgp(p.amount, lang)}</bdi>
+                        <bdi>{formatMoney(p.amount, lang)}</bdi>
                       </span>
                     </li>
                   ))}
@@ -1235,7 +1133,7 @@ export default function StudentHome() {
           <CalendarCheck className="h-5 w-5 text-emerald-400" />
           <h2 className="text-lg font-extrabold text-text">{t.myAttendanceTitle}</h2>
           <span className="ms-auto rounded-full bg-surface-muted px-3 py-1.5 text-xs font-semibold text-muted">
-            {t.attendanceLabel} {pct(attendanceRate)}
+            {t.attendanceLabel} {pct(attendanceRate, lang)}
           </span>
         </div>
         {records.length === 0 ? (
