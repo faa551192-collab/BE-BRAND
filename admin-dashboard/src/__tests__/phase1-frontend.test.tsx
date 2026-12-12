@@ -67,7 +67,7 @@ describe('neutral login (live-evaluation fix)', () => {
     // Forgot + language are real tap targets.
     for (const name of [/نسيت كلمة المرور|Forgot/, /English|العربية/]) {
       const btn = screen.getByRole('button', { name })
-      expect(btn.className).toContain('min-h-11')
+      expect(btn.className).toContain('min-h-12')
     }
     // Submit is a 48px primary action.
     const submit = container.querySelector('button[type="submit"]')
