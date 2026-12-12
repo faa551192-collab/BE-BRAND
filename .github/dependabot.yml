@@ -1,15 +1,37 @@
-# Dependabot: weekly dependency update PRs (security gate, Worker D).
+# Dependabot: weekly dependency update PRs (security gate; grouped
+# in the gap-audit wave so one PR per ecosystem covers minor/patch
+# bumps — ungrouped Dependabot would open a PR per package and burn
+# the free GitHub Actions minutes CI depends on. Major bumps still
+# arrive as individual PRs for deliberate review.)
 version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/backend"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "backend"]
+    groups:
+      python-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: "npm"
     directory: "/admin-dashboard"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "frontend"]
+    groups:
+      npm-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "ci"]
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
