@@ -13,14 +13,14 @@
  * carries ephemeral: true; the UI never promises otherwise.
  */
 import { useState, type FormEvent } from 'react'
-import { ImagePlus, Lightbulb } from 'lucide-react'
+import { Lightbulb } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '../lib/api'
+import { api, uploadWithProgress } from '../lib/api'
 import {
   UnsupportedImageError,
   resizeImageFile,
 } from '../lib/imageUpload'
-import { useLang } from '../lib/i18n'
+import { useLang, type TranslationKey } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 import {
   THEME_PRESETS,
@@ -37,6 +37,8 @@ import {
   Input,
   Select,
 } from '../components/ui'
+import { UploadField } from './UploadField'
+import { cn } from '../lib/utils'
 
 const LINK_KEYS = [
   'whatsapp',
@@ -49,7 +51,7 @@ const LINK_KEYS = [
 
 type LinkKey = (typeof LINK_KEYS)[number]
 
-const LINK_LABEL: Record<LinkKey, string> = {
+const LINK_LABEL: Record<LinkKey, TranslationKey> = {
   whatsapp: 'orgLinkWhatsapp',
   facebook: 'orgLinkFacebook',
   youtube: 'orgLinkYoutube',
@@ -135,9 +137,8 @@ function PhoneImageField({
   preview,
   previewAlt,
   placeholder,
-  uploading,
-  uploadingLabel,
-  onFile,
+  onUpload,
+  formatUploadError,
   urlValue,
   onUrlChange,
   urlLabel,
@@ -150,9 +151,8 @@ function PhoneImageField({
   preview: string | null
   previewAlt: string
   placeholder: string
-  uploading: boolean
-  uploadingLabel: string
-  onFile: (file: File) => void
+  onUpload: (file: File, onProgress: (pct: number) => void) => Promise<void>
+  formatUploadError: (err: unknown) => string
   urlValue: string
   onUrlChange: (value: string) => void
   urlLabel: string
@@ -162,10 +162,9 @@ function PhoneImageField({
   widePreview?: boolean
 }) {
   const [urlOpen, setUrlOpen] = useState(!!urlValue)
-  const inputId = `phone-image-${label}`
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-start gap-4">
         {preview ? (
           <img
             key={preview}
@@ -189,26 +188,14 @@ function PhoneImageField({
             {placeholder}
           </span>
         )}
-        <label
-          htmlFor={inputId}
-          className={`inline-flex min-h-[52px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-base font-bold text-white hover:bg-accent-strong sm:flex-none ${
-            uploading ? 'pointer-events-none opacity-50' : ''
-          }`}
-        >
-          <ImagePlus className="h-5 w-5 shrink-0" />
-          {uploading ? uploadingLabel : label}
-        </label>
-        <input
-          id={inputId}
-          type="file"
+        <UploadField
+          label={label}
           accept="image/*"
-          disabled={uploading}
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) onFile(f)
-            e.target.value = ''
-          }}
+          hideDone
+          className="min-w-56 flex-1"
+          prepare={(f) => resizeImageFile(f, 512)}
+          formatError={formatUploadError}
+          onUpload={onUpload}
         />
       </div>
       {note && <p className="mt-2 text-xs text-muted">{note}</p>}
@@ -262,9 +249,6 @@ export default function OrgIdentityForm({
     org.landing_public ?? true,
   )
   const [brandOrg, setBrandOrg] = useState(org.is_brand_org ?? false)
-  const [uploadingKind, setUploadingKind] = useState<
-    'logo' | 'signature' | null
-  >(null)
   // The public endpoints for images just uploaded in this form
   // (the parent org row reloads only on save).
   const [uploadedLogo, setUploadedLogo] = useState<string | null>(null)
@@ -298,50 +282,47 @@ export default function OrgIdentityForm({
     setAccent(THEME_PRESETS[id].accent)
   }
 
-  const uploadImage = async (kind: 'logo' | 'signature', file: File) => {
-    setUploadingKind(kind)
+  const formatUploadError = (err: unknown): string =>
+    err instanceof UnsupportedImageError
+      ? t.imageUnsupported
+      : err instanceof Error
+        ? err.message
+        : t.unknownError
+
+  // The file arrives already shrunk on the phone (UploadField's
+  // prepare = resizeImageFile, so a normal gallery photo passes
+  // the server's 2 MB cap; HEIC gets plain Arabic guidance).
+  // Throws on failure: UploadField keeps the file and offers
+  // retry in place instead of a form-level error only.
+  const uploadImage = async (
+    kind: 'logo' | 'signature',
+    file: File,
+    onProgress: (pct: number) => void,
+  ) => {
     setError(null)
-    try {
-      // Shrink on the phone first so a normal gallery photo
-      // passes the server's 2 MB cap; HEIC gets plain guidance.
-      const ready = await resizeImageFile(file, 512)
-      const form = new FormData()
-      form.append('file', ready)
-      const res = await api<{
-        logo_url: string | null
-        signature_url: string | null
-        ephemeral: boolean
-      }>(`/organizations/${org.id}/${kind}`, {
-        method: 'POST',
-        formData: form,
-      })
-      const url = kind === 'logo' ? res.logo_url : res.signature_url
-      if (url) {
-        // Cache-bust the preview only: a re-upload reuses the
-        // same public URL, and the browser would show the old one.
-        const busted = `${url}?v=${Date.now()}`
-        if (kind === 'logo') {
-          setUploadedLogo(busted)
-          setLogoUrl('')
-        } else {
-          setUploadedSignature(busted)
-          setSignatureUrl('')
-        }
+    const form = new FormData()
+    form.append('file', file)
+    const res = await uploadWithProgress<{
+      logo_url: string | null
+      signature_url: string | null
+      ephemeral: boolean
+    }>(`/organizations/${org.id}/${kind}`, form, { onProgress })
+    const url = kind === 'logo' ? res.logo_url : res.signature_url
+    if (url) {
+      // Cache-bust the preview only: a re-upload reuses the
+      // same public URL, and the browser would show the old one.
+      const busted = `${url}?v=${Date.now()}`
+      if (kind === 'logo') {
+        setUploadedLogo(busted)
+        setLogoUrl('')
+      } else {
+        setUploadedSignature(busted)
+        setSignatureUrl('')
       }
-      toast.success(
-        kind === 'logo' ? t.orgLogoUploaded : t.orgSignatureUploaded,
-      )
-    } catch (err) {
-      setError(
-        err instanceof UnsupportedImageError
-          ? t.imageUnsupported
-          : err instanceof Error
-            ? err.message
-            : t.unknownError,
-      )
-    } finally {
-      setUploadingKind(null)
     }
+    toast.success(
+      kind === 'logo' ? t.orgLogoUploaded : t.orgSignatureUploaded,
+    )
   }
 
   const save = async (e: FormEvent) => {
@@ -407,9 +388,8 @@ export default function OrgIdentityForm({
           preview={previewLogo}
           previewAlt={org.name}
           placeholder={org.name.trim().charAt(0) || 'B'}
-          uploading={uploadingKind === 'logo'}
-          uploadingLabel={t.imageUploading}
-          onFile={(f) => void uploadImage('logo', f)}
+          onUpload={(f, pct) => uploadImage('logo', f, pct)}
+          formatUploadError={formatUploadError}
           urlValue={logoUrl}
           onUrlChange={setLogoUrl}
           urlLabel={t.orgLogoUrl}
@@ -525,11 +505,13 @@ export default function OrgIdentityForm({
               return (
                 <label
                   key={value}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
+                  className={cn(
+                    'flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm',
                     loginTheme === value
                       ? 'border-accent bg-surface-muted font-bold text-text'
-                      : 'border-border text-muted'
-                  } ${disabled ? 'opacity-50' : ''}`}
+                      : 'border-border text-muted',
+                    disabled && 'opacity-50',
+                  )}
                 >
                   <input
                     type="radio"
@@ -571,9 +553,8 @@ export default function OrgIdentityForm({
             previewAlt={t.orgSignatureName}
             placeholder="✎"
             widePreview
-            uploading={uploadingKind === 'signature'}
-            uploadingLabel={t.imageUploading}
-            onFile={(f) => void uploadImage('signature', f)}
+            onUpload={(f, pct) => uploadImage('signature', f, pct)}
+            formatUploadError={formatUploadError}
             urlValue={signatureUrl}
             onUrlChange={setSignatureUrl}
             urlLabel={t.orgSignatureUrl}
@@ -600,7 +581,7 @@ export default function OrgIdentityForm({
           <p className="mb-3 text-xs text-muted">{t.orgPublicLinksHint}</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {LINK_KEYS.map((key) => (
-              <Field key={key} label={t[LINK_LABEL[key]] ?? key}>
+              <Field key={key} label={t[LINK_LABEL[key]]}>
                 <Input
                   value={links[key] ?? ''}
                   onChange={(e) =>
@@ -661,7 +642,7 @@ export default function OrgIdentityForm({
 
         {error && <ErrorBox message={error} />}
         <Button type="submit" disabled={saving}>
-          {saving ? t.saving ?? t.save : t.save}
+          {saving ? t.saving : t.save}
         </Button>
       </form>
     </Card>
