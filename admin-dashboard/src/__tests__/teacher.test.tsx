@@ -375,7 +375,7 @@ describe('attendance deep link', () => {
     await user.click(screen.getByRole('link', { name: /تسجيل الحضور/ }))
     // The record form opens with group g2 selected and its students listed.
     await waitFor(() => {
-      expect(screen.getByDisplayValue('مجموعة ب · prep2')).toBeInTheDocument()
+      expect(screen.getByDisplayValue('مجموعة ب · تانية إعدادي')).toBeInTheDocument()
     })
     expect(await screen.findByText('سارة علي')).toBeInTheDocument()
   })
