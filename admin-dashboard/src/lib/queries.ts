@@ -89,24 +89,6 @@ export function useStudents(
   })
 }
 
-export interface DashboardData {
-  students: Page<Student>
-  arrears: Arrears | null
-  fees: Page<Fee> | null
-  subscription: Subscription | null
-  /** Phase 21B: the Teacher Hub payload reused for the owner/admin
-   *  dashboard (business, today's sessions, alerts, pending
-   *  homework, week summary). Null when the caller may not see it
-   *  (students/parents get 403 on the hub). */
-  hub: TeacherHub | null
-  /** Phase 21B: 4-week attendance + income chart + top students.
-   *  Null for callers without finance access. */
-  weeklyTrend: WeeklyTrend | null
-  /** Phase 21B: groups with no video, students with no fee,
-   *  ungraded exams. Null for callers without finance access. */
-  attention: AttentionItems | null
-}
-
 /**
  * Phase 21B: the dashboard renders straight from these payloads, so
  * a malformed one (wrong shape, missing arrays) must degrade to
@@ -144,49 +126,80 @@ function isAttention(v: unknown): v is AttentionItems {
   )
 }
 
-/** The dashboard's parallel calls, now one cached query. */
-export function useDashboard(orgId: string | undefined) {
+/**
+ * Dashboard slice (Dec 12): per-resource hooks instead of one
+ * Promise.all monolith — a failing section shows its own
+ * error/empty state and never blanks the rest of the page
+ * (same pattern as the Calendar slice). Optional sections
+ * (finance/hub/reports 403 for some roles) degrade to null.
+ */
+export function useDashboardStudents(orgId: string | undefined) {
   return useQuery({
-    queryKey: ['dashboard', orgId],
-    queryFn: async (): Promise<DashboardData> => {
-      const [students, arrears, fees, subscription, hub, weeklyTrend, attention] =
-        await Promise.all([
-          api<Page<Student>>(
-            `/students${qs({ organization_id: orgId, per_page: 5 })}`,
-          ),
-          // Finance is OWNER/ADMIN only; a teacher sees 403 — empty, not error.
-          api<Arrears>(
-            `/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`,
-          ).catch(() => null),
-          api<Page<Fee>>(
-            `/fees${qs({ organization_id: orgId, per_page: 5 })}`,
-          ).catch(() => null),
-          // Phase 14: subscription banner (OWNER/ADMIN only; 403 → absent).
-          api<Subscription>(`/organizations/${orgId}/subscription`).catch(
-            () => null,
-          ),
-          // Phase 21B: reuse the Teacher Hub instead of duplicating
-          // its business/sessions/alerts/homework logic here.
-          // The hub 403s for students/parents — absent, not error.
-          // A malformed payload degrades to null (see isHub).
-          orgId
-            ? getHub(orgId)
-                .then((h) => (isHub(h) ? h : null))
-                .catch(() => null)
-            : Promise.resolve(null),
-          api<WeeklyTrend>(
-            `/reports/weekly-trend${qs({ organization_id: orgId })}`,
-          )
-            .then((w) => (isWeeklyTrend(w) ? w : null))
-            .catch(() => null),
-          api<AttentionItems>(
-            `/reports/attention${qs({ organization_id: orgId })}`,
-          )
-            .then((a) => (isAttention(a) ? a : null))
-            .catch(() => null),
-        ])
-      return { students, arrears, fees, subscription, hub, weeklyTrend, attention }
-    },
+    queryKey: ['dashboard', orgId, 'students'],
+    queryFn: () =>
+      api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 5 })}`),
+    enabled: !!orgId,
+  })
+}
+
+export function useDashboardArrears(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'arrears'],
+    queryFn: () =>
+      api<Arrears>(`/finance/arrears${qs({ organization_id: orgId, per_page: 1 })}`).catch(
+        () => null,
+      ),
+    enabled: !!orgId,
+  })
+}
+
+export function useDashboardFees(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'fees'],
+    queryFn: () =>
+      api<Page<Fee>>(`/fees${qs({ organization_id: orgId, per_page: 5 })}`).catch(() => null),
+    enabled: !!orgId,
+  })
+}
+
+export function useDashboardSubscription(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'subscription'],
+    queryFn: () =>
+      api<Subscription>(`/organizations/${orgId}/subscription`).catch(() => null),
+    enabled: !!orgId,
+  })
+}
+
+export function useTeacherHub(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'hub'],
+    queryFn: () =>
+      getHub(orgId as string)
+        .then((h) => (isHub(h) ? h : null))
+        .catch(() => null),
+    enabled: !!orgId,
+  })
+}
+
+export function useWeeklyTrend(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'weekly-trend'],
+    queryFn: () =>
+      api<WeeklyTrend>(`/reports/weekly-trend${qs({ organization_id: orgId })}`)
+        .then((w) => (isWeeklyTrend(w) ? w : null))
+        .catch(() => null),
+    enabled: !!orgId,
+  })
+}
+
+export function useAttentionItems(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['dashboard', orgId, 'attention'],
+    queryFn: () =>
+      api<AttentionItems>(`/reports/attention${qs({ organization_id: orgId })}`)
+        .then((a) => (isAttention(a) ? a : null))
+        .catch(() => null),
     enabled: !!orgId,
   })
 }
