@@ -449,26 +449,24 @@ async def test_webhook_enforces_each_orgs_own_price(
 
 @pytest.mark.asyncio
 async def test_pricing_rbac(client, session):
-    """OWNER/ADMIN can read and update their own org's prices.
-    TEACHER, ASSISTANT, STUDENT and PARENT cannot (403), and an
-    owner of another org cannot touch this org's prices (403)."""
+    """Dec 12 payment privacy: per-grade pricing is OWNER-only
+    (read and write). ADMIN/TEACHER/ASSISTANT/STUDENT/PARENT get
+    403, and an owner of another org cannot touch this org's
+    prices (403)."""
     ctx = await org_with_roles(session, client)
     org, org_b = ctx["org"], ctx["org_b"]
     tokens, tokens_b = ctx["tokens"], ctx["tokens_b"]
-    # Owner + admin: read and write work.
+    # Owner: read and write work.
     assert (await _get_pricing(client, tokens, org.id)).status_code == 200
-    assert (
-        await _get_pricing(client, tokens, org.id, role="ADMIN")
-    ).status_code == 200
     response = await client.patch(
         f"/api/v1/organizations/{org.id}/pricing",
         json={"price_prep2_piasters": 12000},
-        headers=auth_headers(tokens["ADMIN"]),
+        headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
     )
     assert response.status_code == 200, response.text
     assert response.json()["prices"]["prep2"]["override_piasters"] == 12000
-    # Every other role in the org: 403 on read and on write.
-    for role in ("TEACHER", "ASSISTANT", "STUDENT", "PARENT"):
+    # Every other role in the org (admin included): 403 read + write.
+    for role in ("ADMIN", "TEACHER", "ASSISTANT", "STUDENT", "PARENT"):
         assert (await _get_pricing(client, tokens, org.id, role=role)).status_code == 403
         response = await client.patch(
             f"/api/v1/organizations/{org.id}/pricing",
