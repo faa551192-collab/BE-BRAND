@@ -15,12 +15,13 @@
 import { useState, type FormEvent } from 'react'
 import { Lightbulb } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, uploadWithProgress } from '../lib/api'
+import { uploadWithProgress } from '../lib/api'
+import { useUpdateOrgIdentity } from '../lib/queries-admin'
 import {
   UnsupportedImageError,
   resizeImageFile,
 } from '../lib/imageUpload'
-import { useLang, type TranslationKey } from '../lib/i18n'
+import { apiErrorLabel, useLang, type TranslationKey } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 import {
   THEME_PRESETS,
@@ -73,6 +74,7 @@ function LoginThemePreview({
   primary: string
   logo: string | null
 }) {
+  const { t } = useLang()
   if (theme === 'lamp') {
     return (
       <div className="relative flex h-28 items-end justify-center overflow-hidden rounded-xl bg-[#0a0a0c]">
@@ -86,7 +88,7 @@ function LoginThemePreview({
         />
         <span className="mb-3 flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-xs text-zinc-200">
           <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
-          lamp
+          {t.orgLoginThemeLamp}
         </span>
       </div>
     )
@@ -97,7 +99,7 @@ function LoginThemePreview({
         <span className="text-2xl font-black tracking-tight text-white">
           BE BRAND<span className="text-[#e8112d]">.</span>
         </span>
-        <span className="mt-1 text-xs text-zinc-400">cinema login</span>
+        <span className="mt-1 text-xs text-zinc-400">{t.orgLoginThemeCinematic}</span>
       </div>
     )
   }
@@ -204,7 +206,7 @@ function PhoneImageField({
         open={urlOpen}
         onToggle={(e) => setUrlOpen((e.target as HTMLDetailsElement).open)}
       >
-        <summary className="cursor-pointer py-1 text-sm font-medium text-accent">
+        <summary className="flex min-h-12 cursor-pointer items-center text-sm font-medium text-accent">
           {orPasteLabel}
         </summary>
         <div className="mt-2">
@@ -234,6 +236,7 @@ export default function OrgIdentityForm({
   onSaved: () => void
 }) {
   const { t } = useLang()
+  const saveIdentityM = useUpdateOrgIdentity()
   const [logoUrl, setLogoUrl] = useState(org.logo_url ?? '')
   const [primary, setPrimary] = useState(org.primary_color ?? '#e8112d')
   const [accent, setAccent] = useState(org.accent_color ?? '#0a0a0c')
@@ -335,8 +338,10 @@ export default function OrgIdentityForm({
         const v = (links[key] ?? '').trim()
         if (v) cleanedLinks[key] = v
       }
-      await api(`/organizations/${org.id}/identity`, {
-        method: 'PATCH',
+      // The mutation invalidates the org + platform queries;
+      // onSaved still lets the Organizations page react.
+      await saveIdentityM.mutateAsync({
+        orgId: org.id,
         body: {
           logo_url: logoUrl.trim() || null,
           primary_color: primary,
@@ -354,7 +359,7 @@ export default function OrgIdentityForm({
       toast.success(t.orgIdentitySaved)
       onSaved()
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setSaving(false)
     }
@@ -438,7 +443,7 @@ export default function OrgIdentityForm({
                     setPrimary(e.target.value)
                     setPreset('custom')
                   }}
-                  className="h-10 w-12 cursor-pointer rounded border border-border bg-surface"
+                  className="h-12 w-12 shrink-0 cursor-pointer rounded-xl border border-border bg-surface"
                   aria-label={t.orgPrimaryColor}
                 />
                 <Input
@@ -461,7 +466,7 @@ export default function OrgIdentityForm({
                     setAccent(e.target.value)
                     setPreset('custom')
                   }}
-                  className="h-10 w-12 cursor-pointer rounded border border-border bg-surface"
+                  className="h-12 w-12 shrink-0 cursor-pointer rounded-xl border border-border bg-surface"
                   aria-label={t.orgAccentColor}
                 />
                 <Input
@@ -538,7 +543,7 @@ export default function OrgIdentityForm({
               href={`/login?org=${org.slug}`}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-block text-sm font-medium text-accent underline"
+              className="mt-2 inline-flex min-h-12 items-center text-sm font-medium text-accent underline"
             >
               {t.orgLoginThemePreview} ↗
             </a>
@@ -618,7 +623,7 @@ export default function OrgIdentityForm({
 
         {/* Switches */}
         <div className="space-y-2">
-          <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+          <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm text-text">
             <input
               type="checkbox"
               checked={landingPublic}
@@ -628,7 +633,7 @@ export default function OrgIdentityForm({
             {t.orgLandingPublic}
           </label>
           {isSuperAdmin && (
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+            <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm text-text">
               <input
                 type="checkbox"
                 checked={brandOrg}
