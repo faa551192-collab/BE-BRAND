@@ -25,6 +25,7 @@ export const routeImporters = {
   calendar: () => import('../pages/Calendar'),
   smart: () => import('../pages/SmartTools'),
   profile: () => import('../pages/Profile'),
+  inviteRegister: () => import('../pages/InviteRegister'),
 } as const
 
 export type RouteChunkKey = keyof typeof routeImporters
