@@ -6,14 +6,11 @@ theme preset, public contact links, and a public landing page.
 "Be Brand" stays the company behind the scenes; the app icon stays
 Be Brand; a small "powered by Be Brand" line stays on public pages.
 
-HONEST CONSTRAINT — logos are files, and files live on the
-container's ephemeral disk: an uploaded logo VANISHES on redeploy
-(there is still no durable file storage — open decision, step 7).
-So the durable way to set a logo is ``logo_url``: the teacher
-pastes a hosted image link. The optional file upload below is
-stored visibly-ephemeral (``logo_upload_path``) and the UI says so
-next to the upload; the upload response also carries
-``ephemeral: true``. Nothing here pretends the upload persists.
+Uploaded logo/signature bytes live in Postgres (``stored_files``,
+gap-audit fix) and SURVIVE redeploys; the upload response carries
+``ephemeral: false``. A hosted ``logo_url`` link still wins when
+set. Files uploaded before the DB-storage change that were already
+wiped by a past redeploy are gone — re-upload once.
 
 Rules followed:
 - Money is integer piasters in storage; the public landing page
@@ -32,7 +29,6 @@ Rules followed:
 
 import re
 import uuid
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,7 +38,7 @@ from app.errors import ApiError
 from app.models import Group, Organization
 from app.organizations import _org_or_404, _require_manage_access
 from app.rls import set_org_context, set_platform_context
-from app.storage import storage
+from app.storage import delete_stored_file, get_stored_file, put_stored_file
 from app.subscriptions import GRADE_LEVELS, org_grade_price_piasters
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -87,6 +83,9 @@ IDENTITY_FIELDS = (
     "landing_public",
     "is_brand_org",
     "public_links",
+    # Dec 12: owner's Vodafone Cash number (owner-only write,
+    # never in the org/public payload — see app/vodafone_cash.py).
+    "vodafone_cash_number",
 )
 
 # Only a SUPER_ADMIN may touch these two: marking the brand org is
@@ -301,13 +300,13 @@ async def get_login_identity(session: AsyncSession, *, slug: str) -> dict:
 
 async def get_org_logo_file(
     session: AsyncSession, *, slug: str
-) -> tuple[Path, str]:
+) -> tuple[bytes, str]:
     return await _get_org_image_file(session, slug=slug, kind="logo")
 
 
 async def get_org_signature_file(
     session: AsyncSession, *, slug: str
-) -> tuple[Path, str]:
+) -> tuple[bytes, str]:
     return await _get_org_image_file(
         session, slug=slug, kind="signature"
     )
@@ -315,7 +314,7 @@ async def get_org_signature_file(
 
 async def _get_org_image_file(
     session: AsyncSession, *, slug: str, kind: str
-) -> tuple[Path, str]:
+) -> tuple[bytes, str]:
     """The uploaded logo/signature file for the public endpoint.
     404 when the org is unknown or has no uploaded file (a hosted
     *_url is served by its own host, never from here)."""
@@ -327,17 +326,20 @@ async def _get_org_image_file(
     )
     if org is None or not upload_path:
         raise ApiError(404, "not_found", "Organization not found.")
-    path = storage.resolve(upload_path)
-    if path is None:
-        raise ApiError(404, "not_found", "Image not found.")
-    ext = path.suffix.lower().lstrip(".")
+    ext = upload_path.rsplit(".", 1)[-1].lower() if "." in upload_path else ""
     media_type = {
         "jpg": "image/jpeg",
         "png": "image/png",
         "webp": "image/webp",
         "gif": "image/gif",
     }.get(ext, "application/octet-stream")
-    return path, media_type
+    found = await get_stored_file(
+        session, organization_id=org.id, storage_key=upload_path,
+        kind=kind, mime_type=media_type,
+    )
+    if found is None:
+        raise ApiError(404, "not_found", "Image not found.")
+    return found
 
 
 # --- authenticated writes ----------------------------------------------------
@@ -444,6 +446,33 @@ async def update_org_identity(
                 )
         elif key == "public_links":
             value = _validate_links(value)
+        elif key == "vodafone_cash_number":
+            # Owner-only (admin identity editors must not set or
+            # learn the owner's personal number); super admin may.
+            if not user.is_super_admin:
+                from app.tenancy import require_org_member
+
+                membership = await require_org_member(
+                    session, user.id, organization_id
+                )
+                if membership.role != "ORGANIZATION_OWNER":
+                    raise ApiError(
+                        403,
+                        "forbidden",
+                        "Only the organization owner can set the "
+                        "Vodafone Cash number.",
+                    )
+            from app.finance_privacy import normalize_egyptian_mobile
+
+            try:
+                value = normalize_egyptian_mobile(value)
+            except ValueError:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "vodafone_cash_number must be an Egyptian "
+                    "mobile number like 01012345678.",
+                )
         elif key in ("landing_public", "is_brand_org"):
             if value is not None and not isinstance(value, bool):
                 raise ApiError(
@@ -453,7 +482,14 @@ async def update_org_identity(
                 )
         old = getattr(org, key)
         if old != value:
-            changes[key] = {"old": old, "new": value}
+            if key == "vodafone_cash_number":
+                # Never audit-log the full personal number.
+                changes[key] = {
+                    "old": ("***" + old[-3:]) if old else None,
+                    "new": ("***" + value[-3:]) if value else None,
+                }
+            else:
+                changes[key] = {"old": old, "new": value}
         setattr(org, key, value)
     await log_audit(
         session,
@@ -487,13 +523,13 @@ async def _upload_org_image(
     mime_type: str,
     data: bytes,
 ) -> dict:
-    """POST /organizations/{id}/logo|signature — the OPTIONAL
-    ephemeral image upload (phone-first in the UI). Same writers
-    as the identity PATCH. Validated by MIME type AND magic bytes
-    (a renamed .exe is rejected); max 2 MB. Stored as
-    storage/org-<kind>s/<org_id>/<kind>.<ext> — ONE file per org
-    per kind, a re-upload replaces it. Returns ``ephemeral: true``
-    so the UI says plainly the file disappears on redeploy."""
+    """POST /organizations/{id}/logo|signature — the image upload
+    (phone-first in the UI). Same writers as the identity PATCH.
+    Validated by MIME type AND magic bytes (a renamed .exe is
+    rejected); max 2 MB. Bytes live in Postgres (stored_files)
+    under org-<kind>s/<org_id>/<kind>.<ext> — ONE file per org per
+    kind, a re-upload replaces it, and it survives redeploys.
+    Returns ``ephemeral: false``."""
     await _require_identity_access(session, user, organization_id)
     org = await _org_or_404(session, organization_id)
     if not user.is_super_admin:
@@ -531,7 +567,10 @@ async def _upload_org_image(
     path_field = f"{kind}_upload_path"
     old_path = getattr(org, path_field)
     new_relative = f"org-{kind}s/{organization_id}/{kind}.{ext}"
-    storage.save(new_relative, data)
+    await put_stored_file(
+        session, organization_id=org.id, kind=kind,
+        storage_key=new_relative, mime_type=mime, data=data,
+    )
     setattr(org, path_field, new_relative)
     await log_audit(
         session,
@@ -540,19 +579,21 @@ async def _upload_org_image(
         organization_id=org.id,
         target_type="organization",
         target_id=org.id,
-        details={"mime_type": mime, "ephemeral": True},
+        details={"mime_type": mime, "ephemeral": False},
     )
     await session.commit()
     await session.refresh(org)
     if old_path is not None and old_path != new_relative:
-        storage.delete(old_path)
+        await delete_stored_file(
+            session, organization_id=org.id, storage_key=old_path
+        )
+        await session.commit()
     return {
         f"{kind}_url": (
             effective_logo_url(org)
             if kind == "logo"
             else effective_signature_url(org)
         ),
-        # Honest flag: this file lives on ephemeral disk and
-        # disappears on redeploy. A hosted logo_url survives.
-        "ephemeral": True,
+        # Durable: bytes are in Postgres and survive redeploys.
+        "ephemeral": False,
     }
