@@ -395,9 +395,11 @@ describe('platform command center (Phase 22A)', () => {
     await screen.findByText('إحصائيات المنصة')
 
     // Money: MRR 36000 piasters = 360 EGP; conversion 100%.
+    // Unified formatPercent (Intl ar-EG) renders whole percents
+    // with bidi marks around the % sign: '100\u200e%\u200e'.
     expect(screen.getAllByText('الدخل الشهري المتكرر').length).toBeGreaterThan(0)
     expect(screen.getAllByText('360 ج.م').length).toBeGreaterThan(0)
-    expect(screen.getByText('100.0%')).toBeInTheDocument()
+    expect(screen.getByText('100\u200e%\u200e')).toBeInTheDocument()
     // Top payers (assert presence, not uniqueness).
     expect(screen.getAllByText('مركز الأمل').length).toBeGreaterThan(0)
 
