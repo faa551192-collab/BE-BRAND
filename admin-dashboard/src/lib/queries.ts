@@ -12,13 +12,32 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qs } from './api'
 import { getHub, type TeacherHub } from './teacherHub'
+import {
+  getLeaderboard,
+  getLeaderboardSettings,
+  listDrafts,
+  listSpeakingTasks,
+} from './phase21c'
+import { fetchCalendar, fetchTodayDigest } from './phase23a'
 import type {
   Arrears,
   AttentionItems,
   Branch,
+  CollectionHistory,
+  Enrollment,
+  Exam,
+  ExamResult,
   Fee,
+  GradeSummaryRow,
+  Group,
+  GroupSummary,
+  Homework,
+  HomeworkSubmission,
+  LearningMaterial,
+  MonthlySummary,
   NotificationItem,
   Page,
+  Payment,
   Student,
   Subscription,
   WeeklyTrend,
@@ -243,4 +262,273 @@ export function useInvalidateStudents() {
   const queryClient = useQueryClient()
   return (orgId: string | undefined) =>
     queryClient.invalidateQueries({ queryKey: ['students', orgId] })
+}
+
+/**
+ * Resource hooks (internals wave I3) — every main resource now has
+ * a cached React Query hook so pages stop hand-rolling
+ * useEffect+setLoading+setError+refetch per list. Endpoints/params
+ * mirror exactly what the pages call today (verified against
+ * Exams/Finance/Groups/Lessons/Homework/Revision/Calendar), so
+ * adoption is a drop-in: replace the load callback + effect with
+ * the hook, and invalidate the resource key after a mutation.
+ *
+ * Keys are centralised in `queryKeys`; invalidation helpers take
+ * the org id (the tenant scope every key carries).
+ */
+export const queryKeys = {
+  groups: (orgId: string | undefined) => ['groups', orgId] as const,
+  exams: (orgId: string | undefined) => ['exams', orgId] as const,
+  fees: (orgId: string | undefined) => ['fees', orgId] as const,
+  finance: (orgId: string | undefined) => ['finance', orgId] as const,
+  lessons: (orgId: string | undefined) => ['lessons', orgId] as const,
+  homework: (orgId: string | undefined) => ['homework', orgId] as const,
+  revision: (orgId: string | undefined) => ['revision', orgId] as const,
+  calendar: (orgId: string | undefined) => ['calendar', orgId] as const,
+}
+
+/** Invalidate one resource family after a create/update/delete. */
+export function useInvalidateResource() {
+  const queryClient = useQueryClient()
+  return (resource: keyof typeof queryKeys, orgId: string | undefined) =>
+    queryClient.invalidateQueries({ queryKey: queryKeys[resource](orgId) })
+}
+
+export interface ListParams {
+  page?: number
+  per_page?: number
+  group_id?: string
+  branch_id?: string
+  status?: string
+}
+
+function listQuery<T>(
+  orgId: string | undefined,
+  resource: keyof typeof queryKeys,
+  path: string,
+  params: ListParams,
+) {
+  return {
+    queryKey: [...queryKeys[resource](orgId), path, params],
+    queryFn: () =>
+      api<Page<T>>(
+        `${path}${qs({ organization_id: orgId, per_page: 20, ...params })}`,
+      ),
+    enabled: !!orgId,
+  }
+}
+
+// --- Groups ---------------------------------------------------------------
+
+export function useGroups(orgId: string | undefined, params: ListParams = {}) {
+  return useQuery(listQuery<Group>(orgId, 'groups', '/groups', params))
+}
+
+export function useGroupEnrollments(
+  orgId: string | undefined,
+  groupId: string | undefined,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.groups(orgId), 'enrollments', groupId],
+    queryFn: () =>
+      api<Enrollment[]>(
+        `/groups/${groupId}/enrollments${qs({ organization_id: orgId })}`,
+      ),
+    enabled: !!orgId && !!groupId,
+  })
+}
+
+export function useGroupSummary(
+  orgId: string | undefined,
+  groupId: string | undefined,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.groups(orgId), 'summary', groupId],
+    queryFn: () =>
+      api<GroupSummary>(
+        `/groups/${groupId}/summary${qs({ organization_id: orgId })}`,
+      ),
+    enabled: !!orgId && !!groupId,
+  })
+}
+
+// --- Exams ----------------------------------------------------------------
+
+export function useExams(orgId: string | undefined, params: ListParams = {}) {
+  return useQuery(listQuery<Exam>(orgId, 'exams', '/exams', params))
+}
+
+export function useGradeSummary(
+  orgId: string | undefined,
+  params: ListParams = {},
+) {
+  return useQuery(
+    listQuery<GradeSummaryRow>(orgId, 'exams', '/exams/summary', params),
+  )
+}
+
+export function useExamResults(
+  orgId: string | undefined,
+  examId: string | undefined,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.exams(orgId), 'results', examId],
+    queryFn: () =>
+      api<Page<ExamResult>>(
+        `/exams/${examId}/results${qs({ organization_id: orgId, per_page: 100 })}`,
+      ),
+    enabled: !!orgId && !!examId,
+  })
+}
+
+// --- Finance --------------------------------------------------------------
+
+export function useFees(orgId: string | undefined, params: ListParams = {}) {
+  return useQuery(listQuery<Fee>(orgId, 'fees', '/fees', params))
+}
+
+export function useFeePayments(
+  orgId: string | undefined,
+  feeId: string | undefined,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.fees(orgId), 'payments', feeId],
+    queryFn: () =>
+      api<Page<Payment>>(
+        `/fees/${feeId}/payments${qs({ organization_id: orgId, per_page: 50 })}`,
+      ),
+    enabled: !!orgId && !!feeId,
+  })
+}
+
+export function useArrears(orgId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.finance(orgId), 'arrears'],
+    queryFn: () =>
+      api<Arrears>(
+        `/finance/arrears${qs({ organization_id: orgId, per_page: 20 })}`,
+      ),
+    enabled: !!orgId,
+  })
+}
+
+export function useCollectionHistory(
+  orgId: string | undefined,
+  params: ListParams = {},
+) {
+  return useQuery({
+    queryKey: [...queryKeys.finance(orgId), 'collection-history', params],
+    queryFn: () =>
+      api<CollectionHistory>(
+        `/finance/collection-history${qs({ organization_id: orgId, per_page: 20, ...params })}`,
+      ),
+    enabled: !!orgId,
+  })
+}
+
+export function useMonthlySummary(
+  orgId: string | undefined,
+  year: number,
+  month: number,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.finance(orgId), 'monthly-summary', year, month],
+    queryFn: () =>
+      api<MonthlySummary>(
+        `/finance/monthly-summary${qs({ organization_id: orgId, year, month })}`,
+      ),
+    enabled: !!orgId,
+  })
+}
+
+// --- Lessons / homework -----------------------------------------------------
+
+export function useLessons(orgId: string | undefined, params: ListParams = {}) {
+  return useQuery(
+    listQuery<LearningMaterial>(orgId, 'lessons', '/learning-materials', params),
+  )
+}
+
+export function useHomework(
+  orgId: string | undefined,
+  params: ListParams = {},
+) {
+  return useQuery(listQuery<Homework>(orgId, 'homework', '/homework', params))
+}
+
+export function useHomeworkSubmissions(
+  orgId: string | undefined,
+  homeworkId: string | undefined,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.homework(orgId), 'submissions', homeworkId],
+    queryFn: () =>
+      api<Page<HomeworkSubmission>>(
+        `/homework/${homeworkId}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
+      ),
+    enabled: !!orgId && !!homeworkId,
+  })
+}
+
+// --- Revision ---------------------------------------------------------------
+
+export function useRevisionDrafts(
+  orgId: string | undefined,
+  groupId?: string,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.revision(orgId), 'drafts', groupId ?? null],
+    queryFn: () => listDrafts(orgId as string, groupId),
+    enabled: !!orgId,
+  })
+}
+
+export function useSpeakingTasks(
+  orgId: string | undefined,
+  groupId?: string,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.revision(orgId), 'speaking-tasks', groupId ?? null],
+    queryFn: () =>
+      listSpeakingTasks(orgId as string, { group_id: groupId }),
+    enabled: !!orgId,
+  })
+}
+
+export function useLeaderboard(orgId: string | undefined, groupId?: string) {
+  return useQuery({
+    queryKey: [...queryKeys.revision(orgId), 'leaderboard', groupId ?? null],
+    queryFn: () => getLeaderboard(orgId as string, { group_id: groupId }),
+    enabled: !!orgId,
+  })
+}
+
+export function useLeaderboardSettings(orgId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.revision(orgId), 'leaderboard-settings'],
+    queryFn: () => getLeaderboardSettings(orgId as string),
+    enabled: !!orgId,
+  })
+}
+
+// --- Calendar ---------------------------------------------------------------
+
+export function useCalendarMonth(
+  orgId: string | undefined,
+  year: number,
+  month: number,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.calendar(orgId), year, month],
+    queryFn: () => fetchCalendar(orgId as string, year, month),
+    enabled: !!orgId,
+  })
+}
+
+export function useTodayDigest(orgId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.calendar(orgId), 'today'],
+    queryFn: () => fetchTodayDigest(orgId as string),
+    enabled: !!orgId,
+  })
 }
