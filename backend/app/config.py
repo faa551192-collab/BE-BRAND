@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     video_max_duration_seconds: int = 3600
     # Phase 20C: largest single homework file upload (photo/PDF).
     # 10 MB covers a phone photo of handwritten homework and a
-    # multi-page PDF without letting the ephemeral disk fill up.
+    # multi-page PDF without letting the database fill up (bytes
+    # live in Postgres stored_files since the gap-audit fix).
     homework_max_upload_bytes: int = 10 * 1024 * 1024
     # Longest one ffmpeg call (probe or transcode) may run. A
     # transcode that outlives this is killed and the upload is
@@ -210,6 +211,12 @@ class Settings(BaseSettings):
     vapid_public_key: str | None = None
     vapid_private_key: str | None = None
     vapid_subject: str | None = None  # e.g. mailto:owner@example.com
+
+    # --- TOTP 2FA (gap-audit fix) ---
+    # Dedicated secret for encrypting stored TOTP secrets. Empty =
+    # derive from JWT_SECRET_KEY (rotating that then breaks stored
+    # TOTP secrets — set this in production to decouple them).
+    totp_encryption_secret: str | None = None
 
     @model_validator(mode="after")
     def _production_guard(self):
