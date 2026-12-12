@@ -1,24 +1,39 @@
 import {
+  cloneElement,
   forwardRef,
+  isValidElement,
+  useId,
   type ButtonHTMLAttributes,
   type CSSProperties,
   type InputHTMLAttributes,
+  type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
-import { useLang } from '../lib/i18n'
+import { cva, type VariantProps } from 'class-variance-authority'
+import {
+  feeStatusLabel,
+  gradeLabel,
+  paymentMethodLabel,
+  planNameLabel,
+  roleLabel,
+  subscriptionStatusLabel,
+  useLang,
+} from '../lib/i18n'
+import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import { cn } from '../lib/utils'
 
 /**
- * Shared UI (Phase H4): every class here uses design tokens
- * (bg-surface, text-text, border-border…) instead of raw slate hex
- * values, so the components render correctly in light and dark.
- * Phase 20B: each component also carries a `ui-*` marker class so the
- * Swiss Daylight spacing layer in index.css (scoped to
- * `.admin-daylight`) can give teacher/admin roomier controls without
- * touching the student cinema screens or the login page, which reuse
- * these same components.
+ * Shared UI primitives — ONE contract (internals wave, FRONTEND_PLAN
+ * I1/I2): every className goes through cn() (clsx + tailwind-merge)
+ * so a caller's class REPLACES the default instead of fighting it by
+ * CSS order (the white-on-white login bug), variants are declared
+ * with cva (class-variance-authority — the variant table is data,
+ * not hand-built string objects), Field owns label/required/hint/
+ * error, and raw backend enums render only through EnumLabel /
+ * StatusBadge. Touch targets are >=48px (min-h-12). Each component
+ * keeps its `ui-*` marker class for the index.css spacing layer.
  */
 export function Card({
   children,
@@ -31,10 +46,6 @@ export function Card({
 }) {
   return (
     <div
-      // cn() (tailwind-merge): a caller's bg-*/border-* must REPLACE
-      // the defaults, not fight them by CSS order — plain concat made
-      // the dark login card render white (bg-surface won) with a
-      // white heading on it.
       className={cn(
         'ui-card rounded-2xl border border-border bg-surface shadow-sm',
         className,
@@ -46,31 +57,44 @@ export function Card({
   )
 }
 
+const buttonVariants = cva(
+  'ui-button inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-6 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
+  {
+    variants: {
+      variant: {
+        primary: 'bg-accent text-white hover:bg-accent-strong',
+        secondary:
+          'border border-border bg-surface text-text hover:bg-surface-muted',
+        danger: 'bg-danger text-white hover:bg-danger-strong',
+        ghost: 'bg-transparent text-muted hover:bg-surface-muted',
+      },
+      size: {
+        default: '',
+        sm: 'px-3.5 py-2',
+        lg: 'min-h-14 px-6 py-3 text-base',
+      },
+    },
+    defaultVariants: { variant: 'primary', size: 'default' },
+  },
+)
+
+export type ButtonVariant = NonNullable<
+  VariantProps<typeof buttonVariants>['variant']
+>
+
 export function Button({
   children,
-  variant = 'primary',
+  variant,
+  size,
   className = '',
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'danger' | 'ghost' }) {
-  const styles = {
-    primary: 'bg-accent text-white hover:bg-accent-strong disabled:opacity-50',
-    secondary: 'bg-surface text-text border border-border hover:bg-surface-muted',
-    danger: 'bg-danger text-white hover:bg-danger-strong disabled:opacity-50',
-    ghost: 'bg-transparent text-muted hover:bg-surface-muted',
-  }[variant]
+}: ButtonHTMLAttributes<HTMLButtonElement> &
+  VariantProps<typeof buttonVariants>) {
   return (
     <button
-      // Phase H3: 44px minimum touch target (min-h-11) — a teacher
-      // tapping on a phone must hit the button first time, every time.
-      // Phase 17 Step 10: cn() (tailwind-merge) so a caller's
-      // className really overrides the variant — plain concat left
-      // BOTH bg-accent and the caller's bg-* in the list and the
-      // login button rendered the wrong accent instead of brand red.
-      className={cn(
-        'ui-button inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-6 transition active:scale-[0.98] disabled:cursor-not-allowed',
-        styles,
-        className,
-      )}
+      // No default type: existing forms rely on implicit submit;
+      // callers outside forms pass type="button" explicitly.
+      className={cn(buttonVariants({ variant, size }), className)}
       {...props}
     >
       {children}
@@ -78,12 +102,150 @@ export function Button({
   )
 }
 
+const badgeVariants = cva(
+  'inline-flex min-h-7 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold leading-5',
+  {
+    variants: {
+      tone: {
+        neutral: 'bg-surface-muted text-muted',
+        accent: 'bg-accent-soft text-accent-soft-text',
+        success: 'bg-success-soft text-success-soft-text',
+        warning: 'bg-warning-soft text-warning',
+        danger: 'bg-danger-soft text-danger',
+      },
+    },
+    defaultVariants: { tone: 'neutral' },
+  },
+)
+
+export type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>['tone']>
+
+export function Badge({
+  children,
+  tone,
+  className = '',
+}: {
+  children: ReactNode
+  className?: string
+} & VariantProps<typeof badgeVariants>) {
+  return <span className={cn(badgeVariants({ tone }), className)}>{children}</span>
+}
+
 /**
- * Input — forwardRef so react-hook-form's `register()` ref reaches the
- * real <input>. (Phase H4 fix: as a plain function component React 18
- * dropped the ref with "Function components cannot be given refs", so
- * the form's values were never tracked and a valid student create
- * always failed validation with "expected string, received undefined".)
+ * EnumLabel: the ONLY way a raw backend enum (prep3 / partial /
+ * STUDENT / starter / cash…) reaches the screen. Rendering a raw
+ * grade_level value leaks machine values into the Arabic UI — the
+ * grep-gate test fails on that pattern in components.
+ */
+export type EnumKind =
+  | 'grade'
+  | 'role'
+  | 'feeStatus'
+  | 'subscriptionStatus'
+  | 'plan'
+  | 'paymentMethod'
+  | 'attendance'
+  | 'draftStatus'
+
+export function enumLabelText(
+  t: ReturnType<typeof useLang>['t'],
+  kind: EnumKind,
+  value: string | null | undefined,
+): string {
+  switch (kind) {
+    case 'grade':
+      return gradeLabel(t, value)
+    case 'role':
+      return roleLabel(t, value)
+    case 'feeStatus':
+      return feeStatusLabel(t, value)
+    case 'subscriptionStatus':
+      return subscriptionStatusLabel(t, value)
+    case 'plan':
+      return planNameLabel(t, value)
+    case 'paymentMethod':
+      return paymentMethodLabel(t, value)
+    case 'attendance':
+      return value === 'present'
+        ? t.statusPresent
+        : value === 'absent'
+          ? t.statusAbsent
+          : value === 'late'
+            ? t.statusLate
+            : (value ?? '—')
+    case 'draftStatus':
+      return value === 'awaiting_generation'
+        ? t.draftStatusAwaiting
+        : value === 'ready'
+          ? t.draftStatusReady
+          : value === 'published'
+            ? t.draftStatusPublished
+            : value === 'draft'
+              ? t.draftStatusDraft
+              : (value ?? '—')
+  }
+}
+
+export function EnumLabel({
+  kind,
+  value,
+  className = '',
+}: {
+  kind: EnumKind
+  value: string | null | undefined
+  className?: string
+}) {
+  const { t } = useLang()
+  return <span className={className}>{enumLabelText(t, kind, value)}</span>
+}
+
+/** One status→tone map for every status chip in the app. Red is
+ *  reserved for danger/brand: paid green, partial amber, unpaid
+ *  red; present green, late amber, absent red. */
+const STATUS_TONES: Record<string, BadgeTone> = {
+  paid: 'success',
+  partial: 'warning',
+  unpaid: 'danger',
+  none: 'neutral',
+  present: 'success',
+  late: 'warning',
+  absent: 'danger',
+  active: 'success',
+  trial: 'accent',
+  past_due: 'warning',
+  suspended: 'danger',
+  cancelled: 'neutral',
+  published: 'success',
+  ready: 'accent',
+  awaiting_generation: 'warning',
+  draft: 'neutral',
+  submitted: 'accent',
+  graded: 'success',
+  pending: 'warning',
+}
+
+export function StatusBadge({
+  kind,
+  value,
+  className = '',
+}: {
+  kind: EnumKind
+  value: string | null | undefined
+  className?: string
+}) {
+  const { t } = useLang()
+  const tone = (value && STATUS_TONES[value]) || 'neutral'
+  return (
+    <Badge tone={tone} className={className}>
+      {enumLabelText(t, kind, value)}
+    </Badge>
+  )
+}
+
+/**
+ * Input — forwardRef so react-hook-form's `register()` ref reaches
+ * the real <input> (Phase H4: a plain function component dropped
+ * the ref and form values were never tracked).
  */
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   function Input(props, ref) {
@@ -92,7 +254,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         ref={ref}
         {...props}
         className={cn(
-          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20',
+          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20',
           props.className,
         )}
       />
@@ -107,7 +269,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
         ref={ref}
         {...props}
         className={cn(
-          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20',
+          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
           props.className,
         )}
       />
@@ -115,8 +277,6 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
   },
 )
 
-/** Phase 17 Step 7: multi-line text input (homework answers), same
- * styling as Input. */
 export const Textarea = forwardRef<
   HTMLTextAreaElement,
   TextareaHTMLAttributes<HTMLTextAreaElement>
@@ -126,18 +286,74 @@ export const Textarea = forwardRef<
       ref={ref}
       {...props}
       className={cn(
-        'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20',
+        'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
         props.className,
       )}
     />
   )
 })
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * Field: label + required mark + hint + error in ONE place (I1).
+ * The error is wired to the control with aria-describedby /
+ * aria-invalid so screen readers announce it and the border turns
+ * red. Errors render in place, under the field — never only a
+ * toast the teacher has to hunt for. The label wraps the control
+ * (implicit association, as before) unless the child is not a
+ * single element.
+ */
+export function Field({
+  label,
+  children,
+  required = false,
+  hint,
+  error,
+  className = '',
+}: {
+  label: string
+  children: ReactNode
+  required?: boolean
+  hint?: string
+  error?: string | null
+  className?: string
+}) {
+  const { t } = useLang()
+  const id = useId()
+  const hintId = hint ? `${id}-hint` : undefined
+  const errorId = error ? `${id}-error` : undefined
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined
+  const control = isValidElement(children)
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+        'aria-invalid': error ? true : undefined,
+        'aria-describedby': describedBy,
+        'aria-required': required || undefined,
+      })
+    : children
   return (
-    <label className="block">
-      <span className="ui-field-label mb-2 block text-sm font-semibold leading-6 text-text">{label}</span>
-      {children}
+    <label className={cn('block', className)}>
+      <span className="ui-field-label mb-2 block text-sm font-semibold leading-6 text-text">
+        {label}
+        {required && (
+          <span className="ms-1.5 text-xs font-medium text-danger">
+            * {t.fieldRequired}
+          </span>
+        )}
+      </span>
+      {control}
+      {hint && !error && (
+        <span id={hintId} className="mt-1.5 block text-xs leading-5 text-muted">
+          {hint}
+        </span>
+      )}
+      {error && (
+        <span
+          id={errorId}
+          role="alert"
+          className="mt-1.5 block text-sm font-medium leading-6 text-danger"
+        >
+          {error}
+        </span>
+      )}
     </label>
   )
 }
@@ -152,22 +368,18 @@ export function Spinner({ label }: { label?: string }) {
   )
 }
 
-/**
- * Skeleton (Phase H1): a pulsing placeholder shaped like the content
- * being loaded — the page keeps its layout instead of flashing a
- * spinner, so it feels faster and does not jump when data arrives.
- */
+/** Skeleton: a pulsing placeholder shaped like the content being
+ *  loaded — the page keeps its layout instead of flashing. */
 export function Skeleton({ className = '' }: { className?: string }) {
   return (
     <div
       data-testid="skeleton"
       aria-hidden="true"
-      className={`animate-pulse rounded-xl bg-surface-muted ${className}`}
+      className={cn('animate-pulse rounded-xl bg-surface-muted', className)}
     />
   )
 }
 
-/** Skeleton for a stats row (Dashboard) or a table card (Students). */
 export function SkeletonRows({ rows = 4 }: { rows?: number }) {
   return (
     <div className="space-y-4" aria-hidden="true">
@@ -178,11 +390,8 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
   )
 }
 
-/**
- * PageSkeleton (F1): content-area placeholder shown while a lazy
- * route chunk loads. The shell (sidebar/header/bottom nav) stays
- * mounted around it — navigation never blanks the whole screen.
- */
+/** PageSkeleton (F1): content-area placeholder while a lazy route
+ *  chunk loads; the shell stays mounted around it. */
 export function PageSkeleton() {
   const { t } = useLang()
   return (
@@ -203,11 +412,67 @@ export function PageSkeleton() {
 }
 
 /**
- * MoneyText: bidi-isolated money («200 ج.م» keeps that order inside
- * Arabic sentences and LTR containers alike).
+ * Bidi-isolated value text (I2): money/percent/date/phone keep
+ * their internal order inside Arabic sentences. MoneyText takes a
+ * pre-formatted string; Money/PercentText/DateText take raw data
+ * and run the formatting layer in the current language.
  */
 export function MoneyText({ value, className = '' }: { value: string; className?: string }) {
   return <bdi className={className}>{value}</bdi>
+}
+
+export function Money({
+  piasters,
+  className = '',
+}: {
+  piasters: number
+  className?: string
+}) {
+  const { lang } = useLang()
+  return <bdi className={className}>{formatMoney(piasters, lang)}</bdi>
+}
+
+export function PercentText({
+  rate,
+  className = '',
+}: {
+  rate: number | null | undefined
+  className?: string
+}) {
+  const { lang } = useLang()
+  return <bdi className={className}>{formatPercent(rate, lang)}</bdi>
+}
+
+export function DateText({
+  iso,
+  withTime = false,
+  className = '',
+}: {
+  iso: string
+  withTime?: boolean
+  className?: string
+}) {
+  const { lang } = useLang()
+  return (
+    <bdi className={className}>
+      {withTime ? formatDateTime(iso, lang) : formatDate(iso, lang)}
+    </bdi>
+  )
+}
+
+export function PhoneText({
+  phone,
+  className = '',
+}: {
+  phone: string | null | undefined
+  className?: string
+}) {
+  if (!phone) return <span className={className}>—</span>
+  return (
+    <bdi dir="ltr" className={cn('ltr', className)}>
+      {phone}
+    </bdi>
+  )
 }
 
 export function EmptyState({
