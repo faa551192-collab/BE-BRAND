@@ -1,11 +1,10 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { fmt, roleLabel, useLang } from '../lib/i18n'
+import { apiErrorLabel, feeStatusLabel, fmt, roleLabel, useLang, gradeLabel } from '../lib/i18n'
 import { useDashboard } from '../lib/queries'
 import { formatEgp } from '../lib/types'
 import { formatDate } from '../lib/format'
 import {
-  Button,
   Card,
   EmptyState,
   ErrorBox,
@@ -68,14 +67,14 @@ export default function Dashboard() {
   if (isError)
     return (
       <ErrorBox
-        message={error instanceof Error ? error.message : t.unknownError}
+        message={error instanceof Error ? apiErrorLabel(t, error.message) : t.unknownError}
         onRetry={() => void refetch()}
       />
     )
 
   const maxIncome = Math.max(
     0,
-    ...(weeklyTrend?.weeks.map((w) => w.collected_piasters) ?? [0]),
+    ...(weeklyTrend?.weeks.map((w) => w.collected_piasters ?? 0) ?? [0]),
   )
 
   return (
@@ -118,7 +117,7 @@ export default function Dashboard() {
         />
         <Stat
           label={t.arrearsTab}
-          value={arrears ? formatEgp(arrears.total_outstanding, lang) : '—'}
+          value={arrears ? (arrears.total_outstanding != null ? formatEgp(arrears.total_outstanding, lang) : String(arrears.total)) : '—'}
           sub={arrears ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total }) : t.notAvailableForRole}
         />
         <Stat label={t.yourRoleInOrg} value={org ? roleLabel(t, org.role) : '—'} />
@@ -130,7 +129,7 @@ export default function Dashboard() {
         <Card className="mt-6 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-bold text-text">{t.moneyAtGlance}</h2>
-            <Link to="/teacher" className="text-sm font-medium text-accent hover:underline">
+            <Link to="/teacher" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
               {t.viewBusinessOverview}
             </Link>
           </div>
@@ -138,19 +137,19 @@ export default function Dashboard() {
             <div>
               <p className="text-sm text-muted">{t.expectedMoney}</p>
               <p className="text-2xl font-bold text-text text-start">
-                {formatEgp(business.expected_piasters, lang)}
+                <bdi>{formatEgp(business.expected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
               <p className="text-2xl font-bold text-emerald-700 text-start">
-                {formatEgp(business.collected_piasters, lang)}
+                <bdi>{formatEgp(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
               <p className="text-2xl font-bold text-rose-700 text-start">
-                {formatEgp(business.remaining_piasters, lang)}
+                <bdi>{formatEgp(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
           </div>
@@ -166,18 +165,20 @@ export default function Dashboard() {
         <Card className="mt-6 p-5">
           <h2 className="mb-3 font-bold text-text">{t.quickActions}</h2>
           <div className="flex flex-wrap gap-2">
-            <Link to="/students">
-              <Button variant="secondary">{t.addStudent}</Button>
-            </Link>
-            <Link to="/attendance">
-              <Button variant="secondary">{t.recordAttendanceBtn}</Button>
-            </Link>
-            <Link to="/exams">
-              <Button variant="secondary">{t.createExamShort}</Button>
-            </Link>
-            <Link to="/finance">
-              <Button variant="secondary">{t.addFee}</Button>
-            </Link>
+            {[
+              ['/students', t.addStudent],
+              ['/attendance', t.recordAttendanceBtn],
+              ['/exams', t.createExamShort],
+              ['/finance', t.addFee],
+            ].map(([to, label]) => (
+              <Link
+                key={to}
+                to={to}
+                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-text hover:bg-surface-muted"
+              >
+                {label}
+              </Link>
+            ))}
           </div>
         </Card>
       )}
@@ -188,7 +189,7 @@ export default function Dashboard() {
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-text">{t.todaySessionsTitle}</h2>
-              <Link to="/attendance" className="text-sm font-medium text-accent hover:underline">
+              <Link to="/attendance" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                 {t.attendancePageLink}
               </Link>
             </div>
@@ -203,7 +204,7 @@ export default function Dashboard() {
                           {s.end_time ? ` – ${s.end_time}` : ''}
                         </span>
                       )}
-                      {s.name} · {s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}
+                      {s.name} · {gradeLabel(t, s.grade_level)}
                     </span>
                     <span className={s.recorded ? 'text-emerald-700' : 'text-amber-700'}>
                       {s.recorded ? t.recordedToday : t.notRecordedYet}
@@ -219,7 +220,7 @@ export default function Dashboard() {
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-text">{t.quickAlertsTitle}</h2>
-              <Link to="/teacher" className="text-sm font-medium text-accent hover:underline">
+              <Link to="/teacher" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                 {t.needsFollowUpTitle}
               </Link>
             </div>
@@ -233,7 +234,7 @@ export default function Dashboard() {
                     <span className="font-medium text-text">{a.full_name ?? '—'}</span>
                     <span className="text-muted">
                       {t.latePayersTitle}
-                      {a.balance_piasters !== undefined ? ` · ${formatEgp(a.balance_piasters, lang)}` : ''}
+                      {a.balance_piasters !== undefined ? <> · <bdi>{formatEgp(a.balance_piasters, lang)}</bdi></> : ''}
                     </span>
                   </li>
                 ))}
@@ -258,7 +259,7 @@ export default function Dashboard() {
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-text">{t.pendingHomeworkTitle}</h2>
-              <Link to="/homework" className="text-sm font-medium text-accent hover:underline">
+              <Link to="/homework" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                 {t.openHomeworkPage}
               </Link>
             </div>
@@ -307,7 +308,7 @@ export default function Dashboard() {
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
                       <div
                         className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${maxIncome > 0 ? (w.collected_piasters / maxIncome) * 100 : 0}%` }}
+                        style={{ width: `${maxIncome > 0 ? ((w.collected_piasters ?? 0) / maxIncome) * 100 : 0}%` }}
                       />
                     </div>
                     <span className="w-16 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
@@ -361,8 +362,8 @@ export default function Dashboard() {
                   <ul className="divide-y divide-border">
                     {attention.groups_without_video.map((g) => (
                       <li key={g.group_id} className="flex items-center justify-between py-2 text-sm">
-                        <span className="text-text">{g.group_name} · {g.grade_level === 'prep1' ? t.gradePrep1 : g.grade_level === 'prep2' ? t.gradePrep2 : g.grade_level === 'prep3' ? t.gradePrep3 : g.grade_level}</span>
-                        <Link to="/lessons" className="font-medium text-accent hover:underline">
+                        <span className="text-text">{g.group_name} · {gradeLabel(t, g.grade_level)}</span>
+                        <Link to="/lessons" className="inline-flex min-h-12 items-center font-semibold text-text underline-offset-4 hover:underline">
                           {t.lessons}
                         </Link>
                       </li>
@@ -378,8 +379,8 @@ export default function Dashboard() {
                   <ul className="divide-y divide-border">
                     {attention.students_without_fees.map((s) => (
                       <li key={s.student_id} className="flex items-center justify-between py-2 text-sm">
-                        <span className="text-text">{s.full_name} · {s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}</span>
-                        <Link to="/finance" className="font-medium text-accent hover:underline">
+                        <span className="text-text">{s.full_name} · {gradeLabel(t, s.grade_level)}</span>
+                        <Link to="/finance" className="inline-flex min-h-12 items-center font-semibold text-text underline-offset-4 hover:underline">
                           {t.addFee}
                         </Link>
                       </li>
@@ -399,7 +400,7 @@ export default function Dashboard() {
                           {e.title}
                           {e.group_name ? ` · ${e.group_name}` : ''}
                         </span>
-                        <Link to="/exams" className="font-medium text-accent hover:underline">
+                        <Link to="/exams" className="inline-flex min-h-12 items-center font-semibold text-text underline-offset-4 hover:underline">
                           {fmt(t.ungradedMissing, { count: e.missing_count })}
                         </Link>
                       </li>
@@ -416,7 +417,7 @@ export default function Dashboard() {
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-bold text-text">{t.latestStudents}</h2>
-            <Link to="/students" className="text-sm font-medium text-accent hover:underline">
+            <Link to="/students" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
               {t.viewAll}
             </Link>
           </div>
@@ -425,19 +426,26 @@ export default function Dashboard() {
               {students.items.map((s) => (
                 <li key={s.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="font-medium text-text">{s.full_name}</span>
-                  <span className="text-muted">{s.grade_level === 'prep1' ? t.gradePrep1 : s.grade_level === 'prep2' ? t.gradePrep2 : s.grade_level === 'prep3' ? t.gradePrep3 : s.grade_level}</span>
+                  <span className="text-muted">{gradeLabel(t, s.grade_level)}</span>
                 </li>
               ))}
             </ul>
           ) : (
-            <EmptyState />
+            <EmptyState
+              message={t.empty}
+              action={
+                <Link to="/students" className="inline-flex min-h-12 items-center font-semibold text-text underline-offset-4 hover:underline">
+                  {t.addStudent}
+                </Link>
+              }
+            />
           )}
         </Card>
 
         <Card className="p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-bold text-text">{t.latestFees}</h2>
-            <Link to="/finance" className="text-sm font-medium text-accent hover:underline">
+            <Link to="/finance" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
               {t.viewAll}
             </Link>
           </div>
@@ -447,7 +455,7 @@ export default function Dashboard() {
                 <li key={f.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="font-medium text-text">{f.student_name ?? '—'}</span>
                   <span className="text-muted">
-                    {formatEgp(f.amount, lang)} · {f.status === 'paid' ? t.paidBare : f.status === 'partial' ? t.statusPartial : f.status === 'unpaid' ? t.remainingBare : f.status}
+                    <bdi>{formatEgp(f.amount, lang)}</bdi> · {feeStatusLabel(t, f.status)}
                   </span>
                 </li>
               ))}
