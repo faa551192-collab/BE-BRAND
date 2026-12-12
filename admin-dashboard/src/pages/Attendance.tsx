@@ -3,10 +3,20 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSearchParams } from 'react-router-dom'
 import { Printer, QrCode, ScanLine } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
-import { formatDate } from '../lib/format'
-import { scanAttendance, type ScanResult } from '../lib/phase19'
+import { useGroupEnrollments } from '../lib/queries'
+import {
+  attendanceMarksFor,
+  useAttendanceRecords,
+  useAttendanceSummary,
+  useCorrectAttendance,
+  useGroupStudentCodes,
+  useGroupsPicker,
+  useRecordAttendance,
+  useRosterSearch,
+  useScanAttendance,
+} from '../lib/queries-students'
+import type { ScanResult } from '../lib/phase19'
 import { pendingAttendance, queueAttendance } from '../lib/offlineQueue' // Phase 23A
 import QrScanner from '../components/QrScanner'
 import QrCardDialog from '../components/QrCardDialog'
@@ -17,22 +27,21 @@ import type {
   AttendanceRecord,
   AttendanceStatus,
   Enrollment,
-  Group,
-  Page,
-  AttendanceSummaryRow,
-  Student,
 } from '../lib/types'
 import {
   Button,
   Card,
+  DateText,
   EmptyState,
   ErrorBox,
   Field,
   Input,
   PageHeader,
   Pagination,
+  PercentText,
   Select,
-  Spinner,
+  SkeletonRows,
+  StatusBadge,
 } from '../components/ui'
 
 type Tab = 'record' | 'list' | 'summary'
@@ -46,7 +55,7 @@ function todayIso(): string {
 
 export default function Attendance() {
   const { org, canManageStudents } = useAuth()
-  const { t, lang } = useLang()
+  const { t } = useLang()
   const STATUS_LABELS: Record<AttendanceStatus, string> = {
     present: t.statusPresent,
     absent: t.statusAbsent,
@@ -57,22 +66,61 @@ export default function Attendance() {
   // group is preselected instead of defaulting to the first one.
   const requestedGroupId = searchParams.get('group_id') ?? ''
   const [tab, setTab] = useState<Tab>('record')
-  const [groups, setGroups] = useState<Group[]>([])
   const [groupId, setGroupId] = useState('')
   const [sessionDate, setSessionDate] = useState(todayIso())
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   // Phase 18: roster search by name OR student code — the search box
   // queries GET /students?q= (the backend matches the code too) and
   // the roster shows each student's code next to their name.
   const [rosterSearch, setRosterSearch] = useState('')
-  const [codeMap, setCodeMap] = useState<Record<string, string | null>>({})
-  /** Student ids matching the current search; null = no search active. */
-  const [searchIds, setSearchIds] = useState<string[] | null>(null)
-  const visibleEnrollments =
-    searchIds === null
-      ? enrollments
-      : enrollments.filter((en) => searchIds.includes(en.student_id))
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedSearch(rosterSearch.trim()), 300)
+    return () => clearTimeout(handle)
+  }, [rosterSearch])
   const [marks, setMarks] = useState<Record<string, AttendanceStatus>>({})
+  const marksGroupRef = useRef<string>('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+
+  // Gap wave: attendance correction (PATCH /attendance/{id}) — a
+  // wrong mark can now be fixed from the records table.
+  const [correcting, setCorrecting] = useState<AttendanceRecord | null>(null)
+  const [correctStatus, setCorrectStatus] = useState<AttendanceStatus>('present')
+  const [recPage, setRecPage] = useState(1)
+  const [sumPage, setSumPage] = useState(1)
+
+  // Phase 19: QR scan mode (camera) alongside the manual marking list.
+  const [mode, setMode] = useState<'manual' | 'scan'>('manual')
+  const [scanHistory, setScanHistory] = useState<ScanResult[]>([])
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [qrStudent, setQrStudent] = useState<Enrollment | null>(null)
+  const [printAllQr, setPrintAllQr] = useState(false)
+
+  const orgId = org?.organizationId
+
+  // Group A internals: groups / roster / codes / search / records /
+  // summary are independent cached queries — one failing section
+  // shows its own error + retry, never blanks the page (the old
+  // shared `error` state replaced the whole screen).
+  const groupsQ = useGroupsPicker(orgId)
+  const groups = groupsQ.data ?? []
+  const enrollmentsQ = useGroupEnrollments(
+    orgId,
+    tab === 'record' ? groupId || undefined : undefined,
+  )
+  const enrollments = enrollmentsQ.data ?? []
+  const codesQ = useGroupStudentCodes(orgId, groupId || undefined, tab === 'record')
+  const searchQ = useRosterSearch(
+    orgId,
+    groupId || undefined,
+    tab === 'record' ? debouncedSearch : '',
+  )
+  const codeMap = { ...(codesQ.data ?? {}), ...(searchQ.data?.codes ?? {}) }
+  const visibleEnrollments =
+    debouncedSearch && searchQ.data
+      ? enrollments.filter((en) => searchQ.data.ids.includes(en.student_id))
+      : enrollments
+
   // Phase H3: the marking list is virtualized — a group can hold hundreds
   // of students and only the visible rows (plus a small overscan) live in
   // the DOM. `measureElement` falls back to the 64px estimate when the
@@ -83,14 +131,7 @@ export default function Attendance() {
     getScrollElement: () => markingListRef.current,
     estimateSize: () => 64,
     overscan: 5,
-    // The list box is 480px tall (max-h-[480px]); give the virtualizer
-    // that viewport up front so the first rows render before the
-    // browser measures the box (in jsdom it never does).
     initialRect: { width: 800, height: 480 },
-    // The default observer reports the measured box height — 0 in
-    // jsdom, which would hide every row. Fall back to the 480px box
-    // height whenever the measurement comes back 0; a real browser
-    // always measures a real height, so this never triggers there.
     observeElementRect: (instance, cb) => {
       const el = instance.scrollElement
       if (!el) return () => {}
@@ -106,202 +147,88 @@ export default function Attendance() {
     },
     measureElement: (el) => el.getBoundingClientRect().height || 64,
   })
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  const recordsQ = useAttendanceRecords(
+    orgId,
+    { group_id: groupId || undefined, page: recPage },
+    tab === 'list',
+  )
+  const records = recordsQ.data ?? null
+  const summaryQ = useAttendanceSummary(
+    orgId,
+    { group_id: groupId || undefined, page: sumPage },
+    tab === 'summary',
+  )
+  const summary = summaryQ.data ?? null
 
-  const [records, setRecords] = useState<Page<AttendanceRecord> | null>(null)
-  // Gap wave: attendance correction (PATCH /attendance/{id}) — a
-  // wrong mark can now be fixed from the records table.
-  const [correcting, setCorrecting] = useState<AttendanceRecord | null>(null)
-  const [correctStatus, setCorrectStatus] = useState<AttendanceStatus>('present')
-  const [correctBusy, setCorrectBusy] = useState(false)
-  const [recPage, setRecPage] = useState(1)
-  const [summary, setSummary] = useState<Page<AttendanceSummaryRow> | null>(null)
-  const [sumPage, setSumPage] = useState(1)
+  const recordMutation = useRecordAttendance(orgId)
+  const correctMutation = useCorrectAttendance(orgId)
+  const scanMutation = useScanAttendance(orgId)
+  const saving = recordMutation.isPending
+  const correctBusy = correctMutation.isPending
+  const scanBusy = scanMutation.isPending
 
-  // Phase 19: QR scan mode (camera) alongside the manual marking list.
-  const [mode, setMode] = useState<'manual' | 'scan'>('manual')
-  const [scanHistory, setScanHistory] = useState<ScanResult[]>([])
-  const [scanError, setScanError] = useState<string | null>(null)
-  const [scanBusy, setScanBusy] = useState(false)
-  const [qrStudent, setQrStudent] = useState<Enrollment | null>(null)
-  const [printAllQr, setPrintAllQr] = useState(false)
+  // Preselect the deep-linked group, else the first group.
+  useEffect(() => {
+    if (!groupsQ.data || groupsQ.data.length === 0) return
+    const requested = groupsQ.data.find((g) => g.id === requestedGroupId)
+    if (requested && groupId !== requested.id) setGroupId(requested.id)
+    else if (!groupId) setGroupId(groupsQ.data[0].id)
+    // groupId intentionally read once per groups load, not a trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupsQ.data, requestedGroupId])
 
-  const orgId = org?.organizationId
+  // Marks: default present, but never wipe marks already set when
+  // the roster refetches or the teacher returns to this tab.
+  useEffect(() => {
+    if (!enrollmentsQ.data) return
+    const groupChanged = marksGroupRef.current !== groupId
+    marksGroupRef.current = groupId
+    setMarks((prev) => attendanceMarksFor(prev, enrollmentsQ.data, groupChanged))
+  }, [enrollmentsQ.data, groupId])
 
   const handleScan = useCallback(
     async (payload: string) => {
       if (!orgId || !groupId || scanBusy) return
-      setScanBusy(true)
       setScanError(null)
       try {
-        const res = await scanAttendance(orgId, groupId, payload, sessionDate)
+        const res = await scanMutation.mutateAsync({
+          groupId,
+          payload,
+          sessionDate,
+        })
         setScanHistory((h) => [res, ...h].slice(0, 10))
+        if (res.already_recorded) {
+          toast.info(fmt(t.scanAlreadyRecorded, { name: res.full_name }))
+        } else {
+          toast.success(fmt(t.scanRecorded, { name: res.full_name }))
+        }
       } catch (err) {
         setScanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      } finally {
-        setScanBusy(false)
+        toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
     },
-    [orgId, groupId, sessionDate, scanBusy],
+    // scanMutation identity changes per render; its mutateAsync is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orgId, groupId, sessionDate, scanBusy, t],
   )
-
-  const loadGroups = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
-      )
-      setGroups(data.items)
-      // Prefer the deep-linked group when it is one of the loaded groups
-      // (for a teacher the backend already returns only their own groups).
-      const requested = data.items.find((g) => g.id === requestedGroupId)
-      if (requested) setGroupId(requested.id)
-      else if (data.items.length > 0 && !groupId) setGroupId(data.items[0].id)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, groupId, requestedGroupId])
-
-  useEffect(() => {
-    void loadGroups()
-  }, [loadGroups])
-
-  const loadEnrollments = useCallback(async () => {
-    if (!orgId || !groupId) return
-    try {
-      const data = await api<Enrollment[]>(
-        `/groups/${groupId}/enrollments${qs({ organization_id: orgId })}`,
-      )
-      setEnrollments(data)
-      const initial: Record<string, AttendanceStatus> = {}
-      for (const en of data) initial[en.student_id] = 'present'
-      setMarks(initial)
-    } catch {
-      setEnrollments([])
-    }
-  }, [orgId, groupId])
-
-  useEffect(() => {
-    if (tab === 'record') void loadEnrollments()
-  }, [tab, loadEnrollments])
-
-  // Phase 18: codes for the roster rows (one /students call per
-  // group, per_page=100 — the common case for a prep group).
-  const loadCodes = useCallback(async () => {
-    if (!orgId || !groupId) return
-    try {
-      const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 100 })}`,
-      )
-      const map: Record<string, string | null> = {}
-      for (const s of data.items) map[s.id] = s.code ?? null
-      setCodeMap(map)
-    } catch {
-      setCodeMap({})
-    }
-  }, [orgId, groupId])
-
-  useEffect(() => {
-    if (tab === 'record') void loadCodes()
-  }, [tab, loadCodes])
-
-  // Phase 18: the roster search box queries GET /students?q= — the
-  // backend matches the student name OR the code — and the roster
-  // narrows to the matching ids (debounced so typing does not fire
-  // a request per keystroke).
-  useEffect(() => {
-    if (!orgId || !groupId) return
-    const term = rosterSearch.trim()
-    if (!term) {
-      setSearchIds(null)
-      return
-    }
-    const handle = setTimeout(() => {
-      void (async () => {
-        try {
-          const data = await api<Page<Student>>(
-            `/students${qs({ organization_id: orgId, group_id: groupId, q: term, per_page: 100 })}`,
-          )
-          setSearchIds(data.items.map((s) => s.id))
-          setCodeMap((m) => {
-            const next = { ...m }
-            for (const s of data.items) next[s.id] = s.code ?? null
-            return next
-          })
-        } catch {
-          setSearchIds([])
-        }
-      })()
-    }, 300)
-    return () => clearTimeout(handle)
-  }, [rosterSearch, orgId, groupId])
-
-  const loadRecords = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<AttendanceRecord>>(
-        `/attendance${qs({ organization_id: orgId, group_id: groupId || undefined, page: recPage, per_page: 20 })}`,
-      )
-      setRecords(data)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
-  }, [orgId, groupId, recPage])
-
-  const loadSummary = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<AttendanceSummaryRow>>(
-        `/attendance/summary${qs({ organization_id: orgId, group_id: groupId || undefined, page: sumPage, per_page: 20 })}`,
-      )
-      setSummary(data)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
-  }, [orgId, groupId, sumPage])
-
-  useEffect(() => {
-    if (tab === 'list') void loadRecords()
-    if (tab === 'summary') void loadSummary()
-  }, [tab, loadRecords, loadSummary])
 
   const correctRecord = async () => {
     if (!orgId || !correcting) return
-    setCorrectBusy(true)
     try {
-      const updated = await api<AttendanceRecord>(
-        `/attendance/${correcting.id}${qs({ organization_id: orgId })}`,
-        { method: 'PATCH', body: { status: correctStatus } },
-      )
-      setRecords((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((r) =>
-                r.id === updated.id ? { ...r, status: updated.status } : r,
-              ),
-            }
-          : prev,
-      )
+      await correctMutation.mutateAsync({
+        recordId: correcting.id,
+        status: correctStatus,
+      })
       toast.success(t.attendanceCorrected)
       setCorrecting(null)
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setCorrectBusy(false)
     }
   }
 
   const submitSession = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId || !groupId || saving) return
-    setSaving(true)
     setFormError(null)
     setSuccess(null)
     const recordsBody = enrollments.map((en) => ({
@@ -309,11 +236,17 @@ export default function Attendance() {
       status: marks[en.student_id] ?? 'present',
     }))
     try {
-      await api<AttendanceRecord[]>(`/attendance${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: { group_id: groupId, session_date: sessionDate, records: recordsBody },
+      await recordMutation.mutateAsync({
+        group_id: groupId,
+        session_date: sessionDate,
+        records: recordsBody,
       })
-      setSuccess(fmt(t[recordsBody.length === 1 ? 'attendanceRecordedOne' : 'attendanceRecordedOther'], { count: recordsBody.length }))
+      const message = fmt(
+        t[recordsBody.length === 1 ? 'attendanceRecordedOne' : 'attendanceRecordedOther'],
+        { count: recordsBody.length },
+      )
+      setSuccess(message)
+      toast.success(message)
     } catch (err) {
       // Phase 23A offline mode: network failure (or browser offline)
       // queues the session in IndexedDB; Layout replays on reconnect.
@@ -323,20 +256,19 @@ export default function Attendance() {
           organizationId: orgId, groupId, sessionDate, records: recordsBody,
         })
         const pending = await pendingAttendance()
-        setSuccess(fmt(t.offlineQueued, { count: pending.length }))
+        const message = fmt(t.offlineQueued, { count: pending.length })
+        setSuccess(message)
+        toast.info(message)
       } else {
         setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+        toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
-    } finally {
-      setSaving(false)
     }
   }
 
   if (!orgId) {
     return <PageHeader title={t.attendance} subtitle={t.noOrgShort} />
   }
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => void loadGroups()} />
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'record', label: t.recordSession },
@@ -361,6 +293,17 @@ export default function Attendance() {
       </div>
 
       <Card className="mb-4 p-4">
+        {groupsQ.isPending ? (
+          <SkeletonRows rows={1} />
+        ) : groupsQ.isError ? (
+          <ErrorBox
+            message={groupsQ.error instanceof Error ? apiErrorLabel(t, groupsQ.error.message) : t.unknownError}
+            onRetry={() => void groupsQ.refetch()}
+          />
+        ) : groups.length === 0 ? (
+          <EmptyState message={t.noGroupsStat} />
+        ) : (
+        <>
         <div className="flex flex-wrap items-end gap-3">
           <Field label={t.groupSingular}>
             <Select value={groupId} onChange={(e) => { setGroupId(e.target.value); setRecPage(1); setSumPage(1) }} className="w-full sm:w-56">
@@ -401,6 +344,8 @@ export default function Attendance() {
               <Printer className="h-4 w-4" /> {t.printAllQrCards}
             </Button>
           </div>
+        )}
+        </>
         )}
       </Card>
 
@@ -454,11 +399,30 @@ export default function Attendance() {
 
       {tab === 'record' && mode === 'manual' && (
         <Card>
-          {enrollments.length === 0 ? (
+          {enrollmentsQ.isPending ? (
+            <div className="p-4">
+              <SkeletonRows rows={4} />
+            </div>
+          ) : enrollmentsQ.isError ? (
+            <div className="p-4">
+              <ErrorBox
+                message={enrollmentsQ.error instanceof Error ? apiErrorLabel(t, enrollmentsQ.error.message) : t.unknownError}
+                onRetry={() => void enrollmentsQ.refetch()}
+              />
+            </div>
+          ) : enrollments.length === 0 ? (
             <EmptyState message={t.noStudentsInGroup} />
           ) : (
             <>
               <div className="border-b border-border p-4">
+                {searchQ.isError && (
+                  <div className="mb-3">
+                    <ErrorBox
+                      message={searchQ.error instanceof Error ? apiErrorLabel(t, searchQ.error.message) : t.unknownError}
+                      onRetry={() => void searchQ.refetch()}
+                    />
+                  </div>
+                )}
                 <Input
                   value={rosterSearch}
                   onChange={(e) => setRosterSearch(e.target.value)}
@@ -525,7 +489,7 @@ export default function Attendance() {
                                     ? status === 'present'
                                       ? 'bg-green-600 text-white'
                                       : status === 'absent'
-                                        ? 'bg-red-600 text-white'
+                                        ? 'bg-danger text-white'
                                         : 'bg-amber-500 text-white'
                                     : 'bg-surface-muted text-muted hover:bg-surface-muted'
                                 }`}
@@ -554,7 +518,18 @@ export default function Attendance() {
 
       {tab === 'list' && (
         <Card>
-          {records && records.items.length > 0 ? (
+          {recordsQ.isPending ? (
+            <div className="p-4">
+              <SkeletonRows rows={4} />
+            </div>
+          ) : recordsQ.isError ? (
+            <div className="p-4">
+              <ErrorBox
+                message={recordsQ.error instanceof Error ? apiErrorLabel(t, recordsQ.error.message) : t.unknownError}
+                onRetry={() => void recordsQ.refetch()}
+              />
+            </div>
+          ) : records && records.items.length > 0 ? (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -575,9 +550,11 @@ export default function Attendance() {
                         </td>
                         <td className="px-4 py-3 text-muted">{r.group_name ?? '—'}</td>
                         <td className="px-4 py-3 text-muted">
-                          {formatDate(r.session_date, lang)}
+                          <DateText iso={r.session_date} />
                         </td>
-                        <td className="px-4 py-3 text-muted">{STATUS_LABELS[r.status]}</td>
+                        <td className="px-4 py-3 text-muted">
+                          <StatusBadge kind="attendance" value={r.status} />
+                        </td>
                         <td className="px-2 py-1">
                           <Button
                             type="button"
@@ -606,7 +583,18 @@ export default function Attendance() {
 
       {tab === 'summary' && (
         <Card>
-          {summary && summary.items.length > 0 ? (
+          {summaryQ.isPending ? (
+            <div className="p-4">
+              <SkeletonRows rows={4} />
+            </div>
+          ) : summaryQ.isError ? (
+            <div className="p-4">
+              <ErrorBox
+                message={summaryQ.error instanceof Error ? apiErrorLabel(t, summaryQ.error.message) : t.unknownError}
+                onRetry={() => void summaryQ.refetch()}
+              />
+            </div>
+          ) : summary && summary.items.length > 0 ? (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -629,7 +617,7 @@ export default function Attendance() {
                         <td className="px-4 py-3 text-muted">{row.late}</td>
                         <td className="px-4 py-3 text-muted">{row.total}</td>
                         <td className="px-4 py-3 text-muted">
-                          {row.rate === null ? '—' : `${Math.round(row.rate * 100)}%`}
+                          <PercentText rate={row.rate} />
                         </td>
                       </tr>
                     ))}
