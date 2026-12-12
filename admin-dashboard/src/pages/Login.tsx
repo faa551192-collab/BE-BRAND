@@ -67,6 +67,7 @@ export default function Login() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
     setError(null)
     setBusy(true)
     try {
@@ -113,8 +114,9 @@ export default function Login() {
           type="button"
           onClick={() => setShowPassword((v) => !v)}
           aria-label={showPassword ? t.hidePassword : t.showPassword}
+          aria-pressed={showPassword}
           title={showPassword ? t.hidePassword : t.showPassword}
-          className={`absolute end-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl ${
+          className={`absolute end-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl ${
             dark ? 'text-zinc-300 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
@@ -138,7 +140,8 @@ export default function Login() {
           <button
             type="button"
             onClick={() => setForgotOpen((v) => !v)}
-            className={`inline-flex min-h-11 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
+            aria-expanded={forgotOpen}
+            className={`inline-flex min-h-12 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
               dark ? 'text-zinc-100' : 'text-zinc-700'
             }`}
           >
@@ -147,7 +150,7 @@ export default function Login() {
           <button
             type="button"
             onClick={toggleLang}
-            className={`inline-flex min-h-11 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
+            className={`inline-flex min-h-12 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
               dark ? 'text-zinc-100' : 'text-zinc-700'
             }`}
           >
@@ -168,7 +171,7 @@ export default function Login() {
                 href={wa}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 inline-flex min-h-11 items-center font-bold text-[#25d366] underline-offset-4 hover:underline"
+                className="mt-1 inline-flex min-h-12 items-center font-bold text-[#25d366] underline-offset-4 hover:underline"
               >
                 {t.forgotPasswordWhatsapp}
               </a>
@@ -206,7 +209,7 @@ export default function Login() {
         {passwordField(true)}
 
         {error && (
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+          <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
             {error}
           </div>
         )}
@@ -316,11 +319,11 @@ export default function Login() {
             type="button"
             onClick={() => setLampOn((v) => !v)}
             aria-label={t.orgLampPull}
-            className="mt-0 flex flex-col items-center"
+            className="mt-0 flex min-h-12 min-w-12 flex-col items-center"
           >
             <span className="h-10 w-px bg-zinc-600" aria-hidden="true" />
             <span
-              className="flex h-6 w-6 items-center justify-center rounded-full border border-zinc-500 bg-zinc-800 text-[10px] text-zinc-300 transition-transform active:translate-y-1"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-500 bg-zinc-800 text-[10px] text-zinc-300 transition-transform active:translate-y-1"
               aria-hidden="true"
             >
               ↓
@@ -437,7 +440,7 @@ export default function Login() {
               </Field>
               {passwordField(false)}
               {error && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
+                <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
                   {error}
                 </div>
               )}
