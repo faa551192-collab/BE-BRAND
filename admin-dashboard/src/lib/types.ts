@@ -47,8 +47,8 @@ export interface Organization {
   subscription_status: string
   settings: Record<string, unknown>
   // Phase 22B (white label): the org's own identity. logo_url is
-  // the hosted link (durable); logo_upload_path is the optional
-  // ephemeral upload (vanishes on redeploy — the UI says so).
+  // the hosted link; logo_upload_path is the uploaded file, stored
+  // durably (survives redeploys).
   logo_url: string | null
   logo_upload_path: string | null
   primary_color: string | null
