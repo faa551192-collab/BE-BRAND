@@ -9,7 +9,6 @@
  * data, fees, or attendance. A hidden page (super admin) or an
  * unknown slug renders a plain not-found state.
  */
-import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   Facebook,
@@ -22,39 +21,18 @@ import {
   Youtube,
 } from 'lucide-react'
 import { gradeLabel, useLang } from '../lib/i18n'
-import { formatEgp } from '../lib/types'
+import { formatMoney } from '../lib/format'
+import { usePublicOrg } from '../lib/queries-student'
 import { whatsappUrl } from '../lib/whatsapp'
-import {
-  fetchPublicOrg,
-  logoSrc,
-  orgColors,
-  type PublicOrg,
-} from '../lib/whiteLabel'
+import { logoSrc, orgColors } from '../lib/whiteLabel'
 import { Card, ErrorBox, Spinner } from '../components/ui'
 
 export default function OrgLanding() {
   const { t, lang } = useLang()
   const { slug } = useParams<{ slug: string }>()
-  const [data, setData] = useState<PublicOrg | null | undefined>(undefined)
-  const [error, setError] = useState<string | null>(null)
+  const { data, isPending, isError, refetch } = usePublicOrg(slug)
 
-  useEffect(() => {
-    if (!slug) return
-    let cancelled = false
-    fetchPublicOrg(slug)
-      .then((d) => {
-        if (!cancelled) setData(d)
-      })
-      .catch((err) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : t.unknownError)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [slug, t.unknownError])
-
-  if (data === undefined && !error) {
+  if (isPending) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#faf9f7]">
         <Spinner />
@@ -62,10 +40,11 @@ export default function OrgLanding() {
     )
   }
 
-  if (error) {
+  if (isError) {
+    // Never leak the raw (English) fetch error to a parent/student.
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#faf9f7] px-4">
-        <ErrorBox message={error} />
+        <ErrorBox message={t.unknownError} onRetry={() => void refetch()} />
       </div>
     )
   }
@@ -167,7 +146,7 @@ export default function OrgLanding() {
             (links.location.startsWith('http')
               ? linkButton(links.location, t.orgLinkLocation, <MapPin className="h-5 w-5" />)
               : (
-                <div className="flex items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
+                <div className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
                   <span style={{ color: colors.primary }}>
                     <MapPin className="h-5 w-5" />
                   </span>
@@ -175,7 +154,7 @@ export default function OrgLanding() {
                 </div>
               ))}
           {org.address && !links.location && (
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
+            <div className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
               <span style={{ color: colors.primary }}>
                 <MapPin className="h-5 w-5" />
               </span>
@@ -194,7 +173,7 @@ export default function OrgLanding() {
               {data.groups.map((g) => (
                 <li
                   key={g.id}
-                  className="flex items-center justify-between rounded-xl border border-border px-3 py-2 text-sm"
+                  className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border px-3 py-2 text-sm"
                 >
                   <span className="font-medium text-text">
                     {g.name}
@@ -207,7 +186,7 @@ export default function OrgLanding() {
                       ? t.orgLandingPriceOnRequest
                       : g.price_piasters === 0
                         ? t.orgLandingFree
-                        : <><bdi>{formatEgp(g.price_piasters, lang)}</bdi> {t.orgLandingPerMonth}</>}
+                        : <><bdi>{formatMoney(g.price_piasters, lang)}</bdi> {t.orgLandingPerMonth}</>}
                   </span>
                 </li>
               ))}
