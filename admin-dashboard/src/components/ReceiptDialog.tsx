@@ -6,7 +6,6 @@
  * with the receipt as prefilled text). A waiver row shows as
  * "إعفاء / Waiver" via its method, never as money collected.
  */
-import { useCallback, useEffect, useState } from 'react'
 import { MessageCircle, Printer } from 'lucide-react'
 import {
   Dialog,
@@ -15,10 +14,9 @@ import {
   DialogTitle,
 } from './ui/dialog'
 import { Button, ErrorBox, Spinner } from './ui'
-import { api, qs } from '../lib/api'
-import { useLang } from '../lib/i18n'
-import { formatDate } from '../lib/format'
-import { formatEgp, type FeeReceipt } from '../lib/types'
+import { apiErrorLabel, useLang } from '../lib/i18n'
+import { formatDate, formatMoney } from '../lib/format'
+import { useFeeReceipt } from '../lib/queries-finance'
 import { buildReceiptText } from '../lib/phase20a'
 import { whatsappUrl } from '../lib/whatsapp'
 import { identityFromOrg, useOrgIdentity } from '../lib/whiteLabel'
@@ -34,32 +32,17 @@ export default function ReceiptDialog({
   onClose: () => void
 }) {
   const { t, lang } = useLang()
-  const [receipt, setReceipt] = useState<FeeReceipt | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   // Phase 22B: the receipt wears the org's own identity (logo,
   // name, colors) and the teacher's signature.
   const { data: org } = useOrgIdentity(orgId)
   const identity = identityFromOrg(org)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const data = await api<FeeReceipt>(
-        `/fees/${feeId}/receipt${qs({ organization_id: orgId })}`,
-      )
-      setReceipt(data)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, feeId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const receiptQ = useFeeReceipt(orgId, feeId)
+  const receipt = receiptQ.data ?? null
+  const error = receiptQ.isError
+    ? receiptQ.error instanceof Error
+      ? apiErrorLabel(t, receiptQ.error.message)
+      : t.unknownError
+    : null
 
   const methodLabel = (method: string) =>
     method === 'waiver'
@@ -72,7 +55,7 @@ export default function ReceiptDialog({
             ? t.methodCard
             : method === 'wallet'
               ? t.methodWallet
-              : method
+              : t.paymentOther
 
   const waUrl =
     receipt && receipt.parent_phone
@@ -82,9 +65,9 @@ export default function ReceiptDialog({
             {
               orgName: receipt.organization_name,
               studentName: receipt.student_name,
-              feeAmountText: formatEgp(receipt.fee.amount, lang),
-              paidText: formatEgp(receipt.fee.paid, lang),
-              remainingText: formatEgp(receipt.fee.balance, lang),
+              feeAmountText: formatMoney(receipt.fee.amount, lang),
+              paidText: formatMoney(receipt.fee.paid, lang),
+              remainingText: formatMoney(receipt.fee.balance, lang),
               description: receipt.fee.description,
               issuedText: formatDate(receipt.issued_at, lang),
             },
@@ -99,10 +82,10 @@ export default function ReceiptDialog({
         <DialogHeader>
           <DialogTitle>{t.receiptTitle}</DialogTitle>
         </DialogHeader>
-        {loading ? (
+        {receiptQ.isPending ? (
           <Spinner />
         ) : error ? (
-          <ErrorBox message={error} onRetry={() => void load()} />
+          <ErrorBox message={error} onRetry={() => void receiptQ.refetch()} />
         ) : receipt ? (
           <>
             <div className="print-sheet rounded-xl border border-border p-5">
@@ -123,23 +106,23 @@ export default function ReceiptDialog({
                 )}
                 <div className="flex justify-between">
                   <dt className="text-muted">{t.receiptTotal}</dt>
-                  <dd className="font-medium text-text">{formatEgp(receipt.fee.amount, lang)}</dd>
+                  <dd className="font-medium text-text"><bdi>{formatMoney(receipt.fee.amount, lang)}</bdi></dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-muted">{t.receiptPaid}</dt>
-                  <dd className="font-medium text-text">{formatEgp(receipt.fee.paid, lang)}</dd>
+                  <dd className="font-medium text-text"><bdi>{formatMoney(receipt.fee.paid, lang)}</bdi></dd>
                 </div>
                 {receipt.fee.waived ? (
                   <div className="flex justify-between">
                     <dt className="text-muted">{t.waivedLabel}</dt>
                     <dd className="font-medium text-text">
-                      {formatEgp(receipt.fee.waived, lang)}
+                      <bdi>{formatMoney(receipt.fee.waived, lang)}</bdi>
                     </dd>
                   </div>
                 ) : null}
                 <div className="flex justify-between border-t border-border pt-2">
                   <dt className="font-semibold text-text">{t.receiptRemaining}</dt>
-                  <dd className="font-bold text-text">{formatEgp(receipt.fee.balance, lang)}</dd>
+                  <dd className="font-bold text-text"><bdi>{formatMoney(receipt.fee.balance, lang)}</bdi></dd>
                 </div>
               </dl>
               {receipt.payments.length > 0 && (
@@ -152,7 +135,7 @@ export default function ReceiptDialog({
                           {formatDate(p.received_at, lang)} · {methodLabel(p.method)}
                         </span>
                         <span className={(p.amount ?? 0) < 0 ? 'text-danger' : 'text-text'}>
-                          {formatEgp(p.amount, lang)}
+                          <bdi>{formatMoney(p.amount, lang)}</bdi>
                         </span>
                       </li>
                     ))}
