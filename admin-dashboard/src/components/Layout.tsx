@@ -139,7 +139,7 @@ function NotificationBell() {
     <DropdownMenu onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
-          className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-text hover:bg-surface-muted"
+          className="bb-chip relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text hover:bg-surface-muted"
           aria-label={t.notifications}
         >
           <Bell className="h-5 w-5" />
@@ -242,7 +242,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex min-h-12 items-center gap-3 px-5 py-5">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-lg font-extrabold text-white">
+        <span className="bb-glow flex h-10 w-10 items-center justify-center rounded-full bg-accent text-lg font-extrabold text-white">
           B
         </span>
         <span>
@@ -289,15 +289,26 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                       onFocus={() => prefetchRoute(item.to)}
                       className={({ isActive }) =>
                         cn(
-                          'flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium leading-6 transition',
+                          'flex min-h-12 items-center gap-3 rounded-full px-3 py-3 text-sm font-medium leading-6 transition',
                           isActive
-                            ? 'bg-accent-soft text-accent-soft-text'
+                            ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
                             : 'text-muted hover:bg-surface-muted',
                         )
                       }
                     >
-                      <Icon className="h-5 w-5 shrink-0" />
-                      {label}
+                      {({ isActive }) => (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'h-5 w-1 shrink-0 rounded-full',
+                              isActive ? 'bg-accent' : 'bg-transparent',
+                            )}
+                          />
+                          <Icon className="h-5 w-5 shrink-0" />
+                          {label}
+                        </>
+                      )}
                     </NavLink>
                   )
                 })}
@@ -360,14 +371,19 @@ function BottomNav() {
       )
     }
     if (item.labelKey === 'calendar' || item.labelKey === 'profile') return false
-    if (item.labelKey === 'teacherHome' && !canManageOrg) return false
+    // Visual layer (screenshot review): the dock carries FIVE
+    // destinations max (owner reference rule) — with seven, every
+    // Arabic label truncated at 360px. Teacher hub + homework stay
+    // one tap away in the sidebar/menu; the daily five remain
+    // (dashboard/students/groups/attendance/exams).
+    if (item.labelKey === 'teacherHome' || item.labelKey === 'homework') return false
     if (item.labelKey === 'reports') return false
     if (item.labelKey === 'students' && !canManageOrg && !isTeacher && !isSuperAdmin) return false
     return true
   })
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      className="bb-dock fixed inset-x-3 bottom-3 z-30 mb-[env(safe-area-inset-bottom)] flex items-stretch justify-around p-1.5 lg:hidden"
       aria-label={t.quickNav}
     >
       {items.map((item) => {
@@ -385,7 +401,7 @@ function BottomNav() {
                   ? t.parentHome
                   : isTeacher
                     ? t.teacherHome
-                    : t[item.labelKey]
+                    : t.dashboardShort
               : t[item.labelKey]
         return (
           <NavLink
@@ -397,8 +413,10 @@ function BottomNav() {
             onFocus={() => prefetchRoute(item.to)}
             className={({ isActive }) =>
               cn(
-                'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2.5 text-xs font-medium leading-4',
-                isActive ? 'text-accent' : 'text-muted',
+                'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 py-2 text-xs font-medium leading-4 transition',
+                isActive
+                  ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
+                  : 'text-muted',
               )
             }
           >
@@ -424,7 +442,7 @@ function PageTransition({ children }: { children: ReactNode }) {
   return (
     <main
       key={location.pathname}
-      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
+      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-32 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
     >
       {children}
     </main>
@@ -526,7 +544,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           />
           <aside className="absolute inset-y-0 start-0 w-64 bg-surface shadow-xl">
             <button
-              className="absolute end-2 top-2 flex h-12 w-12 items-center justify-center rounded-xl text-muted hover:bg-surface-muted"
+              className="absolute end-2 top-2 flex h-12 w-12 items-center justify-center rounded-full text-muted hover:bg-surface-muted"
               onClick={() => setMenuOpen(false)}
               aria-label={t.closeMenu}
             >
@@ -538,9 +556,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
-        <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface/90 px-3 py-2.5 backdrop-blur sm:gap-3 sm:px-4 sm:py-3">
+        <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface/95 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <button
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-muted lg:hidden"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-muted lg:hidden"
             onClick={() => setMenuOpen(true)}
             aria-label={t.openMenu}
           >
@@ -551,7 +569,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <select
               value={org.organizationId}
               onChange={(e) => setOrg(e.target.value)}
-              className="min-h-12 min-w-0 max-w-56 truncate rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent"
+              className="min-h-12 min-w-0 bb-pill-input max-w-56 truncate rounded-full border border-border bg-surface px-4 py-2 text-base text-text outline-none focus:border-accent"
               aria-label={t.organization}
             >
               {orgs.map((o) => (
@@ -562,7 +580,11 @@ export default function Layout({ children }: { children?: ReactNode }) {
             </select>
           )}
           {orgs.length === 1 && (
-            <span className="min-w-0 truncate text-sm font-semibold text-text">{orgs[0].name}</span>
+            // Visual layer (screenshot review): at 360px the org
+            // name + five 48px header buttons overflowed and cut
+            // the logout button off-screen. The name lives in the
+            // sidebar/menu on phones; header keeps it from sm up.
+            <span className="hidden min-w-0 truncate text-sm font-semibold text-text sm:block">{orgs[0].name}</span>
           )}
           {orgError && orgs.length === 0 && (
             <span className="text-sm text-faint">{t.organization}</span>
@@ -578,7 +600,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           <div className="ms-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
             <button
               onClick={() => setPaletteOpen(true)}
-              className="hidden min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:flex sm:px-3"
+              className="hidden min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:flex sm:px-3"
               aria-label={t.quickSearchHint}
             >
               <Search className="h-4 w-4" />
@@ -594,7 +616,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             {!cinema && (
             <button
               onClick={toggleTheme}
-              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-4"
               aria-label={resolved === 'dark' ? t.lightMode : t.darkMode}
               title={resolved === 'dark' ? t.lightMode : t.darkMode}
             >
@@ -603,7 +625,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             )}
             <button
               onClick={toggle}
-              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-4"
             >
               {t.language}
             </button>
@@ -612,14 +634,14 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <Link
               to="/profile"
               aria-label={t.profile}
-              className="hidden min-h-12 items-center px-2 text-sm font-medium text-muted hover:text-text sm:flex"
+              className="hidden min-h-12 items-center rounded-full px-3 text-sm font-medium text-muted transition hover:bg-surface-muted hover:text-text sm:flex"
             >
               {user?.full_name}
             </Link>
             <button
               onClick={handleLogout}
               aria-label={t.logout}
-              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-3"
+              className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-4"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">{t.logout}</span>
