@@ -129,6 +129,21 @@ async def _require_manage_access(
     return membership
 
 
+async def _require_owner_access(
+    session: AsyncSession, user: User, organization_id: uuid.UUID
+) -> OrganizationMembership:
+    """ORGANIZATION_OWNER only (Dec 12 payment privacy: pricing is
+    amounts config). SUPER_ADMIN support grant acts as owner."""
+    membership = await _require_manage_access(session, user, organization_id)
+    if membership.role != "ORGANIZATION_OWNER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    return membership
+
+
 # --- create / read / update ------------------------------------------------
 
 async def create_organization(
@@ -279,10 +294,9 @@ async def get_org_pricing(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
 ) -> dict:
     """Read the org's per-grade price configuration (GET
-    /organizations/{id}/pricing). ORG_OWNER / ADMIN only — a
-    teacher, assistant, student or parent gets a generic 403, and
-    a member of another org likewise (cross-org 403)."""
-    await _require_manage_access(session, user, organization_id)
+    /organizations/{id}/pricing). Dec 12: OWNER only — pricing is
+    amounts, supervision never sees it."""
+    await _require_owner_access(session, user, organization_id)
     return await org_pricing_out(session, organization_id)
 
 
@@ -303,8 +317,8 @@ async def update_org_pricing(
     amount of 0 or less is never valid). Unknown grades are a
     422; a suspended/cancelled subscription blocks the write like
     every other write. Audit event ``org.pricing_updated`` records
-    old -> new per grade."""
-    await _require_manage_access(session, user, organization_id)
+    old -> new per grade. Dec 12: OWNER only."""
+    await _require_owner_access(session, user, organization_id)
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     org = await _org_or_404(session, organization_id)
