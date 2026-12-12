@@ -425,9 +425,9 @@ describe('org identity form', () => {
       'سينمائي Be Brand (لمنظمة Be Brand بس)',
     )
     expect(cinematic).toBeDisabled()
-    // The ephemeral-upload warning is visible.
+    // The durable-storage note is visible (uploads survive updates).
     expect(
-      screen.getAllByText(/الصورة المرفوعة بتتمسح لما التطبيق يتحدّث/)[0],
+      screen.getAllByText(/بتتحفظ بشكل دائم — بتفضل موجودة بعد أي تحديث/)[0],
     ).toBeInTheDocument()
   })
 })
