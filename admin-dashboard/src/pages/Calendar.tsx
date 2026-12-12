@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { apiErrorLabel, useLang } from '../lib/i18n'
+import { formatDateTime } from '../lib/format'
 import { api, qs } from '../lib/api'
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { PushOptIn, TodayDigestBanner } from '../components/SmartWidgets'
@@ -40,7 +41,7 @@ export default function Calendar() {
       const data = await fetchCalendar(orgId, year, month)
       setEvents(data.events)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }, [orgId, year, month, t.unknownError])
   useEffect(() => { void load() }, [load])
@@ -54,7 +55,7 @@ export default function Calendar() {
   const first = new Date(year, month - 1, 1)
   const daysInMonth = new Date(year, month, 0).getDate()
   const leadBlanks = first.getDay() // Sunday-first grid
-  const monthName = first.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US',
+  const monthName = first.toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB',
     { month: 'long', year: 'numeric' })
   const move = (delta: number) => {
     const d = new Date(year, month - 1 + delta, 1)
@@ -128,7 +129,8 @@ export default function Calendar() {
 }
 
 function SubstituteSection({ orgId }: { orgId: string }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
+  const [busy, setBusy] = useState(false)
   const [delegations, setDelegations] = useState<Delegation[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [members, setMembers] = useState<Member[]>([])
@@ -152,6 +154,9 @@ function SubstituteSection({ orgId }: { orgId: string }) {
   }, [orgId])
   useEffect(() => { void load() }, [load])
   const create = async () => {
+    if (busy) return
+    if (new Date(ends) <= new Date(starts)) return
+    setBusy(true)
     try {
       await api(`/smart/delegations${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -160,9 +165,12 @@ function SubstituteSection({ orgId }: { orgId: string }) {
           starts_at: new Date(starts).toISOString(), ends_at: new Date(ends).toISOString(),
         },
       })
+      toast.success(t.substitute)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -179,7 +187,7 @@ function SubstituteSection({ orgId }: { orgId: string }) {
           <Select value={subId} onChange={(e) => setSubId(e.target.value)}>
             <option value="">—</option>
             {members.map((m) => (
-              <option key={m.user_id} value={m.user_id}>{m.full_name ?? m.email ?? m.user_id}</option>
+              <option key={m.user_id} value={m.user_id}>{m.full_name ?? m.email ?? '—'}</option>
             ))}
           </Select>
         </Field>
@@ -191,13 +199,14 @@ function SubstituteSection({ orgId }: { orgId: string }) {
             <Input type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
           </Field>
         </div>
-        <Button disabled={!groupId || !subId || !starts || !ends} onClick={() => void create()}>
+        <Button disabled={busy || !groupId || !subId || !starts || !ends || new Date(ends) <= new Date(starts)} onClick={() => void create()}>
           {t.substitute}
         </Button>
+        {delegations.length === 0 && <p className="text-sm text-faint">{t.empty}</p>}
         {delegations.map((d) => (
           <p key={d.id} className="text-sm">
             {d.group_name} ← {d.substitute_name} ({d.active ? '●' : '○'})
-            {' '}{new Date(d.starts_at).toLocaleString()} → {new Date(d.ends_at).toLocaleString()}
+            {' '}{formatDateTime(d.starts_at, lang)} → {formatDateTime(d.ends_at, lang)}
           </p>
         ))}
       </div>
