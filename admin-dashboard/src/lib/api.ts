@@ -296,3 +296,112 @@ export function newIdempotencyKey(): string {
   }
   return `key-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
+
+/**
+ * Upload with progress (internals wave): fetch() cannot report how
+ * much of a request body has been sent, so uploads go through
+ * XMLHttpRequest, whose upload.onprogress fires with loaded/total
+ * bytes. Same contract as api(): credentials, CSRF header, one
+ * silent-refresh retry on 401, one CSRF re-mint retry on 403
+ * csrf_failed, ApiError envelope on failure.
+ *
+ * onProgress receives 0–100 (integer percent). It may fire with
+ * 100 before the server answers — callers show "uploading" until
+ * the promise settles, never success on 100 alone.
+ */
+export interface UploadProgressOptions {
+  method?: string
+  headers?: Record<string, string>
+  onProgress?: (percent: number) => void
+  _retried?: boolean
+  _csrfRetried?: boolean
+}
+
+export async function uploadWithProgress<T>(
+  path: string,
+  formData: FormData,
+  options: UploadProgressOptions = {},
+): Promise<T> {
+  const method = options.method ?? 'POST'
+  const csrf = await ensureCsrfToken()
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open(method, `${API_URL}${path}`)
+    xhr.withCredentials = true
+    if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf)
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      xhr.setRequestHeader(name, value)
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onProgress?.(
+          Math.min(100, Math.round((event.loaded / event.total) * 100)),
+        )
+      }
+    }
+    xhr.onerror = () =>
+      reject(
+        new ApiError(0, 'network', translateOutsideReact('unknownError')),
+      )
+    xhr.onload = () => {
+      void (async () => {
+        if (xhr.status === 401 && !options._retried) {
+          if (await refreshSession()) {
+            resolve(
+              await uploadWithProgress<T>(path, formData, {
+                ...options,
+                _retried: true,
+              }),
+            )
+            return
+          }
+          reject(
+            new ApiError(
+              401,
+              'unauthorized',
+              translateOutsideReact('sessionExpired'),
+            ),
+          )
+          return
+        }
+        let data: unknown = null
+        try {
+          data = xhr.responseText ? JSON.parse(xhr.responseText) : null
+        } catch {
+          data = null
+        }
+        if (xhr.status === 403 && !options._csrfRetried) {
+          const code =
+            data && typeof data === 'object' && 'error' in data
+              ? (data as { error: { code?: string } }).error.code
+              : undefined
+          if (code === 'csrf_failed' && (await forceRefreshCsrfToken())) {
+            resolve(
+              await uploadWithProgress<T>(path, formData, {
+                ...options,
+                _csrfRetried: true,
+              }),
+            )
+            return
+          }
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve((xhr.status === 204 ? undefined : data) as T)
+          return
+        }
+        reject(
+          data !== null
+            ? readError(data, xhr.status)
+            : new ApiError(
+                xhr.status,
+                'error',
+                fmt(translateOutsideReact('serverError'), {
+                  status: xhr.status,
+                }),
+              ),
+        )
+      })().catch(reject)
+    }
+    xhr.send(formData)
+  })
+}
