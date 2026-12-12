@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -488,9 +488,8 @@ async def upload_student_photo(
 ):
     """Upload a student's photo from the phone gallery or camera
     (JPEG/PNG/WebP, max 2 MB). OWNER/ADMIN, the student's own
-    teacher, or the linked student themself. HONEST LIMIT: the file
-    lives on the container's ephemeral disk and vanishes on
-    redeploy — same as video uploads."""
+    teacher, or the linked student themself. Bytes live in
+    Postgres and survive redeploys."""
     data = await file.read(2 * 1024 * 1024 + 1)
     student = await core_service.upload_student_photo(
         session,
@@ -513,11 +512,11 @@ async def get_student_photo(
 ):
     """Serve a student's photo (authenticated; same read scope as
     the student record). A missing file is a 404."""
-    _student, path, mime = await core_service.get_student_photo(
+    _student, data, mime = await core_service.get_student_photo(
         session, user=user, organization_id=organization_id, student_id=student_id
     )
-    return FileResponse(
-        path, media_type=mime,
+    return Response(
+        content=data, media_type=mime,
         headers={"X-Content-Type-Options": "nosniff",
                  "Cache-Control": "private, no-store"},
     )
