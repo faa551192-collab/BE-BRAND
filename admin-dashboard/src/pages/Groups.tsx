@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { useForm, type UseFormReturn } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, Printer, X } from 'lucide-react'
 import {
   Dialog,
@@ -10,21 +14,26 @@ import {
 import PrintSheetDialog from '../components/PrintSheetDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { apiErrorLabel, fmt, useLang, type Strings, gradeLabel } from '../lib/i18n'
-import { useBranches } from '../lib/queries'
-import { duplicateGroup } from '../lib/teacherHub'
+import { egpToPiasters, formatMoney, piastersToEgp } from '../lib/format'
+import {
+  useBranches,
+  useGroupEnrollments,
+  useGroupSummary,
+} from '../lib/queries'
+import {
+  useBulkEnroll,
+  useCreateGroup,
+  useDuplicateGroup,
+  useEnrollStudent,
+  useGroupsList,
+  useStudentsPicker,
+  useUnenrollStudent,
+  useUpdateGroup,
+  type GroupPayload,
+} from '../lib/queries-students'
 import { formatSchedules, isGroupFull } from '../lib/phase20a'
-import { formatEgp } from '../lib/types'
-import type {
-  Branch,
-  Enrollment,
-  Group,
-  GroupSchedule,
-  GroupSummary,
-  Page,
-  Student,
-} from '../lib/types'
+import type { Branch, Group, GroupSchedule } from '../lib/types'
 import {
   Button,
   Card,
@@ -32,11 +41,15 @@ import {
   ErrorBox,
   Field,
   Input,
+  Money,
+  MoneyText,
   PageHeader,
   Pagination,
+  PercentText,
   Select,
-  Spinner,
+  SkeletonRows,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { GroupDeleteDialog } from '../components/Retention'
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
@@ -139,254 +152,274 @@ function ScheduleEditor({
   )
 }
 
+
+/** Group form (create + edit share one RHF instance, like Students):
+ *  Zod owns validation, errors render under the field via Field.
+ *  Price/capacity stay strings in the form ('' = org price /
+ *  unlimited) and convert at submit — piasters only via lib/format. */
+function groupSchemaFor(t: Strings) {
+  return z.object({
+    name: z.string().trim().min(1, t.fieldRequired),
+    grade_level: z.string().min(1, t.fieldRequired),
+    schedule_note: z.string(),
+    branch_id: z.string(),
+    price_egp: z
+      .string()
+      .refine((v) => v === '' || Number(v) > 0, t.invalidPrice),
+    capacity: z
+      .string()
+      .refine(
+        (v) => v === '' || (Number.isInteger(Number(v)) && Number(v) >= 1),
+        t.invalidCapacity,
+      ),
+    schedules: z.array(
+      z.object({
+        weekday: z.number(),
+        start_time: z.string().min(1, t.fieldRequired),
+        end_time: z.string().nullable(),
+      }),
+    ),
+  })
+}
+type GroupFormValues = z.infer<ReturnType<typeof groupSchemaFor>>
+
+const EMPTY_GROUP_FORM: GroupFormValues = {
+  name: '',
+  grade_level: 'prep1',
+  schedule_note: '',
+  branch_id: '',
+  price_egp: '',
+  capacity: '',
+  schedules: [],
+}
+
+function GroupFormFields({
+  form,
+  t,
+  branchSelect,
+}: {
+  form: UseFormReturn<GroupFormValues>
+  t: Strings
+  branchSelect: ReactNode
+}) {
+  const {
+    register,
+    watch,
+    setValue,
+    formState: { errors },
+  } = form
+  return (
+    <>
+      <Field label={t.groupName} required error={errors.name?.message}>
+        <Input {...register('name')} />
+      </Field>
+      <Field label={t.gradeLevelLabel} error={errors.grade_level?.message}>
+        <Select {...register('grade_level')}>
+          {GRADES.map((g) => (
+            <option key={g} value={g}>
+              {gradeLabel(t, g)}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label={t.scheduleNote}>
+        <Input {...register('schedule_note')} />
+      </Field>
+      {branchSelect}
+      <Field label={t.groupPrice} error={errors.price_egp?.message}>
+        <Input
+          type="number"
+          min="0.01"
+          step="0.01"
+          {...register('price_egp')}
+          placeholder={t.groupPriceHint}
+          dir="ltr"
+          className="ltr text-left"
+        />
+      </Field>
+      <Field label={t.groupCapacity} error={errors.capacity?.message}>
+        <Input
+          type="number"
+          min="1"
+          step="1"
+          {...register('capacity')}
+          placeholder={t.groupCapacityHint}
+          dir="ltr"
+          className="ltr text-left"
+        />
+      </Field>
+      <ScheduleEditor
+        t={t}
+        value={watch('schedules')}
+        onChange={(next) => setValue('schedules', next, { shouldDirty: true })}
+      />
+    </>
+  )
+}
+
 export default function Groups() {
   const { org, canManageStudents, canManageOrg, canSeeFinance, isOwner } = useAuth()
   const { t, lang } = useLang()
-  const [groups, setGroups] = useState<Page<Group> | null>(null)
+  const queryClient = useQueryClient()
   const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [selected, setSelected] = useState<Group | null>(null)
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [printGroup, setPrintGroup] = useState<Group | null>(null)
   const [printQrGroup, setPrintQrGroup] = useState<Group | null>(null)
-  const [allStudents, setAllStudents] = useState<Student[]>([])
   const [enrollStudentId, setEnrollStudentId] = useState('')
-  // Phase 20A: group summary (attendance, grades, money) + bulk add.
-  const [summary, setSummary] = useState<GroupSummary | null>(null)
   const [bulkIds, setBulkIds] = useState<Set<string>>(new Set())
-  const [bulkBusy, setBulkBusy] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-
-  const [name, setName] = useState('')
-  const [gradeLevel, setGradeLevel] = useState('prep1')
-  const [scheduleNote, setScheduleNote] = useState('')
-  // Phase 20A: price (EGP, '' = org grade price) + capacity
-  // ('' = unlimited) + the real weekly schedule.
-  const [priceEgp, setPriceEgp] = useState('')
-  const [capacity, setCapacity] = useState('')
-  const [schedules, setSchedules] = useState<GroupSchedule[]>([])
-  // Phase 17 Step 2: '' = the org's default branch (create) / all
-  // branches (filter). Edit keeps the group's current branch.
-  const [branchId, setBranchId] = useState('')
-  const [editBranchId, setEditBranchId] = useState('')
+  const [confirmUnenroll, setConfirmUnenroll] = useState<{
+    studentId: string
+    name: string
+  } | null>(null)
   const [filterBranch, setFilterBranch] = useState('')
 
   const orgId = org?.organizationId
-  const { data: branches } = useBranches(orgId)
+  const branchesQ = useBranches(orgId)
+  const branches = branchesQ.data
   const activeBranches: Branch[] = (branches?.items ?? []).filter((b) => b.is_active)
 
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, branch_id: filterBranch || undefined, page, per_page: 20 })}`,
-      )
-      setGroups(data)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, page, filterBranch])
+  // Group A internals: list / enrollments / summary / student picker
+  // are independent cached queries — one failing section shows its
+  // own error + retry and never blanks the rest (Dashboard pattern).
+  const groupsQ = useGroupsList(orgId, {
+    page,
+    branch_id: filterBranch || undefined,
+  })
+  const groups = groupsQ.data ?? null
+  const enrollmentsQ = useGroupEnrollments(orgId, selected?.id)
+  const enrollments = enrollmentsQ.data ?? []
+  const summaryQ = useGroupSummary(orgId, selected?.id)
+  const summary = summaryQ.data ?? null
+  const studentsQ = useStudentsPicker(orgId, !!selected)
+  const allStudents = studentsQ.data ?? []
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const createMutation = useCreateGroup(orgId)
+  const updateMutation = useUpdateGroup(orgId)
+  const duplicateMutation = useDuplicateGroup(orgId)
+  const enrollMutation = useEnrollStudent(orgId)
+  const unenrollMutation = useUnenrollStudent(orgId)
+  const bulkEnrollMutation = useBulkEnroll(orgId)
+  const busy =
+    createMutation.isPending || updateMutation.isPending || enrollMutation.isPending
+  const bulkBusy = bulkEnrollMutation.isPending
 
-  const loadEnrollments = useCallback(
-    async (groupId: string) => {
-      if (!orgId) return
-      try {
-        const data = await api<Enrollment[]>(
-          `/groups/${groupId}/enrollments${qs({ organization_id: orgId })}`,
-        )
-        setEnrollments(data)
-      } catch {
-        setEnrollments([])
-      }
-    },
-    [orgId],
-  )
-
-  const loadStudentsForEnroll = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, per_page: 100 })}`,
-      )
-      setAllStudents(data.items)
-    } catch {
-      setAllStudents([])
-    }
-  }, [orgId])
+  const schema = useMemo(() => groupSchemaFor(t), [t])
+  const form = useForm<GroupFormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: EMPTY_GROUP_FORM,
+  })
 
   const openDetail = (g: Group) => {
     setSelected(g)
-    setName(g.name)
-    setGradeLevel(g.grade_level)
-    setScheduleNote(g.schedule_note ?? '')
-    setEditBranchId(g.branch_id)
-    setPriceEgp(g.price_piasters != null ? String(g.price_piasters / 100) : '')
-    setCapacity(g.capacity != null ? String(g.capacity) : '')
-    setSchedules(g.schedules ?? [])
-    setSummary(null)
     setBulkIds(new Set())
-    void loadEnrollments(g.id)
-    void loadStudentsForEnroll()
-    void loadSummary(g.id)
+    setEnrollStudentId('')
+    form.reset({
+      name: g.name,
+      grade_level: g.grade_level,
+      schedule_note: g.schedule_note ?? '',
+      branch_id: g.branch_id,
+      price_egp: g.price_piasters != null ? String(piastersToEgp(g.price_piasters)) : '',
+      capacity: g.capacity != null ? String(g.capacity) : '',
+      schedules: g.schedules ?? [],
+    })
   }
 
-  const loadSummary = useCallback(
-    async (groupId: string) => {
-      if (!orgId) return
-      try {
-        const data = await api<GroupSummary>(
-          `/groups/${groupId}/summary${qs({ organization_id: orgId })}`,
-        )
-        setSummary(data)
-      } catch {
-        setSummary(null)
-      }
-    },
-    [orgId],
-  )
+  const toPayload = (values: GroupFormValues, editing: Group | null): GroupPayload => ({
+    name: values.name.trim(),
+    grade_level: values.grade_level,
+    schedule_note: values.schedule_note || null,
+    branch_id: values.branch_id || null,
+    schedules: values.schedules,
+    // Edit: 0 clears the override/capacity (back to org grade price /
+    // unlimited); null means no change — so an empty field sends 0
+    // only when the group had one set.
+    price_piasters:
+      values.price_egp === ''
+        ? editing?.price_piasters != null
+          ? 0
+          : null
+        : egpToPiasters(Number(values.price_egp)),
+    capacity:
+      values.capacity === ''
+        ? editing?.capacity != null
+          ? 0
+          : null
+        : Number(values.capacity),
+  })
 
-  const createGroup = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!orgId) return
-    if (busy) return
-    setBusy(true)
+  const createGroup = async (values: GroupFormValues) => {
+    if (!orgId || busy) return
     setFormError(null)
     try {
-      await api<Group>(`/groups${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: {
-          name,
-          grade_level: gradeLevel,
-          schedule_note: scheduleNote || null,
-          branch_id: branchId || null,
-          schedules,
-          price_piasters: priceEgp ? Math.round(Number(priceEgp) * 100) : null,
-          capacity: capacity ? Number(capacity) : null,
-        },
-      })
-      setName('')
-      setScheduleNote('')
-      setBranchId('')
-      setPriceEgp('')
-      setCapacity('')
-      setSchedules([])
+      await createMutation.mutateAsync(toPayload(values, null))
+      form.reset(EMPTY_GROUP_FORM)
       setShowCreate(false)
-      await load()
+      toast.success(t.groupCreated)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
 
-  const updateGroup = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!orgId || !selected) return
-    if (busy) return
-    setBusy(true)
+  const updateGroup = async (values: GroupFormValues) => {
+    if (!orgId || !selected || busy) return
     setFormError(null)
     try {
-      const updated = await api<Group>(
-        `/groups/${selected.id}${qs({ organization_id: orgId })}`,
-        {
-          method: 'PATCH',
-          body: {
-            name,
-            grade_level: gradeLevel,
-            schedule_note: scheduleNote || null,
-            branch_id: editBranchId || null,
-            schedules,
-            // 0 clears the override/capacity (back to org grade
-            // price / unlimited); null means no change — so an
-            // empty field sends 0 only when the group had one set.
-            price_piasters:
-              priceEgp === ''
-                ? selected.price_piasters != null
-                  ? 0
-                  : null
-                : Math.round(Number(priceEgp) * 100),
-            capacity:
-              capacity === ''
-                ? selected.capacity != null
-                  ? 0
-                  : null
-                : Number(capacity),
-          },
-        },
-      )
+      const updated = await updateMutation.mutateAsync({
+        groupId: selected.id,
+        payload: toPayload(values, selected),
+      })
       setSelected(updated)
-      setSummary(null)
-      void loadSummary(updated.id)
-      await load()
+      toast.success(t.saveChanges)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
 
   // Phase 18: copy a group for the next term (same grade/schedule,
   // no enrollments) and print its attendance/grades sheet.
   const onDuplicateGroup = async () => {
-    if (!orgId || !selected) return
+    if (!orgId || !selected || duplicateMutation.isPending) return
     setFormError(null)
     try {
-      await duplicateGroup(orgId, selected.id)
+      await duplicateMutation.mutateAsync(selected.id)
       toast.success(t.groupDuplicated)
-      await load()
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const enroll = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId || !selected || !enrollStudentId) return
-    if (busy) return
-    setBusy(true)
+    if (!orgId || !selected || !enrollStudentId || busy) return
     setFormError(null)
     try {
-      await api(`/groups/${selected.id}/enrollments${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: { student_id: enrollStudentId },
+      await enrollMutation.mutateAsync({
+        groupId: selected.id,
+        studentId: enrollStudentId,
       })
       setEnrollStudentId('')
-      await loadEnrollments(selected.id)
-      await load()
+      toast.success(t.studentEnrolled)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
 
-  const unenroll = async (studentId: string) => {
+  const unenroll = async (studentId: string, name: string) => {
     if (!orgId || !selected) return
     setFormError(null)
     try {
-      await api(
-        `/groups/${selected.id}/enrollments/${studentId}${qs({ organization_id: orgId })}`,
-        { method: 'DELETE' },
-      )
-      await loadEnrollments(selected.id)
-      await load()
+      await unenrollMutation.mutateAsync({ groupId: selected.id, studentId })
+      toast.success(fmt(t.studentRemovedFromGroup, { name }))
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -395,31 +428,20 @@ export default function Groups() {
   // enrolled, group full, ...).
   const bulkEnroll = async () => {
     if (!orgId || !selected || bulkIds.size === 0) return
-    setBulkBusy(true)
     setFormError(null)
     try {
-      const result = await api<{
-        added: string[]
-        skipped: { student_id: string; reason: string }[]
-      }>(
-        `/groups/${selected.id}/enrollments/bulk${qs({ organization_id: orgId })}`,
-        {
-          method: 'POST',
-          body: { student_ids: [...bulkIds] },
-        },
-      )
+      const result = await bulkEnrollMutation.mutateAsync({
+        groupId: selected.id,
+        studentIds: [...bulkIds],
+      })
       setBulkIds(new Set())
       toast.success(fmt(t.bulkAddedCount, { count: result.added.length }))
       if (result.skipped.length > 0) {
         toast.info(fmt(t.bulkSkippedSome, { count: result.skipped.length }))
       }
-      await loadEnrollments(selected.id)
-      await load()
-      void loadSummary(selected.id)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBulkBusy(false)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -436,9 +458,22 @@ export default function Groups() {
           orgId={orgId}
           groupId={selected.id}
           groupName={selected.name}
-          onDeleted={async () => { setSelected(null); await load() }}
+          onDeleted={() => { setSelected(null); void queryClient.invalidateQueries({ queryKey: ['groups', orgId] }); void queryClient.invalidateQueries({ queryKey: ['teacher-hub', orgId] }) }}
         />
       )}
+      <ConfirmDialog
+        open={confirmUnenroll !== null}
+        onOpenChange={(o) => !o && setConfirmUnenroll(null)}
+        title={confirmUnenroll ? `${t.remove}: ${confirmUnenroll.name}` : ''}
+        confirmLabel={t.remove}
+        destructive
+        busy={unenrollMutation.isPending}
+        onConfirm={async () => {
+          if (confirmUnenroll)
+            await unenroll(confirmUnenroll.studentId, confirmUnenroll.name)
+          setConfirmUnenroll(null)
+        }}
+      />
       <PageHeader
         title={t.groups}
         subtitle={t.groupsSubtitle}
@@ -446,11 +481,7 @@ export default function Groups() {
           canManageStudents ? (
             <Button
               onClick={() => {
-                setName('')
-                setScheduleNote('')
-                setPriceEgp('')
-                setCapacity('')
-                setSchedules([])
+                form.reset(EMPTY_GROUP_FORM)
                 setShowCreate((v) => !v)
               }}
             >
@@ -469,57 +500,23 @@ export default function Groups() {
       {showCreate && (
         <Card className="mb-4 p-5">
           <h2 className="mb-4 font-bold text-text">{t.addGroupTitle}</h2>
-          <form onSubmit={createGroup} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label={t.groupName}>
-              <Input value={name} onChange={(e) => setName(e.target.value)} required />
-            </Field>
-            <Field label={t.gradeLevelLabel}>
-              <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
-                {GRADES.map((g) => (
-                  <option key={g} value={g}>
-                    {gradeLabel(t, g)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={t.scheduleNote}>
-              <Input value={scheduleNote} onChange={(e) => setScheduleNote(e.target.value)} />
-            </Field>
-            <Field label={t.branchLabel}>
-              <Select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-                <option value="">{t.defaultBranch}</option>
-                {activeBranches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={t.groupPrice}>
-              <Input
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={priceEgp}
-                onChange={(e) => setPriceEgp(e.target.value)}
-                placeholder={t.groupPriceHint}
-                dir="ltr"
-                className="ltr text-left"
-              />
-            </Field>
-            <Field label={t.groupCapacity}>
-              <Input
-                type="number"
-                min="1"
-                step="1"
-                value={capacity}
-                onChange={(e) => setCapacity(e.target.value)}
-                placeholder={t.groupCapacityHint}
-                dir="ltr"
-                className="ltr text-left"
-              />
-            </Field>
-            <ScheduleEditor t={t} value={schedules} onChange={setSchedules} />
+          <form onSubmit={form.handleSubmit(createGroup)} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <GroupFormFields
+              form={form}
+              t={t}
+              branchSelect={
+                <Field label={t.branchLabel}>
+                  <Select {...form.register('branch_id')}>
+                    <option value="">{t.defaultBranch}</option>
+                    {activeBranches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              }
+            />
             <div className="flex items-end gap-2">
               <Button type="submit" disabled={busy}>{t.saveGroup}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
@@ -547,17 +544,30 @@ export default function Groups() {
             <option value="">{t.allBranches}</option>
             {(branches?.items ?? []).map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name}
+                {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
               </option>
             ))}
           </Select>
         </div>
       </Card>
 
-      {loading ? (
-        <Spinner />
-      ) : error ? (
-        <ErrorBox message={error} onRetry={() => void load()} />
+      {branchesQ.isError && (
+        <div className="mb-4">
+          <ErrorBox
+            message={branchesQ.error instanceof Error ? apiErrorLabel(t, branchesQ.error.message) : t.unknownError}
+            onRetry={() => void branchesQ.refetch()}
+          />
+        </div>
+      )}
+      {groupsQ.isPending ? (
+        <Card className="p-4">
+          <SkeletonRows rows={5} />
+        </Card>
+      ) : groupsQ.isError ? (
+        <ErrorBox
+          message={groupsQ.error instanceof Error ? apiErrorLabel(t, groupsQ.error.message) : t.unknownError}
+          onRetry={() => void groupsQ.refetch()}
+        />
       ) : groups && groups.items.length > 0 ? (
         <Card>
           <div className="overflow-x-auto">
@@ -597,7 +607,7 @@ export default function Groups() {
                     </td>
                     <td className="px-4 py-3 text-muted">
                       {g.effective_price_piasters != null
-                        ? <bdi>{formatEgp(g.effective_price_piasters, lang)}</bdi>
+                        ? <Money piasters={g.effective_price_piasters} />
                         : '—'}
                     </td>
                     <td className="px-4 py-3 text-muted">
@@ -619,7 +629,7 @@ export default function Groups() {
         <Card>
           <EmptyState
             message={filterBranch ? t.empty : t.noGroupsStat}
-            action={canManageStudents && !filterBranch ? <Button onClick={() => setShowCreate(true)}>{t.addGroup}</Button> : undefined}
+            action={canManageStudents && !filterBranch ? <Button onClick={() => { form.reset(EMPTY_GROUP_FORM); setShowCreate(true) }}>{t.addGroup}</Button> : undefined}
           />
         </Card>
       )}
@@ -630,65 +640,31 @@ export default function Groups() {
             <DialogHeader>
               <DialogTitle>{selected.name}</DialogTitle>
             </DialogHeader>
-            <form onSubmit={updateGroup} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label={t.groupName}>
-                <Input value={name} onChange={(e) => setName(e.target.value)} required />
-              </Field>
-              <Field label={t.gradeLevelLabel}>
-                <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
-                  {GRADES.map((g) => (
-                    <option key={g} value={g}>
-                      {gradeLabel(t, g)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label={t.scheduleNote}>
-                <Input value={scheduleNote} onChange={(e) => setScheduleNote(e.target.value)} />
-              </Field>
-              <Field label={t.branchLabel}>
-                <Select value={editBranchId} onChange={(e) => setEditBranchId(e.target.value)}>
-                  {(branches?.items ?? []).map((b) => (
-                    <option
-                      key={b.id}
-                      value={b.id}
-                      disabled={!b.is_active && b.id !== editBranchId}
-                    >
-                      {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
-                      {!b.is_active ? t.inactiveSuffix : ''}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label={t.groupPrice}>
-                <Input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={priceEgp}
-                  onChange={(e) => setPriceEgp(e.target.value)}
-                  placeholder={t.groupPriceHint}
-                  dir="ltr"
-                  className="ltr text-left"
-                />
-              </Field>
-              <Field label={t.groupCapacity}>
-                <Input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={capacity}
-                  onChange={(e) => setCapacity(e.target.value)}
-                  placeholder={t.groupCapacityHint}
-                  dir="ltr"
-                  className="ltr text-left"
-                />
-              </Field>
-              <ScheduleEditor t={t} value={schedules} onChange={setSchedules} />
-              <div className="flex items-end gap-2">
+            <form onSubmit={form.handleSubmit(updateGroup)} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <GroupFormFields
+                form={form}
+                t={t}
+                branchSelect={
+                  <Field label={t.branchLabel}>
+                    <Select {...form.register('branch_id')}>
+                      {(branches?.items ?? []).map((b) => (
+                        <option
+                          key={b.id}
+                          value={b.id}
+                          disabled={!b.is_active && b.id !== form.watch('branch_id')}
+                        >
+                          {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
+                          {!b.is_active ? t.inactiveSuffix : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                }
+              />
+              <div className="flex flex-wrap items-end gap-2">
                 {canManageStudents && <Button type="submit" disabled={busy}>{t.saveChanges}</Button>}
                 {canManageStudents && (
-                  <Button variant="secondary" type="button" onClick={() => void onDuplicateGroup()}>
+                  <Button variant="secondary" type="button" disabled={duplicateMutation.isPending} onClick={() => void onDuplicateGroup()}>
                     <Copy className="h-4 w-4" /> {t.duplicateGroupBtn}
                   </Button>
                 )}
@@ -720,7 +696,14 @@ export default function Groups() {
               <h3 className="mb-2 font-semibold text-text">
                 {fmt(t.enrolledStudents, { count: enrollments.length })}
               </h3>
-              {enrollments.length > 0 ? (
+              {enrollmentsQ.isPending ? (
+                <SkeletonRows rows={3} />
+              ) : enrollmentsQ.isError ? (
+                <ErrorBox
+                  message={enrollmentsQ.error instanceof Error ? apiErrorLabel(t, enrollmentsQ.error.message) : t.unknownError}
+                  onRetry={() => void enrollmentsQ.refetch()}
+                />
+              ) : enrollments.length > 0 ? (
                 <ul className="space-y-1 text-sm">
                   {enrollments.map((en) => (
                     <li key={en.student_id} className="flex items-center justify-between py-1">
@@ -728,7 +711,12 @@ export default function Groups() {
                         {en.full_name} · {gradeLabel(t, en.grade_level)}
                       </span>
                       {canManageStudents && (
-                        <Button variant="ghost" onClick={() => void unenroll(en.student_id)}>
+                        <Button
+                          variant="ghost"
+                          onClick={() =>
+                            setConfirmUnenroll({ studentId: en.student_id, name: en.full_name })
+                          }
+                        >
                           {t.remove}
                         </Button>
                       )}
@@ -739,6 +727,14 @@ export default function Groups() {
                 <p className="text-sm text-faint">{t.noEnrolledStudents}</p>
               )}
 
+              {canManageStudents && studentsQ.isError && (
+                <div className="mt-4">
+                  <ErrorBox
+                    message={studentsQ.error instanceof Error ? apiErrorLabel(t, studentsQ.error.message) : t.unknownError}
+                    onRetry={() => void studentsQ.refetch()}
+                  />
+                </div>
+              )}
               {canManageStudents && (
                 <>
                   <form onSubmit={enroll} className="mt-4 flex flex-col gap-2 sm:flex-row">
@@ -746,6 +742,7 @@ export default function Groups() {
                       value={enrollStudentId}
                       onChange={(e) => setEnrollStudentId(e.target.value)}
                       className="flex-1"
+                      aria-label={t.pickStudentToEnroll}
                     >
                       <option value="">{t.pickStudentToEnroll}</option>
                       {allStudents.map((s) => (
@@ -756,7 +753,7 @@ export default function Groups() {
                     </Select>
                     <Button
                       type="submit"
-                      disabled={busy || !enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
+                      disabled={busy || studentsQ.isPending || !enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
                       title={
                         selected.capacity != null && enrollments.length >= selected.capacity
                           ? t.enrollDisabledFull
@@ -780,7 +777,7 @@ export default function Groups() {
                           <label key={s.id} className="flex min-h-12 cursor-pointer items-center gap-2 py-1 text-sm text-text">
                             <input
                               type="checkbox"
-                              className="h-6 w-6 shrink-0"
+                              className="h-6 w-6 shrink-0 accent-accent"
                               checked={bulkIds.has(s.id)}
                               onChange={(e) => {
                                 const next = new Set(bulkIds)
@@ -811,16 +808,31 @@ export default function Groups() {
             {/* Phase 20A: group summary on click — attendance rate,
                 average grade, and money for THIS group only (who
                 paid / who did not). Money is owner/admin only. */}
-            {summary && (
+            {summaryQ.isPending ? (
+              <div className="mt-6 border-t border-border pt-4">
+                <SkeletonRows rows={2} />
+              </div>
+            ) : summaryQ.isError ? (
+              <div className="mt-6 border-t border-border pt-4">
+                <ErrorBox
+                  message={summaryQ.error instanceof Error ? apiErrorLabel(t, summaryQ.error.message) : t.unknownError}
+                  onRetry={() => void summaryQ.refetch()}
+                />
+              </div>
+            ) : summary ? (
               <div className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-3 font-semibold text-text">{t.groupSummaryTitle}</h3>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.attendanceRate}</p>
                     <p className="text-lg font-bold text-text">
-                      {summary.attendance_rate_pct != null
-                        ? `${summary.attendance_rate_pct}%`
-                        : '—'}
+                      <PercentText
+                        rate={
+                          summary.attendance_rate_pct == null
+                            ? null
+                            : summary.attendance_rate_pct * 0.01
+                        }
+                      />
                     </p>
                     <p className="text-xs text-faint">
                       {summary.present} ✓ · {summary.absent} ✗ · {summary.late} ◷
@@ -829,9 +841,13 @@ export default function Groups() {
                   <div className="rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.averageGrade}</p>
                     <p className="text-lg font-bold text-text">
-                      {summary.average_percentage != null
-                        ? `${summary.average_percentage}%`
-                        : '—'}
+                      <PercentText
+                        rate={
+                          summary.average_percentage == null
+                            ? null
+                            : summary.average_percentage * 0.01
+                        }
+                      />
                     </p>
                     <p className="text-xs text-faint">
                       {summary.exams_taken} · {t.tableExamsTaken}
@@ -842,16 +858,16 @@ export default function Groups() {
                       <div className="rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.collectedCol}</p>
                         <p className="text-lg font-bold text-text">
-                          <bdi>{formatEgp(summary.money.collected_piasters, lang)}</bdi>
+                          <MoneyText value={formatMoney(summary.money.collected_piasters, lang)} />
                         </p>
                         <p className="text-xs text-faint">
-                          {t.expectedCol}: {formatEgp(summary.money.expected_piasters, lang)}
+                          {t.expectedCol}: <MoneyText value={formatMoney(summary.money.expected_piasters, lang)} />
                         </p>
                       </div>
                       <div className="rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.remainingCol}</p>
                         <p className="text-lg font-bold text-text">
-                          <bdi>{formatEgp(summary.money.remaining_piasters, lang)}</bdi>
+                          <MoneyText value={formatMoney(summary.money.remaining_piasters, lang)} />
                         </p>
                         <p className="text-xs text-faint">
                           {fmt(t.paidStudentsCount, { count: summary.money.paid_students })}
@@ -887,9 +903,9 @@ export default function Groups() {
                                       ? t.statusPartial
                                       : t.statusUnpaid
                                   : row.remaining > 0
-                                    ? fmt(t.feeRemainingShort, { amount: formatEgp(row.remaining, lang) })
+                                    ? fmt(t.feeRemainingShort, { amount: formatMoney(row.remaining, lang) })
                                   : (row.waived ?? 0) > 0
-                                    ? fmt(t.waivedShort, { amount: formatEgp(row.waived ?? 0, lang) })
+                                    ? fmt(t.waivedShort, { amount: formatMoney(row.waived ?? 0, lang) })
                                     : t.statusPaid}
                             </span>
                           </li>
@@ -901,7 +917,7 @@ export default function Groups() {
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
           </DialogContent>
         </Dialog>
       )}
