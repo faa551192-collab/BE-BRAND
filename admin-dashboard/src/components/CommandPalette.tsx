@@ -26,15 +26,15 @@ export interface PaletteItem {
 // The audience mirrors the sidebar rules exactly: Platform is
 // SUPER_ADMIN only, Organizations/Subscription are OWNER/ADMIN only,
 // Finance is OWNER/ADMIN only (canSeeFinance), Students/Groups/
-// Attendance/Exams are teacher-and-up. There is no "lessons list" item:
-// lessons open only from the student home via /watch/:materialId.
+// Attendance/Exams are teacher-and-up, and the account page
+// (حسابي /profile) is for every role. There is no "lessons list"
+// item: lessons open only from the student home via /watch/:materialId.
 type Audience =
   | 'all'
   | 'manageStudents'
   | 'manageOrg'
   | 'superAdmin'
   | 'finance'
-  | 'studentParent' // Step 5: account page
 
 // Labels are i18n keys (resolved to the current language in
 // useCommandPaletteItems), so the palette follows the language
@@ -52,7 +52,7 @@ const ALL_ITEMS: Array<{ labelKey: TranslationKey; path: string; audience: Audie
   { labelKey: 'mySubscription', path: '/subscription', audience: 'manageOrg' },
   { labelKey: 'organizations', path: '/organizations', audience: 'manageOrg' },
   { labelKey: 'calendar', path: '/calendar', audience: 'all' },
-  { labelKey: 'profile', path: '/profile', audience: 'studentParent' },
+  { labelKey: 'profile', path: '/profile', audience: 'all' },
 ]
 
 export function useCommandPaletteItems(): PaletteItem[] {
@@ -68,12 +68,13 @@ export function useCommandPaletteItems(): PaletteItem[] {
   } = useAuth()
   const { t } = useLang()
   return useMemo(() => {
-    // Step 5: super admin with no org — platform only (the teacher
-    // destinations were dead ends). Student/parent — only their own
-    // pages, mirroring the sidebar.
+    // Step 5: super admin with no org — platform + حسابي only (the
+    // teacher destinations were dead ends, but change-password must
+    // stay reachable). Student/parent — only their own pages,
+    // mirroring the sidebar.
     const superNoOrg = isSuperAdmin && !org
     const roleOk = (item: (typeof ALL_ITEMS)[number]) => {
-      if (superNoOrg) return item.path === '/platform'
+      if (superNoOrg) return item.path === '/platform' || item.path === '/profile'
       if (isStudent || isParent) {
         return ['/', '/reports', '/calendar', '/notifications', '/profile'].includes(
           item.path,
@@ -90,8 +91,6 @@ export function useCommandPaletteItems(): PaletteItem[] {
           return isSuperAdmin
         case 'finance':
           return canSeeFinance
-        case 'studentParent':
-          return false
       }
     }
     return ALL_ITEMS.filter(roleOk).map(({ labelKey, path }) => ({
