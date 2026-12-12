@@ -50,6 +50,19 @@
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-10: 2.5rem;
+  /* Visual identity layer (Dec 12): glass/capsule/glow tokens.
+     Staff = soft pill on cream, NO colored glow (Option B);
+     student cinema below carries the red glow (Option A). */
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(17, 17, 17, 0.09);
+  --glass-shadow: 0 18px 40px -18px rgba(60, 48, 24, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --capsule-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 22px -10px rgba(179, 13, 36, 0.55);
+  --glow: rgba(232, 17, 45, 0.45);
+  --hero-bg: #111111;
+  --hero-text: #f5f2eb;
+  --hero-muted: rgba(245, 242, 235, 0.72);
+  --radius-card: 1.5rem;
+  --radius-control: 999px;
 }
 
 /* Swiss Daylight, dark variant: warm charcoal (never slate-blue),
@@ -76,6 +89,10 @@
   --warning: #fbbf24;
   --warning-soft: #3a2a08;
   --focus-ring: #ff4d61;
+  --glass-bg: rgba(34, 31, 27, 0.78);
+  --glass-border: rgba(245, 242, 235, 0.12);
+  --glass-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --hero-bg: #0d0c0a;
 }
 
 @theme inline {
@@ -344,6 +361,14 @@ body {
   --warning: #fbbf24;
   --warning-soft: #33270a;
   --focus-ring: #ff4d61;
+  /* Cinema glass: near-black translucent + red glow (Option A). */
+  --glass-bg: rgba(20, 20, 22, 0.68);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --capsule-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 12px 28px -8px rgba(232, 17, 45, 0.65);
+  --hero-bg: #101012;
+  --hero-text: #fafafa;
+  --hero-muted: rgba(250, 250, 250, 0.72);
 }
 
 /* Giant faint background wordmark for cinema heroes. */
@@ -360,6 +385,103 @@ body {
 .cinema-glow {
   background: radial-gradient(closest-side, rgba(232, 17, 45, 0.45), transparent);
   filter: blur(8px);
+}
+
+/*
+ * Visual identity layer (Dec 12, owner references adapt-don't-copy):
+ * glossy capsule buttons, glass cards, floating dock, soft pill
+ * inputs/chips — in Be Brand colors only. Guardrails: backdrop
+ * blur is capped to .bb-glass/.bb-dock surfaces (dock + hero/login
+ * card, never every card — low-end Android), text always sits on
+ * a solid-enough surface for AA contrast (glow is AROUND the
+ * element, never under the text), and reduced-transparency /
+ * no-backdrop-filter fall back to solid surfaces.
+ */
+.bb-glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+
+.bb-hero {
+  background:
+    radial-gradient(120% 160% at 85% -20%, rgba(232, 17, 45, 0.38), transparent 55%),
+    var(--hero-bg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  color: var(--hero-text);
+  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.55);
+}
+.bb-hero .text-text { color: var(--hero-text); }
+.bb-hero .text-muted { color: var(--hero-muted); }
+.bb-hero .text-faint { color: var(--hero-muted); }
+
+.bb-capsule {
+  border-radius: var(--radius-control);
+}
+.bb-glow {
+  box-shadow: var(--capsule-shadow);
+}
+
+.bb-pill-input {
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+.student-cinema .bb-pill-input,
+.dark .bb-pill-input {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.bb-dock {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+}
+
+.bb-chip {
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.bb-empty-mark {
+  background:
+    radial-gradient(closest-side, rgba(232, 17, 45, 0.22), transparent),
+    var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.bb-stat-bar {
+  background: linear-gradient(180deg, var(--accent), var(--accent-strong));
+  border-radius: 999px;
+}
+
+/* Sidebar/dock active pill: red indicator travels with the item;
+   in RTL it sits on the reading-start edge automatically via
+   logical properties in the component classes. */
+.bb-nav-active {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .bb-glass,
+  .bb-dock {
+    background: var(--surface);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .bb-glass,
+  .bb-dock {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /*
