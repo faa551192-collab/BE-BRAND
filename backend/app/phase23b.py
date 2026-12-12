@@ -818,10 +818,11 @@ async def export_org_excel(
     user: User,
     organization_id: uuid.UUID,
 ) -> tuple[bytes, str]:
-    """One-tap full org export. OWNER/ADMIN only, org-scoped.
+    """One-tap full org export. Dec 12 payment privacy: OWNER
+    only (the workbook carries fee/payment amounts), org-scoped.
     Money: EGP column (piasters/100) next to the raw piasters."""
     role = await _role(session, user, organization_id)
-    if role not in _MANAGE_ROLES:
+    if role != "ORGANIZATION_OWNER":
         raise _forbidden("export the organization data")
     org = await session.get(Organization, organization_id)
     if org is None:
