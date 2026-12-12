@@ -27,14 +27,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog'
-import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
-import { fmt, useLang } from '../lib/i18n'
+import { Button, Card, EmptyState, EnumLabel, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
+import { ConfirmDialog } from './ConfirmDialog'
+import { StudentLinksPanel } from './GapQuickWins'
+import { fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { resolvePhotoUrl } from '../lib/phase20a'
 import PhoneLink from './PhoneLink'
 import { whatsappShareUrl, whatsappUrl } from '../lib/whatsapp'
 import { api, qs } from '../lib/api'
-import type { Group, Guardian, Page } from '../lib/types'
+import type { Group, Page } from '../lib/types'
 import { transferStudent } from '../lib/phase19'
 import {
   createInvite,
@@ -78,10 +80,7 @@ export default function StudentFileDialog({
   const [inviteGroupId, setInviteGroupId] = useState('')
   const [invite, setInvite] = useState<StudentInvite | null>(null)
   const [busy, setBusy] = useState(false)
-  // Phase 20A: linked parents — the file is the whole student in
-  // one place, so it shows the guardians too (same endpoint as the
-  // Students page detail dialog). A failure leaves an empty list.
-  const [guardians, setGuardians] = useState<Guardian[]>([])
+  const [noteToDelete, setNoteToDelete] = useState<string | null>(null)
   // Phase 19: transfer to another group — one tap, code stays the same.
   const [showTransfer, setShowTransfer] = useState(false)
   const [allGroups, setAllGroups] = useState<Group[]>([])
@@ -100,14 +99,6 @@ export default function StudentFileDialog({
       setError(err instanceof Error ? err.message : t.unknownError)
     } finally {
       setLoading(false)
-    }
-    try {
-      const data = await api<Guardian[]>(
-        `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
-      )
-      setGuardians(data)
-    } catch {
-      setGuardians([])
     }
   }, [orgId, studentId])
 
@@ -147,11 +138,11 @@ export default function StudentFileDialog({
   }
 
   const removeNote = async (noteId: string) => {
-    if (!window.confirm(t.deleteNoteConfirm)) return
     setBusy(true)
     try {
       await deleteNote(orgId, noteId)
       toast.success(t.noteDeleted)
+      setNoteToDelete(null)
       await load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t.unknownError)
@@ -307,7 +298,14 @@ export default function StudentFileDialog({
                 </span>
               )}
               <span className="text-sm text-muted">
-                {file.groups.map((g) => `${g.name} · ${g.grade_level}`).join(', ') || '—'}
+                {file.groups.length === 0
+                  ? '—'
+                  : file.groups.map((g, i) => (
+                      <span key={g.id}>
+                        {i > 0 ? '، ' : ''}
+                        {g.name} · <EnumLabel kind="grade" value={g.grade_level} />
+                      </span>
+                    ))}
               </span>
               <Button variant="secondary" onClick={() => void openTransfer()}>
                 <ArrowLeftRight className="h-4 w-4" /> {t.transferStudentBtn}
@@ -338,7 +336,7 @@ export default function StudentFileDialog({
                         <option value="">{t.pickGroup}</option>
                         {file.groups.map((g) => (
                           <option key={g.id} value={g.id}>
-                            {g.name} · {g.grade_level}
+                            {g.name} · {gradeLabel(t, g.grade_level)}
                           </option>
                         ))}
                       </Select>
@@ -360,7 +358,7 @@ export default function StudentFileDialog({
                           .filter((g) => !file.groups.some((fg) => fg.id === g.id))
                           .map((g) => (
                             <option key={g.id} value={g.id}>
-                              {g.name} · {g.grade_level}
+                              {g.name} · {gradeLabel(t, g.grade_level)}
                             </option>
                           ))}
                       </Select>
@@ -464,8 +462,15 @@ export default function StudentFileDialog({
                     <li key={hw.homework_id} className="flex items-center justify-between py-1">
                       <span className="text-text">{hw.title}</span>
                       <span className="text-muted">
-                        {hw.status}
+                        {hw.mark === 'pass'
+                          ? t.homeworkMarkPass
+                          : hw.mark === 'fail'
+                            ? t.homeworkMarkFail
+                            : hw.state === 'missing'
+                              ? t.homeworkStateMissing
+                              : hw.status}
                         {hw.grade !== null ? ` · ${hw.grade} / ${hw.total_marks}` : ''}
+                        {hw.file_count ? ` · ${t.homeworkFilesTitle}: ${hw.file_count}` : ''}
                       </span>
                     </li>
                   ))}
@@ -514,7 +519,7 @@ export default function StudentFileDialog({
                     >
                       {file.groups.map((g) => (
                         <option key={g.id} value={g.id}>
-                          {g.name} · {g.grade_level}
+                          {g.name} · {gradeLabel(t, g.grade_level)}
                         </option>
                       ))}
                     </Select>
@@ -574,7 +579,7 @@ export default function StudentFileDialog({
                           </p>
                           <div className="mt-1 flex gap-2">
                             <button
-                              className="flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                              className="flex min-h-12 items-center gap-1 px-2 text-sm font-medium text-accent hover:underline"
                               onClick={() => {
                                 setEditingNoteId(n.id)
                                 setEditingText(n.note)
@@ -583,8 +588,8 @@ export default function StudentFileDialog({
                               <Pencil className="h-3 w-3" /> {t.edit}
                             </button>
                             <button
-                              className="flex items-center gap-1 text-xs font-medium text-danger hover:underline"
-                              onClick={() => void removeNote(n.id)}
+                              className="flex min-h-12 items-center gap-1 px-2 text-sm font-medium text-danger hover:underline"
+                              onClick={() => setNoteToDelete(n.id)}
                             >
                               <Trash2 className="h-3 w-3" /> {t.delete}
                             </button>
@@ -603,26 +608,21 @@ export default function StudentFileDialog({
           <EmptyState />
         )}
 
-        {/* Linked parents (Phase 20A) — the file holds everything
-            about the student, including guardians. Rendered outside
-            the file-loading gate so the section is present as soon
-            as the dialog opens (the list itself fills in when its
-            own fetch returns; a failed fetch leaves it empty). */}
+        {/* Gap wave: guardian + student-account linking (was
+            read-only list; POST/DELETE endpoints had no UI). */}
         <Card className="mt-5 p-4">
-          <h3 className="mb-2 font-semibold text-text">{t.guardiansTitle}</h3>
-          {guardians.length > 0 ? (
-            <ul className="space-y-1 text-sm text-muted">
-              {guardians.map((g) => (
-                <li key={g.parent_user_id}>
-                  {g.parent_full_name ?? g.parent_email ?? g.parent_user_id}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-faint">{t.noGuardianYet}</p>
-          )}
+          <StudentLinksPanel orgId={orgId} studentId={studentId} />
         </Card>
       </DialogContent>
+      <ConfirmDialog
+        open={noteToDelete !== null}
+        onOpenChange={(open) => !open && setNoteToDelete(null)}
+        title={t.deleteNoteConfirm}
+        confirmLabel={t.delete}
+        destructive
+        busy={busy}
+        onConfirm={async () => { if (noteToDelete) await removeNote(noteToDelete) }}
+      />
     </Dialog>
   )
 }
