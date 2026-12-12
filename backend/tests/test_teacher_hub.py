@@ -302,21 +302,32 @@ async def test_hub_business_overview_math(client, session):
     assert per_group[ctx["group"]["id"]]["expected_piasters"] == 28000
     assert per_group[ctx["group"]["id"]]["remaining_piasters"] == 18000
     assert per_group[ctx["group_other"]["id"]]["expected_piasters"] == 0
-    # The teacher sees only their own groups' money.
+    # Dec 12 payment privacy: teacher supervision sees own groups'
+    # paid/unpaid status + counts, amounts null.
     teacher_h = auth_headers(tokens["TEACHER"])
     r = await client.get(_hub_url(org.id), headers=teacher_h)
     assert r.status_code == 200, r.text
     teacher_biz = r.json()["business"]
-    assert teacher_biz["expected_piasters"] == 28000
+    assert teacher_biz["expected_piasters"] is None
+    assert teacher_biz["collected_piasters"] is None
+    assert teacher_biz["unpaid_students"] == 2
     assert [g["group_id"] for g in teacher_biz["per_group"]] == [
         ctx["group"]["id"]
     ]
-    # The assistant sees NO money at all.
+    assert all(
+        u["balance_piasters"] is None for u in teacher_biz["top_unpaid"]
+    )
+    # Assistant supervision: status + counts, never amounts.
     assistant_h = auth_headers(tokens["ASSISTANT"])
     r = await client.get(_hub_url(org.id), headers=assistant_h)
     assert r.status_code == 200, r.text
-    assert r.json()["business"] is None
-    assert r.json()["alerts"]["late_payers"] == []
+    assistant_biz = r.json()["business"]
+    assert assistant_biz["expected_piasters"] is None
+    assert assistant_biz["unpaid_students"] == 2
+    assert all(
+        lp["balance_piasters"] is None
+        for lp in r.json()["alerts"]["late_payers"]
+    )
     # Students and parents get a 403 on the hub.
     for role in ("STUDENT", "PARENT"):
         r = await client.get(_hub_url(org.id), headers=auth_headers(tokens[role]))
@@ -723,13 +734,14 @@ async def test_student_file_teacher_own_student_with_fees(client, session):
     fee = await _make_fee(client, tokens, org.id, ctx["s1"]["id"], 15000)
     r = await _pay(client, tokens, org.id, fee["id"], 5000)
     assert r.status_code == 201, r.text
-    # Own student: 200, fees present with the right balance.
+    # Own student: 200, fee STATUS present, amount hidden (Dec 12).
     r = await client.get(
         f"/api/v1/teacher/students/{ctx['s1']['id']}/file?organization_id={org.id}",
         headers=teacher_h,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["fees"][0]["balance"] == 10000
+    assert r.json()["fees"][0]["balance"] is None
+    assert r.json()["fees"][0]["amount"] is None
     assert r.json()["fees"][0]["status"] == "partial"
     # Another teacher's student: a student in group B (owner-owned).
     s3 = await make_student_via_api(
@@ -742,13 +754,14 @@ async def test_student_file_teacher_own_student_with_fees(client, session):
         headers=teacher_h,
     )
     assert r.status_code == 403, r.text
-    # An attendance assistant opens the file but sees no money.
+    # An attendance assistant opens the file: status only, no money.
     r = await client.get(
         f"/api/v1/teacher/students/{ctx['s1']['id']}/file?organization_id={org.id}",
         headers=auth_headers(tokens["ASSISTANT"]),
     )
     assert r.status_code == 200, r.text
-    assert r.json()["fees"] == []
+    assert r.json()["fees"][0]["status"] == "partial"
+    assert r.json()["fees"][0]["balance"] is None
     # The owner still sees the fees.
     r = await client.get(
         f"/api/v1/teacher/students/{ctx['s1']['id']}/file?organization_id={org.id}",
