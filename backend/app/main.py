@@ -21,7 +21,7 @@ from app.logging_config import RequestIdMiddleware, configure_logging
 from app.messaging import describe_active_provider
 from app.rate_limit import ApiRateLimitMiddleware
 from app.security_headers import SecurityHeadersMiddleware
-from app.sentry_config import init_sentry
+from app.sentry_config import init_sentry, is_sentry_active
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
 from app.routers import branches as branches_router
@@ -205,6 +205,9 @@ app.include_router(notifications_router.router, prefix="/api/v1")
 app.include_router(notification_preferences_router.router, prefix="/api/v1")
 app.include_router(payments_router.router, prefix="/api/v1")
 app.include_router(payments_router.webhook_router, prefix="/api/v1")
+# Vodafone Cash claims + owner number settings (Dec 12).
+app.include_router(payments_router.claims_router, prefix="/api/v1")
+app.include_router(payments_router.org_vc_router, prefix="/api/v1")
 app.include_router(reports_router.router, prefix="/api/v1")
 app.include_router(reports_router.audit_router, prefix="/api/v1")
 app.include_router(subscriptions_router.router, prefix="/api/v1")
@@ -227,10 +230,23 @@ async def health() -> dict:
     # and serving. /health/db below is the readiness check that also
     # proves the database is reachable. `version` lets operators and
     # the frontend confirm which release is running.
+    from app.smart import push_enabled
+
     return {
         "status": "ok",
         "app": settings.app_name,
         "version": settings.app_version,
+        # Integration wiring, booleans only (gap-audit fix): the
+        # owner can verify Sentry/VAPID actually took effect after
+        # setting env vars, instead of trusting a silent no-op.
+        # ai_generation stays False until a provider client is
+        # wired — a key alone does not generate questions (the
+        # endpoint returns an honest 501, see core.generate_revision_draft).
+        "integrations": {
+            "sentry": is_sentry_active(),
+            "web_push": push_enabled(),
+            "ai_generation": False,
+        },
     }
 
 
