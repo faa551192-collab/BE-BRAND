@@ -28,10 +28,10 @@ import {
   type PublicIdentity,
 } from '../lib/whiteLabel'
 import { buildParentReportText } from '../lib/phase21b'
-import type { Strings } from '../lib/i18n'
+import type { StringsSubset } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 
-const T_AR: Strings = {
+const T_AR: StringsSubset<'parentReportMsg'> = {
   parentReportMsg:
     'تقرير {name} — الحضور {attendance}٪، متوسط الدرجات {average}٪، المتبقي {balance}. من {org}.',
 }
@@ -342,7 +342,12 @@ describe('public landing page', () => {
     expect(screen.getByText('شبرا الخيمة')).toBeInTheDocument()
     // Groups + prices (15000 piasters = 150 EGP; null = price on booking).
     expect(screen.getByText('أولى إعدادي — السبت')).toBeInTheDocument()
-    expect(screen.getByText('150 ج.م شهريًا')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'SPAN' && el.textContent?.trim() === '150 ج.م شهريًا',
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByText('السعر عند الحجز')).toBeInTheDocument()
     // Book-your-place: a wa.me link to the org phone, message under
     // the org name (manual only — the teacher's phone opens WhatsApp).
