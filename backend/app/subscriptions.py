@@ -113,12 +113,24 @@ def _org_status_for(subscription_status: str) -> str:
 
 
 async def get_default_plan(session: AsyncSession) -> SubscriptionPlan | None:
-    """The default (trial entry-point) plan, if one is configured."""
+    """The default (trial entry-point) plan, if one is configured.
+
+    Deterministic even if data ever holds two active defaults
+    (gap-audit fix — scalar_one_or_none raised MultipleResultsFound
+    and 500'd org creation): the most recently created/updated
+    active default wins; id breaks exact ties."""
     result = await session.execute(
-        select(SubscriptionPlan).where(
+        select(SubscriptionPlan)
+        .where(
             SubscriptionPlan.is_default.is_(True),
             SubscriptionPlan.is_active.is_(True),
         )
+        .order_by(
+            SubscriptionPlan.updated_at.desc(),
+            SubscriptionPlan.created_at.desc(),
+            SubscriptionPlan.id.desc(),
+        )
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -143,13 +155,26 @@ async def get_plan_for_grade(
     """The active grade plan for a grade ('prep1' / 'prep2' /
     'prep3'), or None when no active plan prices that grade. This
     is the mapping the platform admin uses to move an org onto its
-    grade's plan after the trial."""
+    grade's plan after the trial.
+
+    Deterministic even with two active plans for one grade
+    (gap-audit fix — scalar_one_or_none raised
+    MultipleResultsFound): the most recently created/updated active
+    plan wins, so repricing by creating a new plan takes effect
+    immediately; id breaks exact ties."""
     grade_price_piasters(grade_level)  # 422 on an unknown grade
     result = await session.execute(
-        select(SubscriptionPlan).where(
+        select(SubscriptionPlan)
+        .where(
             SubscriptionPlan.grade_level == grade_level,
             SubscriptionPlan.is_active.is_(True),
         )
+        .order_by(
+            SubscriptionPlan.updated_at.desc(),
+            SubscriptionPlan.created_at.desc(),
+            SubscriptionPlan.id.desc(),
+        )
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
