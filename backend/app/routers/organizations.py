@@ -106,7 +106,7 @@ class OrganizationOut(BaseModel):
     settings: dict
     # Phase 22B (white label): the org's own identity. logo_url is
     # the hosted link (durable); logo_upload_path is the optional
-    # ephemeral upload (vanishes on redeploy — the UI says so).
+    # upload key (bytes in Postgres, survives redeploys).
     logo_url: str | None = None
     logo_upload_path: str | None = None
     primary_color: str | None = None
