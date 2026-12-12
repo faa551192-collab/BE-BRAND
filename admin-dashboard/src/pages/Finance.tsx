@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { toast } from 'sonner'
 import { MessageCircle, Plus, Receipt as ReceiptIcon } from 'lucide-react'
 import {
   Dialog,
@@ -8,8 +9,12 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import ReceiptDialog from '../components/ReceiptDialog'
+import {
+  VodafoneCashClaimsPanel,
+  VodafoneCashSettingsCard,
+} from '../components/VodafoneCash'
 import { useAuth } from '../lib/auth'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, feeStatusLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, newIdempotencyKey, qs } from '../lib/api'
 import { buildReminderMessage } from '../lib/phase20a'
@@ -36,11 +41,12 @@ import {
   Select,
   Spinner,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
-type Tab = 'fees' | 'arrears' | 'history' | 'summary'
+type Tab = 'fees' | 'arrears' | 'history' | 'summary' | 'vodafone'
 
 export default function Finance() {
-  const { org } = useAuth()
+  const { org, isOwner } = useAuth()
   const { t, lang } = useLang()
   const [tab, setTab] = useState<Tab>('fees')
   const [fees, setFees] = useState<Page<Fee> | null>(null)
@@ -50,6 +56,9 @@ export default function Finance() {
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [pendingRefund, setPendingRefund] = useState<{ paymentId: string; amount: number; value: string } | null>(null)
+  const [tabLoading, setTabLoading] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
 
   const [students, setStudents] = useState<Student[]>([])
@@ -91,7 +100,7 @@ export default function Finance() {
       )
       setFees(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -111,25 +120,31 @@ export default function Finance() {
 
   const loadArrears = useCallback(async () => {
     if (!orgId) return
+    setTabLoading(true)
     try {
       const data = await api<Arrears>(
         `/finance/arrears${qs({ organization_id: orgId, per_page: 20 })}`,
       )
       setArrears(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setTabLoading(false)
     }
   }, [orgId])
 
   const loadHistory = useCallback(async () => {
     if (!orgId) return
+    setTabLoading(true)
     try {
       const data = await api<CollectionHistory>(
         `/finance/collection-history${qs({ organization_id: orgId, page: histPage, per_page: 20 })}`,
       )
       setHistory(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setTabLoading(false)
     }
   }, [orgId, histPage])
 
@@ -140,13 +155,16 @@ export default function Finance() {
 
   const loadSummary = useCallback(async () => {
     if (!orgId) return
+    setTabLoading(true)
     try {
       const data = await api<MonthlySummary>(
         `/finance/monthly-summary${qs({ organization_id: orgId, year: summaryYear, month: summaryMonth })}`,
       )
       setSummary(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setTabLoading(false)
     }
   }, [orgId, summaryYear, summaryMonth])
 
@@ -182,12 +200,14 @@ export default function Finance() {
   const createFee = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId) return
+    if (busy) return
     setFormError(null)
     const amountPiasters = Math.round(Number(feeAmountEgp) * 100)
     if (!feeStudentId || !(amountPiasters > 0)) {
       setFormError(t.pickStudentAmount)
       return
     }
+    setBusy(true)
     try {
       await api<Fee>(`/fees${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -203,9 +223,13 @@ export default function Finance() {
       setFeeDueDate('')
       setFeeDescription('')
       setShowCreate(false)
+      setSuccess(t.saveFee)
       await loadFees()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -216,6 +240,7 @@ export default function Finance() {
   ) => {
     e.preventDefault()
     if (!orgId || !selected) return
+    if (busy) return
     setFormError(null)
     setSuccess(null)
     const amountPiasters = Math.round(Number(amountEgpOverride ?? payAmountEgp) * 100)
@@ -228,6 +253,7 @@ export default function Finance() {
       setFormError(t.amountGreaterThanZero)
       return
     }
+    setBusy(true)
     try {
       const body: Record<string, unknown> = {
         amount: reversalOf ? -amountPiasters : amountPiasters,
@@ -241,10 +267,14 @@ export default function Finance() {
       })
       setPayAmountEgp('')
       setSuccess(reversalOf ? t.refundRecorded : t.paymentRecorded)
+      toast.success(reversalOf ? t.refundRecorded : t.paymentRecorded)
       await loadPayments(selected)
       await loadFees()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -254,6 +284,7 @@ export default function Finance() {
   const quickPay = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId || !quickPayFee) return
+    if (busy) return
     setFormError(null)
     setSuccess(null)
     const amountPiasters = Math.round(Number(quickPayAmountEgp) * 100)
@@ -261,6 +292,7 @@ export default function Finance() {
       setFormError(t.amountGreaterThanZero)
       return
     }
+    setBusy(true)
     try {
       await api(`/fees/${quickPayFee.id}/payments${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -270,10 +302,14 @@ export default function Finance() {
       setQuickPayFee(null)
       setQuickPayAmountEgp('')
       setSuccess(t.paymentRecorded)
+      toast.success(t.paymentRecorded)
       await loadFees()
       await loadArrears()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -283,12 +319,18 @@ export default function Finance() {
   const waiveFee = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId || !selected) return
+    if (busy) return
     setFormError(null)
     setSuccess(null)
     if (!waiveReason.trim()) {
       setFormError(t.waiveReasonRequired)
       return
     }
+    if (waiveAmountEgp && (!Number.isFinite(Number(waiveAmountEgp)) || Number(waiveAmountEgp) <= 0)) {
+      setFormError(t.invalidPrice)
+      return
+    }
+    setBusy(true)
     try {
       await api(`/fees/${selected.id}/waive${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -300,10 +342,14 @@ export default function Finance() {
       setWaiveAmountEgp('')
       setWaiveReason('')
       setSuccess(t.waiveDone)
+      toast.success(t.waiveDone)
       await loadPayments(selected)
       await loadFees()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -311,11 +357,6 @@ export default function Finance() {
     return <PageHeader title={t.finance} subtitle={t.noOrgShort} />
   }
 
-  const statusLabel: Record<string, string> = {
-    unpaid: t.statusUnpaid,
-    partial: t.statusPartial,
-    paid: t.statusPaid,
-  }
   // Color + label (never color alone): paid green, partial amber,
   // unpaid red-soft — the three states read at a glance.
   const statusBadge: Record<string, string> = {
@@ -325,7 +366,9 @@ export default function Finance() {
   }
 
   const methodLabel = (method: string) =>
-    method === 'waiver'
+    method === 'vodafone_cash'
+      ? t.vcName
+      : method === 'waiver'
       ? t.methodWaiver
       : method === 'cash'
         ? t.methodCash
@@ -339,6 +382,9 @@ export default function Finance() {
 
   return (
     <div>
+      <ConfirmDialog open={pendingRefund !== null} onOpenChange={(o) => !o && setPendingRefund(null)} title={pendingRefund ? fmt(t.refundPrompt, { amount: formatEgp(pendingRefund.amount, lang) }) : ''} destructive busy={busy} onConfirm={async () => { if (pendingRefund && pendingRefund.value !== '') await recordPayment(new Event('submit') as unknown as FormEvent, pendingRefund.paymentId, pendingRefund.value); setPendingRefund(null) }}>
+        <Input type="number" inputMode="decimal" min="0" value={pendingRefund?.value ?? ''} onChange={(e) => setPendingRefund((p) => (p ? { ...p, value: e.target.value } : p))} aria-label={t.refundAction} />
+      </ConfirmDialog>
       <PageHeader
         title={t.finance}
         subtitle={t.financeSubtitle}
@@ -364,18 +410,29 @@ export default function Finance() {
         <Button variant={tab === 'history' ? 'primary' : 'secondary'} onClick={() => setTab('history')}>
           {t.historyTab}
         </Button>
-        <Button variant={tab === 'summary' ? 'primary' : 'secondary'} onClick={() => setTab('summary')}>
-          {t.monthlySummaryTab}
+        {isOwner && (
+          <Button variant={tab === 'summary' ? 'primary' : 'secondary'} onClick={() => setTab('summary')}>
+            {t.monthlySummaryTab}
+          </Button>
+        )}
+        <Button variant={tab === 'vodafone' ? 'primary' : 'secondary'} onClick={() => setTab('vodafone')}>
+          {t.vcName}
         </Button>
       </div>
 
+      {!isOwner && (
+        <div className="mb-4 rounded-xl border border-border bg-surface-muted px-3 py-2 text-sm text-muted">
+          {t.financeSupervisionNote}
+        </div>
+      )}
+
       {formError && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
       {success && (
-        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {success}
         </div>
       )}
@@ -389,7 +446,7 @@ export default function Finance() {
                 <option value="">{t.pickStudentPlaceholder}</option>
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.full_name} · {s.grade_level}
+                    {s.full_name} · {gradeLabel(t, s.grade_level)}
                   </option>
                 ))}
               </Select>
@@ -419,7 +476,7 @@ export default function Finance() {
               <Input value={feeDescription} onChange={(e) => setFeeDescription(e.target.value)} />
             </Field>
             <div className="flex items-end gap-2">
-              <Button type="submit">{t.saveFee}</Button>
+              <Button type="submit" disabled={busy}>{t.saveFee}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
@@ -432,7 +489,7 @@ export default function Finance() {
         <>
           <Card className="mb-4 p-4">
             <Field label={t.filterByStatus}>
-              <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-48">
+              <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }} className="w-full sm:w-48">
                 <option value="">{t.allStatuses}</option>
                 <option value="unpaid">{t.statusUnpaid}</option>
                 <option value="partial">{t.statusPartial}</option>
@@ -451,9 +508,9 @@ export default function Finance() {
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStudent}</th>
-                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.amountLabel}</th>
-                      <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.totalPaid}</th>
-                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.remaining}</th>
+                      {isOwner && <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.amountLabel}</th>}
+                      {isOwner && <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.totalPaid}</th>}
+                      {isOwner && <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.remaining}</th>}
                       <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStatus}</th>
                       <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.dueLabel}</th>
                       <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.actions}</th>
@@ -467,12 +524,12 @@ export default function Finance() {
                           onClick={() => openFee(f)}
                         >
                           <td className="px-3 py-3.5 font-medium text-text sm:px-4">{f.student_name ?? '—'}</td>
-                          <td className="px-3 py-3.5 text-muted sm:px-4"><bdi>{formatEgp(f.amount, lang)}</bdi></td>
-                          <td className="hidden px-4 py-3.5 text-muted md:table-cell"><bdi>{formatEgp(f.paid, lang)}</bdi></td>
-                          <td className="px-3 py-3.5 font-semibold text-text sm:px-4"><bdi>{formatEgp(f.balance, lang)}</bdi></td>
+                          {isOwner && <td className="px-3 py-3.5 text-muted sm:px-4"><bdi>{formatEgp(f.amount, lang)}</bdi></td>}
+                          {isOwner && <td className="hidden px-4 py-3.5 text-muted md:table-cell"><bdi>{formatEgp(f.paid, lang)}</bdi></td>}
+                          {isOwner && <td className="px-3 py-3.5 font-semibold text-text sm:px-4"><bdi>{formatEgp(f.balance, lang)}</bdi></td>}
                           <td className="px-3 py-3.5 sm:px-4">
                             <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold leading-5 ${statusBadge[f.status] ?? 'bg-surface-muted text-muted'}`}>
-                              {statusLabel[f.status] ?? f.status}
+                              {feeStatusLabel(t, f.status)}
                             </span>
                           </td>
                           <td className="hidden px-4 py-3.5 text-muted md:table-cell">
@@ -480,18 +537,21 @@ export default function Finance() {
                           </td>
                           <td className="px-3 py-3.5 sm:px-4">
                             <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
-                              {f.balance > 0 && (
+                              {f.status !== 'paid' && (
                                 <Button
                                   variant="secondary"
                                   type="button"
                                   onClick={() => {
                                     setQuickPayFee(f)
-                                    setQuickPayAmountEgp(String(f.balance / 100))
+                                    setQuickPayAmountEgp(
+                                      f.balance != null ? String(f.balance / 100) : '',
+                                    )
                                   }}
                                 >
                                   {t.quickPay}
                                 </Button>
                               )}
+                              {isOwner && (
                               <Button
                                 variant="ghost"
                                 type="button"
@@ -501,6 +561,7 @@ export default function Finance() {
                                 <ReceiptIcon className="h-4 w-4" />
                                 <span className="hidden sm:inline">{t.receiptBtn}</span>
                               </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -534,7 +595,7 @@ export default function Finance() {
                                     <option value="wallet">{t.methodWallet}</option>
                                   </Select>
                                 </Field>
-                                <Button type="submit">{t.payNow}</Button>
+                                <Button type="submit" disabled={busy}>{t.payNow}</Button>
                                 <Button
                                   variant="ghost"
                                   type="button"
@@ -549,24 +610,29 @@ export default function Finance() {
                       </Fragment>
                     ))}
                   </tbody>
+                  {isOwner && (
                   <tfoot>
                     <tr className="border-t-2 border-border bg-surface-muted/60 font-bold text-text">
                       <td className="px-3 py-3.5 sm:px-4">{t.total}</td>
-                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.amount, 0), lang)}</bdi></td>
-                      <td className="hidden px-4 py-3.5 md:table-cell"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.paid, 0), lang)}</bdi></td>
-                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + f.balance, 0), lang)}</bdi></td>
+                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + (f.amount ?? 0), 0), lang)}</bdi></td>
+                      <td className="hidden px-4 py-3.5 md:table-cell"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + (f.paid ?? 0), 0), lang)}</bdi></td>
+                      <td className="px-3 py-3.5 sm:px-4"><bdi>{formatEgp(fees.items.reduce((sum, f) => sum + (f.balance ?? 0), 0), lang)}</bdi></td>
                       <td className="px-3 py-3.5 sm:px-4" />
                       <td className="hidden px-4 py-3.5 md:table-cell" />
                       <td className="px-3 py-3.5 sm:px-4" />
                     </tr>
                   </tfoot>
+                  )}
                 </table>
               </div>
               <Pagination page={page} perPage={20} total={fees.total} onPage={setPage} />
             </Card>
           ) : (
             <Card>
-              <EmptyState />
+              <EmptyState
+                message={statusFilter ? t.empty : t.noFeesYet}
+                action={!statusFilter ? <Button onClick={() => setShowCreate(true)}>{t.addFee}</Button> : undefined}
+              />
             </Card>
           )}
         </>
@@ -574,19 +640,25 @@ export default function Finance() {
 
       {tab === 'arrears' && (
         <Card>
-          {arrears && arrears.items.length > 0 ? (
+          {tabLoading && !arrears ? (
+            <Spinner />
+          ) : error && !arrears ? (
+            <ErrorBox message={error} onRetry={() => void loadArrears()} />
+          ) : arrears && arrears.items.length > 0 ? (
             <>
               <div className="bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-                {fmt(arrears.total === 1 ? t.totalArrearsOne : t.totalArrearsOther, { amount: formatEgp(arrears.total_outstanding, lang), count: arrears.total })}
+                {isOwner
+                  ? fmt(arrears.total === 1 ? t.totalArrearsOne : t.totalArrearsOther, { amount: formatEgp(arrears.total_outstanding, lang), count: arrears.total })
+                  : fmt(t.arrearsStudentsCount, { count: arrears.total })}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>
+                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
+                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>}
+                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>}
                       <th className="px-4 py-3 text-start font-medium">{t.daysOverdue}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
                     </tr>
@@ -603,7 +675,7 @@ export default function Finance() {
                             buildReminderMessage(
                               {
                                 studentName: row.student_name ?? '',
-                                amountText: formatEgp(row.balance, lang),
+                                amountText: row.balance != null ? formatEgp(row.balance, lang) : '',
                                 dueText: row.due_date,
                                 orgName: 'Be Brand',
                               },
@@ -617,9 +689,9 @@ export default function Finance() {
                             <td className="px-4 py-3 font-medium text-text">
                               {row.student_name ?? '—'}
                             </td>
-                            <td className="px-4 py-3 text-muted">{formatEgp(row.amount, lang)}</td>
-                            <td className="px-4 py-3 text-muted">{formatEgp(row.paid, lang)}</td>
-                            <td className="px-4 py-3 text-muted">{formatEgp(row.balance, lang)}</td>
+                            {isOwner && <td className="px-4 py-3 text-muted"><bdi>{formatEgp(row.amount, lang)}</bdi></td>}
+                            {isOwner && <td className="px-4 py-3 text-muted"><bdi>{formatEgp(row.paid, lang)}</bdi></td>}
+                            {isOwner && <td className="px-4 py-3 text-muted"><bdi>{formatEgp(row.balance, lang)}</bdi></td>}
                             <td className="px-4 py-3 text-muted">{row.days_overdue ?? '—'}</td>
                             <td className="px-4 py-3">
                               <div className="flex gap-1">
@@ -628,7 +700,7 @@ export default function Finance() {
                                     href={wa}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                                    className="inline-flex min-h-12 items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1.5 text-sm font-medium text-white hover:bg-green-700"
                                     title={
                                       row.parent_whatsapp_opted_in
                                         ? undefined
@@ -661,7 +733,7 @@ export default function Finance() {
                                       created_at: '',
                                       updated_at: '',
                                     })
-                                    setQuickPayAmountEgp(String(row.balance / 100))
+                                    setQuickPayAmountEgp(row.balance != null ? String(row.balance / 100) : '')
                                   }}
                                 >
                                   {t.quickPay}
@@ -697,7 +769,7 @@ export default function Finance() {
                                       <option value="wallet">{t.methodWallet}</option>
                                     </Select>
                                   </Field>
-                                  <Button type="submit">{t.payNow}</Button>
+                                  <Button type="submit" disabled={busy}>{t.payNow}</Button>
                                   <Button
                                     variant="ghost"
                                     type="button"
@@ -724,17 +796,23 @@ export default function Finance() {
 
       {tab === 'history' && (
         <Card>
-          {history && history.items.length > 0 ? (
+          {tabLoading && !history ? (
+            <Spinner />
+          ) : error && !history ? (
+            <ErrorBox message={error} onRetry={() => void loadHistory()} />
+          ) : history && history.items.length > 0 ? (
             <>
-              <div className="bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
-                {fmt(t.totalCollectedNet, { amount: formatEgp(history.total_collected, lang) })}
-              </div>
+              {isOwner && (
+                <div className="bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
+                  {fmt(t.totalCollectedNet, { amount: formatEgp(history.total_collected, lang) })}
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>
+                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
                       <th className="px-4 py-3 text-start font-medium">{t.methodLabel}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                     </tr>
@@ -745,10 +823,12 @@ export default function Finance() {
                         <td className="px-4 py-3 font-medium text-text">
                           {p.student_name ?? '—'}
                         </td>
-                        <td className={`px-4 py-3 ${p.amount < 0 ? 'text-danger' : 'text-muted'}`}>
-                          {formatEgp(p.amount, lang)}
-                          {p.reversal_of ? t.refundSuffix : ''}
-                        </td>
+                        {isOwner && (
+                          <td className={`px-4 py-3 ${(p.amount ?? 0) < 0 ? 'text-danger' : 'text-muted'}`}>
+                            {formatEgp(p.amount, lang)}
+                            {p.reversal_of ? t.refundSuffix : ''}
+                          </td>
+                        )}
                         <td className="px-4 py-3 text-muted">{methodLabel(p.method)}</td>
                         <td className="px-4 py-3 ltr text-left" dir="ltr">
                           {formatDate(p.received_at, lang)}
@@ -761,12 +841,12 @@ export default function Finance() {
               <Pagination page={histPage} perPage={20} total={history.total} onPage={setHistPage} />
             </>
           ) : (
-            <EmptyState />
+            <EmptyState message={t.noPayments} />
           )}
         </Card>
       )}
 
-      {tab === 'summary' && (
+      {tab === 'summary' && isOwner && (
         <Card>
           <div className="p-4">
             <div className="mb-4 flex flex-wrap items-end gap-3">
@@ -794,26 +874,22 @@ export default function Finance() {
                 <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="rounded-xl bg-green-50 p-3">
                     <p className="text-xs text-green-800">{t.incomeThisMonth}</p>
-                    <p className="text-lg font-bold text-green-900">
-                      {formatEgp(summary.income_piasters, lang)}
+                    <p className="text-lg font-bold text-green-900"><bdi>{formatEgp(summary.income_piasters, lang)}</bdi>
                     </p>
                   </div>
                   <div className="rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.expectedCol}</p>
-                    <p className="text-lg font-bold text-text">
-                      {formatEgp(summary.total_expected_piasters, lang)}
+                    <p className="text-lg font-bold text-text"><bdi>{formatEgp(summary.total_expected_piasters, lang)}</bdi>
                     </p>
                   </div>
                   <div className="rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.collectedCol}</p>
-                    <p className="text-lg font-bold text-text">
-                      {formatEgp(summary.total_collected_piasters, lang)}
+                    <p className="text-lg font-bold text-text"><bdi>{formatEgp(summary.total_collected_piasters, lang)}</bdi>
                     </p>
                   </div>
                   <div className="rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.remainingCol}</p>
-                    <p className="text-lg font-bold text-text">
-                      {formatEgp(summary.total_remaining_piasters, lang)}
+                    <p className="text-lg font-bold text-text"><bdi>{formatEgp(summary.total_remaining_piasters, lang)}</bdi>
                     </p>
                   </div>
                 </div>
@@ -834,32 +910,35 @@ export default function Finance() {
                         {summary.per_group.map((g) => (
                           <tr key={g.group_id} className="border-b border-border">
                             <td className="px-4 py-3 font-medium text-text">{g.group_name}</td>
-                            <td className="px-4 py-3 text-muted">
-                              {formatEgp(g.collected_this_month_piasters, lang)}
-                            </td>
-                            <td className="px-4 py-3 text-muted">
-                              {formatEgp(g.expected_piasters, lang)}
-                            </td>
-                            <td className="px-4 py-3 text-muted">
-                              {formatEgp(g.collected_piasters, lang)}
-                            </td>
-                            <td className="px-4 py-3 text-muted">
-                              {formatEgp(g.remaining_piasters, lang)}
-                            </td>
+                            <td className="px-4 py-3 text-muted"><bdi>{formatEgp(g.collected_this_month_piasters, lang)}</bdi></td>
+                            <td className="px-4 py-3 text-muted"><bdi>{formatEgp(g.expected_piasters, lang)}</bdi></td>
+                            <td className="px-4 py-3 text-muted"><bdi>{formatEgp(g.collected_piasters, lang)}</bdi></td>
+                            <td className="px-4 py-3 text-muted"><bdi>{formatEgp(g.remaining_piasters, lang)}</bdi></td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 ) : (
-                  <EmptyState />
+                  <EmptyState message={t.noGroupsStat} />
                 )}
               </>
+            ) : tabLoading ? (
+              <Spinner />
+            ) : error ? (
+              <ErrorBox message={error} onRetry={() => void loadSummary()} />
             ) : (
-              <EmptyState />
+              <EmptyState message={t.empty} />
             )}
           </div>
         </Card>
+      )}
+
+      {tab === 'vodafone' && orgId && (
+        <div className="space-y-4">
+          {isOwner && <VodafoneCashSettingsCard orgId={orgId} />}
+          <VodafoneCashClaimsPanel orgId={orgId} isOwner={isOwner} />
+        </div>
       )}
 
       {selected && (
@@ -871,17 +950,19 @@ export default function Finance() {
               </DialogTitle>
               <DialogDescription>
                 {t.totalPaid}: {formatEgp(selected.paid, lang)} · {t.remaining}: {formatEgp(selected.balance, lang)} ·{' '}
-                {statusLabel[selected.status] ?? selected.status}
+                {feeStatusLabel(t, selected.status)}
                 {selected.waived ? ` · ${t.waivedLabel}: ${formatEgp(selected.waived, lang)}` : ''}
               </DialogDescription>
             </DialogHeader>
 
             {/* Phase 20A: printable / WhatsApp receipt. */}
-            <div className="mb-4">
-              <Button variant="secondary" type="button" onClick={() => setReceiptFee(selected)}>
-                <ReceiptIcon className="h-4 w-4" /> {t.receiptBtn}
-              </Button>
-            </div>
+            {isOwner && (
+              <div className="mb-4">
+                <Button variant="secondary" type="button" onClick={() => setReceiptFee(selected)}>
+                  <ReceiptIcon className="h-4 w-4" /> {t.receiptBtn}
+                </Button>
+              </div>
+            )}
 
             <h3 className="mb-2 font-semibold text-text">{t.paymentsTitle}</h3>
             {payments && payments.items.length > 0 ? (
@@ -898,7 +979,7 @@ export default function Finance() {
                   <tbody>
                     {payments.items.map((p) => (
                       <tr key={p.id} className="border-b border-border">
-                        <td className={`px-3 py-2 ${p.amount < 0 ? 'text-danger' : 'text-text'}`}>
+                        <td className={`px-3 py-2 ${(p.amount ?? 0) < 0 ? 'text-danger' : 'text-text'}`}>
                           {formatEgp(p.amount, lang)}
                         </td>
                         <td className="px-3 py-2 text-muted">{methodLabel(p.method)}</td>
@@ -909,22 +990,12 @@ export default function Finance() {
                           {p.reversal_of ? (
                             <span className="text-faint">{t.refundCol}</span>
                           ) : (
-                            p.amount > 0 && (
+                            isOwner && p.amount != null && p.amount > 0 && (
                               <button
-                                className="text-sm font-medium text-danger hover:underline"
-                                onClick={() => {
-                                  const next = window.prompt(
-                                    fmt(t.refundPrompt, { amount: formatEgp(p.amount, lang) }),
-                                    String(p.amount / 100),
-                                  )
-                                  if (next !== null && next !== '') {
-                                    void recordPayment(
-                                      new Event('submit') as unknown as FormEvent,
-                                      p.id,
-                                      next,
-                                    )
-                                  }
-                                }}
+                                className="inline-flex min-h-12 items-center text-sm font-semibold text-danger underline-offset-4 hover:underline"
+                                onClick={() =>
+                                  setPendingRefund({ paymentId: p.id, amount: p.amount ?? 0, value: String((p.amount ?? 0) / 100) })
+                                }
                               >
                                 {t.refundAction}
                               </button>
@@ -964,7 +1035,7 @@ export default function Finance() {
                   </Select>
                 </Field>
                 <div className="flex items-end">
-                  <Button type="submit">{t.recordPaymentBtn}</Button>
+                  <Button type="submit" disabled={busy}>{t.recordPaymentBtn}</Button>
                 </div>
               </div>
               <p className="mt-2 text-xs text-faint">
@@ -976,7 +1047,7 @@ export default function Finance() {
                 append-only: a negative payment row (method='waiver')
                 with a reason. The fee itself is never edited or
                 deleted. Empty amount = the whole balance. */}
-            {selected.balance > 0 && (
+            {isOwner && selected.balance != null && selected.balance > 0 && (
               <form onSubmit={(e) => void waiveFee(e)} className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-2 font-semibold text-text">{t.waiveTitle}</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -987,7 +1058,7 @@ export default function Finance() {
                       step="0.01"
                       value={waiveAmountEgp}
                       onChange={(e) => setWaiveAmountEgp(e.target.value)}
-                      placeholder={String(selected.balance / 100)}
+                      placeholder={String((selected.balance ?? 0) / 100)}
                       dir="ltr"
                       className="ltr text-left"
                     />
@@ -1000,7 +1071,7 @@ export default function Finance() {
                     />
                   </Field>
                   <div className="flex items-end">
-                    <Button type="submit" variant="secondary">{t.waiveBtn}</Button>
+                    <Button type="submit" disabled={busy} variant="secondary">{t.waiveBtn}</Button>
                   </div>
                 </div>
               </form>
