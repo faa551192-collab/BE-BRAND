@@ -9,16 +9,17 @@ the org from the link BEFORE rendering:
   /login page renders for this org (cinematic / branded / lamp).
   A hidden landing page does NOT block login.
 - GET /api/v1/public/orgs/{slug}/logo — the org's uploaded logo
-  file (ephemeral disk; a hosted logo_url is served by its host).
+  file (DB-backed, survives redeploys; a hosted logo_url is served
+  by its host).
 
 Authenticated — the org's own identity, edited once from org
 settings by the org owner:
 - PATCH /api/v1/organizations/{id}/identity — ORG_OWNER / ADMIN
   of that org, or SUPER_ADMIN (any org, no support grant — a
   platform moderation action, audit-logged).
-- POST /api/v1/organizations/{id}/logo — optional ephemeral logo
-  upload (same writers; max 2 MB; response carries ephemeral:
-  true — the UI says the file disappears on redeploy).
+- POST /api/v1/organizations/{id}/logo — logo upload (same
+  writers; max 2 MB; bytes in Postgres, response carries
+  ephemeral: false).
 
 Error envelope: {"error": {"code", "message"}}. A failed
 authorization is a generic 403 whether the resource exists or not.
@@ -26,8 +27,7 @@ authorization is a generic 403 whether the resource exists or not.
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +58,10 @@ class UpdateIdentityRequest(BaseModel):
     landing_public: bool | None = None
     is_brand_org: bool | None = None
     public_links: dict | None = None
+    # Write-only here: the number is never returned in the org
+    # payload (owner reads it via the vodafone-cash settings
+    # endpoint; students see it only on their pay view).
+    vodafone_cash_number: str | None = None
 
 
 class PublicOrgGroup(BaseModel):
@@ -101,8 +105,8 @@ class LoginIdentityOut(BaseModel):
 class LogoUploadOut(BaseModel):
     logo_url: str | None = None
     signature_url: str | None = None
-    # True: this file lives on ephemeral disk and disappears on
-    # redeploy — a hosted logo_url is the durable option.
+    # False since the gap-audit fix: bytes live in Postgres and
+    # survive redeploys. Kept in the contract for older clients.
     ephemeral: bool
 
 
@@ -129,11 +133,11 @@ async def org_logo(
     slug: str,
     session: AsyncSession = Depends(get_session),
 ):
-    path, media_type = await wl_service.get_org_logo_file(
+    data, media_type = await wl_service.get_org_logo_file(
         session, slug=slug
     )
-    return FileResponse(
-        path, media_type=media_type,
+    return Response(
+        content=data, media_type=media_type,
         headers={"X-Content-Type-Options": "nosniff"},
     )
 
@@ -143,11 +147,11 @@ async def org_signature(
     slug: str,
     session: AsyncSession = Depends(get_session),
 ):
-    path, media_type = await wl_service.get_org_signature_file(
+    data, media_type = await wl_service.get_org_signature_file(
         session, slug=slug
     )
-    return FileResponse(
-        path, media_type=media_type,
+    return Response(
+        content=data, media_type=media_type,
         headers={"X-Content-Type-Options": "nosniff"},
     )
 
