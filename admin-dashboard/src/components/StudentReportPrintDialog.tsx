@@ -19,7 +19,7 @@ import {
 } from './ui/dialog'
 import { Button } from './ui'
 import { fmt, useLang } from '../lib/i18n'
-import { formatDate } from '../lib/format'
+import { formatDate, formatPercent } from '../lib/format'
 import { formatEgp, type StudentReport } from '../lib/types'
 import { buildParentReportText } from '../lib/phase21b'
 import { whatsappUrl } from '../lib/whatsapp'
@@ -28,11 +28,6 @@ import {
   useOrgIdentity,
 } from '../lib/whiteLabel'
 import { OrgBrandHeader, OrgSignature } from './OrgBrandHeader'
-
-function pct(rate: number | null): string {
-  if (rate === null) return '—'
-  return `${Math.round(rate * 100)}%`
-}
 
 export default function StudentReportPrintDialog({
   report,
@@ -53,7 +48,7 @@ export default function StudentReportPrintDialog({
   const feeStatus =
     !report.finance
       ? null
-      : report.finance.total_outstanding > 0
+      : (report.finance.total_outstanding ?? 0) > 0
         ? fmt(t.feeRemainingShort, {
             amount: formatEgp(report.finance.total_outstanding, lang),
           })
@@ -111,7 +106,7 @@ export default function StudentReportPrintDialog({
             <div className="flex justify-between">
               <dt className="text-muted">{t.attendanceLabel}</dt>
               <dd className="font-medium text-text ltr" dir="ltr">
-                {pct(a.rate)} ({a.present}/{a.total})
+                {formatPercent(a.rate, lang)} ({a.present}/{a.total})
               </dd>
             </div>
             <div className="flex justify-between">
