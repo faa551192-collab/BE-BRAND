@@ -78,6 +78,12 @@ from app.auth import super_admin_has_support
 from app.branches import resolve_branch_id
 from app.config import settings
 from app.errors import ApiError
+from app.finance_privacy import redact_audit_details, redact_money
+from app.storage import (
+    delete_stored_file,
+    get_stored_file,
+    put_stored_file,
+)
 from app.models import (
     AttendanceRecord,
     AuditLog,
@@ -95,6 +101,7 @@ from app.models import (
     GuardianLink,
     Homework,
     HomeworkSubmission,
+    HomeworkSubmissionFile,
     LearningMaterial,
     LessonWatchSegment,
     Notification,
@@ -161,6 +168,14 @@ async def _resolve_role(
         if await super_admin_has_support(
             session, user=user, organization_id=organization_id
         ):
+            # Phase 15 (RLS): scope the session to the granted org,
+            # exactly like organizations._require_manage_access —
+            # without this the tenant policies fail closed and a
+            # support-granted super admin sees empty lists
+            # (gap-final full-suite failure).
+            from app.rls import set_org_context
+
+            await set_org_context(session, organization_id)
             return "ORGANIZATION_OWNER"
         raise ApiError(
             403,
@@ -1107,19 +1122,17 @@ async def list_students(
         )
     ).scalars().all()
     students = list(rows)
-    # Phase 20A: the fee-status column, in ONE extra query for the
-    # whole page (see _student_fee_totals). Money is shown only to
-    # callers who may see this student's finance (Phase 13):
-    # OWNER/ADMIN and a fees-job assistant see every row; a STUDENT
-    # or PARENT sees only their own rows (the list is already scoped
-    # to those); TEACHERS and other assistants get nulls — they see
-    # no financial data at all.
-    show_fees = role in _MANAGE_ROLES or role in ("STUDENT", "PARENT")
-    if role == "ASSISTANT":
-        job = await _assistant_job(session, organization_id, user.id)
-        show_fees = job in ("fees", "all")
+    # Phase 20A fee-status column + Dec 12 payment privacy: every
+    # staff role sees the STATUS (paid/partial/unpaid) so supervision
+    # knows who paid; amounts only for the OWNER, or a STUDENT /
+    # PARENT on their own rows (the list is already scoped to
+    # those). ADMIN/TEACHER/ASSISTANT amounts travel as None.
+    show_amounts = role == "ORGANIZATION_OWNER" or role in (
+        "STUDENT",
+        "PARENT",
+    )
     fee_totals: dict[uuid.UUID, dict] = {}
-    if show_fees:
+    if True:
         fee_totals = await _student_fee_totals(
             session, organization_id, [s.id for s in students]
         )
@@ -1128,32 +1141,30 @@ async def list_students(
         row = _student_out(student)
         totals = fee_totals.get(student.id)
         if totals is None:
-            if show_fees:
-                # No fees at all for this student — "none", not
-                # hidden (nulls mean "you may not see money").
-                row.update(
-                    {
-                        "fee_total_piasters": 0,
-                        "fee_paid_piasters": 0,
-                        "fee_remaining_piasters": 0,
-                        "fee_status": "none",
-                    }
-                )
-            else:
-                row.update(
-                    {
-                        "fee_total_piasters": None,
-                        "fee_paid_piasters": None,
-                        "fee_remaining_piasters": None,
-                        "fee_status": None,
-                    }
-                )
+            # No fees at all for this student — "none" status;
+            # amounts 0 only for callers who may see amounts.
+            row.update(
+                {
+                    "fee_total_piasters": 0 if show_amounts else None,
+                    "fee_paid_piasters": 0 if show_amounts else None,
+                    "fee_remaining_piasters": (
+                        0 if show_amounts else None
+                    ),
+                    "fee_status": "none",
+                }
+            )
         else:
             row.update(
                 {
-                    "fee_total_piasters": totals["total_fees"],
-                    "fee_paid_piasters": totals["total_paid"],
-                    "fee_remaining_piasters": totals["remaining"],
+                    "fee_total_piasters": (
+                        totals["total_fees"] if show_amounts else None
+                    ),
+                    "fee_paid_piasters": (
+                        totals["total_paid"] if show_amounts else None
+                    ),
+                    "fee_remaining_piasters": (
+                        totals["remaining"] if show_amounts else None
+                    ),
                     "fee_status": totals["status"],
                 }
             )
@@ -1554,14 +1565,6 @@ _PHOTO_MAGIC = {
 }
 
 
-def _photo_storage_dir(organization_id: uuid.UUID) -> Path:
-    """backend/storage/student_photos/<org_id>/ — same storage root
-    as learning materials (see _storage_root). HONEST LIMIT: this is
-    the container's ephemeral disk; a redeploy wipes the photos,
-    exactly like video uploads today."""
-    directory = _storage_root() / "student_photos" / str(organization_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory
 
 
 async def upload_student_photo(
@@ -1578,10 +1581,10 @@ async def upload_student_photo(
     camera (student or teacher uploads). OWNER/ADMIN, the student's
     own teacher, or the linked STUDENT themself (their own photo).
     Validated by MIME type AND magic bytes (a renamed .exe is
-    rejected); max 2 MB. Replaces any previous photo (old file
-    deleted). The file is stored under
-    backend/storage/student_photos/<org_id>/<student_id>.<ext> and
-    the DB keeps only the relative path."""
+    rejected); max 2 MB. Replaces any previous photo. Bytes live
+    in Postgres (stored_files, gap-audit fix) under the key
+    student_photos/<org_id>/<student_id>.<ext> — they survive
+    redeploys; photo_path keeps that key."""
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     role = await _resolve_role(session, user, organization_id)
@@ -1629,18 +1632,14 @@ async def upload_student_photo(
             "The file does not look like the image type it claims.",
         )
     ext = _PHOTO_MIME_TYPES[mime]
-    directory = _photo_storage_dir(organization_id)
-    new_path = directory / f"{student.id}.{ext}"
-    # Write the new file first, then swap the DB reference, then
-    # remove the old file — a failed write never leaves the DB
-    # pointing at a missing photo.
-    new_path.write_bytes(data)
-    old_path = (
-        _storage_root() / student.photo_path
-        if student.photo_path
-        else None
+    new_key = f"student_photos/{organization_id}/{student.id}.{ext}"
+    old_key = student.photo_path
+    # Bytes + reference land in one transaction.
+    await put_stored_file(
+        session, organization_id=organization_id, kind="student_photo",
+        storage_key=new_key, mime_type=mime, data=data,
     )
-    student.photo_path = f"student_photos/{organization_id}/{student.id}.{ext}"
+    student.photo_path = new_key
     await log_audit(
         session,
         action="student.photo_uploaded",
@@ -1650,10 +1649,12 @@ async def upload_student_photo(
         target_id=student.id,
         details={"mime_type": mime},
     )
+    if old_key is not None and old_key != new_key:
+        await delete_stored_file(
+            session, organization_id=organization_id, storage_key=old_key
+        )
     await session.commit()
     await session.refresh(student)
-    if old_path is not None and old_path != new_path and old_path.is_file():
-        old_path.unlink(missing_ok=True)
     return student
 
 
@@ -1686,8 +1687,11 @@ async def delete_student_photo(
         )
     await require_writes_allowed(session, organization_id)
     if student.photo_path is not None:
-        path = _storage_root() / student.photo_path
+        old_key = student.photo_path
         student.photo_path = None
+        await delete_stored_file(
+            session, organization_id=organization_id, storage_key=old_key
+        )
         await log_audit(
             session,
             action="student.photo_deleted",
@@ -1699,8 +1703,6 @@ async def delete_student_photo(
         )
         await session.commit()
         await session.refresh(student)
-        if path.is_file():
-            path.unlink(missing_ok=True)
     return student
 
 
@@ -1710,12 +1712,12 @@ async def get_student_photo(
     user: User,
     organization_id: uuid.UUID,
     student_id: uuid.UUID,
-) -> tuple[Student, Path, str]:
+) -> tuple[Student, bytes, str]:
     """Phase 20A: resolve a student's photo for serving. Read scope
     follows _student_access (owner, own teacher, assistant read,
     parent of the student, the student themself). Returns
-    (student, absolute path, mime type). A missing file on disk
-    (redeploy wiped it) is a 404, not a 500."""
+    (student, bytes, mime type) — bytes from Postgres
+    (stored_files); a missing file is a 404, not a 500."""
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     await _student_access(
@@ -1723,24 +1725,22 @@ async def get_student_photo(
     )
     if student.photo_path is None:
         raise ApiError(404, "not_found", "This student has no photo.")
-    path = _storage_root() / student.photo_path
-    # The stored path must stay inside the storage root — a
-    # tampered photo_path can never escape it.
-    root = _storage_root().resolve()
-    if root not in path.resolve().parents and path.resolve() != root:
-        raise ApiError(404, "not_found", "This student has no photo.")
-    if not path.is_file():
-        raise ApiError(
-            404,
-            "not_found",
-            "The photo file is no longer on disk.",
-        )
-    ext = path.suffix.lower().lstrip(".")
+    ext = student.photo_path.rsplit(".", 1)[-1].lower()
     mime = next(
         (m for m, e in _PHOTO_MIME_TYPES.items() if e == ext),
         "application/octet-stream",
     )
-    return student, path, mime
+    found = await get_stored_file(
+        session, organization_id=organization_id,
+        storage_key=student.photo_path, kind="student_photo",
+        mime_type=mime,
+    )
+    if found is None:
+        raise ApiError(
+            404, "not_found", "The photo file is not available."
+        )
+    data, mime = found
+    return student, data, mime
 
 
 # --- guardian links (RBAC rule 2: parents see only their children) --------
@@ -2266,48 +2266,22 @@ async def delete_group(
     user: User,
     organization_id: uuid.UUID,
     group_id: uuid.UUID,
-) -> None:
-    """ORG_OWNER / ADMIN only. Soft delete; blocked (409) while students
-    are enrolled — remove (or reassign) the enrollments first."""
-    role = await _resolve_role(session, user, organization_id)
-    if role not in _MANAGE_ROLES:
-        raise ApiError(
-            403,
-            "forbidden",
-            "You do not have permission to delete groups.",
-        )
-    # Phase 14: a suspended/cancelled subscription blocks every write.
-    await require_writes_allowed(session, organization_id)
-    group = await load_org_row(session, Group, group_id, organization_id)
-    _check_not_deleted(group, "Group")
-    enrolled = (
-        await session.execute(
-            select(func.count())
-            .select_from(GroupEnrollment)
-            .where(
-                GroupEnrollment.group_id == group.id,
-                GroupEnrollment.ended_at.is_(None),
-            )
-        )
-    ).scalar_one()
-    if enrolled > 0:
-        raise ApiError(
-            409,
-            "conflict",
-            "Group has enrolled students; remove the enrollments first.",
-        )
-    group.deleted_at = datetime.now(timezone.utc)
-    await log_audit(
-        session,
-        action="group.deleted",
-        actor_user_id=user.id,
-        organization_id=organization_id,
-        target_type="group",
-        target_id=group.id,
-        details={},
-    )
-    await session.commit()
+    confirm_name: str | None = None,
+) -> dict:
+    """Retention (owner spec Dec 12): deleting a group deletes it
+    WITH ALL its details — hard delete, ORGANIZATION_OWNER only,
+    typed exact-name confirmation. Student-owned records (students,
+    fees/payments, links, notes) survive; see app/retention.py for
+    the precise cascade semantics."""
+    from app.retention import delete_group_cascade
 
+    return await delete_group_cascade(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        confirm_name=confirm_name,
+    )
 
 # --- enrollments -----------------------------------------------------------
 
@@ -2677,7 +2651,7 @@ async def group_summary(
         if marks > 0:
             average_percentage = round(100 * obtained / marks, 1)
     money = None
-    if role in _MANAGE_ROLES:
+    if role in _MANAGE_ROLES or role in ("TEACHER", "ASSISTANT"):
         totals = await _student_finance_totals(
             session, organization_id=organization_id,
             student_ids=set(enrolled),
@@ -2696,6 +2670,7 @@ async def group_summary(
                     {
                         "total_fees": 0,
                         "total_paid": 0,
+                        "waived": 0,
                         "remaining": 0,
                         "status": "none",
                     },
@@ -2729,6 +2704,10 @@ async def group_summary(
             ),
             "students": per_student,
         }
+        if role != "ORGANIZATION_OWNER":
+            # Dec 12 payment privacy: supervision keeps the counts
+            # and per-student status; every amount becomes None.
+            money = redact_money(money)
     return {
         "group": _group_out(
             group, counts.get(group.id, 0), schedules.get(group.id, []),
@@ -5986,6 +5965,14 @@ async def grades_summary(
 # --- homework (Phase 17 Step 7, D-06) ---------------------------------------
 
 _HOMEWORK_STATUSES = {"pending", "submitted", "graded"}
+# Gap wave (owner spec Dec 12): exactly two teacher mark states —
+# 'pass' (ناجح ويعدي) / 'fail' (فاشل). Derived roster states add
+# 'submitted_pending' (sent, not marked) and 'missing' (never sent).
+_HOMEWORK_MARKS = {"pass", "fail"}
+_HOMEWORK_MARK_LABELS = {"pass": "ناجح ويعدي", "fail": "فاشل"}
+# A student may attach at most this many photos/PDFs to one homework
+# (each file already capped at 10 MB by settings/storage).
+_HW_MAX_FILES_PER_SUBMISSION = 10
 _MAX_HOMEWORK_TEXT = 10000
 _MAX_HOMEWORK_DESCRIPTION = 5000
 
@@ -6015,13 +6002,6 @@ _MAX_WATCH_SEGMENTS_PER_REPORT = 200
 _MAX_WATCH_SEGMENT_SECONDS = 3600.0
 
 
-def _homework_storage_root() -> Path:
-    """Local store for homework file submissions, under the same
-    storage root as videos. Never served directly — only through the
-    auth-checked download endpoint."""
-    root = _storage_root() / "homework_submissions"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
 
 
 def _validate_homework_due_date(due_date: date | None) -> date | None:
@@ -6216,7 +6196,12 @@ def _homework_out(
     homework: Homework,
     group_name: str | None = None,
     viewer_role: str | None = None,
+    month_state: str = "open",
 ) -> dict:
+    # Retention (Dec 12): the homework's month + honest state
+    # (open/closed/archived). Read paths pass the real state from
+    # homework_month_closures; write paths just proved it open.
+    from app.retention import month_key_of
     available = model_answer_available(homework)
     show_answer = bool(homework.model_answer) and (
         viewer_role in _HOMEWORK_STAFF_ROLES or available
@@ -6238,12 +6223,68 @@ def _homework_out(
         "created_by": homework.created_by,
         "created_at": homework.created_at,
         "updated_at": homework.updated_at,
+        "month": month_key_of(homework),
+        "month_state": month_state,
     }
 
 
+def _homework_state(
+    row: HomeworkSubmission | None, has_files: bool = False
+) -> str:
+    """Derived per-student state for one homework (gap wave):
+    pass / fail (teacher mark) / submitted_pending (sent, unmarked)
+    / missing (never submitted — automatic, never stored). A row
+    created only by a fail mark for a non-submitter reads 'fail';
+    a row with neither content nor files and no mark is 'missing'."""
+    if row is None:
+        return "missing"
+    if row.mark in _HOMEWORK_MARKS:
+        return row.mark
+    if row.content or has_files or row.file_storage_key:
+        return "submitted_pending"
+    return "missing"
+
+
+def _submission_file_out(row: HomeworkSubmissionFile) -> dict:
+    return {
+        "id": row.id,
+        "mime_type": row.mime_type,
+        "original_name": row.original_name,
+        "size_bytes": row.size_bytes,
+        "created_at": row.created_at,
+    }
+
+
+async def _submission_files(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    submission_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, list[HomeworkSubmissionFile]]:
+    """Batch-load submission files (oldest first — page order)."""
+    if not submission_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(HomeworkSubmissionFile)
+            .where(
+                HomeworkSubmissionFile.organization_id == organization_id,
+                HomeworkSubmissionFile.submission_id.in_(submission_ids),
+            )
+            .order_by(HomeworkSubmissionFile.created_at.asc())
+        )
+    ).scalars().all()
+    by_submission: dict[uuid.UUID, list[HomeworkSubmissionFile]] = {}
+    for row in rows:
+        by_submission.setdefault(row.submission_id, []).append(row)
+    return by_submission
+
+
 def _submission_out(
-    row: HomeworkSubmission, student_name: str | None = None
+    row: HomeworkSubmission,
+    student_name: str | None = None,
+    files: list[HomeworkSubmissionFile] | None = None,
 ) -> dict:
+    files = files or []
     return {
         "id": row.id,
         "organization_id": row.organization_id,
@@ -6256,15 +6297,57 @@ def _submission_out(
         "feedback": row.feedback,
         "graded_by": row.graded_by,
         "graded_at": row.graded_at,
-        # Phase 20C: file submission (photo/PDF). The storage key is
-        # internal and never exposed; file_available tells the client
-        # a file exists and the download endpoint serves it.
-        "file_available": row.file_storage_key is not None,
-        "file_mime_type": row.file_mime_type,
-        "file_original_name": row.file_original_name,
-        "file_size_bytes": row.file_size_bytes,
+        # Gap wave: the two-state teacher mark + derived state.
+        "mark": row.mark,
+        "marked_by": row.marked_by,
+        "marked_at": row.marked_at,
+        "state": _homework_state(row, bool(files)),
+        # Gap wave: every submitted photo/PDF (storage keys never
+        # exposed; the per-file download endpoint serves bytes).
+        "files": [_submission_file_out(f) for f in files],
+        # Phase 20C legacy single-file fields, kept for old clients:
+        # file_available now means "at least one file".
+        "file_available": bool(files) or row.file_storage_key is not None,
+        "file_mime_type": (
+            files[0].mime_type if files else row.file_mime_type
+        ),
+        "file_original_name": (
+            files[0].original_name if files else row.file_original_name
+        ),
+        "file_size_bytes": (
+            files[0].size_bytes if files else row.file_size_bytes
+        ),
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+    }
+
+
+async def _homework_month_states(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    homeworks: list[Homework],
+) -> dict:
+    """Batch (month, state) per homework id from the closures table
+    (retention Dec 12) — one query for the page."""
+    from app.models import HomeworkMonthClosure
+    from app.retention import closure_state, month_key_of
+
+    if not homeworks:
+        return {}
+    closures = (
+        await session.execute(
+            select(HomeworkMonthClosure).where(
+                HomeworkMonthClosure.organization_id == organization_id,
+                HomeworkMonthClosure.group_id.in_(
+                    {h.group_id for h in homeworks}
+                ),
+            )
+        )
+    ).scalars().all()
+    by_key = {(c.group_id, c.month_key): c for c in closures}
+    return {
+        h.id: closure_state(by_key.get((h.group_id, month_key_of(h))))
+        for h in homeworks
     }
 
 
@@ -6352,6 +6435,22 @@ async def create_homework(
         session, user=user, organization_id=organization_id, group=group
     )
     await require_writes_allowed(session, organization_id)
+    # Retention (Dec 12): no new homework into a closed month.
+    from app.retention import (
+        current_month_key,
+        ensure_homework_month_open,
+        month_key_for_date,
+    )
+
+    await ensure_homework_month_open(
+        session,
+        organization_id=organization_id,
+        group_id=group.id,
+        month_key=(
+            month_key_for_date(due) if due is not None
+            else current_month_key()
+        ),
+    )
     homework = Homework(
         organization_id=organization_id,
         group_id=group.id,
@@ -6412,6 +6511,7 @@ async def list_homework(
     group_id: uuid.UUID | None = None,
     page: int = 1,
     per_page: int = 20,
+    month: str | None = None,
 ) -> tuple[list[dict], int]:
     """Owner-scope read (GET /homework). TEACHER sees their own
     groups' homework; ASSISTANT reads org-wide; PARENT sees homework
@@ -6426,6 +6526,22 @@ async def list_homework(
         session, user=user, organization_id=organization_id, group=group
     )
     stmt = scoped_select(Homework, organization_id)
+    if month is not None:
+        # Retention (Dec 12): browse one month inside the group.
+        from app.retention import month_bounds, validate_month_key
+
+        first, nxt, start_utc, end_utc = month_bounds(
+            validate_month_key(month)
+        )
+        stmt = stmt.where(
+            or_(
+                (Homework.due_date >= first)
+                & (Homework.due_date < nxt),
+                Homework.due_date.is_(None)
+                & (Homework.created_at >= start_utc)
+                & (Homework.created_at < end_utc),
+            )
+        )
     if group_id is not None:
         stmt = stmt.where(Homework.group_id == group_id)
     elif role == "TEACHER":
@@ -6469,8 +6585,14 @@ async def list_homework(
     ).scalars().all()
     homeworks = list(rows)
     group_names = await _homework_names(session, organization_id, homeworks)
+    states = await _homework_month_states(
+        session, organization_id, homeworks
+    )
     return [
-        _homework_out(h, group_names.get(h.group_id), viewer_role=role)
+        _homework_out(
+            h, group_names.get(h.group_id), viewer_role=role,
+            month_state=states.get(h.id, "open"),
+        )
         for h in homeworks
     ], total
 
@@ -6495,8 +6617,12 @@ async def get_homework(
     )
     role = await _resolve_role(session, user, organization_id)
     group_names = await _homework_names(session, organization_id, [homework])
+    states = await _homework_month_states(
+        session, organization_id, [homework]
+    )
     return _homework_out(
-        homework, group_names.get(homework.group_id), viewer_role=role
+        homework, group_names.get(homework.group_id), viewer_role=role,
+        month_state=states.get(homework.id, "open"),
     )
 
 
@@ -6526,6 +6652,15 @@ async def update_homework(
         session, user=user, organization_id=organization_id, group=group
     )
     await require_writes_allowed(session, organization_id)
+    # Retention (Dec 12): closed/archived month = no edits.
+    from app.retention import ensure_homework_month_open, month_key_of
+
+    await ensure_homework_month_open(
+        session,
+        organization_id=organization_id,
+        group_id=group.id,
+        month_key=month_key_of(homework),
+    )
     if title is not _UNSET:
         if title is None:
             raise ApiError(
@@ -6551,6 +6686,14 @@ async def update_homework(
         homework.model_answer = _validate_model_answer(model_answer)
     if model_answer_visible_at is not _UNSET:
         homework.model_answer_visible_at = model_answer_visible_at
+    # Retention (Dec 12): an edit may not move homework INTO a
+    # closed month either.
+    await ensure_homework_month_open(
+        session,
+        organization_id=organization_id,
+        group_id=group.id,
+        month_key=month_key_of(homework),
+    )
     await log_audit(
         session,
         action="homework.updated",
@@ -6596,13 +6739,30 @@ async def delete_homework(
             )
         )
     ).scalars().all()
-    # Phase 20C: remember uploaded file keys before the rows go —
-    # the bytes are deleted from disk after the commit.
-    file_keys = [
+    # Uploaded file bytes (stored_files) go in the same transaction.
+    file_rows = (
+        await session.execute(
+            select(HomeworkSubmissionFile).where(
+                HomeworkSubmissionFile.organization_id == organization_id,
+                HomeworkSubmissionFile.submission_id.in_(
+                    [row.id for row in submissions]
+                ),
+            )
+        )
+    ).scalars().all() if submissions else []
+    file_keys = [row.storage_key for row in file_rows] + [
         row.file_storage_key
         for row in submissions
         if row.file_storage_key is not None
     ]
+    for file_row in file_rows:
+        await session.delete(file_row)
+    if file_rows:
+        await session.flush()
+    for key in file_keys:
+        await delete_stored_file(
+            session, organization_id=organization_id, storage_key=key
+        )
     for row in submissions:
         await session.delete(row)
     # Flush the submission deletes before deleting the homework: the
@@ -6624,11 +6784,6 @@ async def delete_homework(
     )
     await session.delete(homework)
     await session.commit()
-    for key in file_keys:
-        try:
-            (_homework_storage_root() / key).unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 async def submit_homework(
@@ -6673,6 +6828,15 @@ async def submit_homework(
         strict_group=True,
     )
     await require_writes_allowed(session, organization_id)
+    # Retention (Dec 12): closed/archived month = no submissions.
+    from app.retention import ensure_homework_month_open, month_key_of
+
+    await ensure_homework_month_open(
+        session,
+        organization_id=organization_id,
+        group_id=group.id,
+        month_key=month_key_of(homework),
+    )
     row = (
         await session.execute(
             select(HomeworkSubmission).where(
@@ -6683,7 +6847,7 @@ async def submit_homework(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if row is not None and row.status == "graded":
+    if row is not None and (row.status == "graded" or row.mark is not None):
         raise ApiError(
             422,
             "validation_error",
@@ -6714,7 +6878,8 @@ async def submit_homework(
     await session.commit()
     await session.refresh(row)
     student = await load_org_row(session, Student, linked, organization_id)
-    return _submission_out(row, student.full_name)
+    files = await _submission_files(session, organization_id, [row.id])
+    return _submission_out(row, student.full_name, files.get(row.id, []))
 
 
 async def submit_homework_file(
@@ -6733,14 +6898,14 @@ async def submit_homework_file(
     STUDENT only, own linked record, enrolled in the homework's
     group; a graded submission is final (422). The text answer is
     kept if one was already submitted — a file ADDS to the
-    submission, it does not erase the text. Re-uploading replaces
-    the previous file (the old bytes are deleted). Type and size
-    are validated before anything is stored; the file is written
-    under backend/storage/homework_submissions/<org>/<uuid><ext>
-    and the row only stores the internal key — never the path.
-
-    HONEST LIMIT: the file lives on ephemeral container disk and
-    vanishes on redeploy, exactly like video uploads.
+    submission, it does not erase the text. Gap wave: each upload
+    APPENDS one more photo/PDF (max _HW_MAX_FILES_PER_SUBMISSION) —
+    a student photographs every page; deleting one file is its own
+    endpoint. Type and size
+    are validated before anything is stored; the bytes live in
+    Postgres (stored_files, gap-audit fix) under <org>/<uuid><ext>
+    and the row stores only that internal key — the file survives
+    redeploys.
     """
     role = await _resolve_role(session, user, organization_id)
     if role != "STUDENT":
@@ -6795,6 +6960,15 @@ async def submit_homework_file(
         strict_group=True,
     )
     await require_writes_allowed(session, organization_id)
+    # Retention (Dec 12): closed/archived month = no submissions.
+    from app.retention import ensure_homework_month_open, month_key_of
+
+    await ensure_homework_month_open(
+        session,
+        organization_id=organization_id,
+        group_id=group.id,
+        month_key=month_key_of(homework),
+    )
     row = (
         await session.execute(
             select(HomeworkSubmission).where(
@@ -6805,24 +6979,35 @@ async def submit_homework_file(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if row is not None and row.status == "graded":
+    if row is not None and (row.status == "graded" or row.mark is not None):
         raise ApiError(
             422,
             "validation_error",
             "This homework has already been graded and cannot be resubmitted.",
         )
+    existing_files = (
+        await _submission_files(session, organization_id, [row.id])
+    ).get(row.id, []) if row is not None else []
+    if len(existing_files) >= _HW_MAX_FILES_PER_SUBMISSION:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"At most {_HW_MAX_FILES_PER_SUBMISSION} files per homework.",
+        )
     file_id = uuid.uuid4()
     storage_key = f"{organization_id}/{file_id}{ext}"
-    path = _homework_storage_root() / storage_key
-    path.parent.mkdir(parents=True, exist_ok=True)
-    old_key = row.file_storage_key if row is not None else None
+    # Bare name only, and no quote/CRLF (Content-Disposition).
+    original_name = (
+        Path(filename or "homework").name
+        .replace('"', "").replace("\r", "").replace("\n", "")[:200]
+        or "homework"
+    )
     try:
-        path.write_bytes(data)
-    except OSError as exc:
-        raise ApiError(
-            500, "storage_error", "Could not store the homework file."
-        ) from exc
-    try:
+        await put_stored_file(
+            session, organization_id=organization_id, kind="homework",
+            storage_key=storage_key, mime_type=mime_type.lower(),
+            data=data,
+        )
         if row is None:
             row = HomeworkSubmission(
                 organization_id=organization_id,
@@ -6831,16 +7016,17 @@ async def submit_homework_file(
                 status="submitted",
             )
             session.add(row)
-        row.file_storage_key = storage_key
-        row.file_mime_type = mime_type.lower()
-        # Keep only the bare filename the student sent (no path).
-        # Bare name only, and no quote/CRLF (Content-Disposition).
-        row.file_original_name = (
-            Path(filename or "homework").name
-            .replace('"', "").replace("\r", "").replace("\n", "")[:200]
-            or "homework"
+            await session.flush()
+        session.add(
+            HomeworkSubmissionFile(
+                organization_id=organization_id,
+                submission_id=row.id,
+                storage_key=storage_key,
+                mime_type=mime_type.lower(),
+                original_name=original_name,
+                size_bytes=len(data),
+            )
         )
-        row.file_size_bytes = len(data)
         row.status = "submitted"
         await session.flush()
         await log_audit(
@@ -6858,20 +7044,11 @@ async def submit_homework_file(
         await session.commit()
     except Exception:
         await session.rollback()
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise
-    if old_key and old_key != storage_key:
-        try:
-            (_homework_storage_root() / old_key).unlink(missing_ok=True)
-        except OSError:
-            pass
     await session.refresh(row)
     student = await load_org_row(session, Student, linked, organization_id)
-    return _submission_out(row, student.full_name)
-
+    files = await _submission_files(session, organization_id, [row.id])
+    return _submission_out(row, student.full_name, files.get(row.id, []))
 
 async def get_submission_file(
     session: AsyncSession,
@@ -6880,7 +7057,7 @@ async def get_submission_file(
     organization_id: uuid.UUID,
     homework_id: uuid.UUID,
     student_id: uuid.UUID,
-) -> tuple[HomeworkSubmission, Path]:
+) -> tuple[HomeworkSubmission, bytes]:
     """Resolve one submission's uploaded file for download (GET
     /homework/{id}/submissions/{student_id}/file). The teacher opens
     the image/PDF and grades it from the same submission row — the
@@ -6928,12 +7105,38 @@ async def get_submission_file(
             )
         )
     ).scalar_one_or_none()
-    if row is None or row.file_storage_key is None:
+    if row is None:
         raise ApiError(404, "not_found", "No file submitted.")
-    path = _homework_storage_root() / row.file_storage_key
-    if not path.is_file():
+    # Gap wave: files live in homework_submission_files; this legacy
+    # endpoint serves the LATEST one (pre-gap rows were backfilled,
+    # and the legacy columns are the fallback if a row predates it).
+    from types import SimpleNamespace
+
+    files = (
+        await _submission_files(session, organization_id, [row.id])
+    ).get(row.id, [])
+    if files:
+        latest = files[-1]
+        storage_key, mime, name = (
+            latest.storage_key, latest.mime_type, latest.original_name,
+        )
+    elif row.file_storage_key is not None:
+        storage_key, mime, name = (
+            row.file_storage_key, row.file_mime_type,
+            row.file_original_name,
+        )
+    else:
+        raise ApiError(404, "not_found", "No file submitted.")
+    found = await get_stored_file(
+        session, organization_id=organization_id,
+        storage_key=storage_key, kind="homework",
+        mime_type=mime,
+    )
+    if found is None:
         raise ApiError(404, "not_found", "The file is not available.")
-    return row, path
+    return SimpleNamespace(
+        file_mime_type=mime, file_original_name=name
+    ), found[0]
 
 
 async def list_submissions(
@@ -6997,8 +7200,13 @@ async def list_submissions(
             )
         ).all()
         student_names = {row[0]: row[1] for row in name_rows}
+    files = await _submission_files(
+        session, organization_id, [row.id for row in submissions]
+    )
     return [
-        _submission_out(row, student_names.get(row.student_id))
+        _submission_out(
+            row, student_names.get(row.student_id), files.get(row.id, [])
+        )
         for row in submissions
     ], total
 
@@ -7090,30 +7298,548 @@ async def grade_submission(
     await session.commit()
     await session.refresh(locked)
     student = await load_org_row(session, Student, student_id, organization_id)
-    return _submission_out(locked, student.full_name)
+    files = await _submission_files(session, organization_id, [locked.id])
+    return _submission_out(
+        locked, student.full_name, files.get(locked.id, [])
+    )
 
+
+
+# --- gap wave: mark / roster / notify parent / per-file access --------------
+# Owner spec Dec 12: multiple photos/PDF per submission (append in
+# submit_homework_file above), teacher mark exactly pass/fail,
+# never-submitted = missing automatically, one-tap «بلّغ ولي الأمر»
+# beside each fail/missing student, group glance counts.
+
+
+async def _submission_file_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> Homework:
+    """Shared read scope for one student's submission files: staff
+    read any submission in the group; a parent only a linked
+    child's; a student only their own (same as get_submission_file)."""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    role = await _resolve_role(session, user, organization_id)
+    if role == "PARENT":
+        allowed = await _parent_student_ids(
+            session, organization_id, user.id
+        )
+        if student_id not in allowed:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to read homework.",
+            )
+    elif role == "STUDENT":
+        linked = await _linked_student_id(session, organization_id, user.id)
+        if linked is None or linked != student_id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to read homework.",
+            )
+    return homework
+
+
+async def get_submission_file_by_id(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    file_id: uuid.UUID,
+) -> tuple[HomeworkSubmissionFile, bytes]:
+    """One submitted photo/PDF by id (inline view or download)."""
+    await _submission_file_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        student_id=student_id,
+    )
+    row = (
+        await session.execute(
+            select(HomeworkSubmissionFile)
+            .join(
+                HomeworkSubmission,
+                HomeworkSubmission.id
+                == HomeworkSubmissionFile.submission_id,
+            )
+            .where(
+                HomeworkSubmissionFile.organization_id == organization_id,
+                HomeworkSubmissionFile.id == file_id,
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework_id,
+                HomeworkSubmission.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "No such file.")
+    found = await get_stored_file(
+        session, organization_id=organization_id,
+        storage_key=row.storage_key, kind="homework",
+        mime_type=row.mime_type,
+    )
+    if found is None:
+        raise ApiError(404, "not_found", "The file is not available.")
+    return row, found[0]
+
+
+async def delete_submission_file(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    file_id: uuid.UUID,
+) -> dict:
+    """Student removes ONE of their own submitted files (wrong page
+    photographed) — only before marking/grading, which is final.
+    Bytes and row go in one transaction."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "STUDENT":
+        raise ApiError(403, "forbidden", "Only students edit submissions.")
+    linked = await _linked_student_id(session, organization_id, user.id)
+    if linked is None:
+        raise ApiError(
+            403, "forbidden",
+            "Your account is not linked to a student record.",
+        )
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_read_scope(
+        session, user=user, organization_id=organization_id,
+        group=group, strict_group=True,
+    )
+    await require_writes_allowed(session, organization_id)
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == linked,
+            ).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "No submission.")
+    if row.status == "graded" or row.mark is not None:
+        raise ApiError(
+            422, "validation_error",
+            "This homework has already been graded and cannot be changed.",
+        )
+    file_row = (
+        await session.execute(
+            select(HomeworkSubmissionFile).where(
+                HomeworkSubmissionFile.organization_id == organization_id,
+                HomeworkSubmissionFile.submission_id == row.id,
+                HomeworkSubmissionFile.id == file_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if file_row is None:
+        raise ApiError(404, "not_found", "No such file.")
+    await delete_stored_file(
+        session, organization_id=organization_id,
+        storage_key=file_row.storage_key,
+    )
+    await session.delete(file_row)
+    await session.flush()
+    remaining = (
+        await _submission_files(session, organization_id, [row.id])
+    ).get(row.id, [])
+    if not remaining and not row.content:
+        row.status = "pending"
+    await log_audit(
+        session,
+        action="homework.file_deleted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework_submission",
+        target_id=row.id,
+        details={"homework_id": str(homework.id)},
+    )
+    await session.commit()
+    await session.refresh(row)
+    student = await load_org_row(session, Student, linked, organization_id)
+    return _submission_out(row, student.full_name, remaining)
+
+
+async def mark_submission(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    mark: str,
+    feedback: str | None = None,
+) -> dict:
+    """Teacher mark: exactly 'pass' (ناجح ويعدي) or 'fail' (فاشل —
+    solved poorly, anything wrong, or not solved). OWNER/ADMIN or
+    the group's own teacher. Works for a student who never
+    submitted (fail = not solved): the submission row is created
+    holding only the mark, so 'missing' stays derived for everyone
+    the teacher has not touched. Re-marking corrects pass<->fail.
+    Student + parents are notified in-app."""
+    if mark not in _HOMEWORK_MARKS:
+        raise ApiError(
+            422, "validation_error", "mark must be 'pass' or 'fail'."
+        )
+    if feedback is not None:
+        feedback = feedback.strip() or None
+        if feedback is not None and len(feedback) > _MAX_HOMEWORK_TEXT:
+            raise ApiError(
+                422, "validation_error",
+                f"feedback must be at most {_MAX_HOMEWORK_TEXT} characters.",
+            )
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == student_id,
+            ).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        enrolled = (
+            await session.execute(
+                select(GroupEnrollment.id).where(
+                    GroupEnrollment.organization_id == organization_id,
+                    GroupEnrollment.group_id == group.id,
+                    GroupEnrollment.student_id == student_id,
+                    GroupEnrollment.ended_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if enrolled is None:
+            raise ApiError(
+                404, "not_found",
+                "Student is not enrolled in this homework's group.",
+            )
+        row = HomeworkSubmission(
+            organization_id=organization_id,
+            homework_id=homework.id,
+            student_id=student_id,
+            status="pending",
+        )
+        session.add(row)
+        await session.flush()
+    row.mark = mark
+    row.marked_by = user.id
+    row.marked_at = datetime.now(timezone.utc)
+    if feedback is not None:
+        row.feedback = feedback
+    files = (
+        await _submission_files(session, organization_id, [row.id])
+    ).get(row.id, [])
+    if row.content or files or row.file_storage_key:
+        row.status = "graded"
+    await log_audit(
+        session,
+        action="homework.marked",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework_submission",
+        target_id=row.id,
+        details={
+            "homework_id": str(homework.id),
+            "student_id": str(student_id),
+            "mark": mark,
+        },
+    )
+    await _notify_student_and_parents(
+        session,
+        organization_id=organization_id,
+        student_id=student_id,
+        type="homework_graded",
+        title=f"نتيجة واجب — {homework.title}",
+        body=(
+            f"نتيجة واجب {homework.title}: "
+            f"{_HOMEWORK_MARK_LABELS[mark]}."
+        ),
+        entity_type="homework",
+        entity_id=homework.id,
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _submission_out(row, student.full_name, files)
+
+
+async def homework_roster(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+) -> dict:
+    """Teacher file-system view of one assignment: the WHOLE group,
+    student -> files, each with derived state, plus glance counts
+    (submitted_pending / pass / fail / missing). Staff only —
+    students/parents read their own row via list_submissions.
+    Includes students who submitted then left the group, so their
+    files are never orphaned from the teacher's view."""
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    role = await _resolve_role(session, user, organization_id)
+    if role in ("STUDENT", "PARENT"):
+        raise ApiError(
+            403, "forbidden",
+            "You do not have permission to read homework.",
+        )
+    await _homework_read_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    enrolled_ids = (
+        await session.execute(
+            select(GroupEnrollment.student_id).where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.group_id == group.id,
+                GroupEnrollment.ended_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    submissions = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+            )
+        )
+    ).scalars().all()
+    by_student = {row.student_id: row for row in submissions}
+    student_ids = list(dict.fromkeys([*enrolled_ids, *by_student]))
+    students = {}
+    if student_ids:
+        rows = (
+            await session.execute(
+                select(Student).where(
+                    Student.organization_id == organization_id,
+                    Student.id.in_(student_ids),
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        students = {row.id: row for row in rows}
+    files = await _submission_files(
+        session, organization_id, [row.id for row in submissions]
+    )
+    counts = {
+        "submitted_pending": 0, "pass": 0, "fail": 0, "missing": 0,
+        "total": 0,
+    }
+    entries = []
+    for student_id in student_ids:
+        student = students.get(student_id)
+        if student is None:
+            continue
+        # Archived students leave the roster unless they submitted.
+        if student.archived_at is not None and student_id not in by_student:
+            continue
+        row = by_student.get(student_id)
+        student_files = files.get(row.id, []) if row else []
+        state = _homework_state(row, bool(student_files))
+        counts[state] += 1
+        counts["total"] += 1
+        entries.append(
+            {
+                "student_id": student.id,
+                "student_name": student.full_name,
+                "student_code": student.code,
+                "parent_phone": student.parent_phone,
+                "state": state,
+                "submission": (
+                    _submission_out(
+                        row, student.full_name, student_files
+                    )
+                    if row is not None
+                    else None
+                ),
+            }
+        )
+    entries.sort(key=lambda e: e["student_name"])
+    return {
+        "homework_id": homework.id,
+        "group_id": group.id,
+        "group_name": group.name,
+        "counts": counts,
+        "students": entries,
+    }
+
+
+def _normalize_egyptian_phone(raw: str | None) -> str | None:
+    """wa.me form 20xxxxxxxxxx, or None — server mirror of
+    admin-dashboard/src/lib/whatsapp.ts normalizeEgyptianPhone."""
+    if not raw:
+        return None
+    digits = re.sub(r"[\s\-().]", "", raw)
+    if digits.startswith("+"):
+        digits = digits[1:]
+    if digits.startswith("0020"):
+        digits = digits[4:]
+    elif digits.startswith("20") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0"):
+        digits = digits[1:]
+    if not re.fullmatch(r"1\d{9}", digits):
+        return None
+    return f"20{digits}"
+
+
+async def notify_parent_homework(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> dict:
+    """One-tap «بلّغ ولي الأمر» beside a fail/missing student:
+    in-app notification to every linked parent account + a wa.me
+    link (prefilled message with homework name + result) for the
+    parent_phone on the student record. WhatsApp Business API
+    auto-send is step 7; until then the teacher taps the link.
+    Only fail/missing may be reported (422 otherwise)."""
+    from urllib.parse import quote
+
+    homework = await load_org_row(
+        session, Homework, homework_id, organization_id
+    )
+    group = await _homework_group(session, organization_id, homework)
+    await _homework_manage_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    student = await load_org_row(session, Student, student_id, organization_id)
+    _check_not_deleted(student, "Student")
+    row = (
+        await session.execute(
+            select(HomeworkSubmission).where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id == homework.id,
+                HomeworkSubmission.student_id == student_id,
+            )
+        )
+    ).scalar_one_or_none()
+    files = (
+        await _submission_files(session, organization_id, [row.id])
+    ).get(row.id, []) if row is not None else []
+    state = _homework_state(row, bool(files))
+    if state not in ("fail", "missing"):
+        raise ApiError(
+            422, "validation_error",
+            "Only a fail or missing homework is reported to the parent.",
+        )
+    result_label = (
+        "فاشل" if state == "fail" else "لم يسلّم الواجب"
+    )
+    message = (
+        f"السلام عليكم، بخصوص الطالب {student.full_name}: "
+        f"نتيجة واجب «{homework.title}» — {result_label}. "
+        f"برجاء المتابعة معه."
+    )
+    parent_ids = (
+        await session.execute(
+            select(GuardianLink.parent_user_id).where(
+                GuardianLink.organization_id == organization_id,
+                GuardianLink.student_id == student_id,
+            )
+        )
+    ).scalars().all()
+    for parent_id in set(parent_ids):
+        session.add(
+            Notification(
+                organization_id=organization_id,
+                user_id=parent_id,
+                type="homework_result",
+                title=f"نتيجة واجب — {homework.title}",
+                body=message,
+                entity_type="homework",
+                entity_id=homework.id,
+                student_id=student_id,
+            )
+        )
+    await log_audit(
+        session,
+        action="homework.parent_notified",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="homework",
+        target_id=homework.id,
+        details={"student_id": str(student_id), "state": state},
+    )
+    await session.commit()
+    phone = _normalize_egyptian_phone(student.parent_phone)
+    return {
+        "student_id": student_id,
+        "state": state,
+        "message": message,
+        "in_app_recipients": len(set(parent_ids)),
+        "whatsapp_url": (
+            f"https://wa.me/{phone}?text={quote(message)}"
+            if phone
+            else None
+        ),
+        "parent_phone_present": bool(student.parent_phone),
+    }
 
 
 # --- fees & payments (Phase 9) ----------------------------------------------
 
-_FINANCE_METHODS = {"cash", "transfer", "other", "online"}
+_FINANCE_METHODS = {"cash", "transfer", "other", "online", "vodafone_cash"}
 _FEE_STATUSES = {"unpaid", "partial", "paid"}
 
 
 async def _finance_scope(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
-) -> None:
-    """Finance WRITES (create fee / record payment) are OWNER/ADMIN
-    only (RBAC_MATRIX.md rule 4; API_SPECIFICATION.md §2 Finance) —
-    plus, Phase 18, an assistant whose ONE job is fees (or all).
-    Reads use `_finance_read_scope` (Phase 13)."""
+) -> str:
+    """Finance WRITES that handle cash in hand (create fee / record
+    payment) stay OWNER/ADMIN, plus a fees/all assistant (Phase 18)
+    — supervision physically collects cash. Dec 12 payment privacy:
+    a non-owner writer's RESPONSE is amount-redacted (they typed
+    the amount, but the system never shows them totals/balances).
+    Returns the caller's role. Reads use `_finance_read_scope`;
+    money decisions (waive, aggregates, exports) use
+    `_owner_only_scope`."""
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
-        return
+        return role
     if role == "ASSISTANT":
         job = await _assistant_job(session, organization_id, user.id)
         if job in ("fees", "all"):
-            return
+            return role
     raise ApiError(
         403,
         "forbidden",
@@ -7121,32 +7847,54 @@ async def _finance_scope(
     )
 
 
+async def _owner_only_scope(
+    session: AsyncSession, *, user: User, organization_id: uuid.UUID
+) -> str:
+    """Dec 12 payment privacy: amounts in aggregate (income,
+    totals), money exports and waivers are ORGANIZATION_OWNER
+    only. Supervision (ADMIN/TEACHER/ASSISTANT) gets a generic
+    403 here — they keep status-only reads elsewhere."""
+    role = await _resolve_role(session, user, organization_id)
+    if role != "ORGANIZATION_OWNER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
+    return role
+
+
 async def _finance_read_scope(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
-) -> set[uuid.UUID] | None:
-    """Read scope for financial data (Phase 13 — owner-approved change
-    to RBAC_MATRIX.md rule 4, Dec 8, 2026). OWNER/ADMIN see everything
-    (returns None = unrestricted). A STUDENT sees only their own linked
-    record's fees; a PARENT sees only their linked children's fees
-    (returns the allowed student-id set; an empty set means 'sees
-    nothing' — lists come back empty, single reads of other students'
-    fees are 403). Phase 18: an assistant whose ONE job is fees (or
-    all) reads finance org-wide. Teachers and other assistants still
-    get no finance access at all. Writes use `_finance_scope`."""
+) -> tuple[set[uuid.UUID] | None, bool]:
+    """Read scope for financial data — Dec 12 payment privacy.
+
+    Returns (allowed_student_ids, show_amounts):
+    - OWNER: (None = org-wide, True) — full money.
+    - ADMIN / ASSISTANT (supervision): (None, False) — org-wide
+      STATUS (paid/partial/unpaid + due date), amounts None.
+    - TEACHER: (own students, False) — status for their students.
+    - STUDENT / PARENT: (own / linked children, True) — own
+      amounts only; an empty set means 'sees nothing' (lists come
+      back empty, single reads of others' fees are 403)."""
     role = await _resolve_role(session, user, organization_id)
-    if role in _MANAGE_ROLES:
-        return None
-    if role == "ASSISTANT":
-        # Phase 18: a fees-job (or all-job) assistant reads finance
-        # org-wide — otherwise they could not do the job assigned.
-        job = await _assistant_job(session, organization_id, user.id)
-        if job in ("fees", "all"):
-            return None
+    if role == "ORGANIZATION_OWNER":
+        return None, True
+    if role in ("ADMIN", "ASSISTANT"):
+        return None, False
+    if role == "TEACHER":
+        return (
+            await _teacher_student_ids(session, organization_id, user.id),
+            False,
+        )
     if role == "STUDENT":
         linked = await _linked_student_id(session, organization_id, user.id)
-        return {linked} if linked is not None else set()
+        return ({linked} if linked is not None else set()), True
     if role == "PARENT":
-        return await _parent_student_ids(session, organization_id, user.id)
+        return (
+            await _parent_student_ids(session, organization_id, user.id),
+            True,
+        )
     raise ApiError(
         403,
         "forbidden",
@@ -7161,6 +7909,8 @@ def _derive_fee_status(amount: int, paid: int, waived: int = 0) -> str:
     what was paid — so the settled amount is paid + waived. A fee
     fully waived is 'paid'; partly waived or partly paid is
     'partial'."""
+    if amount <= 0:
+        return "paid"  # a free (0-piastre) fee owes nothing
     settled = paid + waived
     if settled <= 0:
         return "unpaid"
@@ -7211,7 +7961,7 @@ def _validate_method(value: str) -> str:
         raise ApiError(
             422,
             "validation_error",
-            "method must be one of: cash, transfer, other.",
+            "method must be one of: cash, transfer, other, vodafone_cash.",
         )
     return method
 
@@ -7347,9 +8097,13 @@ def _fees_paid_query(organization_id: uuid.UUID):
 
 
 def _fee_out(
-    fee: Fee, paid: int, student_name: str | None = None, waived: int = 0
+    fee: Fee,
+    paid: int,
+    student_name: str | None = None,
+    waived: int = 0,
+    show_amounts: bool = True,
 ) -> dict:
-    return {
+    row = {
         "id": fee.id,
         "organization_id": fee.organization_id,
         "student_id": fee.student_id,
@@ -7367,12 +8121,16 @@ def _fee_out(
         "created_at": fee.created_at,
         "updated_at": fee.updated_at,
     }
+    # Dec 12: supervision sees status + due date, never amounts.
+    return row if show_amounts else redact_money(row)
 
 
 def _payment_out(
-    payment: Payment, student_name: str | None = None
+    payment: Payment,
+    student_name: str | None = None,
+    show_amounts: bool = True,
 ) -> dict:
-    return {
+    row = {
         "id": payment.id,
         "organization_id": payment.organization_id,
         "fee_id": payment.fee_id,
@@ -7388,6 +8146,7 @@ def _payment_out(
         "created_at": payment.created_at,
         "updated_at": payment.updated_at,
     }
+    return row if show_amounts else redact_money(row)
 
 
 async def create_fee(
@@ -7422,7 +8181,9 @@ async def create_fee(
       derived fee is charged and verified exactly like an explicit
       one.
     """
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    role = await _finance_scope(
+        session, user=user, organization_id=organization_id
+    )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
@@ -7481,7 +8242,10 @@ async def create_fee(
     )
     await session.commit()
     await session.refresh(fee)
-    return _fee_out(fee, 0, student.full_name)
+    return _fee_out(
+        fee, 0, student.full_name,
+        show_amounts=role == "ORGANIZATION_OWNER",
+    )
 
 
 async def list_fees(
@@ -7504,7 +8268,7 @@ async def list_fees(
     The `status` filter is applied in SQL against the derived status
     (paid >= amount -> paid, paid > 0 -> partial, else unpaid), so
     pagination stays in the database."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
     if status is not None and status not in _FEE_STATUSES:
@@ -7559,7 +8323,8 @@ async def list_fees(
     return (
         [
             _fee_out(
-                fee, int(paid), names.get(fee.student_id), int(waived)
+                fee, int(paid), names.get(fee.student_id), int(waived),
+                show_amounts=show_amounts,
             )
             for fee, paid, waived in rows
         ],
@@ -7577,7 +8342,7 @@ async def get_fee(
     """One fee with derived status, paid and balance (GET /fees/{id}).
     OWNER/ADMIN, or STUDENT (own fee) / PARENT (linked child's fee)
     — any other student's fee is a 403 (Phase 13 rule 4 change)."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
     fee = await load_org_row(session, Fee, fee_id, organization_id)
@@ -7587,11 +8352,20 @@ async def get_fee(
             "forbidden",
             "You do not have permission to access financial data.",
         )
+    # Lock the fee row BEFORE reading the balance (gap-audit fix):
+    # computing the balance first let two concurrent waivers both
+    # pass the <= balance check and waive more than was owed.
+    await session.execute(
+        select(Fee)
+        .where(Fee.id == fee.id, Fee.organization_id == organization_id)
+        .with_for_update()
+    )
     paid_map = await _fee_paid_map(session, organization_id, [fee.id])
     names = await _student_names(session, organization_id, {fee.student_id})
     sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
     return _fee_out(
-        fee, sums["paid"], names.get(fee.student_id), sums["waived"]
+        fee, sums["paid"], names.get(fee.student_id), sums["waived"],
+        show_amounts=show_amounts,
     )
 
 
@@ -7617,6 +8391,14 @@ async def create_online_checkout(
         session, user=user, organization_id=organization_id, fee_id=fee_id
     )
     remaining = fee_out["balance"]
+    if remaining is None:
+        # Dec 12: supervision is status-only — checkout carries the
+        # amount, so only owner / student / parent may start one.
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
     if remaining <= 0:
         raise ApiError(
             409, "conflict", "This fee has nothing left to pay."
@@ -8252,10 +9034,15 @@ async def record_payment(
     Returns (payment_dict, created). An idempotency-key replay returns
     the original payment with created=False and writes nothing.
     """
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    role = await _finance_scope(
+        session, user=user, organization_id=organization_id
+    )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     fee = await load_org_row(session, Fee, fee_id, organization_id)
+    amount = _validate_payment_amount(amount)
+    method = _validate_method(method)
+    currency = _validate_currency(currency)
     if idempotency_key is not None:
         existing = (
             await session.execute(
@@ -8266,16 +9053,32 @@ async def record_payment(
             )
         ).scalar_one_or_none()
         if existing is not None:
+            # Gap-audit fix: a replay must be the SAME payment. The
+            # same key with a different fee/amount/method/currency/
+            # reversal is a client bug — 409, never silently return
+            # the first payment as if the second one landed.
+            if (
+                existing.fee_id != fee.id
+                or existing.amount != amount
+                or existing.method != method
+                or existing.currency != currency
+                or existing.reversal_of != reversal_of
+            ):
+                raise ApiError(
+                    409, "conflict",
+                    "idempotency_key was already used for a "
+                    "different payment.",
+                )
             names = await _student_names(
                 session, organization_id, {existing.student_id}
             )
             return (
-                _payment_out(existing, names.get(existing.student_id)),
+                _payment_out(
+                    existing, names.get(existing.student_id),
+                    show_amounts=role == "ORGANIZATION_OWNER",
+                ),
                 False,
             )
-    amount = _validate_payment_amount(amount)
-    method = _validate_method(method)
-    currency = _validate_currency(currency)
     original = None
     if reversal_of is not None:
         if amount >= 0:
@@ -8414,7 +9217,10 @@ async def record_payment(
     names = await _student_names(
         session, organization_id, {payment.student_id}
     )
-    return _payment_out(payment, names.get(payment.student_id)), True
+    return _payment_out(
+        payment, names.get(payment.student_id),
+        show_amounts=role == "ORGANIZATION_OWNER",
+    ), True
 
 
 async def list_payments(
@@ -8429,7 +9235,7 @@ async def list_payments(
     """Collection history for one fee (GET /fees/{id}/payments),
     newest first. OWNER/ADMIN, or STUDENT (own fee) / PARENT (linked
     child's fee) — any other student's fee is a 403."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
     fee = await load_org_row(session, Fee, fee_id, organization_id)
@@ -8460,7 +9266,12 @@ async def list_payments(
         session, organization_id, {p.student_id for p in rows}
     )
     return (
-        [_payment_out(p, names.get(p.student_id)) for p in rows],
+        [
+            _payment_out(
+                p, names.get(p.student_id), show_amounts=show_amounts
+            )
+            for p in rows
+        ],
         total,
     )
 
@@ -8480,11 +9291,11 @@ async def arrears(
     is the sum of all outstanding balances in piasters, scoped to the
     caller. A fee is in arrears while paid < amount; an overpaid fee
     (paid >= amount) is not."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
     if allowed is not None and not allowed:
-        return [], 0, 0
+        return [], 0, 0 if show_amounts else None
     base, paid_col, waived_col = _fees_paid_query(organization_id)
     if allowed is not None:
         base = base.where(Fee.student_id.in_(allowed))
@@ -8536,8 +9347,7 @@ async def arrears(
         parent_phone, opted_in = contacts.get(
             fee.student_id, (None, False)
         )
-        items.append(
-            {
+        row = {
                 "fee_id": fee.id,
                 "student_id": fee.student_id,
                 "student_name": names.get(fee.student_id),
@@ -8551,8 +9361,12 @@ async def arrears(
                 "days_overdue": days_overdue,
                 "status": _derive_fee_status(fee.amount, paid, waived),
             }
-        )
-    return items, total, int(total_outstanding)
+        items.append(row if show_amounts else redact_money(row))
+    return (
+        items,
+        total,
+        int(total_outstanding) if show_amounts else None,
+    )
 
 
 async def _student_parent_contacts(
@@ -8599,7 +9413,7 @@ async def collection_history(
     (piasters) in the filtered set — reversals count negative, so it
     is the net collected amount, scoped to the caller; waiver rows
     are excluded (a waiver is not money in — Phase 20A)."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
     if student_id is not None:
@@ -8614,7 +9428,7 @@ async def collection_history(
                 "You do not have permission to access financial data.",
             )
     if allowed is not None and not allowed:
-        return [], 0, 0
+        return [], 0, 0 if show_amounts else None
     if method is not None:
         method = _validate_method(method)
     base = scoped_select(Payment, organization_id)
@@ -8664,9 +9478,14 @@ async def collection_history(
         session, organization_id, {p.student_id for p in rows}
     )
     return (
-        [_payment_out(p, names.get(p.student_id)) for p in rows],
+        [
+            _payment_out(
+                p, names.get(p.student_id), show_amounts=show_amounts
+            )
+            for p in rows
+        ],
         total,
-        int(total_collected),
+        int(total_collected) if show_amounts else None,
     )
 
 
@@ -8695,8 +9514,11 @@ async def waive_fee(
       (waiving more than is owed is a 422).
     - ``reason`` is required (a free month needs a reason on the
       record) and is kept in the audit log.
-    Returns the waiver payment row (via _payment_out)."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    Returns the waiver payment row (via _payment_out).
+    Dec 12: waiving is a money decision — OWNER only."""
+    await _owner_only_scope(
+        session, user=user, organization_id=organization_id
+    )
     await require_writes_allowed(session, organization_id)
     fee = await load_org_row(session, Fee, fee_id, organization_id)
     clean_reason = (reason or "").strip()
@@ -8734,12 +9556,6 @@ async def waive_fee(
             "validation_error",
             "amount must be greater than 0 and at most the remaining balance.",
         )
-    # Lock the fee row before writing (same rule as record_payment).
-    await session.execute(
-        select(Fee)
-        .where(Fee.id == fee.id, Fee.organization_id == organization_id)
-        .with_for_update()
-    )
     waiver = Payment(
         organization_id=organization_id,
         fee_id=fee.id,
@@ -8787,9 +9603,17 @@ async def fee_receipt(
     method), and the remaining balance. Read scope follows the
     finance reads (OWNER/ADMIN, fees assistant, or the student /
     parent the fee belongs to)."""
-    allowed = await _finance_read_scope(
+    allowed, show_amounts = await _finance_read_scope(
         session, user=user, organization_id=organization_id
     )
+    if not show_amounts:
+        # A receipt IS amounts — owner / the student / their parent
+        # only, never supervision (Dec 12 payment privacy).
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
     fee = await load_org_row(session, Fee, fee_id, organization_id)
     if allowed is not None and fee.student_id not in allowed:
         raise ApiError(
@@ -8841,8 +9665,11 @@ async def monthly_summary(
       expected / collected / remaining (its currently enrolled
       students, same attribution rule as the teacher hub).
     - ``year``/``month`` are validated (month 1-12); the month is
-      the calendar month in UTC."""
-    await _finance_scope(session, user=user, organization_id=organization_id)
+      the calendar month in UTC.
+    Dec 12: income aggregates are OWNER only."""
+    await _owner_only_scope(
+        session, user=user, organization_id=organization_id
+    )
     if month < 1 or month > 12:
         raise ApiError(
             422, "validation_error", "month must be between 1 and 12."
@@ -10078,8 +10905,14 @@ _NOTIFICATION_TYPES = {
     "fee_due",
     "payment_received",
     "payment_reversed",
+    # Vodafone Cash claims (Dec 12)
+    "payment_claim_submitted",
+    "payment_claim_confirmed",
+    "payment_claim_rejected",
     "homework_created",
     "homework_graded",
+    # Gap wave: «بلّغ ولي الأمر» fail/missing alert to parents.
+    "homework_result",
     # Phase 23B (§23.6/§23.10)
     "scheduled_message",
     "scheduled_message_due",
@@ -10362,12 +11195,12 @@ async def _finance_visible_for_student(
     organization_id: uuid.UUID,
     student_id: uuid.UUID,
 ) -> bool:
-    """May this caller see this student's money? OWNER/ADMIN yes;
-    STUDENT only their own record; PARENT only a linked child;
-    teachers/assistants no (Phase 13 rule 4 change). Never raises —
-    reports use it to decide whether to include the finance section."""
+    """May this caller see this student's AMOUNTS? Dec 12 payment
+    privacy: OWNER yes; STUDENT only their own record; PARENT only
+    a linked child; supervision (ADMIN/TEACHER/ASSISTANT) never —
+    they get status-only sections. Never raises."""
     role = await _resolve_role(session, user, organization_id)
-    if role in _MANAGE_ROLES:
+    if role == "ORGANIZATION_OWNER":
         return True
     if role == "STUDENT":
         return (
@@ -10501,10 +11334,14 @@ async def student_report(
             for g in group_rows
         ]
     finance = None
-    if await _finance_visible_for_student(
+    show_amounts = await _finance_visible_for_student(
         session, user=user, organization_id=organization_id,
         student_id=student.id,
-    ):
+    )
+    role = await _resolve_role(session, user, organization_id)
+    if show_amounts or role in ("ADMIN", "TEACHER", "ASSISTANT"):
+        # Supervision: same section, status only — totals and fee
+        # amounts are None (list_fees redacts for staff already).
         totals = await _student_finance_totals(
             session, organization_id=organization_id,
             student_ids={student.id},
@@ -10513,6 +11350,8 @@ async def student_report(
             session, user=user, organization_id=organization_id,
             student_id=student.id, page=1, per_page=20,
         )
+        if not show_amounts:
+            totals = redact_money(totals)
         finance = {**totals, "fees": fee_items}
     return {
         "student": _student_out(student),
@@ -10598,7 +11437,7 @@ async def group_report(
     )
     counts = await _group_student_counts(session, organization_id, [group.id])
     finance = None
-    if role in _MANAGE_ROLES:
+    if role == "ORGANIZATION_OWNER":
         all_enrolled = await _enrolled_student_ids(
             session, organization_id, group.id
         )
@@ -10772,7 +11611,7 @@ async def groups_compare(
             session, organization_id, group.id
         )
         money = None
-        if role in _MANAGE_ROLES:
+        if role == "ORGANIZATION_OWNER":
             totals = await _student_finance_totals(
                 session, organization_id=organization_id,
                 student_ids=set(enrolled),
@@ -10811,10 +11650,17 @@ async def weekly_trend(
     as monthly_summary) for the current Egyptian week and the 3
     before it — plus the top 3 students of the current week (best
     attendance rate this week, at least 1 session, ties broken by
-    overall grade average, then name). OWNER/ADMIN only (org-level
-    money); a fees/all assistant may read it too via _finance_scope.
+    overall grade average, then name). Dec 12: OWNER sees income;
+    ADMIN/ASSISTANT supervision sees attendance + top students
+    with collected_piasters=None; others 403.
     """
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    role = await _resolve_role(session, user, organization_id)
+    if role not in ("ORGANIZATION_OWNER", "ADMIN", "ASSISTANT"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to view this report.",
+        )
     today = date.today()
     week_starts: list[date] = []
     start, _ = _egyptian_week_bounds(today)
@@ -10861,7 +11707,11 @@ async def weekly_trend(
                 "week_end": w_end,
                 "attendance_rate_pct": rate,
                 "sessions": total,
-                "collected_piasters": int(collected),
+                "collected_piasters": (
+                    int(collected)
+                    if role == "ORGANIZATION_OWNER"
+                    else None
+                ),
             }
         )
     # Top 3 of the current week.
@@ -10938,8 +11788,15 @@ async def attention_items(
       enrolled student has no result yet (org-wide exams have no
       group to attribute, so they are not listed).
     Each list is capped at 50 rows (a dashboard list, not a report).
+    No amounts in this payload, so supervision may read it (Dec 12).
     """
-    await _finance_scope(session, user=user, organization_id=organization_id)
+    role = await _resolve_role(session, user, organization_id)
+    if role not in ("ORGANIZATION_OWNER", "ADMIN", "ASSISTANT"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to view this report.",
+        )
     groups = (
         await session.execute(
             scoped_select(Group, organization_id).where(
@@ -11094,7 +11951,11 @@ async def list_audit_logs(
                 "action": r.action,
                 "target_type": r.target_type,
                 "target_id": r.target_id,
-                "details": r.details,
+                "details": (
+                    r.details
+                    if role == "ORGANIZATION_OWNER"
+                    else redact_audit_details(r.details or {})
+                ),
                 "created_at": r.created_at,
             }
             for r in rows
