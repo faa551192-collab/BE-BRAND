@@ -1,21 +1,18 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
-import { getStudentFile } from '../lib/teacherHub'
-import { displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
-import type {
-  Fee,
-  Homework,
-  HomeworkSubmission,
-  Page,
-  Student,
-} from '../lib/types'
-import { formatEgp, type Organization } from '../lib/types'
-import { formatDate } from '../lib/format'
+import { apiErrorLabel, displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
+import type { Fee, Student } from '../lib/types'
+import { formatDate, formatMoney, formatPercent } from '../lib/format'
 import { whatsappUrl } from '../lib/whatsapp'
-import { fetchCalendar, type CalendarEvent } from '../lib/phase23a'
+import {
+  useChildHomework,
+  useChildrenFiles,
+  useMyChildren,
+  useNextSessionEvent,
+  useOrganization,
+} from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 
@@ -48,9 +45,8 @@ interface ChildData {
   feesBalance: number
 }
 
-function pct(rate: number | null): string {
-  if (rate === null) return '—'
-  return `${Math.round(rate * 100)}%`
+function pct(rate: number | null, lang: 'ar' | 'en'): string {
+  return formatPercent(rate, lang)
 }
 
 
@@ -74,141 +70,79 @@ function pct(rate: number | null): string {
  * type, progress bars for each child. An original design inspired by
  * the HULK reference's level and direction, not a copy of it.
  */
-interface ChildHomeworkRow {
-  hw: Homework
-  sub: HomeworkSubmission | null
-}
-
 export default function ParentHome() {
   const { org, user } = useAuth()
   const { t, lang } = useLang()
-  const [children, setChildren] = useState<ChildData[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  // Phase 17 Step 7 (D-06): each child's homework, loaded lazily when
-  // the child's card expands (the backend scopes submissions to
-  // linked children, so a parent only ever sees their own children).
-  const [childHomework, setChildHomework] = useState<Record<string, ChildHomeworkRow[]>>({})
-  const [hwLoading, setHwLoading] = useState<Record<string, boolean>>({})
-  const [orgPhone, setOrgPhone] = useState<string | null>(null)
   const [payFeeId, setPayFeeId] = useState<string | null>(null)
-  const [nextEvent, setNextEvent] = useState<CalendarEvent | null>(null)
 
   const orgId = org?.organizationId
 
-  const loadChildHomework = useCallback(
-    async (childId: string) => {
-      if (!orgId || childHomework[childId] || hwLoading[childId]) return
-      setHwLoading((m) => ({ ...m, [childId]: true }))
-      try {
-        const hwPage = await api<Page<Homework>>(
-          `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
-        )
-        const rows: ChildHomeworkRow[] = []
-        for (const hw of hwPage.items) {
-          try {
-            const subs = await api<Page<HomeworkSubmission>>(
-              `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
-            )
-            const mine = subs.items.find((s) => s.student_id === childId) ?? null
-            rows.push({ hw, sub: mine })
-          } catch {
-            rows.push({ hw, sub: null })
-          }
+  // Only linked children ever come back (backend guardian_links);
+  // each child's full-history file is one cached query family.
+  const childrenQ = useMyChildren(orgId)
+  const filesQ = useChildrenFiles(orgId, childrenQ.data)
+  const nextEventQ = useNextSessionEvent(orgId)
+  const orgQ = useOrganization(orgId)
+  // Expanded child's homework loads lazily (enabled on expand).
+  const childHomeworkQ = useChildHomework(orgId, expanded ?? undefined, !!expanded)
+
+  const children: ChildData[] = useMemo(
+    () =>
+      (filesQ.data ?? []).map(({ student: kid, file }) => {
+        const totalMarks = file.exams.reduce((sum, e) => sum + e.total_marks, 0)
+        const obtained = file.exams.reduce((sum, e) => sum + e.marks, 0)
+        return {
+          student: kid,
+          attendanceRate:
+            file.attendance.rate_pct === null
+              ? null
+              : file.attendance.rate_pct / 100,
+          present: file.attendance.present,
+          total: file.attendance.total,
+          average:
+            totalMarks > 0 ? Math.round((100 * obtained) / totalMarks * 10) / 10 : null,
+          examsTaken: file.exams.length,
+          results: file.exams.map((e) => ({
+            id: e.exam_id,
+            title: e.title,
+            exam_date: e.exam_date,
+            marks: e.marks,
+            total_marks: e.total_marks,
+            percentage:
+              e.total_marks > 0
+                ? Math.round((100 * e.marks) / e.total_marks * 10) / 10
+                : null,
+          })),
+          records: file.attendance.recent.map((r, i) => ({
+            id: `att-${i}-${r.session_date}`,
+            session_date: r.session_date,
+            status: r.status,
+            group_name: r.group_name,
+          })),
+          fees: file.fees,
+          feesBalance: file.fees.reduce((sum, f) => sum + (f.balance ?? 0), 0),
         }
-        setChildHomework((m) => ({ ...m, [childId]: rows }))
-      } catch {
-        setChildHomework((m) => ({ ...m, [childId]: [] }))
-      } finally {
-        setHwLoading((m) => ({ ...m, [childId]: false }))
-      }
-    },
-    [orgId, childHomework, hwLoading],
+      }),
+    [filesQ.data],
   )
-
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const kids = await api<Student[]>(`/me/children${qs({ organization_id: orgId })}`)
-      // Phase 21B: one student-file call per child holds the FULL
-      // history — every attendance record (up to 200), every exam,
-      // every fee — instead of the old 3-results / 5-records caps.
-      const data: ChildData[] = await Promise.all(
-        kids.map(async (kid) => {
-          const file = await getStudentFile(orgId, kid.id, 200)
-          const totalMarks = file.exams.reduce((s, e) => s + e.total_marks, 0)
-          const obtained = file.exams.reduce((s, e) => s + e.marks, 0)
-          return {
-            student: kid,
-            attendanceRate:
-              file.attendance.rate_pct === null
-                ? null
-                : file.attendance.rate_pct / 100,
-            present: file.attendance.present,
-            total: file.attendance.total,
-            average:
-              totalMarks > 0 ? Math.round((100 * obtained) / totalMarks * 10) / 10 : null,
-            examsTaken: file.exams.length,
-            results: file.exams.map((e) => ({
-              id: e.exam_id,
-              title: e.title,
-              exam_date: e.exam_date,
-              marks: e.marks,
-              total_marks: e.total_marks,
-              percentage:
-                e.total_marks > 0
-                  ? Math.round((100 * e.marks) / e.total_marks * 10) / 10
-                  : null,
-            })),
-            records: file.attendance.recent.map((r, i) => ({
-              id: `att-${i}-${r.session_date}`,
-              session_date: r.session_date,
-              status: r.status,
-              group_name: r.group_name,
-            })),
-            fees: file.fees,
-            feesBalance: file.fees.reduce((s, f) => s + (f.balance ?? 0), 0),
-          }
-        }),
-      )
-      setChildren(data)
-      // Step 5: next session (role-scoped calendar) + the REAL org
-      // WhatsApp for how-to-pay. Both best-effort, never blocking.
-      try {
-        const now = new Date()
-        const months = [0, 1].map((add) => {
-          const d = new Date(now.getFullYear(), now.getMonth() + add, 1)
-          return fetchCalendar(orgId, d.getFullYear(), d.getMonth() + 1)
-        })
-        const settled = await Promise.allSettled(months)
-        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-        const upcoming = settled
-          .flatMap((r) => (r.status === 'fulfilled' ? r.value.events : []))
-          .filter((e) => e.type === 'session' && e.date >= todayIso)
-          .sort((a, b) => a.date.localeCompare(b.date))
-        setNextEvent(upcoming[0] ?? null)
-      } catch {
-        setNextEvent(null)
-      }
-      try {
-        const orgData = await api<Organization>(`/organizations/${orgId}`)
-        setOrgPhone(orgData.phone ?? null)
-      } catch {
-        setOrgPhone(null)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const nextEvent = nextEventQ.data ?? null
+  const orgPhone = orgQ.data?.phone ?? null
+  const loading = !!orgId && (childrenQ.isPending || (!!childrenQ.data && filesQ.isPending))
+  const loadError = childrenQ.isError
+    ? childrenQ.error
+    : filesQ.isError
+      ? filesQ.error
+      : null
+  const error = loadError
+    ? loadError instanceof Error
+      ? apiErrorLabel(t, loadError.message)
+      : t.unknownError
+    : null
+  const load = async () => {
+    await childrenQ.refetch()
+    await filesQ.refetch()
+  }
 
   if (!orgId) {
     return (
@@ -284,12 +218,8 @@ export default function ParentHome() {
                 <button
                   type="button"
                   aria-expanded={open}
-                  onClick={() => {
-                    const next = open ? null : child.student.id
-                    setExpanded(next)
-                    if (next) void loadChildHomework(next)
-                  }}
-                  className="flex w-full flex-wrap items-center gap-4 p-5 text-start transition hover:bg-surface-muted sm:p-6"
+                  onClick={() => setExpanded(open ? null : child.student.id)}
+                  className="flex min-h-12 w-full flex-wrap items-center gap-4 p-5 text-start transition hover:bg-surface-muted sm:p-6"
                 >
                   <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-xl font-black text-white ring-2 ring-accent/40">
                     {child.student.full_name.trim().charAt(0)}
@@ -304,15 +234,15 @@ export default function ParentHome() {
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
                     <CalendarCheck className="h-4 w-4" />
-                    {t.attendanceLabel} <bdi dir="ltr">{pct(child.attendanceRate)}</bdi>
+                    {t.attendanceLabel} <bdi>{pct(child.attendanceRate, lang)}</bdi>
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300">
                     <GraduationCap className="h-4 w-4" />
-                    {t.averageLabel} <bdi dir="ltr">{child.average === null ? '—' : `${child.average}%`}</bdi>
+                    {t.averageLabel} <bdi dir="ltr">{formatPercent(child.average === null ? null : child.average / 100, lang)}</bdi>
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300">
                     <Wallet className="h-4 w-4" />
-                    {t.remaining} <bdi>{formatEgp(child.feesBalance, lang)}</bdi>
+                    {t.remaining} <bdi>{formatMoney(child.feesBalance, lang)}</bdi>
                   </span>
                   <ChevronDown
                     className={`h-5 w-5 text-faint transition ${open ? 'rotate-180' : ''}`}
@@ -326,7 +256,7 @@ export default function ParentHome() {
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
                       <div className="h-full rounded-full bg-accent" style={{ width: `${attPct}%` }} />
                     </div>
-                    <span className="w-10 shrink-0 text-end font-bold text-text ltr" dir="ltr">{attPct}%</span>
+                    <span className="w-14 shrink-0 text-end font-bold text-text"><bdi>{pct(child.attendanceRate, lang)}</bdi></span>
                   </div>
                   <div className="flex items-center gap-3 text-xs text-muted">
                     <span className="w-14 shrink-0 font-medium">{t.gradesBar}</span>
@@ -337,7 +267,7 @@ export default function ParentHome() {
                       />
                     </div>
                     <span className="w-10 shrink-0 text-end font-bold text-text ltr" dir="ltr">
-                      {child.average === null ? '—' : `${child.average}%`}
+                      {formatPercent(child.average === null ? null : child.average / 100, lang)}
                     </span>
                   </div>
                 </div>
@@ -366,7 +296,7 @@ export default function ParentHome() {
                                 <span className="shrink-0 font-bold text-text">
                                   <bdi dir="ltr">
                                     {r.marks} / {r.total_marks}
-                                    {r.percentage !== null ? ` · ${r.percentage}%` : ''}
+                                    {r.percentage !== null ? ` · ${formatPercent(r.percentage / 100, lang)}` : ''}
                                   </bdi>
                                 </span>
                               </li>
@@ -418,13 +348,13 @@ export default function ParentHome() {
                         <NotebookPen className="h-4 w-4 text-accent" />
                         {fmt(t.childHomeworkTitle, { name: child.student.full_name })}
                       </h3>
-                      {hwLoading[child.student.id] ? (
+                      {childHomeworkQ.isPending ? (
                         <p className="text-sm text-faint">{t.loading}</p>
-                      ) : (childHomework[child.student.id] ?? []).length === 0 ? (
+                      ) : (childHomeworkQ.data ?? []).length === 0 ? (
                         <p className="text-sm text-faint">{t.noHomeworkShort}</p>
                       ) : (
                         <ul className="space-y-2.5">
-                          {(childHomework[child.student.id] ?? []).map(({ hw, sub }) => (
+                          {(childHomeworkQ.data ?? []).map(({ hw, sub }) => (
                             <li
                               key={hw.id}
                               className="flex flex-wrap items-center justify-between gap-2 text-sm"
@@ -456,7 +386,7 @@ export default function ParentHome() {
                     <div className="mt-5 border-t border-border pt-4">
                       <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
                         <Wallet className="h-4 w-4 text-accent" />
-                        {fmt(t.childFeesTitle, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) })}
+                        {fmt(t.childFeesTitle, { name: child.student.full_name, amount: formatMoney(child.feesBalance, lang) })}
                       </h3>
                       {child.fees.length === 0 ? (
                         <p className="text-sm text-faint">{t.noFeesShort}</p>
@@ -472,7 +402,7 @@ export default function ParentHome() {
                                 {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                               </span>
                               <span className="shrink-0 font-bold text-text">
-                                <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatEgp(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatEgp(f.balance, lang)}</bdi>
+                                <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatMoney(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatMoney(f.balance, lang)}</bdi>
                               </span>
                               {f.status !== 'paid' && (
                                 <button
@@ -493,18 +423,18 @@ export default function ParentHome() {
                             {t.howToPayTitle}
                           </p>
                           <p className="mt-1 text-sm text-muted">
-                            {fmt(t.howToPayBodyParent, { amount: formatEgp(child.feesBalance, lang) })}
+                            {fmt(t.howToPayBodyParent, { amount: formatMoney(child.feesBalance, lang) })}
                           </p>
                           {orgPhone &&
                             whatsappUrl(
                               orgPhone,
-                              fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) }),
+                              fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatMoney(child.feesBalance, lang) }),
                             ) && (
                               <a
                                 href={
                                   whatsappUrl(
                                     orgPhone,
-                                    fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatEgp(child.feesBalance, lang) }),
+                                    fmt(t.payWhatsappMsgParent, { name: child.student.full_name, amount: formatMoney(child.feesBalance, lang) }),
                                   ) as string
                                 }
                                 target="_blank"
