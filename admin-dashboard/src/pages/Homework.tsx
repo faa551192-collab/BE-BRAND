@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ImagePlus, Plus } from 'lucide-react'
+import { Camera, Download, Eye, FileText, FolderOpen, Plus, Trash2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -8,15 +8,21 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
-import { API_URL, api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { API_URL, api, qs, uploadWithProgress } from '../lib/api'
+import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
+import { formatDate, formatFileSize } from '../lib/format'
+import { toast } from 'sonner'
 import { UnsupportedImageError, resizeImageFile } from '../lib/imageUpload'
 import { DictionaryText, VoiceFeedbackWidget } from '../components/SmartWidgets' // Phase 23A
 import type {
-  Enrollment,
   Group,
   Homework,
+  HomeworkMark,
+  HomeworkNotifyParentResult,
+  HomeworkRoster,
+  HomeworkState,
   HomeworkSubmission,
+  HomeworkSubmissionFile,
   Page,
 } from '../lib/types'
 import {
@@ -32,6 +38,9 @@ import {
   Spinner,
   Textarea,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { HomeworkMonthBar } from '../components/Retention'
+import { UploadField } from '../components/UploadField'
 
 /**
  * Homework page (Phase 17 Step 7, D-06): the homework router finally
@@ -50,16 +59,19 @@ import {
  */
 export default function HomeworkPage() {
   const { org, canManageStudents, isStudent, isParent } = useAuth()
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const [homework, setHomework] = useState<Page<Homework> | null>(null)
   const [page, setPage] = useState(1)
   const [groups, setGroups] = useState<Group[]>([])
   const [groupFilter, setGroupFilter] = useState('')
+  const [monthFilter, setMonthFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<Homework | null>(null)
 
   // Create form (staff). Assistants may create homework too (the
   // spec grants it); they may not update, delete or grade it.
@@ -75,77 +87,111 @@ export default function HomeworkPage() {
   // Selected homework → submissions (+ enrolled students, so the
   // teacher also sees who has not submitted yet).
   const [selected, setSelected] = useState<Homework | null>(null)
-  const [submissions, setSubmissions] = useState<Page<HomeworkSubmission> | null>(null)
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
-  const [grades, setGrades] = useState<Record<string, string>>({})
+  // Gap wave: teacher roster = whole group, student -> files + state.
+  const [roster, setRoster] = useState<HomeworkRoster | null>(null)
+  const [rosterError, setRosterError] = useState<string | null>(null)
+  const [expandedStudent, setExpandedStudent] = useState<string | null>(null)
   const [feedbacks, setFeedbacks] = useState<Record<string, string>>({})
+  const [viewer, setViewer] = useState<{
+    name: string
+    mime: string
+    url: string
+  } | null>(null)
 
   // Student submit: one answer box per homework (keyed by homework id).
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [mySubmissions, setMySubmissions] = useState<Record<string, HomeworkSubmission>>({})
-  // Phase 20C: one file picker per homework (photo/PDF).
-  const [hwFiles, setHwFiles] = useState<Record<string, File | null>>({})
-  const [uploadingFile, setUploadingFile] = useState(false)
+  // Parent: every linked child's row per homework.
+  const [childSubmissions, setChildSubmissions] = useState<
+    Record<string, HomeworkSubmission[]>
+  >({})
 
-  /** Phase 20C: download one submission's uploaded file as a blob
-   * (cookie auth — the api() helper only parses JSON, so the fetch
-   * is done directly with credentials included). */
-  const downloadFile = async (hw: Homework, sub: HomeworkSubmission) => {
-    if (!orgId || !sub.file_available) return
-    setFormError(null)
-    try {
+  /** Fetch one submitted file as a blob URL (cookie auth — the
+   *  api() helper only parses JSON). Used for inline view,
+   *  thumbnails and download; bytes are auth-checked server-side. */
+  const fetchFileUrl = useCallback(
+    async (
+      hwId: string,
+      studentId: string,
+      fileId: string,
+    ): Promise<string> => {
       const res = await fetch(
-        `${API_URL}/homework/${hw.id}/submissions/${sub.student_id}/file${qs({ organization_id: orgId })}`,
+        `${API_URL}/homework/${hwId}/submissions/${studentId}/files/${fileId}${qs({ organization_id: org?.organizationId })}`,
         { credentials: 'include' },
       )
       if (!res.ok) throw new Error(t.unknownError)
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = sub.file_original_name ?? 'homework'
-      a.click()
-      URL.revokeObjectURL(url)
+      return URL.createObjectURL(await res.blob())
+    },
+    [org?.organizationId, t.unknownError],
+  )
+
+  const viewFile = async (
+    hwId: string,
+    studentId: string,
+    file: HomeworkSubmissionFile,
+  ) => {
+    try {
+      const url = await fetchFileUrl(hwId, studentId, file.id)
+      setViewer({
+        name: file.original_name ?? 'homework',
+        mime: file.mime_type,
+        url,
+      })
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(
+        err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+      )
     }
   }
 
-  const submitFile = async (hw: Homework) => {
-    if (!orgId) return
-    const file = hwFiles[hw.id]
-    if (!file) return
-    setFormError(null)
-    setSuccess(null)
-    setUploadingFile(true)
+  const downloadFile = async (
+    hwId: string,
+    studentId: string,
+    file: HomeworkSubmissionFile,
+  ) => {
     try {
-      // Shrink phone photos on-device (1600px keeps handwriting
-      // readable); PDFs pass through untouched.
-      const ready =
-        file.type === 'application/pdf'
-          ? file
-          : await resizeImageFile(file, 1600, 10 * 1024 * 1024)
-      const form = new FormData()
-      form.append('file', ready)
-      const sub = await api<HomeworkSubmission>(
-        `/homework/${hw.id}/submissions/file${qs({ organization_id: orgId })}`,
-        { method: 'POST', formData: form },
-      )
-      setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
-      setHwFiles((m) => ({ ...m, [hw.id]: null }))
-      setSuccess(t.fileUploaded)
-      // Refresh the staff submissions list if it is open.
-      if (selected?.id === hw.id) await loadSubmissions(hw)
+      const url = await fetchFileUrl(hwId, studentId, file.id)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = file.original_name ?? 'homework'
+      a.click()
+      URL.revokeObjectURL(url)
     } catch (err) {
       setFormError(
-        err instanceof UnsupportedImageError
-          ? t.imageUnsupported
-          : err instanceof Error
-            ? err.message
-            : t.unknownError,
+        err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
       )
-    } finally {
-      setUploadingFile(false)
+    }
+  }
+
+  /** Gap wave: upload ONE photo/PDF (UploadField calls this per
+   *  file with progress + retry); the server appends it. */
+  const uploadHomeworkFile = async (
+    hw: Homework,
+    file: File,
+    onProgress: (percent: number) => void,
+  ) => {
+    const form = new FormData()
+    form.append('file', file)
+    const sub = await uploadWithProgress<HomeworkSubmission>(
+      `/homework/${hw.id}/submissions/file${qs({ organization_id: org?.organizationId })}`,
+      form,
+      { onProgress },
+    )
+    setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
+  }
+
+  const deleteOwnFile = async (hw: Homework, fileId: string) => {
+    if (!orgId) return
+    try {
+      const sub = await api<HomeworkSubmission>(
+        `/homework/${hw.id}/submissions/files/${fileId}${qs({ organization_id: orgId })}`,
+        { method: 'DELETE' },
+      )
+      setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+      )
     }
   }
 
@@ -169,15 +215,15 @@ export default function HomeworkPage() {
     setError(null)
     try {
       const data = await api<Page<Homework>>(
-        `/homework${qs({ organization_id: orgId, group_id: groupFilter || undefined, page, per_page: 20 })}`,
+        `/homework${qs({ organization_id: orgId, group_id: groupFilter || undefined, month: monthFilter || undefined, page, per_page: 20 })}`,
       )
       setHomework(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
-  }, [orgId, groupFilter, page])
+  }, [orgId, groupFilter, monthFilter, page])
 
   useEffect(() => {
     void loadGroups()
@@ -192,67 +238,66 @@ export default function HomeworkPage() {
     let cancelled = false
     void (async () => {
       const byHw: Record<string, HomeworkSubmission> = {}
+      const children: Record<string, HomeworkSubmission[]> = {}
       for (const hw of homework.items) {
         try {
           const data = await api<Page<HomeworkSubmission>>(
             `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
           )
-          // Student: exactly their row. Parent: one row per child —
-          // keep the first (the page shows it per child below via the
-          // submissions list; this map holds the student's own row).
           if (data.items.length > 0) byHw[hw.id] = data.items[0]
+          children[hw.id] = data.items
         } catch {
           // One failed homework must not hide the rest.
         }
       }
-      if (!cancelled) setMySubmissions(byHw)
+      if (!cancelled) {
+        setMySubmissions(byHw)
+        setChildSubmissions(children)
+      }
     })()
     return () => {
       cancelled = true
     }
   }, [orgId, homework, isStudent, isParent])
 
-  const loadSubmissions = useCallback(
+  const loadRoster = useCallback(
     async (hw: Homework) => {
       if (!orgId) return
+      setRosterError(null)
       try {
-        const data = await api<Page<HomeworkSubmission>>(
-          `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
+        const data = await api<HomeworkRoster>(
+          `/homework/${hw.id}/roster${qs({ organization_id: orgId })}`,
         )
-        setSubmissions(data)
-      } catch {
-        setSubmissions(null)
-      }
-      if (hw.group_id) {
-        try {
-          const data = await api<Enrollment[]>(
-            `/groups/${hw.group_id}/enrollments${qs({ organization_id: orgId })}`,
-          )
-          setEnrollments(data)
-        } catch {
-          setEnrollments([])
-        }
+        setRoster(data)
+      } catch (err) {
+        setRoster(null)
+        setRosterError(
+          err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+        )
       }
     },
-    [orgId],
+    [orgId, t],
   )
 
   const openHomework = (hw: Homework) => {
     setSelected(hw)
-    setGrades({})
+    setRoster(null)
+    setExpandedStudent(null)
     setFeedbacks({})
-    void loadSubmissions(hw)
+    void loadRoster(hw)
   }
 
   const createHomework = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId) return
+    if (busy) return
     setFormError(null)
     setSuccess(null)
     if (!hwGroupId) {
       setFormError(t.pickGroupFirst)
       return
     }
+    setBusy(true)
     try {
       await api<Homework>(`/homework${qs({ organization_id: orgId })}`, {
         method: 'POST',
@@ -273,15 +318,19 @@ export default function HomeworkPage() {
       setModelAnswer('')
       setShowCreate(false)
       setSuccess(t.homeworkCreated)
+      toast.success(t.homeworkCreated)
       await loadHomework()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const deleteHomework = async (hw: Homework) => {
-    if (!orgId) return
-    if (!window.confirm(fmt(t.deleteHomeworkConfirm, { title: hw.title }))) return
+    if (!orgId || busy) return
+    setBusy(true)
     setFormError(null)
     try {
       await api(`/homework/${hw.id}${qs({ organization_id: orgId })}`, {
@@ -290,40 +339,71 @@ export default function HomeworkPage() {
       setSelected(null)
       await loadHomework()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
-  const gradeSubmission = async (studentId: string) => {
-    if (!orgId || !selected) return
-    const grade = grades[studentId]
-    if (grade === undefined || grade === '') {
-      setFormError(t.enterGradeFirst)
-      return
-    }
+  /** Gap wave: exactly two marks — pass (ناجح ويعدي) / fail (فاشل). */
+  const markStudent = async (studentId: string, mark: HomeworkMark) => {
+    if (!orgId || !selected || busy) return
+    setBusy(true)
     setFormError(null)
     try {
       await api(
-        `/homework/${selected.id}/submissions/${studentId}${qs({ organization_id: orgId })}`,
+        `/homework/${selected.id}/submissions/${studentId}/mark${qs({ organization_id: orgId })}`,
         {
           method: 'PATCH',
-          body: { grade: Number(grade), feedback: feedbacks[studentId] || null },
+          body: { mark, feedback: feedbacks[studentId] || null },
         },
       )
-      setSuccess(t.gradeRecorded)
-      await loadSubmissions(selected)
+      setSuccess(t.homeworkMarkSaved)
+      toast.success(t.homeworkMarkSaved)
+      await loadRoster(selected)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** One-tap «بلّغ ولي الأمر»: server sends the in-app parent
+   *  notification and returns a wa.me link to open. */
+  const notifyParent = async (studentId: string) => {
+    if (!orgId || !selected || busy) return
+    setBusy(true)
+    setFormError(null)
+    try {
+      const result = await api<HomeworkNotifyParentResult>(
+        `/homework/${selected.id}/submissions/${studentId}/notify-parent${qs({ organization_id: orgId })}`,
+        { method: 'POST' },
+      )
+      if (result.whatsapp_url) {
+        window.open(result.whatsapp_url, '_blank', 'noopener')
+        toast.success(t.homeworkNotifySent)
+      } else {
+        toast.success(t.homeworkNotifyNoPhone)
+      }
+      setSuccess(t.homeworkNotifySent)
+    } catch (err) {
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const submitAnswer = async (hw: Homework) => {
-    if (!orgId) return
+    if (!orgId || busy) return
     const answer = answers[hw.id]
     if (!answer || !answer.trim()) {
       setFormError(t.writeAnswerFirst)
       return
     }
+    setBusy(true)
     setFormError(null)
     setSuccess(null)
     try {
@@ -333,8 +413,11 @@ export default function HomeworkPage() {
       )
       setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
       setSuccess(t.homeworkSubmitted)
+      toast.success(t.homeworkSubmitted)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -342,11 +425,10 @@ export default function HomeworkPage() {
     return <PageHeader title={t.homework} subtitle={t.noOrgShort} />
   }
 
-  const submittedById = new Map((submissions?.items ?? []).map((s) => [s.student_id, s]))
-  const notSubmitted = enrollments.filter((en) => !submittedById.has(en.student_id))
 
   return (
     <div>
+      <ConfirmDialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)} title={pendingDelete ? fmt(t.deleteHomeworkConfirm, { title: pendingDelete.title }) : ''} destructive busy={busy} onConfirm={async () => { if (pendingDelete) await deleteHomework(pendingDelete); setPendingDelete(null) }} />
       <PageHeader
         title={t.homework}
         subtitle={
@@ -372,24 +454,35 @@ export default function HomeworkPage() {
 
       <Card className="mb-4 p-4">
         <Field label={t.filterByGroup}>
-          <Select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="w-64">
+          <Select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value); setMonthFilter(''); setPage(1) }} className="w-full sm:w-64">
             <option value="">{t.allGroups}</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} · {g.grade_level}
+                {g.name} · {gradeLabel(t, g.grade_level)}
               </option>
             ))}
           </Select>
         </Field>
+        {orgId && groupFilter && (
+          <div className="mt-4">
+            <HomeworkMonthBar
+              orgId={orgId}
+              groupId={groupFilter}
+              selectedMonth={monthFilter}
+              onSelectMonth={(m) => { setMonthFilter(m); setPage(1) }}
+              canClose={canManageStudents}
+            />
+          </div>
+        )}
       </Card>
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
       {success && (
-        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {success}
         </div>
       )}
@@ -406,7 +499,7 @@ export default function HomeworkPage() {
                 <option value="">{t.pickGroupOption}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.name} · {g.grade_level}
+                    {g.name} · {gradeLabel(t, g.grade_level)}
                   </option>
                 ))}
               </Select>
@@ -447,7 +540,7 @@ export default function HomeworkPage() {
               <p className="mt-1 text-xs text-muted">{t.modelAnswerHint}</p>
             </div>
             <div className="flex items-end gap-2">
-              <Button type="submit">{t.saveHomework}</Button>
+              <Button type="submit" disabled={busy}>{t.saveHomework}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
@@ -471,7 +564,7 @@ export default function HomeworkPage() {
                     <h2 className="font-extrabold text-text">{hw.title}</h2>
                     <p className="mt-1 text-sm text-muted">
                       {hw.group_name ?? ''} · {t.totalMarks} {hw.total_marks}
-                      {hw.due_date ? ` · ${fmt(t.dueBefore, { date: hw.due_date })}` : ''}
+                      {hw.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(hw.due_date, lang) })}` : ''}
                     </p>
                     {hw.description && (
                       <p className="mt-2 text-sm leading-relaxed text-text"><DictionaryText text={hw.description} /></p>
@@ -495,7 +588,7 @@ export default function HomeworkPage() {
                       {canManageStudents && (
                         <Button
                           variant="secondary"
-                          onClick={() => void deleteHomework(hw)}
+                          onClick={() => setPendingDelete(hw)}
                         >
                           {t.delete}
                         </Button>
@@ -506,23 +599,48 @@ export default function HomeworkPage() {
 
                 {(isStudent || isParent) && (
                   <div className="mt-4 border-t border-border pt-4">
-                    {mine ? (
-                      <div className="text-sm">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-                            mine.status === 'graded'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-amber-500/15 text-amber-300'
-                          }`}
-                        >
-                          {mine.status === 'graded'
-                            ? fmt(t.gradedScore, { grade: mine.grade, total: hw.total_marks })
-                            : t.submittedPending}
+                    {isParent ? (
+                      /* Parent: each linked child's result + files. */
+                      (childSubmissions[hw.id] ?? []).length > 0 ? (
+                        <div className="space-y-3">
+                          {(childSubmissions[hw.id] ?? []).map((child) => (
+                            <div key={child.id} className="text-sm">
+                              <span className="font-bold text-text">
+                                {child.student_name ?? '—'}
+                              </span>{' '}
+                              <StateBadge sub={child} hw={hw} />
+                              {child.feedback && (
+                                <p className="mt-1 text-text">
+                                  {t.teacherNote} {child.feedback}
+                                </p>
+                              )}
+                              <SubmissionFiles
+                                hwId={hw.id}
+                                studentId={child.student_id}
+                                files={child.files ?? []}
+                                fetchFileUrl={fetchFileUrl}
+                                onView={(f) =>
+                                  void viewFile(hw.id, child.student_id, f)
+                                }
+                                onDownload={(f) =>
+                                  void downloadFile(hw.id, child.student_id, f)
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
+                          {t.homeworkStateMissing}
                         </span>
+                      )
+                    ) : mine ? (
+                      <div className="text-sm">
+                        <StateBadge sub={mine} hw={hw} />
                         {mine.feedback && (
                           <p className="mt-2 text-text">{t.teacherNote} {mine.feedback}</p>
                         )}
-                        {mine.status !== 'graded' && isStudent && (
+                        {!mine.mark && mine.status !== 'graded' && (
                           <p className="mt-2 text-xs text-muted">
                             {t.canEditBeforeGrading}
                           </p>
@@ -533,7 +651,7 @@ export default function HomeworkPage() {
                         {t.notSubmittedYet}
                       </span>
                     )}
-                    {isStudent && mine?.status !== 'graded' && (
+                    {isStudent && !mine?.mark && mine?.status !== 'graded' && (
                       <form
                         className="mt-3"
                         onSubmit={(e) => {
@@ -556,58 +674,73 @@ export default function HomeworkPage() {
                         </Button>
                       </form>
                     )}
-                    {/* Phase 20C: file submission (photo/PDF) + open
-                        the attached file. A graded submission is final. */}
-                    {mine?.file_available && (
-                      <p className="mt-3 text-sm">
-                        {t.attachedFile}: {mine.file_original_name ?? '—'}{' '}
-                        <button
-                          type="button"
-                          className="font-medium text-accent hover:underline"
-                          onClick={() => void downloadFile(hw, mine)}
-                        >
-                          {t.openFile}
-                        </button>
-                      </p>
+                    {/* Gap wave: submitted photos/PDF + multi-photo
+                        upload (camera or gallery) with progress,
+                        thumbnail and retry via UploadField. */}
+                    {isStudent && mine && (
+                      <SubmissionFiles
+                        hwId={hw.id}
+                        studentId={mine.student_id}
+                        files={mine.files ?? []}
+                        fetchFileUrl={fetchFileUrl}
+                        onView={(f) => void viewFile(hw.id, mine.student_id, f)}
+                        onDownload={(f) =>
+                          void downloadFile(hw.id, mine.student_id, f)
+                        }
+                        onDelete={
+                          !mine.mark && mine.status !== 'graded'
+                            ? (f) => void deleteOwnFile(hw, f.id)
+                            : undefined
+                        }
+                      />
                     )}
-                    {isStudent && mine?.status !== 'graded' && (
-                      <form
-                        className="mt-3"
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void submitFile(hw)
-                        }}
-                      >
-                        <label
-                          htmlFor={`hw-file-${hw.id}`}
-                          className="inline-flex min-h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-base font-bold text-white hover:bg-accent-strong sm:w-auto"
-                        >
-                          <ImagePlus className="h-5 w-5 shrink-0" />
-                          {hwFiles[hw.id]?.name ?? t.homeworkChoosePhoto}
-                        </label>
-                        <input
-                          id={`hw-file-${hw.id}`}
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          aria-label={t.attachFileLabel}
-                          onChange={(e) =>
-                            setHwFiles((m) => ({
-                              ...m,
-                              [hw.id]: e.target.files?.[0] ?? null,
-                            }))
+                    {isStudent && !mine?.mark && mine?.status !== 'graded' && (
+                      <div className="mt-4 space-y-3">
+                        <UploadField
+                          label={t.homeworkCameraLabel}
+                          accept="image/*"
+                          capture="environment"
+                          multiple
+                          maxBytes={10 * 1024 * 1024}
+                          prepare={async (file) =>
+                            file.type === 'application/pdf'
+                              ? file
+                              : resizeImageFile(file, 1600, 10 * 1024 * 1024)
+                          }
+                          formatError={(err) =>
+                            err instanceof UnsupportedImageError
+                              ? t.imageUnsupported
+                              : err instanceof Error
+                                ? err.message
+                                : t.unknownError
+                          }
+                          onUpload={(file, onProgress) =>
+                            uploadHomeworkFile(hw, file, onProgress)
                           }
                         />
-                        <p className="mt-1 text-xs text-muted">{t.homeworkFileNote}</p>
-                        <p className="mt-1 text-xs text-muted">{t.homeworkFileEphemeralNote}</p>
-                        <Button
-                          type="submit"
-                          className="mt-2"
-                          disabled={!hwFiles[hw.id] || uploadingFile}
-                        >
-                          {t.uploadFileBtn}
-                        </Button>
-                      </form>
+                        <UploadField
+                          label={t.homeworkGalleryLabel}
+                          accept="image/*,application/pdf"
+                          multiple
+                          maxBytes={10 * 1024 * 1024}
+                          prepare={async (file) =>
+                            file.type === 'application/pdf'
+                              ? file
+                              : resizeImageFile(file, 1600, 10 * 1024 * 1024)
+                          }
+                          formatError={(err) =>
+                            err instanceof UnsupportedImageError
+                              ? t.imageUnsupported
+                              : err instanceof Error
+                                ? err.message
+                                : t.unknownError
+                          }
+                          onUpload={(file, onProgress) =>
+                            uploadHomeworkFile(hw, file, onProgress)
+                          }
+                        />
+                        <p className="text-xs text-muted">{t.homeworkFileNote}</p>
+                      </div>
                     )}
                   </div>
                 )}
@@ -624,116 +757,379 @@ export default function HomeworkPage() {
 
       {selected && !isStudent && !isParent && (
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
-          <DialogContent className="max-w-3xl">
+          <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{selected.title}</DialogTitle>
               <DialogDescription>
-                {t.totalMarks}: {selected.total_marks} · {selected.group_name ?? ''}
-                {selected.due_date ? ` · ${fmt(t.dueBefore, { date: selected.due_date })}` : ''}
+                {selected.group_name ?? ''}
+                {selected.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(selected.due_date, lang) })}` : ''}
               </DialogDescription>
             </DialogHeader>
 
-            <h3 className="mb-2 font-semibold text-text">{t.submissionsTitle}</h3>
-            {submissions && submissions.items.length > 0 ? (
-              <div className="mb-6 space-y-4">
-                {submissions.items.map((s) => (
-                  <div key={s.id} className="rounded-xl border border-border p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-text">{s.student_name ?? '—'}</span>
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          s.status === 'graded'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-300'
-                        }`}
-                      >
-                        {s.status === 'graded'
-                          ? fmt(t.gradedScore, { grade: s.grade, total: selected.total_marks })
-                          : t.submitted}
-                      </span>
-                    </div>
-                    {s.content && (
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-text">
-                        {s.content}
-                      </p>
-                    )}
-                    {/* Phase 20C: open the student's uploaded photo/PDF
-                        and grade it below — the grade is final. */}
-                    {s.file_available ? (
-                      <p className="mt-2 text-sm">
-                        {t.attachedFile}: {s.file_original_name ?? '—'}{' '}
-                        <button
-                          type="button"
-                          className="font-medium text-accent hover:underline"
-                          onClick={() => {
-                            if (selected) void downloadFile(selected, s)
-                          }}
-                        >
-                          {t.openFile}
-                        </button>
-                      </p>
-                    ) : (
-                      <p className="mt-2 text-xs text-muted">{t.noFileAttached}</p>
-                    )}
-                    {s.feedback && (
-                      <p className="mt-2 text-sm text-muted">{t.yourNote} {s.feedback}</p>
-                    )}
-                    {orgId && (
-                      <div className="mt-3">
-                        <VoiceFeedbackWidget orgId={orgId} homeworkSubmissionId={s.id}
-                          canRecord={canManageStudents} />
-                      </div>
-                    )}
-                    {canManageStudents && (
-                      <div className="mt-3 flex flex-wrap items-end gap-2">
-                        <Field label={t.tableGrade}>
-                          <Input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            max={selected.total_marks}
-                            value={grades[s.student_id] ?? (s.grade === null ? '' : String(s.grade))}
-                            onChange={(e) =>
-                              setGrades((g) => ({ ...g, [s.student_id]: e.target.value }))
-                            }
-                            placeholder={fmt(t.outOfTotal, { total: selected.total_marks })}
-                            dir="ltr"
-                            className="ltr w-28 text-left"
-                          />
-                        </Field>
-                        <Field label={t.noteOptional}>
-                          <Input
-                            value={feedbacks[s.student_id] ?? s.feedback ?? ''}
-                            onChange={(e) =>
-                              setFeedbacks((f) => ({ ...f, [s.student_id]: e.target.value }))
-                            }
-                          />
-                        </Field>
-                        <Button type="button" onClick={() => void gradeSubmission(s.student_id)}>
-                          {t.saveGrade}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+            {rosterError ? (
+              <ErrorBox message={rosterError} onRetry={() => void loadRoster(selected)} />
+            ) : !roster ? (
+              <Spinner />
             ) : (
-              <p className="mb-6 text-sm text-faint">{t.noSubmissionsYet}</p>
-            )}
+              <>
+                {/* Group glance: states + counts. */}
+                <p className="mb-3 rounded-xl bg-surface-muted px-3 py-2 text-sm font-semibold text-text">
+                  {fmt(t.homeworkCountsLine, {
+                    pending: roster.counts.submitted_pending,
+                    pass: roster.counts.pass,
+                    fail: roster.counts.fail,
+                    missing: roster.counts.missing,
+                    total: roster.counts.total,
+                  })}
+                </p>
+                <div className="space-y-3">
+                  {roster.students.map((entry) => {
+                    const sub = entry.submission
+                    const expanded = expandedStudent === entry.student_id
+                    return (
+                      <div
+                        key={entry.student_id}
+                        className="rounded-xl border border-border p-4"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setExpandedStudent(
+                                expanded ? null : entry.student_id,
+                              )
+                            }
+                            className="flex min-h-12 flex-1 items-center gap-2 text-start font-bold text-text"
+                          >
+                            <FolderOpen className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
+                            <span dir="auto">{entry.student_name}</span>
+                            {entry.student_code && (
+                              <span className="text-xs font-medium text-muted">
+                                <bdi>{entry.student_code}</bdi>
+                              </span>
+                            )}
+                            <span className="text-xs font-medium text-muted">
+                              {fmt(t.homeworkStudentFilesCount, {
+                                count: sub?.files?.length ?? 0,
+                              })}
+                            </span>
+                          </button>
+                          <StateBadge state={entry.state} sub={sub} hw={selected} />
+                        </div>
 
-            {notSubmitted.length > 0 && (
-              <div>
-                <h3 className="mb-2 font-semibold text-text">{t.notSubmittedList}</h3>
-                <ul className="space-y-1 text-sm text-muted">
-                  {notSubmitted.map((en) => (
-                    <li key={en.student_id}>• {en.full_name}</li>
-                  ))}
-                </ul>
-              </div>
+                        {expanded && (
+                          <div className="mt-2">
+                            {sub?.content && (
+                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-text">
+                                {sub.content}
+                              </p>
+                            )}
+                            <SubmissionFiles
+                              hwId={selected.id}
+                              studentId={entry.student_id}
+                              files={sub?.files ?? []}
+                              fetchFileUrl={fetchFileUrl}
+                              onView={(f) =>
+                                void viewFile(selected.id, entry.student_id, f)
+                              }
+                              onDownload={(f) =>
+                                void downloadFile(selected.id, entry.student_id, f)
+                              }
+                            />
+                            {sub?.feedback && (
+                              <p className="mt-2 text-sm text-muted">
+                                {t.yourNote} {sub.feedback}
+                              </p>
+                            )}
+                            {orgId && sub && (
+                              <div className="mt-3">
+                                <VoiceFeedbackWidget
+                                  orgId={orgId}
+                                  homeworkSubmissionId={sub.id}
+                                  canRecord={canManageStudents}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {canManageStudents && (
+                          <div className="mt-3 flex flex-wrap items-end gap-2">
+                            <Field label={t.noteOptional}>
+                              <Input
+                                value={feedbacks[entry.student_id] ?? sub?.feedback ?? ''}
+                                onChange={(e) =>
+                                  setFeedbacks((f) => ({
+                                    ...f,
+                                    [entry.student_id]: e.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                            <Button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void markStudent(entry.student_id, 'pass')}
+                              className={
+                                entry.state === 'pass'
+                                  ? 'ring-2 ring-emerald-500 ring-offset-2'
+                                  : ''
+                              }
+                            >
+                              {t.homeworkMarkPass}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => void markStudent(entry.student_id, 'fail')}
+                              className={
+                                entry.state === 'fail'
+                                  ? 'ring-2 ring-red-500 ring-offset-2'
+                                  : ''
+                              }
+                            >
+                              {t.homeworkMarkFail}
+                            </Button>
+                            {(entry.state === 'fail' ||
+                              entry.state === 'missing') && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() => void notifyParent(entry.student_id)}
+                              >
+                                {t.homeworkNotifyParent}
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                {roster.students.length === 0 && (
+                  <p className="text-sm text-faint">{t.noStudentsInGroup}</p>
+                )}
+              </>
             )}
           </DialogContent>
         </Dialog>
       )}
+
+      {/* Inline viewer: image or PDF inside the page. */}
+      {viewer && (
+        <Dialog
+          open
+          onOpenChange={(v) => {
+            if (!v) {
+              URL.revokeObjectURL(viewer.url)
+              setViewer(null)
+            }
+          }}
+        >
+          <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>
+                <span dir="auto">{viewer.name}</span>
+              </DialogTitle>
+            </DialogHeader>
+            {viewer.mime === 'application/pdf' ? (
+              <iframe
+                title={viewer.name}
+                src={viewer.url}
+                className="h-[70vh] w-full rounded-xl border border-border"
+              />
+            ) : (
+              <img
+                src={viewer.url}
+                alt={viewer.name}
+                className="max-h-[75vh] w-full rounded-xl object-contain"
+              />
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  )
+}
+
+/** Derived-state badge: pass / fail / submitted-pending / missing.
+ *  Falls back to the legacy graded/submitted status for old rows. */
+function StateBadge({
+  state,
+  sub,
+  hw,
+}: {
+  state?: HomeworkState
+  sub?: HomeworkSubmission | null
+  hw: Homework
+}) {
+  const { t } = useLang()
+  const resolved: HomeworkState =
+    state ??
+    sub?.state ??
+    (sub?.mark === 'pass'
+      ? 'pass'
+      : sub?.mark === 'fail'
+        ? 'fail'
+        : sub
+          ? 'submitted_pending'
+          : 'missing')
+  const label =
+    resolved === 'pass'
+      ? t.homeworkMarkPass
+      : resolved === 'fail'
+        ? t.homeworkMarkFail
+        : resolved === 'missing'
+          ? t.homeworkStateMissing
+          : t.submittedPending
+  const cls =
+    resolved === 'pass'
+      ? 'bg-emerald-500/15 text-emerald-600'
+      : resolved === 'fail'
+        ? 'bg-red-500/15 text-red-600'
+        : resolved === 'missing'
+          ? 'bg-surface-muted text-muted'
+          : 'bg-amber-500/15 text-amber-600'
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${cls}`}
+    >
+      {label}
+      {sub?.grade !== null && sub?.grade !== undefined && (
+        <bdi>
+          {sub.grade}/{hw.total_marks}
+        </bdi>
+      )}
+    </span>
+  )
+}
+
+/** A student's submitted photos/PDF: image thumbnails (auth-checked
+ *  blob URLs), inline view, download, optional delete (own files). */
+function SubmissionFiles({
+  hwId,
+  studentId,
+  files,
+  fetchFileUrl,
+  onView,
+  onDownload,
+  onDelete,
+}: {
+  hwId: string
+  studentId: string
+  files: HomeworkSubmissionFile[]
+  fetchFileUrl: (
+    hwId: string,
+    studentId: string,
+    fileId: string,
+  ) => Promise<string>
+  onView: (file: HomeworkSubmissionFile) => void
+  onDownload: (file: HomeworkSubmissionFile) => void
+  onDelete?: (file: HomeworkSubmissionFile) => void
+}) {
+  const { t, lang } = useLang()
+  const [thumbs, setThumbs] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    let cancelled = false
+    const urls: string[] = []
+    void (async () => {
+      for (const file of files) {
+        if (!file.mime_type.startsWith('image/')) continue
+        try {
+          const url = await fetchFileUrl(hwId, studentId, file.id)
+          urls.push(url)
+          if (!cancelled) {
+            setThumbs((m) => ({ ...m, [file.id]: url }))
+          }
+        } catch {
+          // A missing thumbnail must not hide the file row.
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+      urls.forEach((u) => URL.revokeObjectURL(u))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hwId, studentId, files.map((f) => f.id).join(',')])
+
+  if (files.length === 0) {
+    return <p className="mt-2 text-xs text-muted">{t.homeworkNoFilesYet}</p>
+  }
+  return (
+    <div className="mt-3">
+      <p className="mb-2 text-sm font-semibold text-text">
+        {t.homeworkFilesTitle}
+      </p>
+      <ul className="space-y-2">
+        {files.map((file) => (
+          <li
+            key={file.id}
+            className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3"
+          >
+            <button
+              type="button"
+              onClick={() => onView(file)}
+              aria-label={`${t.homeworkViewFile} ${file.original_name ?? ''}`}
+              className="shrink-0"
+            >
+              {thumbs[file.id] ? (
+                <img
+                  src={thumbs[file.id]}
+                  alt=""
+                  className="h-16 w-16 rounded-xl border border-border object-cover"
+                />
+              ) : (
+                <span className="flex h-16 w-16 items-center justify-center rounded-xl bg-surface-muted text-muted">
+                  {file.mime_type === 'application/pdf' ? (
+                    <FileText className="h-7 w-7" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-7 w-7" aria-hidden="true" />
+                  )}
+                </span>
+              )}
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-text" dir="auto">
+                {file.original_name ?? 'homework'}
+              </p>
+              <p className="text-xs text-muted">
+                <bdi>{formatFileSize(file.size_bytes, lang)}</bdi>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onView(file)}
+              className="flex min-h-12 items-center gap-1 rounded-xl px-3 text-sm font-bold text-text hover:bg-surface-muted"
+            >
+              <Eye className="h-5 w-5" aria-hidden="true" />
+              {t.homeworkViewFile}
+            </button>
+            <button
+              type="button"
+              onClick={() => onDownload(file)}
+              aria-label={t.homeworkDownloadFile}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-muted hover:text-text"
+            >
+              <Download className="h-5 w-5" aria-hidden="true" />
+            </button>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(file)}
+                aria-label={t.homeworkDeleteFile}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-muted hover:text-danger"
+              >
+                <Trash2 className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
