@@ -10,9 +10,9 @@ export type AssistantJob = 'attendance' | 'grades' | 'fees' | 'all'
 export interface HubBusinessPerGroup {
   group_id: string
   name: string
-  expected_piasters: number
-  collected_piasters: number
-  remaining_piasters: number
+  expected_piasters: number | null
+  collected_piasters: number | null
+  remaining_piasters: number | null
   paid_students: number
   unpaid_students: number
 }
@@ -21,15 +21,15 @@ export interface HubTopUnpaid {
   student_id: string
   full_name: string | null
   code: string | null
-  balance_piasters: number
+  balance_piasters: number | null
   due_date: string | null
   days_overdue: number | null
 }
 
 export interface HubBusiness {
-  expected_piasters: number
-  collected_piasters: number
-  remaining_piasters: number
+  expected_piasters: number | null
+  collected_piasters: number | null
+  remaining_piasters: number | null
   paid_students: number
   unpaid_students: number
   per_group: HubBusinessPerGroup[]
@@ -50,7 +50,7 @@ export interface HubAlert {
   student_id: string
   full_name: string | null
   code: string | null
-  balance_piasters?: number
+  balance_piasters?: number | null
   due_date?: string | null
   days_overdue?: number
   absences_30d?: number
@@ -79,7 +79,7 @@ export interface HubWeekSummary {
   sessions: number
   attendance_rate_pct: number | null
   /** Null for assistants — they never see money. */
-  collected_piasters: number | null
+  collected_piasters: number | null | null
 }
 
 export interface HubAssistant {
@@ -137,6 +137,11 @@ export interface StudentFileHomework {
   grade: number | null
   total_marks: number
   feedback: string | null
+  /** Gap wave: two-state mark + derived state + file count. */
+  mark?: 'pass' | 'fail' | null
+  state?: 'submitted_pending' | 'pass' | 'fail' | 'missing'
+  file_count?: number
+  file_available?: boolean
 }
 
 export interface StudentNote {
