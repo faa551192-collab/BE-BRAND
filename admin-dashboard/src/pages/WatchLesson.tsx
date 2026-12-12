@@ -2,10 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock, PlayCircle, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { API_URL, api, qs } from '../lib/api'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
-import type { LearningMaterial, Page, Student, WatchProgress, WatchUrl } from '../lib/types'
-import { resolveWatchUrl } from '../lib/types'
+import { formatFileSize } from '../lib/format'
+import {
+  useReportWatchSegments,
+  useWatchLesson,
+  useWatchProgress,
+  type WatchSegment,
+} from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 
 /** Real video duration (seconds from the API) as m:ss, or null. */
@@ -16,11 +20,7 @@ function formatDuration(seconds: number | null): string | null {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
-interface Segment {
-  start: number
-  end: number
-  playback_rate: number
-}
+type Segment = WatchSegment
 
 /**
  * Phase 20C watch tracker: the player reports only intervals it
@@ -166,14 +166,7 @@ function loadYouTubeApi(): Promise<void> {
 export default function WatchLesson() {
   const { materialId } = useParams<{ materialId: string }>()
   const { org, user, isStudent } = useAuth()
-  const { t } = useLang()
-  const [material, setMaterial] = useState<LearningMaterial | null>(null)
-  const [watchUrl, setWatchUrl] = useState<string | null>(null)
-  const [studentName, setStudentName] = useState<string | null>(null)
-  const [materials, setMaterials] = useState<LearningMaterial[]>([])
-  const [progress, setProgress] = useState<WatchProgress | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { t, lang } = useLang()
   const [videoBroken, setVideoBroken] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const ytFrameRef = useRef<HTMLIFrameElement | null>(null)
@@ -181,86 +174,42 @@ export default function WatchLesson() {
 
   const orgId = org?.organizationId
 
-  const refreshProgress = useCallback(async () => {
-    if (!orgId || !materialId || !isStudent) return
-    try {
-      const p = await api<WatchProgress>(
-        `/learning-materials/${materialId}/watch-progress${qs({ organization_id: orgId })}`,
-      )
-      setProgress(p)
-    } catch {
-      // Progress is a nice-to-have; a failure never blocks watching.
-    }
-  }, [orgId, materialId, isStudent])
+  const lessonQ = useWatchLesson(orgId, materialId, user?.full_name)
+  const material = lessonQ.data?.material ?? null
+  const watchUrl = lessonQ.data?.watchUrl ?? null
+  const materials = lessonQ.data?.materials ?? []
+  const studentName = lessonQ.data?.studentName ?? null
+  const loading = !!orgId && !!materialId && lessonQ.isPending
+  const error = lessonQ.isError
+    ? lessonQ.error instanceof Error
+      ? apiErrorLabel(t, lessonQ.error.message)
+      : t.unknownError
+    : null
+  const load = async () => {
+    setVideoBroken(false)
+    await lessonQ.refetch()
+  }
 
+  // Progress is a nice-to-have; a failure never blocks watching
+  // (the hook degrades to null).
+  const progressQ = useWatchProgress(orgId, materialId, isStudent)
+  const progress = progressQ.data ?? null
+
+  const reportMutation = useReportWatchSegments(orgId, materialId)
   const reportSegments = useCallback(
     (segs: Segment[]) => {
       if (!orgId || !materialId) return
-      void api<WatchProgress>(
-        `/learning-materials/${materialId}/watch-segments${qs({ organization_id: orgId })}`,
-        { method: 'POST', body: { segments: segs } },
-      )
-        .then((p) => setProgress(p))
-        .catch(() => {
-          // A failed heartbeat is dropped, not retried — the next
-          // heartbeat reports the segments played after it. The
-          // lost seconds are the honest cost of a dropped request.
-        })
+      // A failed heartbeat is dropped, not retried — the next
+      // heartbeat reports the segments played after it.
+      reportMutation.mutate(segs)
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [orgId, materialId],
   )
 
   useEffect(() => {
     trackerRef.current = new WatchTracker((segs) => reportSegments(segs))
   }, [reportSegments])
-
-  const load = useCallback(async () => {
-    if (!orgId || !materialId) return
-    setLoading(true)
-    setError(null)
-    setVideoBroken(false)
-    try {
-      const m = await api<LearningMaterial>(
-        `/learning-materials/${materialId}${qs({ organization_id: orgId })}`,
-      )
-      // A material without source_type is an upload (pre-20C shape).
-      const material = { ...m, source_type: m.source_type ?? 'upload' }
-      // Only uploads need a signed watch URL; link lessons play
-      // from the server-derived embed URL.
-      let w: WatchUrl | null = null
-      if (material.source_type === 'upload') {
-        w = await api<WatchUrl>(
-          `/learning-materials/${materialId}/watch${qs({ organization_id: orgId })}`,
-        )
-      }
-      const list = await api<Page<LearningMaterial>>(
-        `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
-      )
-      setMaterial(material)
-      setWatchUrl(w ? resolveWatchUrl(w.watch_url, API_URL) : null)
-      setMaterials(list.items)
-      // The watermark carries the student's own name; fall back to the
-      // account name for roles that are not linked students (teachers).
-      try {
-        const me = await api<Student>(`/me/student${qs({ organization_id: orgId })}`)
-        setStudentName(me.full_name)
-      } catch {
-        setStudentName(user?.full_name ?? null)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, materialId, user?.full_name])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  useEffect(() => {
-    void refreshProgress()
-  }, [refreshProgress])
 
   // Upload player: heartbeat every 10 s while playing so a long
   // watch is reported even if the tab never pauses.
@@ -428,7 +377,7 @@ export default function WatchLesson() {
             )}
             {material.file_size_bytes !== null && material.file_size_bytes > 0 && (
               <span className="rounded-full bg-white/10 px-3 py-1.5 ltr" dir="ltr">
-                {(material.file_size_bytes / 1024 / 1024).toFixed(1)} MB
+                {formatFileSize(material.file_size_bytes, lang)}
               </span>
             )}
           </div>
@@ -514,7 +463,7 @@ export default function WatchLesson() {
             <span className="text-muted">
               {fmt(t.watchedSeconds, { seconds: Math.round(progress.watched_seconds) })}
               {progress.watch_pct !== null &&
-                ` · ${fmt(t.watchPct, { pct: progress.watch_pct })}`}
+                ` · ${fmt(t.watchPct, { pct: Math.round(progress.watch_pct) })}`}
               {progress.high_speed ? ` · ${t.highSpeedFlag}` : ''}
             </span>
           </div>
