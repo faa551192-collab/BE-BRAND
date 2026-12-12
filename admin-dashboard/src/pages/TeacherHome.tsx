@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useForm } from 'react-hook-form'
@@ -11,26 +11,31 @@ import {
   Plus,
   Printer,
 } from 'lucide-react'
+import { z } from 'zod'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
-import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, gradeLabel, type Strings } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
-import type { Exam, Page } from '../lib/types'
+import {
+  useChangeAssistantJob,
+  useCreateAssistant,
+  useCreateStudent,
+  useDuplicateExam,
+  useDuplicateGroup,
+  useLatestExams,
+  useTeacherHubPage,
+} from '../lib/queries-students'
 import {
   EMPTY_STUDENT_FORM,
   studentFormToPayload,
   studentSchemaFor,
   type StudentFormValues,
 } from '../lib/studentForm'
-import {
-  duplicateExam,
-  duplicateGroup,
-  getHub,
-  type AssistantJob,
-  type HubSession,
-  type TeacherHub,
+import type {
+  AssistantJob,
+  HubSession,
+  TeacherHub,
 } from '../lib/teacherHub'
-import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, Select, Spinner, Stat, Textarea } from '../components/ui'
+import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, PercentText, Select, Skeleton, SkeletonRows, Stat, Textarea } from '../components/ui'
 import {
   Dialog,
   DialogContent,
@@ -67,22 +72,29 @@ function sessionTime(s: HubSession): string | null {
  * the backend and never see money; the sections below hide instead
  * of showing zeros as if they were real.
  */
+/** Assistant form (OWNER/ADMIN): RHF + Zod like the student form.
+ *  Password length is the backend's rule — only presence is checked
+ *  here so the client never invents a stricter policy. */
+function assistantSchemaFor(t: Strings) {
+  return z.object({
+    email: z
+      .string()
+      .trim()
+      .min(1, t.fieldRequired)
+      .refine((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), t.invalidEmail),
+    password: z.string().min(1, t.fieldRequired),
+    full_name: z.string(),
+    assistant_job: z.enum(['attendance', 'grades', 'fees', 'all']),
+  })
+}
+type AssistantFormValues = z.infer<ReturnType<typeof assistantSchemaFor>>
+
 export default function TeacherHome() {
   const { org, user, canManageOrg, canManageStudents, canRecordAttendance, assistantJob } = useAuth()
   const { t, lang } = useLang()
-  const [hub, setHub] = useState<TeacherHub | null>(null)
-  const [exams, setExams] = useState<Page<Exam> | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [showAddStudent, setShowAddStudent] = useState(false)
   const [fileStudent, setFileStudent] = useState<{ id: string; name: string | null } | null>(null)
   const [printGroup, setPrintGroup] = useState<{ id: string; name: string } | null>(null)
-  // Assistants form (OWNER/ADMIN only).
-  const [asstEmail, setAsstEmail] = useState('')
-  const [asstPassword, setAsstPassword] = useState('')
-  const [asstName, setAsstName] = useState('')
-  const [asstJob, setAsstJob] = useState<AssistantJob>('attendance')
-  const [busy, setBusy] = useState(false)
 
   const orgId = org?.organizationId
   const isAssistant = org?.role === 'ASSISTANT'
@@ -101,28 +113,27 @@ export default function TeacherHome() {
     resolver: zodResolver(schema),
     defaultValues: EMPTY_STUDENT_FORM,
   })
+  const assistantSchema = useMemo(() => assistantSchemaFor(t), [t])
+  const assistantForm = useForm<AssistantFormValues>({
+    resolver: zodResolver(assistantSchema),
+    defaultValues: { email: '', password: '', full_name: '', assistant_job: 'attendance' },
+  })
 
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const [h, e] = await Promise.all([
-        getHub(orgId),
-        api<Page<Exam>>(`/exams${qs({ organization_id: orgId, per_page: 5 })}`),
-      ])
-      setHub(h)
-      setExams(e)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId])
+  // Group A internals: hub and exams are independent queries — an
+  // exams failure no longer blanks the whole teacher home (the old
+  // Promise.all did), and each section retries on its own.
+  const hubQ = useTeacherHubPage(orgId)
+  const hub = hubQ.data ?? null
+  const examsQ = useLatestExams(orgId)
+  const exams = examsQ.data ?? null
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const createStudentMutation = useCreateStudent(orgId)
+  const duplicateGroupMutation = useDuplicateGroup(orgId)
+  const duplicateExamMutation = useDuplicateExam(orgId)
+  const createAssistantMutation = useCreateAssistant(orgId)
+  const changeJobMutation = useChangeAssistantJob(orgId)
+  const busy = createStudentMutation.isPending
+  const assistantBusy = createAssistantMutation.isPending
 
   const groups = useMemo(() => (hub ? dedupeGroups(hub) : []), [hub])
   const totalStudents = groups.reduce((sum, g) => sum + g.student_count, 0)
@@ -137,9 +148,27 @@ export default function TeacherHome() {
     )
   }
 
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => void load()} />
-  if (!hub) return <ErrorBox message={t.unknownError} onRetry={() => void load()} />
+  if (hubQ.isPending)
+    return (
+      <div>
+        <PageHeader title={t.teacherHome} subtitle={fmt(t.teacherSubtitle, { name: user?.full_name ?? '' })} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+        <div className="mt-6">
+          <SkeletonRows rows={4} />
+        </div>
+      </div>
+    )
+  if (hubQ.isError || !hub)
+    return (
+      <ErrorBox
+        message={hubQ.error instanceof Error ? apiErrorLabel(t, hubQ.error.message) : t.unknownError}
+        onRetry={() => void hubQ.refetch()}
+      />
+    )
 
   const title = isAssistant ? t.groups : t.teacherHome
   const subtitle = fmt(isAssistant ? t.assistantSubtitle : t.teacherSubtitle, { name: user?.full_name ?? '' })
@@ -147,82 +176,62 @@ export default function TeacherHome() {
 
   const createStudent = async (values: StudentFormValues) => {
     if (!orgId || busy) return
-    setBusy(true)
     try {
-      await api(`/students${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: studentFormToPayload(values),
-      })
+      await createStudentMutation.mutateAsync(studentFormToPayload(values))
       studentForm.reset(EMPTY_STUDENT_FORM)
       setShowAddStudent(false)
       toast.success(t.studentAdded)
-      await load()
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
 
   const onDuplicateGroup = async (groupId: string) => {
-    if (!orgId) return
+    if (!orgId || duplicateGroupMutation.isPending) return
     try {
-      await duplicateGroup(orgId, groupId)
+      await duplicateGroupMutation.mutateAsync(groupId)
       toast.success(t.groupDuplicated)
-      await load()
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const onDuplicateExam = async (examId: string) => {
-    if (!orgId) return
+    if (!orgId || duplicateExamMutation.isPending) return
     try {
-      await duplicateExam(orgId, examId)
+      await duplicateExamMutation.mutateAsync(examId)
       toast.success(t.examDuplicated)
-      const e = await api<Page<Exam>>(`/exams${qs({ organization_id: orgId, per_page: 5 })}`)
-      setExams(e)
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
-  const createAssistant = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!orgId || busy) return
-    setBusy(true)
+  const createAssistant = async (values: AssistantFormValues) => {
+    if (!orgId || assistantBusy) return
     try {
-      await api(`/organizations/${orgId}/members`, {
-        method: 'POST',
-        body: {
-          email: asstEmail,
-          password: asstPassword,
-          full_name: asstName || undefined,
-          role: 'ASSISTANT',
-          assistant_job: asstJob,
-        },
+      await createAssistantMutation.mutateAsync({
+        email: values.email.trim(),
+        password: values.password,
+        full_name: values.full_name.trim() || undefined,
+        assistant_job: values.assistant_job,
       })
-      setAsstEmail('')
-      setAsstPassword('')
-      setAsstName('')
+      assistantForm.reset({
+        email: '',
+        password: '',
+        full_name: '',
+        assistant_job: values.assistant_job,
+      })
       toast.success(t.assistantAdded)
-      await load()
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
 
   const changeAssistantJob = async (userId: string, job: AssistantJob) => {
-    if (!orgId) return
+    if (!orgId || changeJobMutation.isPending) return
     try {
-      await api(`/organizations/${orgId}/members/${userId}/job`, {
-        method: 'PATCH',
-        body: { assistant_job: job },
-      })
+      await changeJobMutation.mutateAsync({ userId, job })
       toast.success(t.jobChanged)
-      await load()
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
@@ -301,7 +310,7 @@ export default function TeacherHome() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label={t.myGroupsLabel} value={String(groups.length)} />
         <Stat label={t.myStudentsStat} value={String(totalStudents)} />
-        <Stat label={t.examsCount} value={String(exams?.total ?? 0)} />
+        <Stat label={t.examsCount} value={exams ? String(exams.total) : '—'} />
         <Stat
           label={t.todayAttendanceStat}
           value={`${recordedCount} / ${groups.length}`}
@@ -562,7 +571,7 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.pending_homework.items.map((item) => (
                     <li key={item.homework_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <Link to="/homework" className="hover:underline">
+                      <Link to="/homework" className="inline-flex min-h-12 items-center hover:underline">
                         <span className="font-medium text-text">{item.title}</span>
                         {item.group_name ? (
                           <span className="text-muted"> · {item.group_name}</span>
@@ -596,10 +605,14 @@ export default function TeacherHome() {
                 </div>
                 <div>
                   <p className="text-sm text-muted">{t.weekAttendanceRate}</p>
-                  <p className="text-2xl font-bold text-text ltr" dir="ltr">
-                    {hub.week_summary.attendance_rate_pct === null
-                      ? '—'
-                      : `${hub.week_summary.attendance_rate_pct}%`}
+                  <p className="text-2xl font-bold text-text">
+                    <PercentText
+                      rate={
+                        hub.week_summary.attendance_rate_pct === null
+                          ? null
+                          : hub.week_summary.attendance_rate_pct * 0.01
+                      }
+                    />
                   </p>
                 </div>
                 {hub.week_summary.collected_piasters !== null && (
@@ -633,6 +646,7 @@ export default function TeacherHome() {
                         </span>
                         <Select
                           value={a.assistant_job ?? ''}
+                          disabled={changeJobMutation.isPending}
                           onChange={(e) => void changeAssistantJob(a.user_id, e.target.value as AssistantJob)}
                           className="w-40"
                           aria-label={`${t.assistantJobLabel} — ${a.full_name}`}
@@ -650,35 +664,31 @@ export default function TeacherHome() {
               ) : (
                 <p className="mb-4 text-sm text-faint">{t.noAssistants}</p>
               )}
-              <form onSubmit={createAssistant} className="grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2 lg:grid-cols-5">
+              <form onSubmit={assistantForm.handleSubmit(createAssistant)} className="grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2 lg:grid-cols-5">
                 <h3 className="font-semibold text-text sm:col-span-2 lg:col-span-5">
                   {t.addAssistantTitle}
                 </h3>
-                <Field label={t.email}>
+                <Field label={t.email} required error={assistantForm.formState.errors.email?.message}>
                   <Input
                     type="email"
-                    value={asstEmail}
-                    onChange={(e) => setAsstEmail(e.target.value)}
-                    required
+                    {...assistantForm.register('email')}
                     dir="ltr"
                     className="ltr text-left"
                   />
                 </Field>
-                <Field label={t.passwordLabel}>
+                <Field label={t.passwordLabel} required error={assistantForm.formState.errors.password?.message}>
                   <Input
                     type="password"
-                    value={asstPassword}
-                    onChange={(e) => setAsstPassword(e.target.value)}
-                    required
+                    {...assistantForm.register('password')}
                     dir="ltr"
                     className="ltr text-left"
                   />
                 </Field>
-                <Field label={t.fullNameLabel}>
-                  <Input value={asstName} onChange={(e) => setAsstName(e.target.value)} />
+                <Field label={t.fullNameLabel} error={assistantForm.formState.errors.full_name?.message}>
+                  <Input {...assistantForm.register('full_name')} />
                 </Field>
                 <Field label={t.assistantJobLabel}>
-                  <Select value={asstJob} onChange={(e) => setAsstJob(e.target.value as AssistantJob)}>
+                  <Select {...assistantForm.register('assistant_job')}>
                     {JOB_OPTIONS.map((job) => (
                       <option key={job} value={job}>
                         {jobLabel(job)}
@@ -687,7 +697,7 @@ export default function TeacherHome() {
                   </Select>
                 </Field>
                 <div className="flex items-end">
-                  <Button type="submit" disabled={busy}>
+                  <Button type="submit" disabled={assistantBusy}>
                     {t.addAssistantBtn}
                   </Button>
                 </div>
@@ -744,6 +754,7 @@ export default function TeacherHome() {
                       {canManageStudents && (
                         <Button
                           variant="secondary"
+                          disabled={duplicateGroupMutation.isPending}
                           onClick={() => void onDuplicateGroup(g.group_id)}
                           aria-label={`${t.duplicateGroupBtn} — ${g.name}`}
                         >
@@ -763,7 +774,14 @@ export default function TeacherHome() {
                   {t.enterGradesLink}
                 </Link>
               </div>
-              {exams && exams.items.length > 0 ? (
+              {examsQ.isPending ? (
+                <SkeletonRows rows={3} />
+              ) : examsQ.isError ? (
+                <ErrorBox
+                  message={examsQ.error instanceof Error ? apiErrorLabel(t, examsQ.error.message) : t.unknownError}
+                  onRetry={() => void examsQ.refetch()}
+                />
+              ) : exams && exams.items.length > 0 ? (
                 <ul className="divide-y divide-border">
                   {exams.items.map((ex) => (
                     <li key={ex.id} className="flex items-center justify-between gap-2 py-2 text-sm">
@@ -775,6 +793,7 @@ export default function TeacherHome() {
                         {canManageStudents && (
                           <Button
                             variant="secondary"
+                            disabled={duplicateExamMutation.isPending}
                             onClick={() => void onDuplicateExam(ex.id)}
                             aria-label={`${t.duplicateExamBtn} — ${ex.title}`}
                           >
@@ -804,28 +823,18 @@ export default function TeacherHome() {
               onSubmit={studentForm.handleSubmit(createStudent)}
               className="grid grid-cols-1 gap-3"
             >
-              <Field label={t.fullNameLabel}>
+              <Field label={t.fullNameLabel} error={studentForm.formState.errors.full_name?.message}>
                 <Input {...studentForm.register('full_name')} />
-                {studentForm.formState.errors.full_name && (
-                  <p className="mt-1 text-xs font-medium text-danger">
-                    {studentForm.formState.errors.full_name.message}
-                  </p>
-                )}
               </Field>
-              <Field label={t.studentCodeLabel}>
+              <Field label={t.studentCodeLabel} error={studentForm.formState.errors.code?.message}>
                 <Input
                   {...studentForm.register('code')}
                   dir="ltr"
                   className="ltr text-left"
                   placeholder={t.studentCodeHint}
                 />
-                {studentForm.formState.errors.code && (
-                  <p className="mt-1 text-xs font-medium text-danger">
-                    {studentForm.formState.errors.code.message}
-                  </p>
-                )}
               </Field>
-              <Field label={t.gradeLevelLabel}>
+              <Field label={t.gradeLevelLabel} error={studentForm.formState.errors.grade_level?.message}>
                 <Select {...studentForm.register('grade_level')}>
                   {GRADES.map((g) => (
                     <option key={g} value={g}>
@@ -834,14 +843,14 @@ export default function TeacherHome() {
                   ))}
                 </Select>
               </Field>
-              <Field label={t.studentPhone}>
+              <Field label={t.studentPhone} error={studentForm.formState.errors.phone?.message}>
                 {/* Phase 22C: numeric keyboard for phone fields. */}
                 <Input {...studentForm.register('phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
               </Field>
-              <Field label={t.parentPhone}>
+              <Field label={t.parentPhone} error={studentForm.formState.errors.parent_phone?.message}>
                 <Input {...studentForm.register('parent_phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
               </Field>
-              <Field label={t.notesLabel}>
+              <Field label={t.notesLabel} error={studentForm.formState.errors.notes?.message}>
                 <Textarea {...studentForm.register('notes')} rows={2} />
               </Field>
               <div className="flex gap-2">
