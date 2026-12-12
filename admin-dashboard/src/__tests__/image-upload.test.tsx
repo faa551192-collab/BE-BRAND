@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import OrgIdentityForm from '../components/OrgIdentityForm'
 import { LanguageProvider } from '../lib/i18n'
 import {
@@ -130,9 +131,13 @@ const ORG = {
 describe('OrgIdentityForm phone-first order', () => {
   it('upload button + preview come before the collapsed link', () => {
     const { container } = render(
-      <LanguageProvider>
-        <OrgIdentityForm org={ORG} isSuperAdmin={false} onSaved={vi.fn()} />
-      </LanguageProvider>,
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <LanguageProvider>
+          <OrgIdentityForm org={ORG} isSuperAdmin={false} onSaved={vi.fn()} />
+        </LanguageProvider>
+      </QueryClientProvider>,
     )
     const upload = screen.getByText('ارفع الشعار من التليفون')
     const paste = screen.getAllByText('أو الصق رابط صورة')[0]
