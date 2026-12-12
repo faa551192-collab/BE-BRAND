@@ -347,8 +347,9 @@ describe('student home', () => {
     expect(screen.getByText('2')).toBeInTheDocument()
     expect(screen.getByText('أيام متتالية')).toBeInTheDocument()
     // Attendance rate 67% (ring) and grade average 85% (ring + badge).
-    expect(screen.getByText('67%')).toBeInTheDocument()
-    expect(screen.getByText('85%')).toBeInTheDocument()
+    // formatPercent (Intl) wraps the % in bidi marks — match loosely.
+    expect(screen.getAllByText(/67\u200e?%\u200e?/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/85\u200e?%\u200e?/).length).toBeGreaterThan(0)
     // My group and its lesson.
     expect(screen.getByText('مجموعة أ')).toBeInTheDocument()
     expect(screen.getByText('شرح الوحدة الأولى')).toBeInTheDocument()
@@ -418,12 +419,13 @@ describe('parent home', () => {
     await loginAs(user, 'parent@example.com')
     expect(await screen.findByRole('heading', { name: 'أولادي' })).toBeInTheDocument()
     expect(screen.getByText('أحمد محمد')).toBeInTheDocument()
-    // Step 5: the % sits in a <bdi dir="ltr"> inside the chip, so
-    // match the chip span by its full text content.
+    // The % sits in a <bdi> inside the chip (formatPercent adds bidi
+    // marks), so match the chip span by its text content sans marks.
     const chip = (label: string) =>
       screen.getByText(
         (_content, el) =>
-          el?.tagName === 'SPAN' && el.textContent?.trim() === label,
+          el?.tagName === 'SPAN' &&
+          el.textContent?.replace(/[\u200e\u200f]/g, '').trim() === label,
       )
     expect(chip('الحضور 67%')).toBeInTheDocument()
     expect(chip('المتوسط 85%')).toBeInTheDocument()
