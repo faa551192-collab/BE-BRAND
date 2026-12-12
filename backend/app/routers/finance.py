@@ -70,15 +70,16 @@ class FeeOut(BaseModel):
     organization_id: uuid.UUID
     student_id: uuid.UUID
     student_name: str | None
-    amount: int
+    # Dec 12 payment privacy: None for supervision (status-only).
+    amount: int | None
     currency: str
     due_date: date | None
     description: str | None
     status: str
-    paid: int
+    paid: int | None
     # Phase 20A: what was forgiven (waiver rows, not money in).
-    waived: int = 0
-    balance: int
+    waived: int | None = 0
+    balance: int | None
     created_at: datetime
     updated_at: datetime
 
@@ -111,7 +112,7 @@ class PaymentOut(BaseModel):
     fee_id: uuid.UUID
     student_id: uuid.UUID
     student_name: str | None
-    amount: int
+    amount: int | None  # None for supervision (Dec 12)
     currency: str
     method: str
     received_by: uuid.UUID
@@ -136,11 +137,11 @@ class ArrearsRow(BaseModel):
     # Phase 20A: for the one-tap WhatsApp reminder.
     parent_phone: str | None = None
     parent_whatsapp_opted_in: bool = False
-    amount: int
-    paid: int
+    amount: int | None
+    paid: int | None
     # Phase 20A: what was forgiven on this fee.
-    waived: int = 0
-    balance: int
+    waived: int | None = 0
+    balance: int | None
     due_date: date | None
     days_overdue: int | None
     status: str
@@ -149,7 +150,7 @@ class ArrearsRow(BaseModel):
 class ArrearsOut(BaseModel):
     items: list[ArrearsRow]
     total: int
-    total_outstanding: int
+    total_outstanding: int | None  # None for supervision
     page: int
     per_page: int
 
@@ -157,7 +158,7 @@ class ArrearsOut(BaseModel):
 class CollectionHistoryOut(BaseModel):
     items: list[PaymentOut]
     total: int
-    total_collected: int
+    total_collected: int | None  # None for supervision
     page: int
     per_page: int
 
