@@ -96,7 +96,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'past_due' && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
         >
           {t.pastDueBanner}
         </Link>
@@ -104,7 +104,7 @@ export default function Dashboard() {
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
         >
           {t.suspendedBanner}
         </Link>
@@ -112,7 +112,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'trial' && subscription.trial_days_left !== null && subscription.trial_days_left <= 3 && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-2xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
         >
           {fmt(t.trialEndsSoon, { days: subscription.trial_days_left, dayUnit: subscription.trial_days_left === 1 ? t.dayOne : t.dayOther })}
         </Link>
@@ -136,7 +136,7 @@ export default function Dashboard() {
       {/* Phase 21B (1): money at a glance — the hub's business
           overview; the full per-group breakdown lives on /teacher. */}
       {business && (
-        <Card className="mt-6 p-5">
+        <Card variant="hero" className="mt-6 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-bold text-text">{t.moneyAtGlance}</h2>
             <Link to="/teacher" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
@@ -152,13 +152,13 @@ export default function Dashboard() {
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="text-2xl font-bold text-emerald-700 text-start">
+              <p className="text-2xl font-bold text-emerald-300 text-start">
                 <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="text-2xl font-bold text-rose-700 text-start">
+              <p className="text-2xl font-bold text-rose-300 text-start">
                 <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
@@ -184,7 +184,7 @@ export default function Dashboard() {
               <Link
                 key={to}
                 to={to}
-                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-text hover:bg-surface-muted"
+                className="bb-capsule bb-chip inline-flex min-h-12 items-center justify-center border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-text hover:bg-surface-muted"
               >
                 {label}
               </Link>
