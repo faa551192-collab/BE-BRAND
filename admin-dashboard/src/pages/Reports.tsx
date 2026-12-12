@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FileText, GraduationCap, Printer, Scale, ScrollText, TriangleAlert, Users, Wallet } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import type {
   AtRiskStudent,
-  AuditLogEntry,
-  Group,
   GroupCompareRow,
   GroupReport,
-  Page,
-  Student,
   StudentReport,
 } from '../lib/types'
-import { formatEgp } from '../lib/types'
-import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Select, SkeletonRows, Spinner } from '../components/ui'
 import { apiErrorLabel, displayTextLabel, feeStatusLabel, fmt, gradeLabel, useLang, type TranslationKey } from '../lib/i18n'
-import { formatDate, formatDateTime } from '../lib/format'
+import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
+import {
+  useAtRiskStudents,
+  useAuditLogs,
+  useGroupCompare,
+  useGroupReport,
+  useReportPickers,
+  useStudentReport,
+} from '../lib/queries-admin'
 import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
 
 /**
@@ -51,163 +53,70 @@ const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
   'support.ticket_created': 'auditActionSupportTicketCreated',
 }
 
-function pct(rate: number | null): string {
-  if (rate === null) return '—'
-  return `${Math.round(rate * 100)}%`
-}
-
 export default function Reports() {
   const { org, canManageOrg, isStudent, isParent } = useAuth()
   const { t, lang } = useLang()
   const [tab, setTab] = useState<Tab>('student')
-  const [students, setStudents] = useState<Student[]>([])
-  const [groups, setGroups] = useState<Group[]>([])
   const [selectedStudent, setSelectedStudent] = useState('')
   const [selectedGroup, setSelectedGroup] = useState('')
-  const [studentReport, setStudentReport] = useState<StudentReport | null>(null)
-  const [groupReport, setGroupReport] = useState<GroupReport | null>(null)
-  const [compareRows, setCompareRows] = useState<GroupCompareRow[] | null>(null)
-  const [atRiskRows, setAtRiskRows] = useState<AtRiskStudent[] | null>(null)
   const [showPrint, setShowPrint] = useState(false)
-  const [audit, setAudit] = useState<AuditLogEntry[]>([])
-  const [auditTotal, setAuditTotal] = useState(0)
   const [actionFilter, setActionFilter] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  // The audit filter applies on Search/Enter (as before), not per
+  // keystroke; the applied value is what the query key carries.
+  const [appliedAction, setAppliedAction] = useState('')
 
   const orgId = org?.organizationId
 
-  // Load the pickers: students/groups for staff; own record/children
-  // for students/parents (the backend scopes every list to the caller).
-  const loadPickers = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      if (isStudent) {
-        const me = await api<Student>(`/me/student${qs({ organization_id: orgId })}`)
-        setStudents([me])
-        setSelectedStudent(me.id)
-      } else if (isParent) {
-        const kids = await api<Student[]>(`/me/children${qs({ organization_id: orgId })}`)
-        setStudents(kids)
-        if (kids.length > 0) setSelectedStudent(kids[0].id)
-      } else {
-        const [s, g] = await Promise.all([
-          api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 100 })}`),
-          api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
-        ])
-        setStudents(s.items)
-        setGroups(g.items)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, isStudent, isParent])
+  // Per-section queries (lib/queries-admin.ts): pickers, then only
+  // the active tab's report. A failing tab shows its own error with
+  // retry and never blanks the pickers or the other tabs. Role
+  // gates are unchanged: student/parent see only the student tab,
+  // audit is canManageOrg only, backend scopes every list.
+  const pickers = useReportPickers(orgId, { isStudent, isParent })
+  const students = pickers.students
+  const groups = pickers.groups
 
+  // Students/parents land on their own (first child's) report.
   useEffect(() => {
-    void loadPickers()
-  }, [loadPickers])
-
-  const loadStudentReport = useCallback(async () => {
-    if (!orgId || !selectedStudent) return
-    setLoading(true)
-    setError(null)
-    try {
-      const report = await api<StudentReport>(
-        `/reports/students/${selectedStudent}${qs({ organization_id: orgId })}`,
-      )
-      setStudentReport(report)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
+    if ((isStudent || isParent) && !selectedStudent && students.length > 0) {
+      setSelectedStudent(students[0].id)
     }
-  }, [orgId, selectedStudent])
+  }, [isStudent, isParent, selectedStudent, students])
 
-  const loadGroupReport = useCallback(async () => {
-    if (!orgId || !selectedGroup) return
-    setLoading(true)
-    setError(null)
-    try {
-      const report = await api<GroupReport>(
-        `/reports/groups/${selectedGroup}${qs({ organization_id: orgId })}`,
-      )
-      setGroupReport(report)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, selectedGroup])
+  const studentReportQ = useStudentReport(orgId, selectedStudent, tab === 'student')
+  const groupReportQ = useGroupReport(orgId, selectedGroup, tab === 'group')
+  const compareQ = useGroupCompare(orgId, tab === 'compare')
+  const atRiskQ = useAtRiskStudents(orgId, tab === 'at-risk')
+  const auditQ = useAuditLogs(orgId, appliedAction, tab === 'audit' && canManageOrg)
+  const studentReport = studentReportQ.data ?? null
+  const groupReport = groupReportQ.data ?? null
+  const compareRows = compareQ.data ?? null
+  const atRiskRows = atRiskQ.data ?? null
+  const audit = auditQ.data?.items ?? []
+  const auditTotal = auditQ.data?.total ?? 0
 
-  const loadCompare = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const rows = await api<GroupCompareRow[]>(
-        `/reports/groups/compare${qs({ organization_id: orgId })}`,
-      )
-      setCompareRows(rows)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId])
-
-  const loadAtRisk = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const rows = await api<AtRiskStudent[]>(
-        `/reports/at-risk${qs({ organization_id: orgId })}`,
-      )
-      setAtRiskRows(rows)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId])
-
-  const loadAudit = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const data = await api<Page<AuditLogEntry>>(
-        `/audit-logs${qs({ organization_id: orgId, action: actionFilter || null, per_page: 50 })}`,
-      )
-      setAudit(data.items)
-      setAuditTotal(data.total)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, actionFilter])
-
-  useEffect(() => {
-    if (tab === 'student' && selectedStudent) void loadStudentReport()
-    if (tab === 'group' && selectedGroup) void loadGroupReport()
-    if (tab === 'compare') void loadCompare()
-    if (tab === 'at-risk') void loadAtRisk()
-    if (tab === 'audit') void loadAudit()
-  }, [tab, selectedStudent, selectedGroup, loadStudentReport, loadGroupReport, loadCompare, loadAtRisk, loadAudit])
+  const sectionError = (q: { isError: boolean; error: unknown; refetch: () => unknown }) =>
+    q.isError ? (
+      <ErrorBox
+        message={q.error instanceof Error ? apiErrorLabel(t, q.error.message) : t.unknownError}
+        onRetry={() => void q.refetch()}
+      />
+    ) : null
 
   if (!orgId) {
     return <PageHeader title={t.reports} subtitle={t.noOrganization} />
   }
 
-  if (loading && !studentReport && !groupReport && audit.length === 0 && !compareRows && !atRiskRows) {
-    return <Spinner />
+  // Pickers loading keeps the header + tabs mounted (per-section
+  // loading); only the picker area shows a skeleton.
+  if (pickers.isError) {
+    return (
+      <ErrorBox
+        message={pickers.error instanceof Error ? apiErrorLabel(t, pickers.error.message) : t.unknownError}
+        onRetry={() => pickers.refetch()}
+      />
+    )
   }
-  if (error) return <ErrorBox message={error} onRetry={() => void loadPickers()} />
 
   return (
     <div>
@@ -238,17 +147,12 @@ export default function Reports() {
         )}
       </div>
 
-      {tab === 'student' && (
+      {tab === 'student' && (pickers.isPending ? <SkeletonRows rows={3} /> : (
         <div>
-          <select
+          <Select
             value={selectedStudent}
-            onChange={(e) => {
-              setSelectedStudent(e.target.value)
-              setStudentReport(null)
-            }}
-            className={`mb-4 min-h-12 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ${
-              isStudent || isParent ? '[color-scheme:dark]' : ''
-            }`}
+            onChange={(e) => setSelectedStudent(e.target.value)}
+            className={`mb-4 w-full max-w-md ${isStudent || isParent ? '[color-scheme:dark]' : ''}`}
             aria-label={t.pickStudent}
           >
             <option value="">{t.pickStudent}</option>
@@ -257,24 +161,23 @@ export default function Reports() {
                 {s.full_name} · {gradeLabel(t, s.grade_level)}
               </option>
             ))}
-          </select>
-          {studentReport ? (
-            <StudentReportView report={studentReport} isStudent={isStudent} onPrint={() => setShowPrint(true)} />
-          ) : (
-            <Card className="p-5">
-              <EmptyState message={t.pickStudent} />
-            </Card>
-          )}
+          </Select>
+          {sectionError(studentReportQ) ??
+            (selectedStudent && studentReportQ.isPending ? (
+              <SkeletonRows rows={3} />
+            ) : studentReport ? (
+              <StudentReportView report={studentReport} isStudent={isStudent} onPrint={() => setShowPrint(true)} />
+            ) : (
+              <Card className="p-5">
+                <EmptyState message={t.pickStudent} />
+              </Card>
+            ))}
         </div>
-      )}
+      ))}
 
-      {tab === 'compare' && (
-        <CompareView rows={compareRows} />
-      )}
+      {tab === 'compare' && (sectionError(compareQ) ?? <CompareView rows={compareRows} />)}
 
-      {tab === 'at-risk' && (
-        <AtRiskView rows={atRiskRows} />
-      )}
+      {tab === 'at-risk' && (sectionError(atRiskQ) ?? <AtRiskView rows={atRiskRows} />)}
 
       {showPrint && studentReport && orgId && (
         <StudentReportPrintDialog
@@ -284,17 +187,12 @@ export default function Reports() {
         />
       )}
 
-      {tab === 'group' && (
+      {tab === 'group' && (pickers.isPending ? <SkeletonRows rows={3} /> : (
         <div>
-          <select
+          <Select
             value={selectedGroup}
-            onChange={(e) => {
-              setSelectedGroup(e.target.value)
-              setGroupReport(null)
-            }}
-            className={`mb-4 min-h-12 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ${
-              isStudent || isParent ? '[color-scheme:dark]' : ''
-            }`}
+            onChange={(e) => setSelectedGroup(e.target.value)}
+            className={`mb-4 w-full max-w-md ${isStudent || isParent ? '[color-scheme:dark]' : ''}`}
             aria-label={t.pickGroup}
           >
             <option value="">{t.pickGroup}</option>
@@ -303,16 +201,19 @@ export default function Reports() {
                 {g.name} · {gradeLabel(t, g.grade_level)}
               </option>
             ))}
-          </select>
-          {groupReport ? (
-            <GroupReportView report={groupReport} />
-          ) : (
-            <Card className="p-5">
-              <EmptyState message={t.pickGroup} />
-            </Card>
-          )}
+          </Select>
+          {sectionError(groupReportQ) ??
+            (selectedGroup && groupReportQ.isPending ? (
+              <SkeletonRows rows={3} />
+            ) : groupReport ? (
+              <GroupReportView report={groupReport} />
+            ) : (
+              <Card className="p-5">
+                <EmptyState message={t.pickGroup} />
+              </Card>
+            ))}
         </div>
-      )}
+      ))}
 
       {tab === 'audit' && (
         <Card className="p-5">
@@ -325,19 +226,23 @@ export default function Reports() {
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void loadAudit()
+                if (e.key === 'Enter') setAppliedAction(actionFilter.trim())
               }}
               placeholder="fees.created"
+              aria-label={t.auditLog}
               className="ms-auto min-h-12 w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ltr sm:w-48"
               dir="ltr"
             />
-            <Button variant="secondary" onClick={() => void loadAudit()}>
+            <Button variant="secondary" onClick={() => setAppliedAction(actionFilter.trim())}>
               {t.search}
             </Button>
           </div>
-          {audit.length === 0 ? (
-            <EmptyState message={t.empty} />
-          ) : (
+          {sectionError(auditQ) ??
+            (auditQ.isPending ? (
+              <SkeletonRows rows={3} />
+            ) : audit.length === 0 ? (
+              <EmptyState message={t.empty} />
+            ) : (
             <ul className="divide-y divide-border">
               {audit.map((row) => (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
@@ -350,7 +255,7 @@ export default function Reports() {
                 </li>
               ))}
             </ul>
-          )}
+            ))}
         </Card>
       )}
     </div>
@@ -383,12 +288,12 @@ function StudentReportView({
         </p>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl bg-surface-muted p-3 text-center">
-            <p className="text-xl font-extrabold text-text ltr" dir="ltr">{pct(a.rate)}</p>
+            <p className="text-xl font-extrabold text-text ltr" dir="ltr">{formatPercent(a.rate, lang)}</p>
             <p className="text-xs text-muted">{fmt(t.reportAttendance, { present: a.present, total: a.total })}</p>
           </div>
           <div className="rounded-xl bg-surface-muted p-3 text-center">
             <p className="text-xl font-extrabold text-text ltr" dir="ltr">
-              {g.average_percentage === null ? '—' : `${g.average_percentage}%`}
+              {g.average_percentage === null ? '—' : formatPercent(g.average_percentage / 100, lang)}
             </p>
             <p className="text-xs text-muted">{fmt(t.reportAverage, { count: g.exams_taken })}</p>
           </div>
@@ -411,9 +316,9 @@ function StudentReportView({
                 voice — admin/parent views get neutral wording. */}
             <h3 className="font-bold text-text">{isStudent ? t.myFees : t.fees}</h3>
             {(report.finance.total_fees ?? 0) > 0 && (
-              <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
+              <span className="ms-auto rounded-full bg-danger-soft px-3 py-1 text-xs font-bold text-danger">
                 {isStudent ? t.totalBalance : t.feesRemainingLabel}:{' '}
-                <bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi>
+                <bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi>
               </span>
             )}
           </div>
@@ -426,15 +331,15 @@ function StudentReportView({
           {report.finance.total_fees != null && (
           <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-text"><bdi>{formatEgp(report.finance.total_fees, lang)}</bdi></p>
+              <p className="font-bold text-text"><bdi>{formatMoney(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700"><bdi>{formatEgp(report.finance.total_paid, lang)}</bdi></p>
+              <p className="font-bold text-success-soft-text"><bdi>{formatMoney(report.finance.total_paid, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700"><bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi></p>
+              <p className="font-bold text-danger"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{isStudent ? t.totalBalance : t.feesRemainingLabel}</p>
             </div>
           </div>
@@ -451,10 +356,10 @@ function StudentReportView({
                     feeStatusLabel(t, f.status)
                   ) : (
                     <>
-                      <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
-                      <bdi>{formatEgp(f.paid, lang)}</bdi> ·{' '}
+                      <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
+                      <bdi>{formatMoney(f.paid, lang)}</bdi> ·{' '}
                       {isStudent ? t.totalBalance : t.feesRemainingLabel}{' '}
-                      <bdi>{formatEgp(f.balance, lang)}</bdi>
+                      <bdi>{formatMoney(f.balance, lang)}</bdi>
                     </>
                   )}
                 </span>
@@ -477,7 +382,7 @@ function StudentReportView({
                 <span className="text-text">{e.title}</span>
                 <span className="font-bold text-text ltr" dir="ltr">
                   {e.marks} / {e.total_marks}
-                  {e.percentage !== null ? ` · ${e.percentage}%` : ''}
+                  {e.percentage !== null ? ` · ${formatPercent(e.percentage / 100, lang)}` : ''}
                 </span>
               </li>
             ))}
@@ -500,15 +405,15 @@ function GroupReportView({ report }: { report: GroupReport }) {
         {report.finance && (
           <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
-              <p className="font-bold text-text"><bdi>{formatEgp(report.finance.total_fees, lang)}</bdi></p>
+              <p className="font-bold text-text"><bdi>{formatMoney(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
             </div>
             <div>
-              <p className="font-bold text-emerald-700"><bdi>{formatEgp(report.finance.total_paid, lang)}</bdi></p>
+              <p className="font-bold text-success-soft-text"><bdi>{formatMoney(report.finance.total_paid, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-rose-700"><bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi></p>
+              <p className="font-bold text-danger"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalBalance}</p>
             </div>
           </div>
@@ -525,8 +430,8 @@ function GroupReportView({ report }: { report: GroupReport }) {
               <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                 <span className="font-medium text-text">{row.full_name}</span>
                 <span className="text-muted">
-                  {t.attendanceLabel} {pct(row.attendance_rate)} · {t.averageLabel}{' '}
-                  {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
+                  {t.attendanceLabel} {formatPercent(row.attendance_rate, lang)} · {t.averageLabel}{' '}
+                  {row.average_percentage === null ? '—' : formatPercent(row.average_percentage / 100, lang)}
                 </span>
               </li>
             ))}
@@ -593,19 +498,19 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
                   </span>
                 </td>
                 <td className="py-2 pe-2 text-text ltr" dir="ltr">
-                  {row.attendance_rate_pct === null ? '—' : `${row.attendance_rate_pct}%`}
+                  {row.attendance_rate_pct === null ? '—' : formatPercent(row.attendance_rate_pct / 100, lang)}
                 </td>
                 <td className="py-2 pe-2 text-text ltr" dir="ltr">
-                  {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
+                  {row.average_percentage === null ? '—' : formatPercent(row.average_percentage / 100, lang)}
                 </td>
                 <td className="px-3 py-3 text-muted">
-                  {row.finance ? <bdi>{formatEgp(row.finance.total_fees, lang)}</bdi> : '—'}
+                  {row.finance ? <bdi>{formatMoney(row.finance.total_fees, lang)}</bdi> : '—'}
                 </td>
-                <td className="px-3 py-3 font-medium text-emerald-700">
-                  {row.finance ? <bdi>{formatEgp(row.finance.total_paid, lang)}</bdi> : '—'}
+                <td className="px-3 py-3 font-medium text-success-soft-text">
+                  {row.finance ? <bdi>{formatMoney(row.finance.total_paid, lang)}</bdi> : '—'}
                 </td>
-                <td className="px-3 py-3 font-medium text-rose-700">
-                  {row.finance ? <bdi>{formatEgp(row.finance.total_outstanding, lang)}</bdi> : '—'}
+                <td className="px-3 py-3 font-medium text-danger">
+                  {row.finance ? <bdi>{formatMoney(row.finance.total_outstanding, lang)}</bdi> : '—'}
                 </td>
               </tr>
             ))}
@@ -622,7 +527,7 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
  * with the frontend in lib/types.ts). Each row shows the reason.
  */
 function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   if (!rows) return <Spinner />
   if (rows.length === 0) {
     return (
@@ -642,16 +547,15 @@ function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
             </span>
             <span className="flex flex-wrap gap-1.5">
               {row.reasons.includes('low_attendance') && (
-                <span className="rounded-full bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-400">
-                  {t.atRiskLowAttendance} ·{' '}
-                  {row.attendance_rate === null ? '—' : `${Math.round(row.attendance_rate * 100)}%`}
-                </span>
+                <Badge tone="danger">
+                  {t.atRiskLowAttendance} · {formatPercent(row.attendance_rate, lang)}
+                </Badge>
               )}
               {row.reasons.includes('low_grades') && (
-                <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-400">
+                <Badge tone="warning">
                   {t.atRiskLowGrades} ·{' '}
-                  {row.average_percentage === null ? '—' : `${row.average_percentage}%`}
-                </span>
+                  {row.average_percentage === null ? '—' : formatPercent(row.average_percentage / 100, lang)}
+                </Badge>
               )}
             </span>
           </li>
