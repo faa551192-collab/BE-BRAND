@@ -456,11 +456,10 @@ export default function StudentHome() {
   return (
     <div className="space-y-6">
       {/* Cinema hero: giant type, red glow, teacher photo, live streak */}
-      <div className="animate-fade-up relative overflow-hidden rounded-3xl border border-border bg-[#101012] p-6 shadow-2xl sm:p-8">
+      <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
         <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[92px] leading-none sm:text-[140px]" aria-hidden="true">
           BE BRAND
         </span>
-        <div className="cinema-glow pointer-events-none absolute -top-24 end-0 h-72 w-72 rounded-full" aria-hidden="true" />
         <div className="relative">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="min-w-0">
@@ -487,14 +486,14 @@ export default function StudentHome() {
               <div className="mt-5 flex flex-wrap gap-2">
               {lessons.length > 0 && (
                 <Link to={`/watch/${lessons[0].id}`} className="inline-block">
-                  <span className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-accent px-6 py-3 text-base font-extrabold text-white shadow-lg shadow-red-900/40 transition hover:bg-accent-strong">
+                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-white transition hover:bg-accent-strong">
                     <PlayCircle className="h-5 w-5" />
                     {t.startFirstLesson}
                   </span>
                 </Link>
               )}
                 <Link to="/calendar" className="inline-block">
-                  <span className="inline-flex min-h-12 items-center gap-2 rounded-2xl border border-white/15 bg-white/5 px-6 py-3 text-base font-extrabold text-white transition hover:bg-white/10">
+                  <span className="bb-glass bb-capsule inline-flex min-h-12 items-center gap-2 rounded-full px-6 py-3 text-base font-extrabold text-white transition hover:brightness-125">
                     <CalendarCheck className="h-5 w-5" />
                     {t.calendar}
                   </span>
@@ -502,7 +501,7 @@ export default function StudentHome() {
               </div>
             </div>
             <div className="flex flex-col items-center gap-3">
-              <div className="animate-pop flex items-center gap-3 rounded-3xl border border-white/10 bg-white/5 px-5 py-4 backdrop-blur-sm">
+              <div className="bb-glass animate-pop flex items-center gap-3 px-5 py-4">
                 <Flame className="h-10 w-10 text-orange-400" />
                 <div>
                   <p className="text-3xl font-black leading-7 text-white ltr" dir="ltr">{streak}</p>
@@ -607,7 +606,7 @@ export default function StudentHome() {
           </div>
           <div className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted">
             <div
-              className="h-full rounded-full bg-gradient-to-l from-accent to-amber-500 transition-all duration-700"
+              className="h-full rounded-full bg-gradient-to-l from-accent to-accent-strong transition-all duration-700"
               style={{ width: `${milestoneProgress}%` }}
             />
           </div>
