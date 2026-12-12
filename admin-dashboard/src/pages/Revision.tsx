@@ -15,11 +15,13 @@
 // - Leaderboard: show/hide + top-3-only toggles, with a live
 //   preview. Points are computed from real records server-side;
 //   nothing here awards points by hand.
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useMemo, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { toast } from 'sonner'
 import { Mic, Sparkles, Trophy } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import McqEditor from '../components/McqEditor'
 import {
@@ -28,29 +30,29 @@ import {
   type McqQuestionInput,
 } from '../lib/phase19'
 import {
-  createDraft,
-  createSpeakingTask,
-  deleteDraft,
-  generateDraft,
-  getDraft,
-  getLeaderboard,
-  getLeaderboardSettings,
   isAiUnavailableError,
-  listDrafts,
-  listSpeakingSubmissions,
-  listSpeakingTasks,
-  publishDraft,
-  replaceDraftQuestions,
-  reviewSpeakingSubmission,
-  updateLeaderboardSettings,
-  type Leaderboard,
-  type LeaderboardSettings,
   type RevisionDraft,
   type RevisionDraftDetail,
   type SpeakingSubmission,
   type SpeakingTask,
 } from '../lib/phase21c'
-import type { Group, Page } from '../lib/types'
+import {
+  useCreateDraft,
+  useCreateSpeakingTask,
+  useDeleteDraft,
+  useDraftDetail,
+  useGenerateDraft,
+  useLeaderboardPreview,
+  useLeaderboardSettingsQuery,
+  useOrgGroups,
+  usePublishDraft,
+  useReplaceDraftQuestions,
+  useReviewSpeaking,
+  useRevisionDraftsList,
+  useSpeakingSubmissions,
+  useSpeakingTasksList,
+  useUpdateLeaderboardSettings,
+} from '../lib/queries-student'
 import {
   Button,
   Card,
@@ -70,21 +72,65 @@ export default function Revision() {
   const { t } = useLang()
   const orgId = org?.organizationId
 
-  const [groups, setGroups] = useState<Group[]>([])
-  const [drafts, setDrafts] = useState<Page<RevisionDraft> | null>(null)
-  const [tasks, setTasks] = useState<Page<SpeakingTask> | null>(null)
-  const [settings, setSettings] = useState<LeaderboardSettings | null>(null)
-  const [board, setBoard] = useState<Leaderboard | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const groupsQ = useOrgGroups(orgId)
+  const draftsQ = useRevisionDraftsList(orgId)
+  const tasksQ = useSpeakingTasksList(orgId)
+  const settingsQ = useLeaderboardSettingsQuery(orgId)
+  const boardQ = useLeaderboardPreview(orgId)
+  const groups = groupsQ.data ?? []
+  const drafts = draftsQ.data ?? null
+  const tasks = tasksQ.data ?? null
+  const settings = settingsQ.data ?? null
+  const board = boardQ.data ?? null
+  const loading =
+    !!orgId &&
+    [groupsQ, draftsQ, tasksQ, settingsQ].some((q) => q.isPending)
   const [pendingDelete, setPendingDelete] = useState<RevisionDraft | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const queryError = [groupsQ, draftsQ, tasksQ, settingsQ].find(
+    (q) => q.isError,
+  )?.error
+  const error =
+    actionError ??
+    (queryError
+      ? queryError instanceof Error
+        ? apiErrorLabel(t, queryError.message)
+        : t.unknownError
+      : null)
+  const loadAll = async () => {
+    setActionError(null)
+    await Promise.all([
+      groupsQ.refetch(), draftsQ.refetch(), tasksQ.refetch(), settingsQ.refetch(),
+    ])
+  }
 
-  // AI draft create form.
-  const [draftTitle, setDraftTitle] = useState('')
-  const [draftLesson, setDraftLesson] = useState('')
-  const [draftGroupId, setDraftGroupId] = useState('')
-  const [draftMarks, setDraftMarks] = useState('10')
+  const createDraftM = useCreateDraft(orgId)
+  const generateDraftM = useGenerateDraft(orgId)
+  const draftDetailM = useDraftDetail(orgId)
+  const replaceQuestionsM = useReplaceDraftQuestions(orgId)
+  const publishDraftM = usePublishDraft(orgId)
+  const deleteDraftM = useDeleteDraft(orgId)
+  const createTaskM = useCreateSpeakingTask(orgId)
+  const reviewM = useReviewSpeaking(orgId)
+  const updateSettingsM = useUpdateLeaderboardSettings(orgId)
+  const busy = createDraftM.isPending || createTaskM.isPending
+
+  // AI draft create form (RHF/Zod; required = title + lesson text,
+  // exactly the old native-required behaviour, errors in place).
+  const draftSchema = useMemo(
+    () =>
+      z.object({
+        title: z.string().trim().min(1, t.fieldRequired),
+        groupId: z.string(),
+        marks: z.string(),
+        lesson: z.string().trim().min(1, t.fieldRequired),
+      }),
+    [t],
+  )
+  const draftForm = useForm({
+    resolver: zodResolver(draftSchema),
+    defaultValues: { title: '', groupId: '', marks: '10', lesson: '' },
+  })
   const [draftError, setDraftError] = useState<string | null>(null)
   const [aiNotice, setAiNotice] = useState<string | null>(null)
 
@@ -92,54 +138,29 @@ export default function Revision() {
   const [editingDraft, setEditingDraft] = useState<RevisionDraftDetail | null>(null)
   const [editQuestions, setEditQuestions] = useState<McqQuestionInput[]>([])
 
-  // Speaking task create form.
-  const [taskTitle, setTaskTitle] = useState('')
-  const [taskInstructions, setTaskInstructions] = useState('')
-  const [taskGroupId, setTaskGroupId] = useState('')
-  const [taskMinutes, setTaskMinutes] = useState('')
+  // Speaking task create form (RHF/Zod).
+  const taskSchema = useMemo(
+    () =>
+      z.object({
+        title: z.string().trim().min(1, t.fieldRequired),
+        groupId: z.string().min(1, t.fieldRequired),
+        minutes: z.string(),
+        instructions: z.string(),
+      }),
+    [t],
+  )
+  const taskForm = useForm({
+    resolver: zodResolver(taskSchema),
+    defaultValues: { title: '', groupId: '', minutes: '', instructions: '' },
+  })
   const [taskError, setTaskError] = useState<string | null>(null)
 
-  // Speaking submissions, per task id.
+  // Speaking submissions, per task id (lazy query on expand).
   const [openTaskId, setOpenTaskId] = useState<string | null>(null)
-  const [submissions, setSubmissions] = useState<SpeakingSubmission[]>([])
-  const [subsLoading, setSubsLoading] = useState(false)
+  const submissionsQ = useSpeakingSubmissions(orgId, openTaskId)
+  const submissions = submissionsQ.data ?? []
+  const subsLoading = !!openTaskId && submissionsQ.isPending
   const [feedback, setFeedback] = useState<Record<string, string>>({})
-
-  const loadAll = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const [g, d, tk, s] = await Promise.all([
-        api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
-        listDrafts(orgId),
-        listSpeakingTasks(orgId),
-        getLeaderboardSettings(orgId),
-      ])
-      setGroups(g.items)
-      setDrafts(d)
-      setTasks(tk)
-      setSettings(s)
-      try {
-        setBoard(await getLeaderboard(orgId))
-      } catch {
-        setBoard(null)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, t.unknownError])
-
-  useEffect(() => {
-    void loadAll()
-  }, [loadAll])
-
-  const reloadDrafts = useCallback(async () => {
-    if (!orgId) return
-    setDrafts(await listDrafts(orgId))
-  }, [orgId])
 
   const mcqErrorText = (err: NonNullable<ReturnType<typeof validateMcqQuestions>>): string => {
     switch (err.kind) {
@@ -163,74 +184,70 @@ export default function Revision() {
     return t.draftStatusDraft
   }
 
+  const errLabel = (err: unknown) =>
+    err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
+
   // --- AI drafts ----------------------------------------------------------
 
-  const submitDraft = async (e: FormEvent) => {
-    e.preventDefault()
+  const submitDraft = draftForm.handleSubmit((values) => {
     if (!orgId || busy) return
-    setBusy(true)
     setDraftError(null)
-    try {
-      await createDraft(orgId, {
-        group_id: draftGroupId || null,
-        title: draftTitle.trim(),
-        lesson_text: draftLesson.trim(),
-        total_marks: Number(draftMarks) || 10,
-      })
-      setDraftTitle('')
-      setDraftLesson('')
-      setDraftGroupId('')
-      setDraftMarks('10')
-      toast.success(t.draftCreated)
-      await reloadDrafts()
-    } catch (err) {
-      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
-  }
+    createDraftM.mutate(
+      {
+        group_id: values.groupId || null,
+        title: values.title.trim(),
+        lesson_text: values.lesson.trim(),
+        total_marks: Number(values.marks) || 10,
+      },
+      {
+        onSuccess: () => {
+          draftForm.reset()
+          toast.success(t.draftCreated)
+        },
+        onError: (err) => setDraftError(errLabel(err)),
+      },
+    )
+  })
 
-  const onGenerate = async (draft: RevisionDraft) => {
+  const onGenerate = (draft: RevisionDraft) => {
     if (!orgId) return
     setAiNotice(null)
-    try {
-      await generateDraft(orgId, draft.id)
+    generateDraftM.mutate(draft.id, {
       // No key exists today, so this path is not expected — if a
       // provider is ever wired, the draft comes back with questions.
-      toast.success(t.draftCreated)
-      await reloadDrafts()
-    } catch (err) {
-      if (isAiUnavailableError(err)) {
-        // Honest 501: no LLM provider key is configured. Show the
-        // server's message and mark the draft as waiting.
-        setAiNotice(err instanceof Error ? err.message : t.aiUnavailable)
-        await reloadDrafts()
-      } else {
-        setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      }
-    }
+      onSuccess: () => toast.success(t.draftCreated),
+      onError: (err) => {
+        if (isAiUnavailableError(err)) {
+          // Honest 501: no LLM provider key is configured. Show the
+          // translated notice, never the raw English server message.
+          setAiNotice(t.aiUnavailable)
+        } else {
+          setDraftError(errLabel(err))
+        }
+      },
+    })
   }
 
-  const startEditQuestions = async (draft: RevisionDraft) => {
+  const startEditQuestions = (draft: RevisionDraft) => {
     if (!orgId) return
-    try {
-      const detail = await getDraft(orgId, draft.id)
-      setEditingDraft(detail)
-      setEditQuestions(
-        detail.questions.length > 0
-          ? detail.questions.map((q) => ({
-              question_text: q.question_text,
-              options: q.options,
-              correct_option: q.correct_option,
-            }))
-          : [blankQuestion()],
-      )
-    } catch (err) {
-      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    draftDetailM.mutate(draft.id, {
+      onSuccess: (detail) => {
+        setEditingDraft(detail)
+        setEditQuestions(
+          detail.questions.length > 0
+            ? detail.questions.map((q) => ({
+                question_text: q.question_text,
+                options: q.options,
+                correct_option: q.correct_option,
+              }))
+            : [blankQuestion()],
+        )
+      },
+      onError: (err) => setDraftError(errLabel(err)),
+    })
   }
 
-  const saveQuestions = async () => {
+  const saveQuestions = () => {
     if (!orgId || !editingDraft) return
     const err = validateMcqQuestions(editQuestions)
     if (err) {
@@ -238,121 +255,92 @@ export default function Revision() {
       return
     }
     setDraftError(null)
-    try {
-      const saved = await replaceDraftQuestions(orgId, editingDraft.id, editQuestions)
-      setEditingDraft(saved)
-      toast.success(t.questionsSaved)
-      await reloadDrafts()
-    } catch (err) {
-      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    replaceQuestionsM.mutate(
+      { draftId: editingDraft.id, questions: editQuestions },
+      {
+        onSuccess: (saved) => {
+          setEditingDraft(saved)
+          toast.success(t.questionsSaved)
+        },
+        onError: (e) => setDraftError(errLabel(e)),
+      },
+    )
   }
 
-  const onPublish = async (draft: RevisionDraft) => {
+  const onPublish = (draft: RevisionDraft) => {
     if (!orgId) return
     if (draft.question_count === 0) {
       setDraftError(t.publishNeedsQuestions)
       return
     }
-    try {
-      await publishDraft(orgId, draft.id)
-      toast.success(t.draftPublished)
-      setEditingDraft(null)
-      await reloadDrafts()
-    } catch (err) {
-      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    publishDraftM.mutate(draft.id, {
+      onSuccess: () => {
+        toast.success(t.draftPublished)
+        setEditingDraft(null)
+      },
+      onError: (err) => setDraftError(errLabel(err)),
+    })
   }
 
   const onDeleteDraft = async (draft: RevisionDraft) => {
     if (!orgId) return
     try {
-      await deleteDraft(orgId, draft.id)
+      await deleteDraftM.mutateAsync(draft.id)
       toast.success(t.draftDeleted)
-      await reloadDrafts()
     } catch (err) {
-      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      setDraftError(errLabel(err))
     }
   }
 
   // --- speaking tasks ------------------------------------------------------
 
-  const submitTask = async (e: FormEvent) => {
-    e.preventDefault()
+  const submitTask = taskForm.handleSubmit((values) => {
     if (!orgId || busy) return
-    setBusy(true)
     setTaskError(null)
-    try {
-      await createSpeakingTask(orgId, {
-        group_id: taskGroupId,
-        title: taskTitle.trim(),
-        instructions: taskInstructions.trim() || null,
-        time_limit_minutes: taskMinutes ? Number(taskMinutes) : null,
-      })
-      setTaskTitle('')
-      setTaskInstructions('')
-      setTaskGroupId('')
-      setTaskMinutes('')
-      toast.success(t.speakingTaskCreated)
-      setTasks(await listSpeakingTasks(orgId))
-    } catch (err) {
-      setTaskError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
+    createTaskM.mutate(
+      {
+        group_id: values.groupId,
+        title: values.title.trim(),
+        instructions: values.instructions.trim() || null,
+        time_limit_minutes: values.minutes ? Number(values.minutes) : null,
+      },
+      {
+        onSuccess: () => {
+          taskForm.reset()
+          toast.success(t.speakingTaskCreated)
+        },
+        onError: (err) => setTaskError(errLabel(err)),
+      },
+    )
+  })
+
+  const toggleSubmissions = (task: SpeakingTask) => {
+    setOpenTaskId(openTaskId === task.id ? null : task.id)
   }
 
-  const toggleSubmissions = async (task: SpeakingTask) => {
+  const onReview = (task: SpeakingTask, sub: SpeakingSubmission) => {
     if (!orgId) return
-    if (openTaskId === task.id) {
-      setOpenTaskId(null)
-      return
-    }
-    setOpenTaskId(task.id)
-    setSubsLoading(true)
-    try {
-      const page = await listSpeakingSubmissions(orgId, task.id)
-      setSubmissions(page.items)
-    } catch {
-      setSubmissions([])
-    } finally {
-      setSubsLoading(false)
-    }
-  }
-
-  const onReview = async (task: SpeakingTask, sub: SpeakingSubmission) => {
-    if (!orgId) return
-    try {
-      await reviewSpeakingSubmission(
-        orgId,
-        task.id,
-        sub.student_id,
-        feedback[sub.id]?.trim() || null,
-      )
-      toast.success(t.speakingReviewed)
-      const page = await listSpeakingSubmissions(orgId, task.id)
-      setSubmissions(page.items)
-    } catch (err) {
-      setTaskError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    reviewM.mutate(
+      {
+        taskId: task.id,
+        studentId: sub.student_id,
+        feedback: feedback[sub.id]?.trim() || null,
+      },
+      {
+        onSuccess: () => toast.success(t.speakingReviewed),
+        onError: (err) => setTaskError(errLabel(err)),
+      },
+    )
   }
 
   // --- leaderboard settings -------------------------------------------------
 
-  const onToggleSettings = async (patch: { leaderboard_visible?: boolean; leaderboard_top_only?: boolean }) => {
+  const onToggleSettings = (patch: { leaderboard_visible?: boolean; leaderboard_top_only?: boolean }) => {
     if (!orgId) return
-    try {
-      const next = await updateLeaderboardSettings(orgId, patch)
-      setSettings(next)
-      toast.success(t.leaderboardSettingsSaved)
-      try {
-        setBoard(await getLeaderboard(orgId))
-      } catch {
-        setBoard(null)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    updateSettingsM.mutate(patch, {
+      onSuccess: () => toast.success(t.leaderboardSettingsSaved),
+      onError: (err) => setActionError(errLabel(err)),
+    })
   }
 
   // Step 5: org guard (same as sibling pages) — without it a super
@@ -376,12 +364,12 @@ export default function Revision() {
           <Sparkles className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.aiDrafts}</h2>
         </div>
-        <form onSubmit={submitDraft} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label={t.examTitle}>
-            <Input value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} required />
+        <form onSubmit={submitDraft} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label={t.examTitle} required error={draftForm.formState.errors.title?.message}>
+            <Input {...draftForm.register('title')} />
           </Field>
           <Field label={t.tableGroup}>
-            <Select value={draftGroupId} onChange={(e) => setDraftGroupId(e.target.value)}>
+            <Select {...draftForm.register('groupId')}>
               <option value="">{t.general}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -395,20 +383,14 @@ export default function Revision() {
               type="number"
               min="0.01"
               step="0.01"
-              value={draftMarks}
-              onChange={(e) => setDraftMarks(e.target.value)}
+              {...draftForm.register('marks')}
               dir="ltr"
               className="ltr text-left"
             />
           </Field>
           <div className="sm:col-span-2 lg:col-span-4">
-            <Field label={t.lessonTextLabel}>
-              <Textarea
-                rows={4}
-                value={draftLesson}
-                onChange={(e) => setDraftLesson(e.target.value)}
-                required
-              />
+            <Field label={t.lessonTextLabel} required error={draftForm.formState.errors.lesson?.message}>
+              <Textarea rows={4} {...draftForm.register('lesson')} />
             </Field>
             <p className="mt-1 text-xs text-muted">{t.lessonTextHint}</p>
           </div>
@@ -442,13 +424,13 @@ export default function Revision() {
                     <div className="flex flex-wrap gap-2">
                       {d.status !== 'published' && (
                         <>
-                          <Button variant="secondary" onClick={() => void onGenerate(d)}>
+                          <Button variant="secondary" onClick={() => onGenerate(d)}>
                             {t.generateQuestions}
                           </Button>
-                          <Button variant="secondary" onClick={() => void startEditQuestions(d)}>
+                          <Button variant="secondary" onClick={() => startEditQuestions(d)}>
                             {t.editQuestions}
                           </Button>
-                          <Button onClick={() => void onPublish(d)}>{t.publishDraft}</Button>
+                          <Button onClick={() => onPublish(d)}>{t.publishDraft}</Button>
                           <Button variant="secondary" onClick={() => setPendingDelete(d)}>
                             {t.deleteDraft}
                           </Button>
@@ -461,7 +443,7 @@ export default function Revision() {
                       <h3 className="mb-2 font-semibold text-text">{t.mcqQuestions}</h3>
                       <McqEditor value={editQuestions} onChange={setEditQuestions} />
                       <div className="mt-3 flex gap-2">
-                        <Button onClick={() => void saveQuestions()}>{t.save}</Button>
+                        <Button onClick={saveQuestions}>{t.save}</Button>
                         <Button variant="secondary" onClick={() => setEditingDraft(null)}>
                           {t.cancel}
                         </Button>
@@ -484,12 +466,12 @@ export default function Revision() {
           <h2 className="text-lg font-extrabold text-text">{t.speakingTasks}</h2>
         </div>
         <p className="mb-4 text-xs text-muted">{t.speakingTaskReplaces}</p>
-        <form onSubmit={submitTask} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label={t.speakingTitle}>
-            <Input value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} required />
+        <form onSubmit={submitTask} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label={t.speakingTitle} required error={taskForm.formState.errors.title?.message}>
+            <Input {...taskForm.register('title')} />
           </Field>
-          <Field label={t.tableGroup}>
-            <Select value={taskGroupId} onChange={(e) => setTaskGroupId(e.target.value)} required>
+          <Field label={t.tableGroup} required error={taskForm.formState.errors.groupId?.message}>
+            <Select {...taskForm.register('groupId')}>
               <option value="">{t.transferPickGroup}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -503,8 +485,7 @@ export default function Revision() {
               type="number"
               min="1"
               step="1"
-              value={taskMinutes}
-              onChange={(e) => setTaskMinutes(e.target.value)}
+              {...taskForm.register('minutes')}
               placeholder={t.speakingNoLimit}
               dir="ltr"
               className="ltr text-left"
@@ -514,9 +495,8 @@ export default function Revision() {
             <Field label={t.speakingInstructions}>
               <Textarea
                 rows={3}
-                value={taskInstructions}
-                onChange={(e) => setTaskInstructions(e.target.value)}
                 placeholder={t.speakingInstructionsHint}
+                {...taskForm.register('instructions')}
               />
             </Field>
           </div>
@@ -542,7 +522,7 @@ export default function Revision() {
                         {!task.is_active && ` · ${t.inactive}`}
                       </p>
                     </div>
-                    <Button variant="secondary" onClick={() => void toggleSubmissions(task)}>
+                    <Button variant="secondary" onClick={() => toggleSubmissions(task)}>
                       {t.speakingSubmissions}
                     </Button>
                   </div>
@@ -573,7 +553,7 @@ export default function Revision() {
                                   }
                                   placeholder={t.speakingFeedbackPlaceholder}
                                 />
-                                <Button onClick={() => void onReview(task, sub)}>
+                                <Button onClick={() => onReview(task, sub)}>
                                   {t.speakingReview}
                                 </Button>
                               </div>
@@ -606,7 +586,7 @@ export default function Revision() {
                 type="checkbox"
                 className="h-6 w-6 shrink-0"
                 checked={settings.leaderboard_visible}
-                onChange={(e) => void onToggleSettings({ leaderboard_visible: e.target.checked })}
+                onChange={(e) => onToggleSettings({ leaderboard_visible: e.target.checked })}
               />
               {t.showLeaderboard}
             </label>
@@ -615,7 +595,7 @@ export default function Revision() {
                 type="checkbox"
                 className="h-6 w-6 shrink-0"
                 checked={settings.leaderboard_top_only}
-                onChange={(e) => void onToggleSettings({ leaderboard_top_only: e.target.checked })}
+                onChange={(e) => onToggleSettings({ leaderboard_top_only: e.target.checked })}
               />
               {t.top3Only}
             </label>
