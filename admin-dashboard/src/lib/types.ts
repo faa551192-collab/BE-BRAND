@@ -256,15 +256,15 @@ export interface Fee {
   organization_id: string
   student_id: string
   student_name: string | null
-  amount: number // integer piasters
+  amount: number | null // integer piasters; null = hidden (supervision)
   currency: string
   due_date: string | null
   description: string | null
   status: FeeStatus
-  paid: number // integer piasters
+  paid: number | null // integer piasters
   /** Phase 20A: what was forgiven (waiver rows, not money in). */
-  waived?: number
-  balance: number // integer piasters
+  waived?: number | null
+  balance: number | null // integer piasters
   created_at: string
   updated_at: string
 }
@@ -275,7 +275,7 @@ export interface Payment {
   fee_id: string
   student_id: string
   student_name: string | null
-  amount: number // integer piasters (negative = reversal)
+  amount: number | null // integer piasters (negative = reversal)
   currency: string
   method: string
   received_by: string
@@ -293,9 +293,10 @@ export interface ArrearsRow {
   /** Phase 20A: for the one-tap WhatsApp reminder. */
   parent_phone?: string | null
   parent_whatsapp_opted_in?: boolean
-  amount: number
-  paid: number
-  balance: number
+  amount: number | null
+  paid: number | null
+  waived?: number | null
+  balance: number | null
   due_date: string | null
   days_overdue: number | null
   status: string
@@ -304,7 +305,7 @@ export interface ArrearsRow {
 export interface Arrears {
   items: ArrearsRow[]
   total: number
-  total_outstanding: number
+  total_outstanding: number | null
   page: number
   per_page: number
 }
@@ -312,7 +313,7 @@ export interface Arrears {
 export interface CollectionHistory {
   items: Payment[]
   total: number
-  total_collected: number
+  total_collected: number | null
   page: number
   per_page: number
 }
@@ -321,18 +322,18 @@ export interface CollectionHistory {
 export interface GroupSummaryStudent {
   student_id: string
   full_name: string | null
-  total_fees: number
-  paid: number
+  total_fees: number | null
+  paid: number | null
   /** Phase 21B: what was forgiven (waiver rows, not money in). */
-  waived?: number
-  remaining: number
+  waived?: number | null
+  remaining: number | null
   status: string
 }
 
 export interface GroupSummaryMoney {
-  expected_piasters: number
-  collected_piasters: number
-  remaining_piasters: number
+  expected_piasters: number | null
+  collected_piasters: number | null
+  remaining_piasters: number | null
   paid_students: number
   unpaid_students: number
   students: GroupSummaryStudent[]
@@ -386,10 +387,10 @@ export interface MonthlySummary {
   per_group: MonthlySummaryGroup[]
 }
 
-/** Money helpers: the API uses integer piasters everywhere. */
-export function piastersToEgp(piasters: number): number {
-  return piasters / 100
-}
+/** Money helpers: the API uses integer piasters everywhere.
+ *  Conversion lives in lib/format.ts (the one formatting layer);
+ *  re-exported here so existing imports keep working. */
+export { piastersToEgp, egpToPiasters } from './format'
 
 /**
  * Phase H2: delegates to the Intl-based formatter in lib/format.ts.
@@ -397,7 +398,12 @@ export function piastersToEgp(piasters: number): number {
  * sites keep working unchanged; pages that already know the current
  * language pass it to render money correctly in English too.
  */
-export function formatEgp(piasters: number, lang: Lang = 'ar'): string {
+export function formatEgp(
+  piasters: number | null | undefined,
+  lang: Lang = 'ar',
+): string {
+  // Dec 12 payment privacy: null = amount hidden from supervision.
+  if (piasters == null) return '—'
   return formatMoney(piasters, lang)
 }
 
@@ -421,9 +427,71 @@ export interface Homework {
   created_by: string
   created_at: string
   updated_at: string
+  /** Retention (Dec 12): the homework's month + honest state. */
+  month?: string | null
+  month_state?: 'open' | 'closed' | 'archived'
+}
+
+/** Retention (Dec 12): one month of a group's homework. */
+export interface HomeworkMonth {
+  group_id: string
+  month: string
+  state: 'open' | 'closed' | 'archived'
+  homework_count: number
+  closed_at: string | null
+  archived_at: string | null
 }
 
 export type HomeworkSubmissionStatus = 'pending' | 'submitted' | 'graded'
+
+/** Gap wave (owner spec Dec 12): exactly two teacher mark states. */
+export type HomeworkMark = 'pass' | 'fail'
+/** Derived per-student state: mark, or submitted-pending, or missing. */
+export type HomeworkState =
+  | 'submitted_pending'
+  | 'pass'
+  | 'fail'
+  | 'missing'
+
+export interface HomeworkSubmissionFile {
+  id: string
+  mime_type: string
+  original_name: string | null
+  size_bytes: number
+  created_at: string
+}
+
+export interface HomeworkRosterStudent {
+  student_id: string
+  student_name: string
+  student_code: string | null
+  parent_phone: string | null
+  state: HomeworkState
+  submission: HomeworkSubmission | null
+}
+
+export interface HomeworkRoster {
+  homework_id: string
+  group_id: string
+  group_name: string | null
+  counts: {
+    submitted_pending: number
+    pass: number
+    fail: number
+    missing: number
+    total: number
+  }
+  students: HomeworkRosterStudent[]
+}
+
+export interface HomeworkNotifyParentResult {
+  student_id: string
+  state: HomeworkState
+  message: string
+  in_app_recipients: number
+  whatsapp_url: string | null
+  parent_phone_present: boolean
+}
 
 export interface HomeworkSubmission {
   id: string
@@ -437,6 +505,12 @@ export interface HomeworkSubmission {
   feedback: string | null
   graded_by: string | null
   graded_at: string | null
+  /** Gap wave: two-state mark + derived state + all files. */
+  mark?: HomeworkMark | null
+  marked_by?: string | null
+  marked_at?: string | null
+  state?: HomeworkState
+  files?: HomeworkSubmissionFile[]
   /** Phase 20C: file submission (photo/PDF). */
   file_available: boolean
   file_mime_type: string | null
@@ -514,9 +588,9 @@ export interface NotificationItem {
 
 /** Phase 13: student report (GET /reports/students/{id}). */
 export interface StudentReportFinance {
-  total_fees: number
-  total_paid: number
-  total_outstanding: number
+  total_fees: number | null
+  total_paid: number | null
+  total_outstanding: number | null
   fees: Fee[]
 }
 
@@ -547,7 +621,7 @@ export interface GroupReport {
   group: Group
   roster: GroupRosterRow[]
   exams: Exam[]
-  finance: { total_fees: number; total_paid: number; total_outstanding: number } | null
+  finance: { total_fees: number | null; total_paid: number | null; total_outstanding: number | null } | null
 }
 
 /** Phase 13: audit log row (GET /audit-logs). */
@@ -593,7 +667,7 @@ export interface GroupCompareRow {
   attendance_rate_pct: number | null
   average_percentage: number | null
   exams_taken: number
-  finance: { total_fees: number; total_paid: number; total_outstanding: number } | null
+  finance: { total_fees: number | null; total_paid: number | null; total_outstanding: number | null } | null
 }
 
 /** Phase 21B: GET /reports/weekly-trend — one Egyptian week. */
@@ -602,7 +676,7 @@ export interface WeeklyTrendWeek {
   week_end: string
   attendance_rate_pct: number | null
   sessions: number
-  collected_piasters: number
+  collected_piasters: number | null
 }
 
 /** Phase 21B: top student of the current week. */
