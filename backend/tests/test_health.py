@@ -23,7 +23,12 @@ async def test_health_returns_ok(client):
     assert response.status_code == 200
     # Phase B added the app version so an operator can see which
     # build is answering (version comes from settings.app_version).
-    assert response.json() == {"status": "ok", "app": "BE BRAND SaaS", "version": "0.1.0"}
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["app"] == "BE BRAND SaaS"
+    assert body["version"] == "0.1.0"
+    # Gap-audit: integration wiring booleans (no key material).
+    assert set(body["integrations"]) == {"sentry", "web_push", "ai_generation"}
 
 
 async def test_health_db_returns_connected(client):
