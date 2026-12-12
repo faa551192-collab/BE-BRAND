@@ -10,7 +10,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useLang } from '../lib/i18n'
+import { useLang, type TranslationKey } from '../lib/i18n'
+import { cn } from '../lib/utils'
 import {
   Dialog,
   DialogContent,
@@ -38,7 +39,7 @@ type Audience =
 // Labels are i18n keys (resolved to the current language in
 // useCommandPaletteItems), so the palette follows the language
 // toggle exactly like the sidebar does.
-const ALL_ITEMS: Array<{ labelKey: string; path: string; audience: Audience }> = [
+const ALL_ITEMS: Array<{ labelKey: TranslationKey; path: string; audience: Audience }> = [
   { labelKey: 'dashboard', path: '/', audience: 'all' },
   { labelKey: 'students', path: '/students', audience: 'manageStudents' },
   { labelKey: 'groups', path: '/groups', audience: 'manageStudents' },
@@ -104,7 +105,7 @@ export function useCommandPaletteItems(): PaletteItem[] {
               : isTeacher
                 ? t.teacherHome
                 : t.dashboard
-          : (t[labelKey] ?? labelKey),
+          : t[labelKey],
       path,
     }))
   }, [
@@ -206,9 +207,12 @@ export default function CommandPalette({
                   type="button"
                   onClick={() => go(item)}
                   onMouseEnter={() => setActive(i)}
-                  className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 text-start text-sm ${
-                    i === active ? 'bg-accent-soft font-semibold text-accent-soft-text' : 'text-text'
-                  }`}
+                  className={cn(
+                    'flex min-h-12 w-full items-center justify-between rounded-xl px-3 text-start text-sm',
+                    i === active
+                      ? 'bg-accent-soft font-semibold text-accent-soft-text'
+                      : 'text-text',
+                  )}
                 >
                   <span>{item.label}</span>
                   {showPaths && (
