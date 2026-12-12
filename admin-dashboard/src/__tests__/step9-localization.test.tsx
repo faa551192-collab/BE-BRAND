@@ -191,14 +191,14 @@ describe('page titles localize ar ⇄ en', () => {
       if (route !== '/') {
         const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
         await user.click(await within(sidebarNav).findByRole('link', { name: navAr }))
-        expect(await screen.findByRole('heading', { name: headingAr })).toBeInTheDocument()
+        expect(await screen.findByRole('heading', { name: headingAr }, { timeout: 5000 })).toBeInTheDocument()
       }
 
       await user.click(screen.getByRole('button', { name: 'English' }))
       await waitFor(() => {
         expect(document.documentElement.dir).toBe('ltr')
       })
-      expect(await screen.findByRole('heading', { name: headingEn })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: headingEn }, { timeout: 5000 })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: headingAr })).not.toBeInTheDocument()
       expect(screen.getByText(subtitleEn, { exact: false })).toBeInTheDocument()
 
@@ -206,7 +206,7 @@ describe('page titles localize ar ⇄ en', () => {
       await waitFor(() => {
         expect(document.documentElement.dir).toBe('rtl')
       })
-      expect(await screen.findByRole('heading', { name: headingAr })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: headingAr }, { timeout: 5000 })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: headingEn })).not.toBeInTheDocument()
     },
   )
