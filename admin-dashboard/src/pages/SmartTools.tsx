@@ -10,31 +10,36 @@
  *   taps the link and sends manually, then marks it sent.
  * - One-tap full org Excel export (OWNER/ADMIN only, server-enforced).
  */
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useMemo, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
 import {
   contactPickerAvailable,
-  createScheduledMessage,
-  downloadOrgExport,
-  importContacts,
-  listScheduledMessages,
   parseContactsFile,
   pickPhoneContacts,
-  previewContacts,
-  scheduledMessageAction,
   type ContactPreviewRow,
   type ContactRow,
   type ScheduledMessage,
 } from '../lib/phase23b'
-import type { Group, Page } from '../lib/types'
+import {
+  useCreateScheduledMessage,
+  useDownloadOrgExport,
+  useImportContacts,
+  useOrgGroups,
+  usePreviewContacts,
+  useScheduledMessageAction,
+  useScheduledMessages,
+} from '../lib/queries-student'
 import {
   Button,
   Card,
   EmptyState,
+  ErrorBox,
   Field,
   Input,
   PageHeader,
@@ -48,63 +53,66 @@ export default function SmartTools() {
   const { t, lang } = useLang()
   const orgId = org?.organizationId
 
-  const [groups, setGroups] = useState<Group[]>([])
+  const groupsQ = useOrgGroups(orgId, { degrade: true })
+  const groups = groupsQ.data ?? []
+  const messagesQ = useScheduledMessages(orgId)
+  const messages = messagesQ.data ?? []
+  const previewM = usePreviewContacts(orgId)
+  const importM = useImportContacts(orgId)
+  const scheduleM = useCreateScheduledMessage(orgId)
+  const messageActionM = useScheduledMessageAction(orgId)
+  const exportM = useDownloadOrgExport(orgId)
+  const busy =
+    previewM.isPending ||
+    importM.isPending ||
+    scheduleM.isPending ||
+    messageActionM.isPending ||
+    exportM.isPending
+
   // Contacts import state
   const [grade, setGrade] = useState('prep1')
   const [groupId, setGroupId] = useState('')
   const [pendingRows, setPendingRows] = useState<ContactRow[]>([])
   const [preview, setPreview] = useState<ContactPreviewRow[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  // Scheduled messages state
-  const [messages, setMessages] = useState<ScheduledMessage[]>([])
-  const [msgTitle, setMsgTitle] = useState('')
-  const [msgBody, setMsgBody] = useState('')
-  const [msgWhen, setMsgWhen] = useState('')
-  const [msgPhone, setMsgPhone] = useState('')
-  const [msgGroupId, setMsgGroupId] = useState('')
 
-  const loadMessages = useCallback(async () => {
-    if (!orgId) return
-    try {
-      setMessages(await listScheduledMessages(orgId))
-    } catch {
-      // Non-critical: the list just stays as-is.
-    }
-  }, [orgId])
+  // Scheduled-message form (RHF/Zod, errors in place).
+  const msgSchema = useMemo(
+    () =>
+      z.object({
+        title: z.string().trim().min(1, t.fieldRequired),
+        when: z.string().min(1, t.fieldRequired),
+        phone: z.string(),
+        groupId: z.string(),
+        body: z.string().trim().min(1, t.fieldRequired),
+      }),
+    [t],
+  )
+  const msgForm = useForm({
+    resolver: zodResolver(msgSchema),
+    defaultValues: { title: '', when: '', phone: '', groupId: '', body: '' },
+  })
 
-  useEffect(() => {
-    if (!orgId) return
-    void (async () => {
-      try {
-        const data = await api<Page<Group>>(
-          `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
-        )
-        setGroups(data.items)
-      } catch {
-        setGroups([])
-      }
-      await loadMessages()
-    })()
-  }, [orgId, loadMessages])
+  const errToast = (err: unknown) =>
+    toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
 
-  const runPreview = async (rows: ContactRow[]) => {
+  const runPreview = (rows: ContactRow[]) => {
     if (!orgId || rows.length === 0) return
-    setBusy(true)
-    try {
-      const result = await previewContacts(orgId, rows, grade)
-      setPendingRows(rows)
-      setPreview(result.rows)
-    } catch (err) {
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
+    previewM.mutate(
+      { rows, grade },
+      {
+        onSuccess: (result) => {
+          setPendingRows(rows)
+          setPreview(result.rows)
+        },
+        onError: errToast,
+      },
+    )
   }
 
   const onPickContacts = async () => {
     try {
       const rows = await pickPhoneContacts()
-      await runPreview(rows)
+      runPreview(rows)
     } catch {
       toast.error(t.smartContactsPickerFailed)
     }
@@ -114,74 +122,53 @@ export default function SmartTools() {
     if (!file || busy) return
     try {
       const text = await file.text()
-      await runPreview(parseContactsFile(file.name, text))
+      runPreview(parseContactsFile(file.name, text))
     } catch {
       toast.error(t.smartContactsPickerFailed)
     }
   }
 
-  const onImport = async () => {
+  const onImport = () => {
     if (!orgId || busy) return
-    setBusy(true)
-    try {
-      const result = await importContacts(
-        orgId,
-        pendingRows,
-        grade,
-        groupId || null,
-      )
-      toast.success(fmt(t.smartContactsImported, { count: result.created }))
-      setPreview(null)
-      setPendingRows([])
-    } catch (err) {
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
+    importM.mutate(
+      { rows: pendingRows, grade, groupId: groupId || null },
+      {
+        onSuccess: (result) => {
+          toast.success(fmt(t.smartContactsImported, { count: result.created }))
+          setPreview(null)
+          setPendingRows([])
+        },
+        onError: errToast,
+      },
+    )
   }
 
-  const onSchedule = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!orgId || !msgWhen || busy) return
-    setBusy(true)
-    try {
-      await createScheduledMessage(orgId, {
-        title: msgTitle,
-        body: msgBody,
+  const onSchedule = msgForm.handleSubmit((values) => {
+    if (!orgId || busy) return
+    scheduleM.mutate(
+      {
+        title: values.title,
+        body: values.body,
         // datetime-local is the teacher's wall clock; send as ISO
         // with the browser's offset so the instant is exact.
-        send_at: new Date(msgWhen).toISOString(),
-        group_id: msgGroupId || null,
+        send_at: new Date(values.when).toISOString(),
+        group_id: values.groupId || null,
         student_id: null,
-        recipient_phone: msgPhone || null,
-      })
-      toast.success(t.smartScheduledCreated)
-      setMsgTitle('')
-      setMsgBody('')
-      setMsgWhen('')
-      setMsgPhone('')
-      await loadMessages()
-    } catch (err) {
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
-  }
+        recipient_phone: values.phone || null,
+      },
+      {
+        onSuccess: () => {
+          toast.success(t.smartScheduledCreated)
+          msgForm.reset()
+        },
+        onError: errToast,
+      },
+    )
+  })
 
-  const onMessageAction = async (
-    id: string,
-    action: 'cancel' | 'mark-sent',
-  ) => {
+  const onMessageAction = (id: string, action: 'cancel' | 'mark-sent') => {
     if (!orgId || busy) return
-    setBusy(true)
-    try {
-      await scheduledMessageAction(orgId, id, action)
-      await loadMessages()
-    } catch (err) {
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
+    messageActionM.mutate({ id, action }, { onError: errToast })
   }
 
   const statusLabel = (status: ScheduledMessage['status']) =>
@@ -278,7 +265,7 @@ export default function SmartTools() {
               </table>
             </div>
             <div className="mt-3 flex gap-2">
-              <Button onClick={() => void onImport()} disabled={busy}>
+              <Button onClick={onImport} disabled={busy}>
                 {t.smartContactsImportBtn}
               </Button>
               <Button
@@ -299,33 +286,31 @@ export default function SmartTools() {
         <p className="mt-1 text-sm text-muted">{t.smartScheduledHint}</p>
         <form
           onSubmit={onSchedule}
+          noValidate
           className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
-          <Field label={t.smartMsgTitleLabel}>
-            <Input value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} required />
+          <Field label={t.smartMsgTitleLabel} required error={msgForm.formState.errors.title?.message}>
+            <Input {...msgForm.register('title')} />
           </Field>
-          <Field label={t.smartMsgWhen}>
+          <Field label={t.smartMsgWhen} required error={msgForm.formState.errors.when?.message}>
             <Input
               type="datetime-local"
-              value={msgWhen}
-              onChange={(e) => setMsgWhen(e.target.value)}
-              required
               dir="ltr"
               className="ltr text-left"
+              {...msgForm.register('when')}
             />
           </Field>
           <Field label={t.smartMsgPhone}>
             <Input
               type="tel"
               inputMode="tel"
-              value={msgPhone}
-              onChange={(e) => setMsgPhone(e.target.value)}
               dir="ltr"
               className="ltr text-left"
+              {...msgForm.register('phone')}
             />
           </Field>
           <Field label={t.smartMsgGroup}>
-            <Select value={msgGroupId} onChange={(e) => setMsgGroupId(e.target.value)}>
+            <Select {...msgForm.register('groupId')}>
               <option value="">{t.smartContactsNoGroup}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -335,13 +320,8 @@ export default function SmartTools() {
             </Select>
           </Field>
           <div className="sm:col-span-2">
-            <Field label={t.smartMsgBodyLabel}>
-              <Textarea
-                value={msgBody}
-                onChange={(e) => setMsgBody(e.target.value)}
-                required
-                rows={3}
-              />
+            <Field label={t.smartMsgBodyLabel} required error={msgForm.formState.errors.body?.message}>
+              <Textarea rows={3} {...msgForm.register('body')} />
             </Field>
           </div>
           <div>
@@ -352,7 +332,11 @@ export default function SmartTools() {
         </form>
 
         <div className="mt-5 space-y-3">
-          {messages.length === 0 ? (
+          {messagesQ.isPending ? (
+            <Spinner />
+          ) : messagesQ.isError ? (
+            <ErrorBox message={t.unknownError} onRetry={() => void messagesQ.refetch()} />
+          ) : messages.length === 0 ? (
             <EmptyState message={t.smartNoMessages} />
           ) : (
             messages.map((m) => (
@@ -383,13 +367,13 @@ export default function SmartTools() {
                       <>
                         <Button
                           variant="secondary"
-                          onClick={() => void onMessageAction(m.id, 'mark-sent')}
+                          onClick={() => onMessageAction(m.id, 'mark-sent')}
                         >
                           {t.smartMarkSent}
                         </Button>
                         <Button
                           variant="secondary"
-                          onClick={() => void onMessageAction(m.id, 'cancel')}
+                          onClick={() => onMessageAction(m.id, 'cancel')}
                         >
                           {t.cancel}
                         </Button>
@@ -411,17 +395,12 @@ export default function SmartTools() {
           <Button
             className="mt-4"
             disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              try {
-                await downloadOrgExport(orgId)
-                toast.success(t.smartExportDone)
-              } catch (err) {
-                toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-              } finally {
-                setBusy(false)
-              }
-            }}
+            onClick={() =>
+              exportM.mutate(undefined, {
+                onSuccess: () => toast.success(t.smartExportDone),
+                onError: errToast,
+              })
+            }
           >
             {t.smartExportBtn}
           </Button>
