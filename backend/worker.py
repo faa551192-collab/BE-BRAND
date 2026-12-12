@@ -14,7 +14,13 @@ import asyncio
 
 from arq import run_worker
 
+from app.config import settings
 from app.jobs import WorkerSettings
+from app.sentry_config import init_sentry
+
+# Gap-audit fix: worker errors were invisible to Sentry (only the
+# API initialized it). Same DSN/env as the API; off without a DSN.
+init_sentry(settings.sentry_dsn, settings.sentry_environment)
 
 
 def main() -> None:
