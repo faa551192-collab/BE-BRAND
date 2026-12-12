@@ -6,15 +6,16 @@ import { roleLabel, useLang } from '../lib/i18n'
 import { whatsappUrl } from '../lib/whatsapp'
 import type { Organization } from '../lib/types'
 import { Card, PageHeader } from '../components/ui'
+import { ChangePasswordForm } from '../components/ChangePasswordForm'
+import { NotificationPreferencesCard } from '../components/GapQuickWins'
 
 /**
  * Profile (Step 5): basic account page for student/parent (route is
  * open to every role). Shows the signed-in user's own info.
  *
- * Password change is NOT faked: the backend has no change-password
- * endpoint (only a token reset flow with no mailer, and WhatsApp-OTP
- * is roadmap step 7), so the page says so honestly and offers the
- * teacher/org WhatsApp link when the org phone is known.
+ * Password change is real (POST /auth/change-password via
+ * ChangePasswordForm). Forgot-password still goes through the
+ * teacher/org WhatsApp link (WhatsApp-OTP is roadmap step 7).
  */
 export default function Profile() {
   const { user, org, role, isSuperAdmin } = useAuth()
@@ -43,8 +44,8 @@ export default function Profile() {
     { label: t.profileName, value: user?.full_name ?? '—' },
     { label: t.profileEmail, value: user?.email ?? '—', ltr: true },
     { label: t.profileRole, value: roleLabel(t, role, isSuperAdmin) },
-    ...(orgData
-      ? [{ label: t.profileOrganization, value: orgData.name }]
+    ...(orgId
+      ? [{ label: t.profileOrganization, value: orgData?.name ?? t.loading }]
       : []),
   ]
 
@@ -81,14 +82,24 @@ export default function Profile() {
         </dl>
       </Card>
 
+      <div className="mt-4">
+        <ChangePasswordForm />
+      </div>
+
+      {orgId && (
+        <div className="mt-4">
+          <NotificationPreferencesCard orgId={orgId} />
+        </div>
+      )}
+
       <Card className="mt-4 p-5">
-        <p className="text-sm text-muted">{t.profilePasswordNote}</p>
+        <p className="text-sm text-muted">{t.forgotPasswordHint}</p>
         {wa && (
           <a
             href={wa}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#25d366] px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+            className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#25d366] px-4 py-2 text-sm font-bold text-white hover:opacity-90"
           >
             <MessageCircle className="h-4 w-4" />
             {t.profileContactTeacher}
