@@ -351,10 +351,10 @@ describe('public landing page /o/:slug', () => {
     expect(screen.getByText(/130/)).toBeInTheDocument()
     // A group with no price shows "price on booking".
     expect(screen.getByText('السعر عند الحجز')).toBeInTheDocument()
-    const book = screen.getByRole('button', { name: 'احجز مكانك' })
-    const link = book.closest('a')
-    expect(link?.getAttribute('href')).toContain('wa.me/201000000000')
-    expect(link?.getAttribute('href')).toContain(
+    // Book CTA is a styled link (no button nested in an anchor).
+    const link = screen.getByRole('link', { name: /احجز مكانك/ })
+    expect(link.getAttribute('href')).toContain('wa.me/201000000000')
+    expect(link.getAttribute('href')).toContain(
       encodeURIComponent('مركز النور'),
     )
     expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
