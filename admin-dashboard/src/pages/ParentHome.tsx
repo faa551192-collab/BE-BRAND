@@ -4,7 +4,7 @@ import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet }
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
 import { getStudentFile } from '../lib/teacherHub'
-import { fmt, useLang, type Strings } from '../lib/i18n'
+import { displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import type {
   Fee,
   Homework,
@@ -17,6 +17,7 @@ import { formatDate } from '../lib/format'
 import { whatsappUrl } from '../lib/whatsapp'
 import { fetchCalendar, type CalendarEvent } from '../lib/phase23a'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 
 interface ChildGrade {
   id: string
@@ -52,11 +53,6 @@ function pct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`
 }
 
-// Grade codes ('prep1'… ) map to the localized grade names; the
-// raw code is never shown.
-function gradeLabel(grade: string, t: Strings): string {
-  return grade === 'prep1' ? t.gradePrep1 : grade === 'prep2' ? t.gradePrep2 : t.gradePrep3
-}
 
 /**
  * Parent home (Phase 12, redesigned): one card per linked child, with
@@ -96,6 +92,7 @@ export default function ParentHome() {
   const [childHomework, setChildHomework] = useState<Record<string, ChildHomeworkRow[]>>({})
   const [hwLoading, setHwLoading] = useState<Record<string, boolean>>({})
   const [orgPhone, setOrgPhone] = useState<string | null>(null)
+  const [payFeeId, setPayFeeId] = useState<string | null>(null)
   const [nextEvent, setNextEvent] = useState<CalendarEvent | null>(null)
 
   const orgId = org?.organizationId
@@ -173,7 +170,7 @@ export default function ParentHome() {
               group_name: r.group_name,
             })),
             fees: file.fees,
-            feesBalance: file.fees.reduce((s, f) => s + f.balance, 0),
+            feesBalance: file.fees.reduce((s, f) => s + (f.balance ?? 0), 0),
           }
         }),
       )
@@ -187,7 +184,7 @@ export default function ParentHome() {
           return fetchCalendar(orgId, d.getFullYear(), d.getMonth() + 1)
         })
         const settled = await Promise.allSettled(months)
-        const todayIso = now.toISOString().slice(0, 10)
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
         const upcoming = settled
           .flatMap((r) => (r.status === 'fulfilled' ? r.value.events : []))
           .filter((e) => e.type === 'session' && e.date >= todayIso)
@@ -286,6 +283,7 @@ export default function ParentHome() {
               >
                 <button
                   type="button"
+                  aria-expanded={open}
                   onClick={() => {
                     const next = open ? null : child.student.id
                     setExpanded(next)
@@ -301,7 +299,7 @@ export default function ParentHome() {
                       {child.student.full_name}
                     </span>
                     <span className="mt-0.5 block text-xs font-medium text-muted">
-                      {gradeLabel(child.student.grade_level, t)}
+                      {gradeLabel(t, child.student.grade_level)}
                     </span>
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
@@ -314,7 +312,7 @@ export default function ParentHome() {
                   </span>
                   <span className="flex items-center gap-2 rounded-full bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300">
                     <Wallet className="h-4 w-4" />
-                    {t.remaining} {formatEgp(child.feesBalance, lang)}
+                    {t.remaining} <bdi>{formatEgp(child.feesBalance, lang)}</bdi>
                   </span>
                   <ChevronDown
                     className={`h-5 w-5 text-faint transition ${open ? 'rotate-180' : ''}`}
@@ -470,12 +468,21 @@ export default function ParentHome() {
                               className="flex flex-wrap items-center justify-between gap-2 text-sm"
                             >
                               <span className="min-w-0 break-words text-text">
-                                {f.description ?? t.feeFallback}
+                                {f.description ? displayTextLabel(t, f.description) : t.feeFallback}
                                 {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                               </span>
                               <span className="shrink-0 font-bold text-text">
-                                {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
+                                <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatEgp(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatEgp(f.balance, lang)}</bdi>
                               </span>
+                              {f.status !== 'paid' && (
+                                <button
+                                  type="button"
+                                  className="inline-flex min-h-12 items-center rounded-xl bg-accent px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+                                  onClick={() => setPayFeeId(f.id)}
+                                >
+                                  {t.vcPayTitle}
+                                </button>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -502,7 +509,7 @@ export default function ParentHome() {
                                 }
                                 target="_blank"
                                 rel="noreferrer"
-                                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                                className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
                               >
                                 {t.payViaWhatsapp}
                               </a>
@@ -518,6 +525,14 @@ export default function ParentHome() {
         </div>
       )}
 
+      {orgId && (
+        <VodafoneCashPayDialog
+          orgId={orgId}
+          feeId={payFeeId}
+          open={payFeeId !== null}
+          onClose={() => setPayFeeId(null)}
+        />
+      )}
       <p className="flex items-center justify-center gap-2 pb-2 text-center text-xs text-faint">
         <Users className="h-4 w-4" />
         {t.parentFooter}
