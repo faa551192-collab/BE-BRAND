@@ -10,7 +10,8 @@ import {
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
 import { api, ApiError, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
+import { formatDate } from '../lib/format'
 import { duplicateExam } from '../lib/teacherHub'
 import McqEditor from '../components/McqEditor'
 import CheatingFlagsPanel from '../components/CheatingFlagsPanel' // Phase 23B
@@ -44,6 +45,7 @@ import {
   Select,
   Spinner,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 type Tab = 'list' | 'summary'
 
@@ -61,6 +63,8 @@ export default function Exams() {
   const [success, setSuccess] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [dialogBusy, setDialogBusy] = useState(false)
+  const [pendingCorrect, setPendingCorrect] = useState<{ studentId: string; name: string; total: number; value: string } | null>(null)
   const createFormRef = useRef<HTMLDivElement>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
 
@@ -117,7 +121,12 @@ export default function Exams() {
     setFormError(null)
     // Preset today so the native mm/dd/yyyy date field is never a
     // field he must fight before saving (it stays optional).
-    if (!examDate) setExamDate(new Date().toISOString().slice(0, 10))
+    if (!examDate) {
+      const now = new Date()
+      setExamDate(
+        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`,
+      )
+    }
     setSuccess(null)
     // Teacher: preselect their own group instead of the forbidden
     // general exam (groups may still be loading — the effect below
@@ -168,7 +177,7 @@ export default function Exams() {
       )
       setExams(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -187,7 +196,7 @@ export default function Exams() {
       )
       setSummary(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }, [orgId, groupFilter, sumPage])
 
@@ -263,13 +272,14 @@ export default function Exams() {
   }
 
   const saveQuestions = async () => {
-    if (!orgId || !selected) return
+    if (!orgId || !selected || dialogBusy) return
     const err = validateMcqQuestions(editQuestions)
     if (err) {
       setFormError(mcqErrorText(err))
       return
     }
     setFormError(null)
+    setDialogBusy(true)
     try {
       const saved = await replaceExamQuestions(orgId, selected.id, editQuestions)
       setQuestions(saved)
@@ -282,8 +292,11 @@ export default function Exams() {
         setEditingQuestions(false)
         setFormError(t.questionsLocked)
       } else {
-        setFormError(err instanceof Error ? err.message : t.unknownError)
+        setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setDialogBusy(false)
     }
   }
 
@@ -382,7 +395,7 @@ export default function Exams() {
       setPage(1)
       if (!needsReset) await loadExams()
     } catch (err) {
-      fail(err instanceof Error ? err.message : t.unknownError)
+      fail(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setSaving(false)
     }
@@ -390,7 +403,7 @@ export default function Exams() {
 
   const submitResults = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId || !selected) return
+    if (!orgId || !selected || dialogBusy) return
     setFormError(null)
     setSuccess(null)
     const resultsBody = enrollments
@@ -400,30 +413,41 @@ export default function Exams() {
       setFormError(t.enterAtLeastOne)
       return
     }
+    setDialogBusy(true)
     try {
       await api(`/exams/${selected.id}/results${qs({ organization_id: orgId })}`, {
         method: 'POST',
         body: { results: resultsBody },
       })
-      setSuccess(fmt(t[resultsBody.length === 1 ? 'resultsRecordedOne' : 'resultsRecordedOther'], { count: resultsBody.length }))
+      const doneMsg = fmt(t[resultsBody.length === 1 ? 'resultsRecordedOne' : 'resultsRecordedOther'], { count: resultsBody.length })
+      setSuccess(doneMsg)
+      toast.success(doneMsg)
       setMarks({})
       await loadResults(selected)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setDialogBusy(false)
     }
   }
 
   const correctResult = async (studentId: string, newMarks: string) => {
-    if (!orgId || !selected) return
+    if (!orgId || !selected || dialogBusy) return
     setFormError(null)
+    setDialogBusy(true)
     try {
       await api(`/exams/${selected.id}/results/${studentId}${qs({ organization_id: orgId })}`, {
         method: 'PATCH',
         body: { marks: Number(newMarks) },
       })
       await loadResults(selected)
+      toast.success(t.gradeRecorded)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setDialogBusy(false)
     }
   }
 
@@ -433,6 +457,9 @@ export default function Exams() {
 
   return (
     <div>
+      <ConfirmDialog open={pendingCorrect !== null} onOpenChange={(o) => !o && setPendingCorrect(null)} title={pendingCorrect ? fmt(t.correctPrompt, { name: pendingCorrect.name, total: pendingCorrect.total }) : ''} busy={dialogBusy} onConfirm={async () => { if (pendingCorrect && pendingCorrect.value !== '') await correctResult(pendingCorrect.studentId, pendingCorrect.value); setPendingCorrect(null) }}>
+        <Input type="number" inputMode="decimal" min="0" value={pendingCorrect?.value ?? ''} onChange={(e) => setPendingCorrect((p) => (p ? { ...p, value: e.target.value } : p))} aria-label={t.correct} />
+      </ConfirmDialog>
       <PageHeader
         title={t.exams}
         subtitle={t.examsSubtitle}
@@ -456,11 +483,11 @@ export default function Exams() {
 
       <Card className="mb-4 p-4">
         <Field label={t.filterByGroup}>
-          <Select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="w-64">
+          <Select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value); setPage(1); setSumPage(1) }} className="w-full sm:w-64">
             <option value="">{t.allGroupsPlusGeneral}</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} · {g.grade_level}
+                {g.name} · {gradeLabel(t, g.grade_level)}
               </option>
             ))}
           </Select>
@@ -468,12 +495,12 @@ export default function Exams() {
       </Card>
 
       {formError && !showCreate && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
       {success && (
-        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {success}
         </div>
       )}
@@ -526,7 +553,7 @@ export default function Exams() {
                 )}
                 {selectableGroups.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.name} · {g.grade_level}
+                    {g.name} · {gradeLabel(t, g.grade_level)}
                   </option>
                 ))}
               </Select>
@@ -662,8 +689,8 @@ export default function Exams() {
                         </td>
                         <td className="px-4 py-3 text-muted">{ex.group_name ?? t.general}</td>
                         <td className="px-4 py-3 text-muted">{ex.total_marks}</td>
-                        <td className="px-4 py-3 ltr text-left" dir="ltr">
-                          {ex.exam_date ?? '—'}
+                        <td className="px-4 py-3 text-muted">
+                          {ex.exam_date ? formatDate(ex.exam_date, lang) : '—'}
                         </td>
                       </tr>
                     ))}
@@ -674,7 +701,10 @@ export default function Exams() {
             </Card>
           ) : (
             <Card>
-              <EmptyState />
+              <EmptyState
+                message={groupFilter ? t.empty : t.noExamsYet}
+                action={canCreateExam && !groupFilter ? <Button onClick={openCreate}>{t.addExam}</Button> : undefined}
+              />
             </Card>
           )}
         </>
@@ -714,8 +744,12 @@ export default function Exams() {
               </div>
               <Pagination page={sumPage} perPage={20} total={summary.total} onPage={setSumPage} />
             </>
+          ) : loading ? (
+            <Spinner />
+          ) : error ? (
+            <ErrorBox message={error} onRetry={() => void loadSummary()} />
           ) : (
-            <EmptyState />
+            <EmptyState message={t.noGradesYet} />
           )}
         </Card>
       )}
@@ -734,14 +768,18 @@ export default function Exams() {
               <div className="flex gap-2">
                 <Button
                   variant="secondary"
+                  disabled={dialogBusy}
                   onClick={async () => {
-                    if (!orgId) return
+                    if (!orgId || dialogBusy) return
+                    setDialogBusy(true)
                     try {
                       await duplicateExam(orgId, selected.id)
                       toast.success(t.examDuplicated)
                       await loadExams()
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : t.unknownError)
+                      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+                    } finally {
+                      setDialogBusy(false)
                     }
                   }}
                 >
@@ -758,7 +796,7 @@ export default function Exams() {
                   href={selected.forms_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-semibold text-accent hover:underline"
+                  className="inline-flex min-h-12 items-center font-semibold text-text underline-offset-4 hover:underline"
                 >
                   {t.formsOpenLink} ↗
                 </a>
@@ -804,7 +842,7 @@ export default function Exams() {
                   <div className="space-y-3">
                     <McqEditor value={editQuestions} onChange={setEditQuestions} />
                     <div className="flex gap-2">
-                      <Button onClick={() => void saveQuestions()}>{t.save}</Button>
+                      <Button disabled={dialogBusy} onClick={() => void saveQuestions()}>{t.save}</Button>
                       <Button variant="secondary" onClick={() => setEditingQuestions(false)}>
                         {t.cancel}
                       </Button>
@@ -864,14 +902,15 @@ export default function Exams() {
                         <td className="px-3 py-2">
                           {canManageStudents && (
                             <button
-                              className="text-sm font-medium text-accent hover:underline"
-                              onClick={() => {
-                                const next = window.prompt(
-                                  fmt(t.correctPrompt, { name: r.student_name ?? '', total: r.total_marks }),
-                                  String(r.marks),
-                                )
-                                if (next !== null && next !== '') void correctResult(r.student_id, next)
-                              }}
+                              className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline"
+                              onClick={() =>
+                                setPendingCorrect({
+                                  studentId: r.student_id,
+                                  name: r.student_name ?? '',
+                                  total: r.total_marks,
+                                  value: String(r.marks),
+                                })
+                              }
                             >
                               {t.correct}
                             </button>
@@ -911,7 +950,7 @@ export default function Exams() {
                     </label>
                   ))}
                 </div>
-                <Button type="submit" className="mt-4">
+                <Button type="submit" className="mt-4" disabled={dialogBusy}>
                   {t.saveGrades}
                 </Button>
               </form>
