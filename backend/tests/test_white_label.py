@@ -412,7 +412,7 @@ async def test_logo_upload_and_public_serve(client, session, ctx):
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ephemeral"] is True
+    assert body["ephemeral"] is False  # gap-audit: DB-backed now
     assert body["logo_url"] == f"/api/v1/public/orgs/{org.slug}/logo"
     # The public logo endpoint serves the file (no auth).
     r = await client.get(f"/api/v1/public/orgs/{org.slug}/logo")
@@ -516,7 +516,7 @@ async def test_signature_upload_and_public_serve(client, session, ctx):
         headers=owner,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["ephemeral"] is True
+    assert r.json()["ephemeral"] is False
     url = r.json()["signature_url"]
     assert url == f"/api/v1/public/orgs/{org.slug}/signature"
     r = await client.get(url)
