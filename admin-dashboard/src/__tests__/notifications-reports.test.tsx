@@ -494,7 +494,10 @@ describe('reports page', () => {
     await user.click(screen.getByRole('button', { name: /تقرير المجموعة/ }))
     await user.selectOptions(await screen.findByLabelText('اختر مجموعة'), 'g1')
     expect(await screen.findByText('مجموعة أ')).toBeInTheDocument()
-    expect(screen.getByText(/الحضور 67% · المتوسط 85%/)).toBeInTheDocument()
+    // Unified formatPercent (Intl ar-EG) wraps the % in bidi marks.
+    expect(
+      screen.getByText(/الحضور 67\u200e%\u200e · المتوسط 85\u200e%\u200e/),
+    ).toBeInTheDocument()
   })
 
   it('shows the audit log tab for the owner', async () => {
