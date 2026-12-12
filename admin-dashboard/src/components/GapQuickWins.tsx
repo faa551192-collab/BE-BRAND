@@ -13,22 +13,29 @@
  * All buttons/selects are >=48px (ui Button/Input/Select min-h-12);
  * destructive unlinks/revokes go through ConfirmDialog.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Megaphone, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, qs } from '../lib/api'
+import {
+  useActiveAnnouncements,
+  useLinkGuardian,
+  useLinkStudentAccount,
+  useNotificationPreferences,
+  useOrgMembersList,
+  useStudentAccountLink,
+  useStudentGuardians,
+  useSupportGrant,
+  useSupportRevoke,
+  useSupportStatus,
+  useUnlinkGuardian,
+  useUnlinkStudentAccount,
+  useUpdateNotificationPreferences,
+} from '../lib/queries-student'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
-import type { Guardian, Member, Page } from '../lib/types'
+import type { Guardian } from '../lib/types'
 import { Button, Card, Field, Input, Select } from './ui'
 import { ConfirmDialog } from './ConfirmDialog'
-
-interface StudentLink {
-  student_id: string
-  user_id: string
-  user_email: string | null
-  user_full_name: string | null
-}
 
 function errText(t: Parameters<typeof apiErrorLabel>[0], err: unknown): string {
   return err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
@@ -45,47 +52,25 @@ export function StudentLinksPanel({
   studentId: string
 }) {
   const { t } = useLang()
-  const [guardians, setGuardians] = useState<Guardian[]>([])
-  const [link, setLink] = useState<StudentLink | null>(null)
-  const [members, setMembers] = useState<Member[]>([])
+  const guardiansQ = useStudentGuardians(orgId, studentId)
+  const linkQ = useStudentAccountLink(orgId, studentId)
+  const membersQ = useOrgMembersList(orgId)
+  const guardians = guardiansQ.data ?? []
+  const link = linkQ.data ?? null
+  const members = membersQ.data ?? []
   const [parentPick, setParentPick] = useState('')
   const [studentPick, setStudentPick] = useState('')
-  const [busy, setBusy] = useState(false)
   const [unlinkGuardian, setUnlinkGuardian] = useState<Guardian | null>(null)
   const [unlinkStudent, setUnlinkStudent] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      const data = await api<Guardian[]>(
-        `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
-      )
-      setGuardians(Array.isArray(data) ? data : [])
-    } catch {
-      setGuardians([])
-    }
-    try {
-      setLink(
-        await api<StudentLink>(
-          `/students/${studentId}/student-link${qs({ organization_id: orgId })}`,
-        ),
-      )
-    } catch {
-      // 404 = no link yet (the normal case before linking).
-      setLink(null)
-    }
-    try {
-      const data = await api<Page<Member>>(
-        `/organizations/${orgId}/members${qs({ page: 1, per_page: 100 })}`,
-      )
-      setMembers(data.items ?? [])
-    } catch {
-      setMembers([])
-    }
-  }, [orgId, studentId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const linkGuardianM = useLinkGuardian(orgId, studentId)
+  const unlinkGuardianM = useUnlinkGuardian(orgId, studentId)
+  const linkStudentM = useLinkStudentAccount(orgId, studentId)
+  const unlinkStudentM = useUnlinkStudentAccount(orgId, studentId)
+  const busy =
+    linkGuardianM.isPending ||
+    unlinkGuardianM.isPending ||
+    linkStudentM.isPending ||
+    unlinkStudentM.isPending
 
   const parents = members.filter(
     (m) =>
@@ -94,16 +79,12 @@ export function StudentLinksPanel({
   )
   const studentAccounts = members.filter((m) => m.role === 'STUDENT')
 
-  const run = async (fn: () => Promise<void>, okMsg: string) => {
-    setBusy(true)
+  const run = async (fn: () => Promise<unknown>, okMsg: string) => {
     try {
       await fn()
       toast.success(okMsg)
-      await load()
     } catch (err) {
       toast.error(errText(t, err))
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -155,10 +136,7 @@ export function StudentLinksPanel({
             disabled={busy || !parentPick}
             onClick={() =>
               void run(async () => {
-                await api(
-                  `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
-                  { method: 'POST', body: { parent_user_id: parentPick } },
-                )
+                await linkGuardianM.mutateAsync(parentPick)
                 setParentPick('')
               }, t.guardianLinked)
             }
@@ -177,7 +155,7 @@ export function StudentLinksPanel({
       </h3>
       {link ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-3 py-1 text-sm text-muted">
-          <span>{link.user_full_name ?? link.user_email ?? link.user_id}</span>
+          <span>{link.user_full_name ?? link.user_email ?? '—'}</span>
           <Button
             type="button"
             variant="ghost"
@@ -213,10 +191,7 @@ export function StudentLinksPanel({
                 disabled={busy || !studentPick}
                 onClick={() =>
                   void run(async () => {
-                    await api(
-                      `/students/${studentId}/student-link${qs({ organization_id: orgId })}`,
-                      { method: 'POST', body: { user_id: studentPick } },
-                    )
+                    await linkStudentM.mutateAsync(studentPick)
                     setStudentPick('')
                   }, t.studentAccountLinked)
                 }
@@ -245,10 +220,7 @@ export function StudentLinksPanel({
         onConfirm={async () => {
           if (!unlinkGuardian) return
           await run(async () => {
-            await api(
-              `/students/${studentId}/guardians/${unlinkGuardian.parent_user_id}${qs({ organization_id: orgId })}`,
-              { method: 'DELETE' },
-            )
+            await unlinkGuardianM.mutateAsync(unlinkGuardian.parent_user_id)
           }, t.guardianUnlinked)
           setUnlinkGuardian(null)
         }}
@@ -265,10 +237,7 @@ export function StudentLinksPanel({
         onConfirm={async () => {
           if (!link) return
           await run(async () => {
-            await api(
-              `/students/${studentId}/student-link/${link.user_id}${qs({ organization_id: orgId })}`,
-              { method: 'DELETE' },
-            )
+            await unlinkStudentM.mutateAsync(link.user_id)
           }, t.studentAccountUnlinked)
           setUnlinkStudent(false)
         }}
@@ -277,20 +246,14 @@ export function StudentLinksPanel({
   )
 }
 
-interface Announcement {
-  id: string
-  title: string
-  body: string
-  is_active: boolean
-}
-
 const DISMISSED_KEY = 'be-brand-dismissed-announcements'
 
 /** Platform announcements banner (GET /announcements/active) — shown
  * to every signed-in org user in Layout; dismissal is per-browser. */
 export function AnnouncementsBanner() {
   const { t } = useLang()
-  const [items, setItems] = useState<Announcement[]>([])
+  const announcementsQ = useActiveAnnouncements()
+  const items = announcementsQ.data ?? []
   const [dismissed, setDismissed] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]') as string[]
@@ -298,20 +261,6 @@ export function AnnouncementsBanner() {
       return []
     }
   })
-
-  useEffect(() => {
-    let cancelled = false
-    api<Announcement[]>('/announcements/active')
-      .then((data) => {
-        if (!cancelled) setItems((Array.isArray(data) ? data : []).filter((a) => a.is_active))
-      })
-      .catch(() => {
-        // Non-critical: no banner when the fetch fails.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   const visible = items.filter((a) => !dismissed.includes(a.id))
   if (visible.length === 0) return null
@@ -356,42 +305,16 @@ export function AnnouncementsBanner() {
  * (GET/PUT /me/notification-preferences; default = opted OUT). */
 export function NotificationPreferencesCard({ orgId }: { orgId: string }) {
   const { t } = useLang()
-  const [optedIn, setOptedIn] = useState<boolean | null>(null)
-  const [busy, setBusy] = useState(false)
+  const prefsQ = useNotificationPreferences(orgId)
+  const updatePrefsM = useUpdateNotificationPreferences(orgId)
+  const optedIn = prefsQ.isPending ? null : (prefsQ.data ?? false)
+  const busy = updatePrefsM.isPending
 
-  useEffect(() => {
-    let cancelled = false
-    api<{ opted_in: boolean }>(
-      `/me/notification-preferences${qs({ organization_id: orgId, channel: 'whatsapp' })}`,
-    )
-      .then((data) => {
-        if (!cancelled) setOptedIn(data.opted_in)
-      })
-      .catch(() => {
-        if (!cancelled) setOptedIn(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [orgId])
-
-  const toggle = async (next: boolean) => {
-    setBusy(true)
-    try {
-      const data = await api<{ opted_in: boolean }>(
-        '/me/notification-preferences',
-        {
-          method: 'PUT',
-          body: { organization_id: orgId, channel: 'whatsapp', opted_in: next },
-        },
-      )
-      setOptedIn(data.opted_in)
-      toast.success(t.notifPrefsSaved)
-    } catch (err) {
-      toast.error(errText(t, err))
-    } finally {
-      setBusy(false)
-    }
+  const toggle = (next: boolean) => {
+    updatePrefsM.mutate(next, {
+      onSuccess: () => toast.success(t.notifPrefsSaved),
+      onError: (err) => toast.error(errText(t, err)),
+    })
   }
 
   return (
@@ -404,7 +327,7 @@ export function NotificationPreferencesCard({ orgId }: { orgId: string }) {
           className="h-6 w-6 shrink-0 accent-[var(--accent,#c00)]"
           checked={optedIn ?? false}
           disabled={busy || optedIn === null}
-          onChange={(e) => void toggle(e.target.checked)}
+          onChange={(e) => toggle(e.target.checked)}
         />
         {t.whatsappOptIn}
       </label>
@@ -432,64 +355,49 @@ export function SupportGrantPanel({
   const [orgId, setOrgId] = useState('')
   const [minutes, setMinutes] = useState('60')
   const [reason, setReason] = useState('')
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState<'grant' | 'revoke' | null>(null)
+  const statusQ = useSupportStatus(orgId)
+  const grantM = useSupportGrant()
+  const revokeM = useSupportRevoke()
+  const busy = grantM.isPending || revokeM.isPending
 
   const orgName =
     organizations.find((o) => o.organization_id === orgId)?.name ?? ''
 
-  const loadStatus = useCallback(
-    async (id: string) => {
-      if (!id) {
-        setStatus(null)
-        return
-      }
-      try {
-        const data = await api<{
-          support_active: boolean
-          ends_at: string | null
-        }>(`/auth/support/status${qs({ organization_id: id })}`)
-        setStatus(
-          data.support_active
-            ? fmt(t.supportStatusActive, {
-                time: data.ends_at ? formatDate(data.ends_at, lang) : '',
-              })
-            : t.supportStatusInactive,
-        )
-      } catch (err) {
-        setStatus(errText(t, err))
-      }
-    },
-    [t, lang],
-  )
+  const status = !orgId
+    ? null
+    : statusQ.isError
+      ? errText(t, statusQ.error)
+      : statusQ.data
+        ? statusQ.data.support_active
+          ? fmt(t.supportStatusActive, {
+              time: statusQ.data.ends_at
+                ? formatDate(statusQ.data.ends_at, lang)
+                : '',
+            })
+          : t.supportStatusInactive
+        : null
 
   const run = async (kind: 'grant' | 'revoke') => {
-    setBusy(true)
     try {
       if (kind === 'grant') {
-        await api('/auth/support/grant', {
-          method: 'POST',
-          body: {
-            organization_id: orgId,
-            duration_minutes: Math.min(480, Math.max(1, Number(minutes) || 60)),
-            reason: reason.trim(),
-          },
+        await grantM.mutateAsync({
+          organization_id: orgId,
+          duration_minutes: Math.min(480, Math.max(1, Number(minutes) || 60)),
+          reason: reason.trim(),
         })
         toast.success(t.supportGranted)
       } else {
-        await api('/auth/support/revoke', {
-          method: 'POST',
-          body: { organization_id: orgId, reason: reason.trim() || null },
+        await revokeM.mutateAsync({
+          organization_id: orgId,
+          reason: reason.trim() || null,
         })
         toast.success(t.supportRevoked)
       }
-      await loadStatus(orgId)
       onChanged?.()
     } catch (err) {
       toast.error(errText(t, err))
     } finally {
-      setBusy(false)
       setConfirming(null)
     }
   }
@@ -500,10 +408,7 @@ export function SupportGrantPanel({
         <Field label={t.supportOrgLabel}>
           <Select
             value={orgId}
-            onChange={(e) => {
-              setOrgId(e.target.value)
-              void loadStatus(e.target.value)
-            }}
+            onChange={(e) => setOrgId(e.target.value)}
           >
             <option value="">{t.pickOrganizationPlaceholder}</option>
             {organizations.map((o) => (
