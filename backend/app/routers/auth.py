@@ -121,14 +121,41 @@ class MeOut(BaseModel):
     memberships: list[MembershipOut]
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+    # Optional: the caller's own refresh token, so THIS session
+    # survives while every other device is revoked. The refresh
+    # cookie is used when the body omits it.
+    refresh_token: str | None = None
+
+
+class TotpCodeRequest(BaseModel):
+    code: str
+
+
+class TotpDisableRequest(BaseModel):
+    password: str
+    code: str
+
+
+class TotpLoginRequest(BaseModel):
+    challenge_token: str
+    code: str
+
+
 class SessionOut(BaseModel):
     """What login/refresh return now (Phase 17 Step 8, D-03): the
     tokens themselves travel ONLY in httpOnly cookies and NEVER
     appear in a JSON body — a response body is readable by any
     JavaScript on the page, a httpOnly cookie is not."""
 
-    status: str = "ok"
+    status: str = "ok"  # "ok" | "totp_required"
     expires_in: int
+    # Present only when status == "totp_required": present it with
+    # a TOTP/recovery code at POST /auth/login/totp within
+    # expires_in seconds. No session cookies are set yet.
+    challenge_token: str | None = None
 
 
 class SupportGrantOut(BaseModel):
@@ -173,7 +200,8 @@ async def register(
     return user
 
 
-@router.post("/login", response_model=SessionOut)
+@router.post("/login", response_model=SessionOut,
+             response_model_exclude_none=True)
 async def login(
     payload: LoginRequest,
     request: Request,
@@ -218,6 +246,27 @@ async def login(
     # budget until the window passes (15 min) — the per-account
     # limit still protects each account individually.
     clear_failed_logins(email_key)
+    # Gap-audit fix (2FA): a TOTP-enabled account stops here — no
+    # session cookies until POST /auth/login/totp proves the code.
+    from app.totp import is_totp_enabled
+
+    if await is_totp_enabled(session, user.id):
+        await log_audit(
+            session,
+            action="auth.login_totp_challenge",
+            actor_user_id=user.id,
+            target_type="user",
+            target_id=user.id,
+            details={},
+        )
+        await session.commit()
+        return SessionOut(
+            status="totp_required",
+            expires_in=auth_service.TOTP_CHALLENGE_TTL_SECONDS,
+            challenge_token=auth_service.create_totp_challenge(
+                user_id=user.id
+            ),
+        )
     await log_audit(
         session,
         action="auth.login",
@@ -252,7 +301,8 @@ async def csrf_token(request: Request, response: Response):
     return {"csrf_token": token}
 
 
-@router.post("/refresh", response_model=SessionOut)
+@router.post("/refresh", response_model=SessionOut,
+             response_model_exclude_none=True)
 async def refresh(
     request: Request,
     response: Response,
@@ -402,6 +452,151 @@ async def me(
             )
             for m in memberships
         ],
+    )
+
+
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Change your own password (gap-audit fix). Rate-limited like
+    login (5 failures/account, 20/IP per lockout window): a stolen
+    access token must not become a password-guessing oracle.
+    Revokes every other session; this session survives when its
+    refresh token is presented (body or cookie)."""
+    account_key = f"change-password:{user.id}"
+    ip_key = f"change-password-ip:{client_ip(request)}"
+    if is_login_locked(
+        account_key, max_failures=settings.login_max_failures_per_account
+    ) or is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    ):
+        raise ApiError(
+            429, "rate_limited", "Too many failed attempts. Try again later."
+        )
+    current_refresh = payload.refresh_token or request.cookies.get(
+        REFRESH_COOKIE
+    )
+    try:
+        revoked = await auth_service.change_password(
+            session,
+            user=user,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            current_refresh_token=current_refresh,
+        )
+    except ApiError as exc:
+        if exc.status_code == 401:
+            record_failed_login(account_key)
+            record_failed_login(ip_key)
+        raise
+    clear_failed_logins(account_key)
+    return {"status": "ok", "other_sessions_revoked": revoked}
+
+
+@router.post("/login/totp", response_model=SessionOut,
+             response_model_exclude_none=True)
+async def login_totp(
+    payload: TotpLoginRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+):
+    """Second login step for 2FA accounts: challenge token (from
+    POST /auth/login) + TOTP or recovery code -> session cookies.
+    Rate-limited per account and IP like login."""
+    user_id = auth_service.decode_totp_challenge(payload.challenge_token)
+    if user_id is None:
+        raise ApiError(401, "unauthorized", "Invalid or expired challenge.")
+    account_key = f"totp:{user_id}"
+    ip_key = f"totp-ip:{client_ip(request)}"
+    if is_login_locked(
+        account_key, max_failures=settings.login_max_failures_per_account
+    ) or is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    ):
+        raise ApiError(
+            429, "rate_limited", "Too many failed attempts. Try again later."
+        )
+    from app.totp import verify_login_code
+
+    if not await verify_login_code(
+        session, user_id=user_id, code=payload.code
+    ):
+        record_failed_login(account_key)
+        record_failed_login(ip_key)
+        raise ApiError(401, "unauthorized", "Invalid code.")
+    user = await session.get(User, user_id)
+    if user is None or not user.is_active:
+        raise ApiError(401, "unauthorized", "Invalid code.")
+    clear_failed_logins(account_key)
+    await log_audit(
+        session,
+        action="auth.login",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={"totp": True},
+    )
+    await session.commit()
+    tokens = await auth_service.issue_tokens(session, user=user)
+    set_auth_cookies(
+        response,
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
+    )
+    return SessionOut(expires_in=tokens["expires_in"])
+
+
+@router.get("/2fa/status")
+async def totp_status(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    from app import totp as totp_service
+
+    return await totp_service.totp_status(session, user=user)
+
+
+@router.post("/2fa/enroll")
+async def totp_enroll(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Start 2FA enrollment (owner/admin/super-admin). The secret
+    and recovery codes are returned ONCE — show them, then confirm
+    with a code from the authenticator app."""
+    from app import totp as totp_service
+
+    return await totp_service.enroll(session, user=user)
+
+
+@router.post("/2fa/confirm")
+async def totp_confirm(
+    payload: TotpCodeRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    from app import totp as totp_service
+
+    return await totp_service.confirm(
+        session, user=user, code=payload.code
+    )
+
+
+@router.post("/2fa/disable")
+async def totp_disable(
+    payload: TotpDisableRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    from app import totp as totp_service
+
+    return await totp_service.disable(
+        session, user=user, password=payload.password, code=payload.code
     )
 
 
