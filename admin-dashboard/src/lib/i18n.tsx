@@ -1442,6 +1442,26 @@ const STRINGS = {
     supportStatusInactive: 'لا يوجد دخول دعم مفعّل لهذه المنظمة',
     pickOrganizationPlaceholder: 'اختر المنظمة…',
     supportOrgLabel: 'منظمة دخول الدعم',
+    // Internals wave finish: dedicated success/validation strings
+    // (pages previously reused the closest existing key or stayed
+    // silent on success).
+    groupCreated: 'تم إنشاء المجموعة',
+    studentEnrolled: 'تم تسجيل الطالب في المجموعة',
+    studentRemovedFromGroup: 'تمت إزالة {name} من المجموعة',
+    invalidCapacity: 'أدخل سعة صحيحة (عدد صحيح من 1 فأكثر) أو سيبها فاضية',
+    invalidEmail: 'أدخل بريدًا إلكترونيًا صحيحًا',
+    homeworkTitleRequired: 'اكتب عنوان الواجب',
+    lessonTitleRequired: 'اكتب عنوان الدرس',
+    minutesUnit: 'دقيقة',
+    loginEmailInvalid: 'اكتب بريدك الإلكتروني بصيغة صحيحة (مثال: name@example.com)',
+    memberAdded: 'تمت إضافة العضو',
+    memberRemoved: 'تمت إزالة العضو',
+    roleUpdated: 'تم تحديث الدور',
+    branchUpdated: 'تم تحديث الفرع',
+    ticketCreated: 'تم إنشاء تذكرة الدعم',
+    announcementPublished: 'تم نشر الإعلان',
+    planSaved: 'تم حفظ الخطة',
+    subscriptionSaved: 'تم حفظ الاشتراك',
   },
   en: {
     appName: 'Be Brand',
@@ -2860,6 +2880,26 @@ const STRINGS = {
     supportStatusInactive: 'No active support access for this organization',
     pickOrganizationPlaceholder: 'Pick an organization…',
     supportOrgLabel: 'Support-access organization',
+    // Internals wave finish: dedicated success/validation strings
+    // (pages previously reused the closest existing key or stayed
+    // silent on success).
+    groupCreated: 'Group created',
+    studentEnrolled: 'Student enrolled in the group',
+    studentRemovedFromGroup: '{name} removed from the group',
+    invalidCapacity: 'Enter a valid capacity (a whole number from 1 up) or leave it empty',
+    invalidEmail: 'Enter a valid email address',
+    homeworkTitleRequired: 'Write the homework title',
+    lessonTitleRequired: 'Write the lesson title',
+    minutesUnit: 'min',
+    loginEmailInvalid: 'Write your email in a valid format (e.g. name@example.com)',
+    memberAdded: 'Member added',
+    memberRemoved: 'Member removed',
+    roleUpdated: 'Role updated',
+    branchUpdated: 'Branch updated',
+    ticketCreated: 'Support ticket created',
+    announcementPublished: 'Announcement published',
+    planSaved: 'Plan saved',
+    subscriptionSaved: 'Subscription saved',
   },
 } as const
 
