@@ -44,9 +44,10 @@ class ReportGroupRow(BaseModel):
 
 
 class StudentFinanceSection(BaseModel):
-    total_fees: int
-    total_paid: int
-    total_outstanding: int
+    # None for supervision (status-only, Dec 12 payment privacy).
+    total_fees: int | None
+    total_paid: int | None
+    total_outstanding: int | None
     fees: list[FeeOut]
 
 
@@ -132,7 +133,7 @@ class WeeklyTrendWeekOut(BaseModel):
     week_end: date
     attendance_rate_pct: float | None
     sessions: int
-    collected_piasters: int
+    collected_piasters: int | None  # None for supervision
 
 
 class WeeklyTopStudentOut(BaseModel):
