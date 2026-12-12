@@ -1,21 +1,20 @@
 /** Phase 23A monthly calendar: sessions, exams, homework due dates,
  * fee due dates in one view (RTL/LTR follows the app language). */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
-import { api, qs } from '../lib/api'
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { PushOptIn, TodayDigestBanner } from '../components/SmartWidgets'
-import { fetchCalendar, type CalendarEvent } from '../lib/phase23a'
-import type { Group, Page } from '../lib/types'
-
-interface Delegation {
-  id: string; group_name: string | null; substitute_name: string | null
-  starts_at: string; ends_at: string; active: boolean
-}
-interface Member { user_id: string; full_name?: string; email?: string; role: string }
+import type { CalendarEvent } from '../lib/phase23a'
+import {
+  useCalendarMonth,
+  useCreateDelegation,
+  useDelegations,
+  useGroups,
+  useOrgMembers,
+} from '../lib/queries'
 
 const TYPE_STYLE: Record<CalendarEvent['type'], string> = {
   session: 'bg-sky-100 text-sky-900',
@@ -31,20 +30,15 @@ export default function Calendar() {
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth() + 1)
-  const [events, setEvents] = useState<CalendarEvent[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    if (!orgId) return
-    setError(null)
-    try {
-      const data = await fetchCalendar(orgId, year, month)
-      setEvents(data.events)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
-  }, [orgId, year, month, t.unknownError])
-  useEffect(() => { void load() }, [load])
+  // I3 slice: cached React Query read — revisiting a month renders
+  // instantly, month switches keep the previous grid (no blank shell).
+  const calendar = useCalendarMonth(orgId, year, month)
+  const events = calendar.data?.events ?? null
+  const error = calendar.isError
+    ? calendar.error instanceof Error
+      ? apiErrorLabel(t, calendar.error.message)
+      : t.unknownError
+    : null
 
   const byDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>()
@@ -82,7 +76,7 @@ export default function Calendar() {
           </span>
         ))}
       </div>
-      {error ? <ErrorBox message={error} onRetry={() => void load()} />
+      {error ? <ErrorBox message={error} onRetry={() => void calendar.refetch()} />
         : events === null ? <Spinner />
         : (
           <div className="grid grid-cols-7 gap-1" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
@@ -130,47 +124,39 @@ export default function Calendar() {
 
 function SubstituteSection({ orgId }: { orgId: string }) {
   const { t, lang } = useLang()
-  const [busy, setBusy] = useState(false)
-  const [delegations, setDelegations] = useState<Delegation[]>([])
-  const [groups, setGroups] = useState<Group[]>([])
-  const [members, setMembers] = useState<Member[]>([])
   const [groupId, setGroupId] = useState('')
   const [subId, setSubId] = useState('')
   const [starts, setStarts] = useState('')
   const [ends, setEnds] = useState('')
-  const load = useCallback(async () => {
-    // Step 5: each list loads on its own — previously one failing
-    // call (delegations) aborted the rest, leaving the group and
-    // substitute dropdowns empty even though groups exist.
-    const [d, g, m] = await Promise.allSettled([
-      api<Delegation[]>(`/smart/delegations${qs({ organization_id: orgId })}`),
-      api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
-      api<Page<Member>>(`/organizations/${orgId}/members${qs({ per_page: 100 })}`),
-    ])
-    if (d.status === 'fulfilled') setDelegations(Array.isArray(d.value) ? d.value : [])
-    if (g.status === 'fulfilled') setGroups(g.value.items ?? [])
-    if (m.status === 'fulfilled')
-      setMembers((m.value.items ?? []).filter((x) => x.role === 'TEACHER' || x.role === 'ASSISTANT'))
-  }, [orgId])
-  useEffect(() => { void load() }, [load])
+  // I3 slice: each list is its own cached query — one failing endpoint
+  // never blanks the others (Step 5 allSettled behaviour, structural).
+  const delegationsQuery = useDelegations(orgId)
+  const groupsQuery = useGroups(orgId, { per_page: 100 })
+  const membersQuery = useOrgMembers(orgId)
+  const createDelegation = useCreateDelegation(orgId)
+  const delegations = delegationsQuery.data ?? []
+  const groups = groupsQuery.data?.items ?? []
+  const members = (membersQuery.data ?? []).filter(
+    (x) => x.role === 'TEACHER' || x.role === 'ASSISTANT',
+  )
+  const busy = createDelegation.isPending
+  const invalidRange = !!starts && !!ends && new Date(ends) <= new Date(starts)
   const create = async () => {
-    if (busy) return
-    if (new Date(ends) <= new Date(starts)) return
-    setBusy(true)
+    if (busy || invalidRange) return
     try {
-      await api(`/smart/delegations${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: {
-          group_id: groupId, substitute_user_id: subId,
-          starts_at: new Date(starts).toISOString(), ends_at: new Date(ends).toISOString(),
-        },
+      await createDelegation.mutateAsync({
+        group_id: groupId,
+        substitute_user_id: subId,
+        starts_at: new Date(starts).toISOString(),
+        ends_at: new Date(ends).toISOString(),
       })
       toast.success(t.substitute)
-      await load()
+      setGroupId('')
+      setSubId('')
+      setStarts('')
+      setEnds('')
     } catch (err) {
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
     }
   }
   return (
@@ -199,16 +185,30 @@ function SubstituteSection({ orgId }: { orgId: string }) {
             <Input type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
           </Field>
         </div>
-        <Button disabled={busy || !groupId || !subId || !starts || !ends || new Date(ends) <= new Date(starts)} onClick={() => void create()}>
+        <Button disabled={busy || !groupId || !subId || !starts || !ends || invalidRange} onClick={() => void create()}>
           {t.substitute}
         </Button>
-        {delegations.length === 0 && <p className="text-sm text-faint">{t.empty}</p>}
-        {delegations.map((d) => (
-          <p key={d.id} className="text-sm">
-            {d.group_name} ← {d.substitute_name} ({d.active ? '●' : '○'})
-            {' '}{formatDateTime(d.starts_at, lang)} → {formatDateTime(d.ends_at, lang)}
-          </p>
-        ))}
+        {delegationsQuery.isError ? (
+          <ErrorBox
+            message={
+              delegationsQuery.error instanceof Error
+                ? apiErrorLabel(t, delegationsQuery.error.message)
+                : t.unknownError
+            }
+            onRetry={() => void delegationsQuery.refetch()}
+          />
+        ) : delegationsQuery.isPending ? (
+          <Spinner />
+        ) : delegations.length === 0 ? (
+          <p className="text-sm text-faint">{t.empty}</p>
+        ) : (
+          delegations.map((d) => (
+            <p key={d.id} className="text-sm">
+              {d.group_name} ← {d.substitute_name} ({d.active ? '●' : '○'})
+              {' '}{formatDateTime(d.starts_at, lang)} → {formatDateTime(d.ends_at, lang)}
+            </p>
+          ))
+        )}
       </div>
     </Card>
   )
