@@ -10,6 +10,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { LanguageProvider } from '../lib/i18n'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   allQuestionsAnswered,
   blankQuestion,
@@ -68,7 +69,15 @@ beforeEach(() => {
 })
 
 function renderWithLang(ui: React.ReactElement) {
-  return render(<LanguageProvider>{ui}</LanguageProvider>)
+  // StudentFileDialog's transfer picker is a React Query hook now.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <LanguageProvider>{ui}</LanguageProvider>
+    </QueryClientProvider>,
+  )
 }
 
 describe('validateMcqQuestions', () => {
