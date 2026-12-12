@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { roleLabel, useLang } from '../lib/i18n'
+import { apiErrorLabel, roleLabel, subscriptionStatusLabel, useLang } from '../lib/i18n'
 import { useBranches, useInvalidateBranches } from '../lib/queries'
 import type { Branch, Member, Organization, Page } from '../lib/types'
 import OrgIdentityForm from '../components/OrgIdentityForm'
@@ -18,6 +18,7 @@ import {
   Select,
   Spinner,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 const ROLES = ['ORGANIZATION_OWNER', 'ADMIN', 'TEACHER', 'ASSISTANT', 'STUDENT', 'PARENT'] as const
 
@@ -30,6 +31,8 @@ export default function Organizations() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'member' | 'branch'; id: string } | null>(null)
 
   // Create-org form (SUPER_ADMIN only).
   const [newName, setNewName] = useState('')
@@ -71,7 +74,7 @@ export default function Organizations() {
       setOrgData(o)
       setMembers(m)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -83,6 +86,8 @@ export default function Organizations() {
 
   const createOrg = async (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
+    setBusy(true)
     setFormError(null)
     try {
       await api<Organization>('/organizations', {
@@ -103,13 +108,16 @@ export default function Organizations() {
       // Phase H4: a Sonner toast replaces the blocking window.alert().
       toast.success(t.orgCreated)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const addMember = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
+    if (busy || !orgId) return
+    setBusy(true)
     setFormError(null)
     try {
       await api(`/organizations/${orgId}/members`, {
@@ -126,7 +134,9 @@ export default function Organizations() {
       setMemberName('')
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -140,26 +150,26 @@ export default function Organizations() {
       })
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const removeMember = async (userId: string) => {
     if (!orgId) return
-    if (!window.confirm(t.removeMemberConfirm)) return
     setFormError(null)
     try {
       await api(`/organizations/${orgId}/members/${userId}`, { method: 'DELETE' })
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   // Phase 17 Step 2: branches.
   const createBranch = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
+    if (busy || !orgId) return
+    setBusy(true)
     setFormError(null)
     try {
       await api<Branch>(`/organizations/${orgId}/branches`, {
@@ -176,7 +186,9 @@ export default function Organizations() {
       void invalidateBranches(orgId)
       toast.success(t.branchCreated)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -190,19 +202,18 @@ export default function Organizations() {
       })
       void invalidateBranches(orgId)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const deactivateBranch = async (branchId: string) => {
     if (!orgId) return
-    if (!window.confirm(t.deactivateBranchConfirm)) return
     setFormError(null)
     try {
       await api(`/organizations/${orgId}/branches/${branchId}`, { method: 'DELETE' })
       void invalidateBranches(orgId)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -211,6 +222,7 @@ export default function Organizations() {
 
   return (
     <div>
+      <ConfirmDialog open={pendingConfirm !== null} onOpenChange={(o) => !o && setPendingConfirm(null)} title={pendingConfirm?.kind === 'member' ? t.removeMemberConfirm : t.deactivateBranchConfirm} destructive busy={busy} onConfirm={async () => { if (pendingConfirm?.kind === 'member') await removeMember(pendingConfirm.id); else if (pendingConfirm) await deactivateBranch(pendingConfirm.id); setPendingConfirm(null) }} />
       <PageHeader title={t.organizations} subtitle={t.orgSubtitle} />
 
       {isSuperAdmin && (
@@ -253,10 +265,10 @@ export default function Organizations() {
               />
             </Field>
             <div className="flex items-end">
-              <Button type="submit">{t.createOrgBtn}</Button>
+              <Button type="submit" disabled={busy}>{t.createOrgBtn}</Button>
             </div>
           </form>
-          {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
+          {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
         </Card>
       )}
 
@@ -272,10 +284,10 @@ export default function Organizations() {
             <h2 className="text-lg font-bold text-text">{orgData.name}</h2>
             <div className="mt-2 grid grid-cols-1 gap-2 text-sm text-muted sm:grid-cols-3">
               <p>
-                Slug: <span className="ltr font-mono" dir="ltr">{orgData.slug}</span>
+                {t.planSlug}: <span className="ltr font-mono" dir="ltr">{orgData.slug}</span>
               </p>
-              <p>{t.phone}: {orgData.phone ?? '—'}</p>
-              <p>{t.subscription}: {orgData.subscription_status}</p>
+              <p>{t.phone}: {orgData.phone ? <bdi dir="ltr">{orgData.phone}</bdi> : '—'}</p>
+              <p>{t.subscription}: {subscriptionStatusLabel(t, orgData.subscription_status)}</p>
               <p className="sm:col-span-3">{t.address}: {orgData.address ?? '—'}</p>
             </div>
           </Card>
@@ -303,7 +315,7 @@ export default function Organizations() {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-sm"
                   >
                     <span className="font-medium text-text">
-                      {b.name}
+                      {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
                       {b.is_default && (
                         <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
                           {t.isDefault}
@@ -317,7 +329,7 @@ export default function Organizations() {
                     </span>
                     <span className="text-muted">
                       {b.address ?? '—'}
-                      {b.phone ? ` · ${b.phone}` : ''}
+                      {b.phone ? <> · <bdi dir="ltr">{b.phone}</bdi></> : ''}
                     </span>
                     {canManageOrg && (
                       <span className="flex gap-2">
@@ -327,7 +339,7 @@ export default function Organizations() {
                           </Button>
                         )}
                         {b.is_active && !b.is_default && (
-                          <Button variant="danger" onClick={() => void deactivateBranch(b.id)}>
+                          <Button variant="danger" onClick={() => setPendingConfirm({ kind: 'branch', id: b.id })}>
                             {t.deactivateBranch}
                           </Button>
                         )}
@@ -363,12 +375,12 @@ export default function Organizations() {
                     />
                   </Field>
                 </div>
-                <Button type="submit" className="mt-3">
+                <Button type="submit" className="mt-3" disabled={busy}>
                   {t.addBranchBtn}
                 </Button>
               </form>
             )}
-            {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
+            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
           </Card>
 
           <Card className="p-5">
@@ -411,7 +423,7 @@ export default function Organizations() {
                           </td>
                           <td className="py-2">
                             {canManageOrg && m.user_id !== user?.id && (
-                              <Button variant="danger" onClick={() => void removeMember(m.user_id)}>
+                              <Button variant="danger" onClick={() => setPendingConfirm({ kind: 'member', id: m.user_id })}>
                                 {t.delete}
                               </Button>
                             )}
@@ -464,12 +476,12 @@ export default function Organizations() {
                     </Select>
                   </Field>
                 </div>
-                <Button type="submit" className="mt-3">
+                <Button type="submit" className="mt-3" disabled={busy}>
                   {t.addMemberBtn}
                 </Button>
               </form>
             )}
-            {formError && <p className="mt-3 text-sm text-danger">{formError}</p>}
+            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
           </Card>
         </>
       )}
