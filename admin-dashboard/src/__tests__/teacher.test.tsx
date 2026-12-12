@@ -372,7 +372,20 @@ describe('attendance deep link', () => {
     // Login lands on the teacher home; follow its quick "record attendance"
     // link for the pending group (href /attendance?group_id=g2).
     await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 })
-    await user.click(screen.getByRole('link', { name: /تسجيل الحضور/ }))
+    // The skeleton header carries the same title; wait for the real
+    // quick-action link (with the group deep link) before clicking.
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('link', { name: /تسجيل الحضور/ })
+          .some((a) => a.getAttribute('href')?.includes('group_id=g2')),
+      ).toBe(true),
+    )
+    await user.click(
+      screen
+        .getAllByRole('link', { name: /تسجيل الحضور/ })
+        .find((a) => a.getAttribute('href')?.includes('group_id=g2')) as HTMLElement,
+    )
     // The record form opens with group g2 selected and its students listed.
     await waitFor(() => {
       expect(screen.getByDisplayValue('مجموعة ب · تانية إعدادي')).toBeInTheDocument()
