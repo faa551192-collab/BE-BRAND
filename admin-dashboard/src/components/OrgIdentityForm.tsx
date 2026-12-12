@@ -7,10 +7,10 @@
  * The super admin sees and edits any org's identity from here,
  * including marking the brand org and hiding a public page.
  *
- * HONEST NOTE shown next to the upload: an uploaded logo file
- * lives on ephemeral disk and disappears on redeploy — the hosted
- * link (logo_url) is the durable option. The upload response
- * carries ephemeral: true; the UI never promises otherwise.
+ * Uploaded logo/signature files are stored durably and survive
+ * redeploys (the upload response carries ephemeral: false); a
+ * hosted link (logo_url) is the alternative when the image lives
+ * outside the platform.
  */
 import { useState, type FormEvent } from 'react'
 import { Lightbulb } from 'lucide-react'
