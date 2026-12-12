@@ -517,6 +517,9 @@ def test_cookie_secure_defaults_on_in_production():
 # cookie; the Paymob webhook is authorized by its HMAC signature.
 CSRF_EXEMPT = {
     ("POST", "/api/v1/auth/login"),
+    # Gap-audit 2FA: authorized by the signed challenge token in the
+    # body (not an ambient cookie), same class as password-reset.
+    ("POST", "/api/v1/auth/login/totp"),
     ("POST", "/api/v1/auth/password-reset/request"),
     ("POST", "/api/v1/auth/password-reset/confirm"),
     ("POST", "/api/v1/invites/{token}/redeem"),
