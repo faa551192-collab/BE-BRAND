@@ -36,8 +36,14 @@ interface AuthState {
   assistantJob: string | null
   /** True when the user can see org management (owner/admin of selected org). */
   canManageOrg: boolean
-  /** True when the user can see finance (owner/admin only, RBAC rule 4). */
+  /** Finance page access: owner/admin/assistant supervision.
+   *  Dec 12 payment privacy — supervision sees WHO paid (status),
+   *  never amounts; the backend nulls every amount for them. */
   canSeeFinance: boolean
+  /** True only for the org owner (full amounts/totals/income). */
+  isOwner: boolean
+  /** True when amounts may render (owner, or student/parent own). */
+  canSeeAmounts: boolean
   /** True when the user can manage students/groups (owner/admin/teacher). */
   canManageStudents: boolean
   /** True when the signed-in role is TEACHER or ASSISTANT (the teacher workspace). */
@@ -152,7 +158,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role,
       assistantJob: org?.membership.assistant_job ?? null,
       canManageOrg: role === 'ORGANIZATION_OWNER' || role === 'ADMIN',
-      canSeeFinance: role === 'ORGANIZATION_OWNER' || role === 'ADMIN',
+      canSeeFinance:
+        role === 'ORGANIZATION_OWNER' || role === 'ADMIN' || role === 'ASSISTANT',
+      isOwner: role === 'ORGANIZATION_OWNER',
+      canSeeAmounts:
+        role === 'ORGANIZATION_OWNER' || role === 'STUDENT' || role === 'PARENT',
       canManageStudents:
         role === 'ORGANIZATION_OWNER' || role === 'ADMIN' || role === 'TEACHER',
       isTeacher: role === 'TEACHER' || role === 'ASSISTANT',
