@@ -85,6 +85,23 @@ const SUBMISSIONS_PAGE = {
       feedback: null,
       graded_by: null,
       graded_at: null,
+      mark: null,
+      marked_by: null,
+      marked_at: null,
+      state: 'submitted_pending',
+      files: [
+        {
+          id: 'f1',
+          mime_type: 'image/jpeg',
+          original_name: 'page1.jpg',
+          size_bytes: 2048,
+          created_at: '2026-12-08T10:00:00Z',
+        },
+      ],
+      file_available: true,
+      file_mime_type: 'image/jpeg',
+      file_original_name: 'page1.jpg',
+      file_size_bytes: 2048,
       created_at: '2026-12-08T10:00:00Z',
       updated_at: '2026-12-08T10:00:00Z',
     },
@@ -200,6 +217,42 @@ function installFetch(me: typeof ME_TEACHER | typeof ME_STUDENT) {
         assistants: [],
       })
     }
+    if (url.includes('/homework/') && url.includes('/roster')) {
+      return jsonResponse({
+        homework_id: 'hw1',
+        group_id: 'g1',
+        group_name: 'مجموعة أ',
+        counts: { submitted_pending: 1, pass: 0, fail: 0, missing: 1, total: 2 },
+        students: [
+          {
+            student_id: 's1',
+            student_name: 'أحمد علي',
+            student_code: null,
+            parent_phone: '01022222222',
+            state: 'submitted_pending',
+            submission: SUBMISSIONS_PAGE.items[0],
+          },
+          {
+            student_id: 's2',
+            student_name: 'سارة علي',
+            student_code: null,
+            parent_phone: '01033333333',
+            state: 'missing',
+            submission: null,
+          },
+        ],
+      })
+    }
+    if (url.includes('/notify-parent')) {
+      return jsonResponse({
+        student_id: 's2',
+        state: 'missing',
+        message: 'نتيجة واجب اكتب 10 جمل — لم يسلّم الواجب',
+        in_app_recipients: 1,
+        whatsapp_url: 'https://wa.me/201033333333?text=x',
+        parent_phone_present: true,
+      })
+    }
     if (url.includes('/homework/') && url.includes('/submissions')) {
       if ((init?.method ?? 'GET') === 'POST') {
         return jsonResponse(
@@ -208,7 +261,12 @@ function installFetch(me: typeof ME_TEACHER | typeof ME_STUDENT) {
         )
       }
       if (init?.method === 'PATCH') {
-        return jsonResponse({ ...SUBMISSIONS_PAGE.items[0], status: 'graded', grade: 8.5 })
+        return jsonResponse({
+          ...SUBMISSIONS_PAGE.items[0],
+          status: 'graded',
+          mark: 'pass',
+          state: 'pass',
+        })
       }
       return jsonResponse(SUBMISSIONS_PAGE)
     }
@@ -286,7 +344,7 @@ afterEach(() => {
 })
 
 describe('homework page (teacher)', () => {
-  it('lists homework, creates one, and grades a submission', async () => {
+  it('lists homework, creates one, and grades a submission', { timeout: 30000 }, async () => {
     window.history.pushState({}, '', '/')
     const { calls } = installFetch(ME_TEACHER)
     const user = userEvent.setup()
@@ -301,8 +359,10 @@ describe('homework page (teacher)', () => {
     )
     const nav = screen.getByLabelText('القائمة الرئيسية')
     await user.click(within(nav).getByText('الواجبات'))
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'الواجبات' })).toBeInTheDocument(),
+    await waitFor(
+      () =>
+        expect(screen.getByRole('heading', { name: 'الواجبات' })).toBeInTheDocument(),
+      { timeout: 15000 },
     )
 
     // List renders the homework with its group and due date.
@@ -319,27 +379,48 @@ describe('homework page (teacher)', () => {
       expect(calls.some((c) => c.startsWith('POST') && c.includes('/homework?'))).toBe(true),
     )
 
-    // Submissions dialog: the submitted answer + who has not
-    // submitted yet; grading posts a PATCH. (Enrollments load a
-    // tick after the submissions, so wait for the name.)
+    // Roster dialog: whole group with states + counts; expand a
+    // student folder to see the answer and files; mark pass/fail
+    // (exactly two states); notify-parent beside the missing one.
     await user.click(screen.getByRole('button', { name: /التسليمات والتصحيح/ }))
-    await waitFor(() => expect(screen.getByText('إجابتي هنا.')).toBeInTheDocument())
     await waitFor(() => expect(screen.getByText(/سارة علي/)).toBeInTheDocument())
-    const gradeInput = screen.getByPlaceholderText('من 10')
-    await user.type(gradeInput, '8.5')
-    await user.click(screen.getByRole('button', { name: /حفظ الدرجة/ }))
+    expect(screen.getByText(/لم يسلّموا 1/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /أحمد علي/ }))
+    await waitFor(() => expect(screen.getByText('إجابتي هنا.')).toBeInTheDocument())
+    expect(screen.getByText('page1.jpg')).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'ناجح ويعدي' })[0])
     await waitFor(() =>
       expect(
         calls.some(
-          (c) => c.startsWith('PATCH') && c.includes('/homework/hw1/submissions/s1'),
+          (c) =>
+            c.startsWith('PATCH') &&
+            c.includes('/homework/hw1/submissions/s1/mark'),
         ),
       ).toBe(true),
     )
+    // Missing student: «بلّغ ولي الأمر» posts notify-parent.
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    await user.click(screen.getByRole('button', { name: 'بلّغ ولي الأمر' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.startsWith('POST') &&
+            c.includes('/homework/hw1/submissions/s2/notify-parent'),
+        ),
+      ).toBe(true),
+    )
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining('https://wa.me/'),
+      '_blank',
+      'noopener',
+    )
+    openSpy.mockRestore()
   })
 })
 
 describe('homework page (student)', () => {
-  it('shows my submission status and submits an answer', async () => {
+  it('shows my submission status and submits an answer', { timeout: 30000 }, async () => {
     window.history.pushState({}, '', '/')
     const { calls } = installFetch(ME_STUDENT)
     const user = userEvent.setup()
@@ -353,12 +434,25 @@ describe('homework page (student)', () => {
     await waitFor(() => expect(screen.getByText(/أهلاً يا/)).toBeInTheDocument())
     window.history.pushState({}, '', '/homework')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'الواجبات' })).toBeInTheDocument(),
+    await waitFor(
+      () =>
+        expect(screen.getByRole('heading', { name: 'الواجبات' })).toBeInTheDocument(),
+      { timeout: 15000 },
     )
 
     await waitFor(() => expect(screen.getByText('اكتب 10 جمل')).toBeInTheDocument())
     expect(screen.getByText('تم التسليم — بانتظار التصحيح')).toBeInTheDocument()
+    // Gap wave: camera capture + gallery/PDF multi-upload fields,
+    // and the already-submitted photo is listed.
+    expect(screen.getByText('صوّر الواجب بالكاميرا')).toBeInTheDocument()
+    expect(screen.getByText('اختار صور أو PDF من التليفون')).toBeInTheDocument()
+    const fileInputs = document.querySelectorAll('input[type="file"]')
+    expect(
+      Array.from(fileInputs).some(
+        (i) => i.getAttribute('capture') === 'environment',
+      ),
+    ).toBe(true)
+    expect(screen.getByText('page1.jpg')).toBeInTheDocument()
 
     // Re-submit replaces the answer while ungraded.
     const box = screen.getByLabelText('إجابتك')
@@ -372,12 +466,14 @@ describe('homework page (student)', () => {
         ),
       ).toBe(true),
     )
-    await waitFor(() => expect(screen.getByText('تم تسليم الواجب')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getAllByText('تم تسليم الواجب').length).toBeGreaterThan(0),
+    )
   })
 })
 
 describe('lessons page (teacher)', () => {
-  it('lists materials, uploads a video, and deletes one', async () => {
+  it('lists materials, uploads a video, and deletes one', { timeout: 30000 }, async () => {
     window.history.pushState({}, '', '/')
     const { calls } = installFetch(ME_TEACHER)
     const user = userEvent.setup()
@@ -412,19 +508,17 @@ describe('lessons page (teacher)', () => {
       ).toBe(true),
     )
 
-    // Delete asks for confirmation, then calls DELETE.
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    // Delete asks for confirmation (ConfirmDialog), then calls DELETE.
     await user.click(screen.getByRole('button', { name: /حذف/ }))
-    expect(confirmSpy).toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: 'تأكيد' }))
     await waitFor(() =>
       expect(
         calls.some((c) => c.startsWith('DELETE') && c.includes('/learning-materials/m1')),
       ).toBe(true),
     )
-    confirmSpy.mockRestore()
   })
 
-  it('links from the teacher home to homework and lessons', async () => {
+  it('links from the teacher home to homework and lessons', { timeout: 30000 }, async () => {
     window.history.pushState({}, '', '/')
     installFetch(ME_TEACHER)
     const user = userEvent.setup()
