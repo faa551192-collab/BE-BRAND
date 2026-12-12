@@ -166,8 +166,9 @@ async def test_list_students_fee_status_hidden_from_teacher(client, session):
     )
     assert response.status_code == 200, response.text
     row = [s for s in response.json()["items"] if s["id"] == ctx["s1"]["id"]][0]
-    # Phase 13: teachers see no financial data at all.
-    assert row["fee_status"] is None
+    # Dec 12 payment privacy: teacher supervision sees fee STATUS,
+    # never amounts.
+    assert row["fee_status"] == "unpaid"
     assert row["fee_total_piasters"] is None
     assert row["fee_remaining_piasters"] is None
 
@@ -675,8 +676,11 @@ async def test_group_summary_teacher_no_money_cross_org(client, session):
         headers=auth_headers(setup["tokens"]["TEACHER"]),
     )
     assert response.status_code == 200, response.text
-    # The teacher sees attendance/grades but no money (Phase 13).
-    assert response.json()["money"] is None
+    # Dec 12: teacher sees per-student status + counts, amounts null.
+    money = response.json()["money"]
+    assert money["expected_piasters"] is None
+    assert money["collected_piasters"] is None
+    assert all(s["remaining"] is None for s in money["students"])
     assert response.json()["student_count"] == 2
     response = await client.get(
         f"/api/v1/groups/{ctx['group_a']['id']}/summary"
