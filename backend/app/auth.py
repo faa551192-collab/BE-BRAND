@@ -394,6 +394,115 @@ async def revoke_all_sessions(session: AsyncSession, *, user_id: uuid.UUID) -> N
     await session.commit()
 
 
+# --- change password (gap-audit fix) -------------------------------------
+
+async def change_password(
+    session: AsyncSession,
+    *,
+    user: User,
+    current_password: str,
+    new_password: str,
+    current_refresh_token: str | None = None,
+) -> int:
+    """Change the caller's own password. Verifies the current
+    password (Argon2id), enforces the password policy, rejects
+    reusing the current password, revokes every OTHER refresh
+    token (other devices must log in again), and audit-logs.
+    Returns how many other sessions were revoked.
+
+    The current session survives only when the caller presents its
+    refresh token (cookie or body); without one, ALL refresh tokens
+    are revoked and the caller logs in again — the safe default.
+    Already-issued access tokens stay valid until their short
+    (15-minute) expiry; that is the stateless-JWT trade-off,
+    unchanged from password reset."""
+    if not verify_password(current_password, user.password_hash):
+        raise ApiError(401, "unauthorized", "Current password is incorrect.")
+    error = validate_password(new_password)
+    if error is not None:
+        raise ApiError(422, "validation_error", error)
+    if verify_password(new_password, user.password_hash):
+        raise ApiError(
+            422, "validation_error",
+            "New password must differ from the current password.",
+        )
+    keep_hash = (
+        hash_token(current_refresh_token)
+        if current_refresh_token else None
+    )
+    rows = (
+        await session.execute(
+            select(RefreshToken).where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    revoked = 0
+    for row in rows:
+        if keep_hash is not None and row.token_hash == keep_hash:
+            continue
+        row.revoked_at = now
+        revoked += 1
+    user.password_hash = hash_password(new_password)
+    await log_audit(
+        session,
+        action="auth.password_changed",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={"other_sessions_revoked": revoked},
+    )
+    await session.commit()
+    return revoked
+
+
+# --- TOTP login challenge (gap-audit fix) ----------------------------------
+# After a correct password for a 2FA-enabled account, login returns
+# a short-lived signed challenge instead of session cookies. The
+# challenge proves "password step done for this user" and nothing
+# else: type claim differs from access tokens, so it can never be
+# used as a bearer token (decode_access_token checks the type).
+
+TOTP_CHALLENGE_TYPE = "totp_challenge"
+TOTP_CHALLENGE_TTL_SECONDS = 300
+
+
+def create_totp_challenge(*, user_id: uuid.UUID) -> str:
+    import jwt as _jwt
+
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "type": TOTP_CHALLENGE_TYPE,
+        "jti": secrets.token_hex(16),
+        "iat": now,
+        "exp": now + timedelta(seconds=TOTP_CHALLENGE_TTL_SECONDS),
+    }
+    return _jwt.encode(payload, settings.jwt_secret_key, algorithm="HS256")
+
+
+def decode_totp_challenge(token: str) -> uuid.UUID | None:
+    import jwt as _jwt
+
+    try:
+        payload = _jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=["HS256"],
+            options={"require": ["exp", "iat", "sub"]},
+        )
+    except _jwt.PyJWTError:
+        return None
+    if payload.get("type") != TOTP_CHALLENGE_TYPE:
+        return None
+    try:
+        return uuid.UUID(str(payload["sub"]))
+    except (ValueError, TypeError):
+        return None
+
+
 # --- password reset (SEC-AUTH-05, SEC-AUTH-06) ---------------------------
 
 async def request_password_reset(
