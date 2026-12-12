@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff, Lightbulb, LogIn } from 'lucide-react'
 import { landingPathFor, useAuth } from '../lib/auth'
@@ -7,13 +10,8 @@ import { ApiError } from '../lib/api'
 import { loadLastRoute } from '../lib/phase23a' // Phase 23A
 import { whatsappUrl } from '../lib/whatsapp'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
-import {
-  fetchLoginIdentity,
-  logoSrc,
-  orgColors,
-  resolveLoginTheme,
-  type LoginIdentity,
-} from '../lib/whiteLabel'
+import { logoSrc, orgColors, resolveLoginTheme } from '../lib/whiteLabel'
+import { useLoginIdentity } from '../lib/queries-student'
 
 /**
  * Login (Phase 22B, white label) — the page reads the org from the
@@ -39,39 +37,45 @@ export default function Login() {
   // landing page links the first form, shared links the second.
   const { slug: paramSlug } = useParams<{ slug: string }>()
   const orgSlug = paramSlug ?? params.get('org')
-  const [identity, setIdentity] = useState<LoginIdentity | null | undefined>(
-    orgSlug ? undefined : null,
-  )
+  // Identity resolves before a theme renders — never flash the
+  // wrong teacher's identity (undefined = still resolving).
+  const identityQ = useLoginIdentity(orgSlug)
+  const identity = orgSlug
+    ? identityQ.isPending
+      ? undefined
+      : (identityQ.data ?? null)
+    : null
   const [lampOn, setLampOn] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [forgotOpen, setForgotOpen] = useState(false)
 
-  useEffect(() => {
-    if (!orgSlug) return
-    let cancelled = false
-    fetchLoginIdentity(orgSlug)
-      .then((data) => {
-        if (!cancelled) setIdentity(data)
-      })
-      .catch(() => {
-        if (!cancelled) setIdentity(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [orgSlug])
+  const schema = useMemo(
+    () =>
+      z.object({
+        email: z.string().trim().min(1, t.fieldRequired).email(t.loginEmailInvalid),
+        password: z.string().min(1, t.fieldRequired),
+      }),
+    [t],
+  )
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<{ email: string; password: string }>({
+    resolver: zodResolver(schema),
+    defaultValues: { email: '', password: '' },
+  })
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
+  // login() stays in the auth context: it owns the session/refresh
+  // dance, so wrapping it in a mutation would only duplicate state.
+  const submit = handleSubmit(async (values) => {
     if (busy) return
     setError(null)
     setBusy(true)
     try {
-      const me = await login(email.trim(), password)
+      const me = await login(values.email.trim(), values.password)
       // Step 5: restore ONLY this user's last route, and only if
       // their role may open it. The old device-wide restore sent a
       // parent to the owner's /subscription permission error.
@@ -89,18 +93,15 @@ export default function Login() {
     } finally {
       setBusy(false)
     }
-  }
-
+  })
 
   // Step 5: password field with show/hide toggle (dark card + light
   // branded card share it).
   const passwordField = (dark: boolean) => (
-    <Field label={t.password}>
+    <Field label={t.password} error={errors.password?.message}>
       <div className="relative">
         <Input
           type={showPassword ? 'text' : 'password'}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
           autoComplete="current-password"
           required
           dir="ltr"
@@ -109,6 +110,7 @@ export default function Login() {
               ? 'ltr border-white/30 bg-white/10 pe-12 text-left text-white placeholder:text-zinc-400 focus:border-[#e8112d]'
               : 'ltr pe-12 text-left'
           }
+          {...register('password')}
         />
         <button
           type="button"
@@ -194,16 +196,15 @@ export default function Login() {
     <Card className="animate-fade-up relative w-full max-w-md border-white/15 bg-[#141416] p-6 shadow-2xl sm:p-8">
       {header}
       <form onSubmit={submit} className="space-y-5">
-        <Field label={t.email}>
+        <Field label={t.email} error={errors.email?.message}>
           <Input
             type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
             placeholder="name@example.com"
             autoComplete="email"
             required
             dir="ltr"
             className="ltr border-white/30 bg-white/10 text-left text-white placeholder:text-zinc-400 focus:border-[#e8112d]"
+            {...register('email')}
           />
         </Field>
         {passwordField(true)}
@@ -426,16 +427,15 @@ export default function Login() {
               </p>
             </div>
             <form onSubmit={submit} className="space-y-4">
-              <Field label={t.email}>
+              <Field label={t.email} error={errors.email?.message}>
                 <Input
                   type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
                   autoComplete="email"
                   required
                   dir="ltr"
                   className="ltr text-left"
+                  {...register('email')}
                 />
               </Field>
               {passwordField(false)}
