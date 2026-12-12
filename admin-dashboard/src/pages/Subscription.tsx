@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { api } from '../lib/api'
-import { useLang } from '../lib/i18n'
+import { apiErrorLabel, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
+import { formatEgp } from '../lib/types'
 import { formatDate } from '../lib/format'
 import type { OrgPricing, Subscription, UsageEntry } from '../lib/types'
 import {
@@ -16,18 +17,10 @@ import {
   Stat,
 } from '../components/ui'
 
-const STATUS_LABEL: Record<string, string> = {
-  trial: 'statusTrial',
-  active: 'statusActive',
-  past_due: 'statusPastDue',
-  suspended: 'statusSuspended',
-  cancelled: 'statusCancelled',
-}
-
 // Usage dimensions reuse the nav keys (students/groups/teachers/
 // lessons) so they follow the language toggle; an unknown dimension
 // falls back to its raw key.
-const USAGE_LABELS: Record<string, string> = {
+const USAGE_LABELS: Record<string, TranslationKey> = {
   students: 'students',
   groups: 'groups',
   teachers: 'totalTeachers',
@@ -93,7 +86,7 @@ export default function Subscription() {
         const data = await api<Subscription>(`/organizations/${orgId}/subscription`)
         if (!cancelled) setSub(data)
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : t.unknownError)
+        if (!cancelled) setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -124,7 +117,7 @@ export default function Subscription() {
   }, [orgId])
 
   async function savePricing() {
-    if (!orgId || !pricing) return
+    if (!orgId || !pricing || saving) return
     setSaving(true)
     setSaved(false)
     setPricingError(null)
@@ -168,7 +161,7 @@ export default function Subscription() {
       )
       setSaved(true)
     } catch (err) {
-      setPricingError(err instanceof Error ? err.message : t.unknownError)
+      setPricingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setSaving(false)
     }
@@ -181,18 +174,8 @@ export default function Subscription() {
   if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
   if (!sub) return <EmptyState />
 
-  const statusKey = STATUS_LABEL[sub.effective_status] ?? 'statusTrial'
-  const statusLabel = t[statusKey] ?? sub.effective_status
-  // Phase 17 Step 1: a grade plan shows its grade (e.g. أولى إعدادي)
-  // under the plan name; an org-wide plan shows its slug as before.
-  const planGrade =
-    sub.plan_grade_level === 'prep1'
-      ? t.gradePrep1
-      : sub.plan_grade_level === 'prep2'
-        ? t.gradePrep2
-        : sub.plan_grade_level === 'prep3'
-          ? t.gradePrep3
-          : undefined
+  const statusLabel = subscriptionStatusLabel(t, sub.effective_status)
+  const planGrade = sub.plan_grade_level ? gradeLabel(t, sub.plan_grade_level) : undefined
 
   return (
     <div>
@@ -210,7 +193,7 @@ export default function Subscription() {
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label={t.currentPlan} value={sub.plan_name} sub={planGrade} />
+        <Stat label={t.currentPlan} value={planNameLabel(t, sub.plan_name)} sub={planGrade} />
         <Stat label={t.orgStatus} value={statusLabel} />
         <Stat
           label={t.trialDaysLeft}
@@ -220,11 +203,7 @@ export default function Subscription() {
         <Stat
           label={t.provider}
           value={
-            sub.provider === 'manual'
-              ? t.providerManual
-              : sub.provider === 'paymob'
-                ? t.providerPaymob
-                : sub.provider
+            sub.provider === 'paymob' ? t.providerPaymob : paymentMethodLabel(t, sub.provider)
           }
         />
       </div>
@@ -232,6 +211,7 @@ export default function Subscription() {
       <Card className="mt-6 p-5">
         <h2 className="mb-4 font-bold text-text">{t.usage}</h2>
         <div className="space-y-4">
+          {Object.keys(sub.usage).length === 0 && <EmptyState message={t.empty} />}
           {Object.entries(sub.usage).map(([dimension, entry]) => (
             <UsageBar
               key={dimension}
@@ -250,14 +230,13 @@ export default function Subscription() {
             {(['prep1', 'prep2', 'prep3'] as const).map((grade) => {
               const price = pricing.prices[grade]
               if (!price) return null
-              const gradeLabel =
-                grade === 'prep1' ? t.gradePrep1 : grade === 'prep2' ? t.gradePrep2 : t.gradePrep3
+              const gradeText = gradeLabel(t, grade)
               const isCustom = price.source === 'org_override'
               return (
                 <div key={grade} className="flex flex-wrap items-end gap-3">
                   <div className="min-w-32 flex-1">
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="font-medium text-text">{gradeLabel}</span>
+                      <span className="font-medium text-text">{gradeText}</span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
                           isCustom
@@ -269,14 +248,12 @@ export default function Subscription() {
                       </span>
                     </div>
                     <div className="mt-0.5 text-sm text-muted">
-                      <span className="ltr" dir="ltr">
-                        {price.effective_piasters / 100} {currency}
-                      </span>{' '}
+                      <bdi>{formatEgp(price.effective_piasters, lang)}</bdi>{' '}
                       {t.pricingPerMonth}
                     </div>
                   </div>
                   <div className="w-36">
-                    <Field label={`${gradeLabel} (${currency})`}>
+                    <Field label={`${gradeText} (${currency})`}>
                       <Input
                         type="number"
                         min="1"
@@ -284,7 +261,7 @@ export default function Subscription() {
                         inputMode="decimal"
                         dir="ltr"
                         className="ltr text-start"
-                        aria-label={`${gradeLabel} (${currency})`}
+                        aria-label={`${gradeText} (${currency})`}
                         placeholder={String(price.effective_piasters / 100)}
                         value={draft[grade] ?? ''}
                         onChange={(e) =>
@@ -298,7 +275,7 @@ export default function Subscription() {
             })}
           </div>
           {pricingError && <ErrorBox message={pricingError} />}
-          {saved && <p className="mt-3 text-sm font-medium text-accent">{t.pricingSaved}</p>}
+          {saved && <p role="status" className="mt-3 text-sm font-semibold text-success-soft-text">{t.pricingSaved}</p>}
           <Button className="mt-4" onClick={savePricing} disabled={saving}>
             {t.savePricing}
           </Button>
