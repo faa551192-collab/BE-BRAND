@@ -1,14 +1,22 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, feeStatusLabel, fmt, roleLabel, useLang, gradeLabel } from '../lib/i18n'
-import { useDashboard } from '../lib/queries'
-import { formatEgp } from '../lib/types'
-import { formatDate } from '../lib/format'
+import {
+  useAttentionItems,
+  useDashboardArrears,
+  useDashboardFees,
+  useDashboardStudents,
+  useDashboardSubscription,
+  useTeacherHub,
+  useWeeklyTrend,
+} from '../lib/queries'
+import { formatDate, formatMoney } from '../lib/format'
 import {
   Card,
   EmptyState,
   ErrorBox,
   PageHeader,
+  PercentText,
   Skeleton,
   SkeletonRows,
   Stat,
@@ -30,15 +38,24 @@ export default function Dashboard() {
   const orgId = org?.organizationId
   // Phase H1: one cached query for the parallel calls — a revisit
   // within 30s renders instantly from cache, no spinner, no refetch.
-  const { data, isPending, isError, error, refetch } = useDashboard(orgId)
-  const students = data?.students ?? null
-  const arrears = data?.arrears ?? null
-  const fees = data?.fees ?? null
-  const subscription = data?.subscription ?? null
-  const hub = data?.hub ?? null
-  const weeklyTrend = data?.weeklyTrend ?? null
-  const attention = data?.attention ?? null
+  // Per-resource hooks: each section loads/fails on its own —
+  // one broken endpoint never blanks the whole dashboard.
+  const studentsQ = useDashboardStudents(orgId)
+  const arrearsQ = useDashboardArrears(orgId)
+  const feesQ = useDashboardFees(orgId)
+  const subscriptionQ = useDashboardSubscription(orgId)
+  const hubQ = useTeacherHub(orgId)
+  const trendQ = useWeeklyTrend(orgId)
+  const attentionQ = useAttentionItems(orgId)
+  const students = studentsQ.data ?? null
+  const arrears = arrearsQ.data ?? null
+  const fees = feesQ.data ?? null
+  const subscription = subscriptionQ.data ?? null
+  const hub = hubQ.data ?? null
+  const weeklyTrend = trendQ.data ?? null
+  const attention = attentionQ.data ?? null
   const business = hub?.business ?? null
+  const isPending = studentsQ.isPending
 
   if (!orgId) {
     return (
@@ -64,13 +81,6 @@ export default function Dashboard() {
         </div>
       </div>
     )
-  if (isError)
-    return (
-      <ErrorBox
-        message={error instanceof Error ? apiErrorLabel(t, error.message) : t.unknownError}
-        onRetry={() => void refetch()}
-      />
-    )
 
   const maxIncome = Math.max(
     0,
@@ -86,7 +96,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'past_due' && (
         <Link
           to="/subscription"
-          className="mb-4 block rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
+          className="mb-4 flex min-h-12 items-center rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
         >
           {t.pastDueBanner}
         </Link>
@@ -94,7 +104,7 @@ export default function Dashboard() {
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
         <Link
           to="/subscription"
-          className="mb-4 block rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
+          className="mb-4 flex min-h-12 items-center rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
         >
           {t.suspendedBanner}
         </Link>
@@ -102,7 +112,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'trial' && subscription.trial_days_left !== null && subscription.trial_days_left <= 3 && (
         <Link
           to="/subscription"
-          className="mb-4 block rounded-2xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
+          className="mb-4 flex min-h-12 items-center rounded-2xl border border-accent/30 bg-accent-soft p-4 text-sm font-medium text-accent-strong hover:bg-accent-soft"
         >
           {fmt(t.trialEndsSoon, { days: subscription.trial_days_left, dayUnit: subscription.trial_days_left === 1 ? t.dayOne : t.dayOther })}
         </Link>
@@ -117,7 +127,7 @@ export default function Dashboard() {
         />
         <Stat
           label={t.arrearsTab}
-          value={arrears ? (arrears.total_outstanding != null ? formatEgp(arrears.total_outstanding, lang) : String(arrears.total)) : '—'}
+          value={arrears ? (arrears.total_outstanding != null ? formatMoney(arrears.total_outstanding, lang) : String(arrears.total)) : '—'}
           sub={arrears ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total }) : t.notAvailableForRole}
         />
         <Stat label={t.yourRoleInOrg} value={org ? roleLabel(t, org.role) : '—'} />
@@ -137,19 +147,19 @@ export default function Dashboard() {
             <div>
               <p className="text-sm text-muted">{t.expectedMoney}</p>
               <p className="text-2xl font-bold text-text text-start">
-                <bdi>{formatEgp(business.expected_piasters, lang)}</bdi>
+                <bdi>{formatMoney(business.expected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
               <p className="text-2xl font-bold text-emerald-700 text-start">
-                <bdi>{formatEgp(business.collected_piasters, lang)}</bdi>
+                <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
               <p className="text-2xl font-bold text-rose-700 text-start">
-                <bdi>{formatEgp(business.remaining_piasters, lang)}</bdi>
+                <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
           </div>
@@ -195,7 +205,7 @@ export default function Dashboard() {
             </div>
             {hub.today_sessions.length > 0 ? (
               <ul className="divide-y divide-border">
-                {hub.today_sessions.map((s) => (
+                {hub.today_sessions.map((s, idx) => (
                   <li key={`${s.group_id}-${s.start_time ?? 'unscheduled'}`} className="flex items-center justify-between gap-2 py-2 text-sm">
                     <span className="font-medium text-text">
                       {s.start_time && (
@@ -205,6 +215,12 @@ export default function Dashboard() {
                         </span>
                       )}
                       {s.name} · {gradeLabel(t, s.grade_level)}
+                      {!s.recorded &&
+                        hub.today_sessions.findIndex((x) => !x.recorded) === idx && (
+                          <span className="ms-2 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-strong">
+                            {t.nextSessionTitle}
+                          </span>
+                        )}
                     </span>
                     <span className={s.recorded ? 'text-emerald-700' : 'text-amber-700'}>
                       {s.recorded ? t.recordedToday : t.notRecordedYet}
@@ -234,7 +250,7 @@ export default function Dashboard() {
                     <span className="font-medium text-text">{a.full_name ?? '—'}</span>
                     <span className="text-muted">
                       {t.latePayersTitle}
-                      {a.balance_piasters !== undefined ? <> · <bdi>{formatEgp(a.balance_piasters, lang)}</bdi></> : ''}
+                      {a.balance_piasters !== undefined ? <> · <bdi>{formatMoney(a.balance_piasters, lang)}</bdi></> : ''}
                     </span>
                   </li>
                 ))}
@@ -299,8 +315,8 @@ export default function Dashboard() {
                         style={{ width: `${w.attendance_rate_pct ?? 0}%` }}
                       />
                     </div>
-                    <span className="w-10 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
-                      {w.attendance_rate_pct === null ? '—' : `${w.attendance_rate_pct}%`}
+                    <span className="w-10 shrink-0 text-end text-xs font-bold text-text">
+                      <PercentText rate={w.attendance_rate_pct === null ? null : w.attendance_rate_pct / 100} />
                     </span>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
@@ -312,7 +328,7 @@ export default function Dashboard() {
                       />
                     </div>
                     <span className="w-16 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
-                      {formatEgp(w.collected_piasters, lang)}
+                      {formatMoney(w.collected_piasters, lang)}
                     </span>
                   </div>
                 </div>
@@ -421,7 +437,12 @@ export default function Dashboard() {
               {t.viewAll}
             </Link>
           </div>
-          {students && students.items.length > 0 ? (
+          {studentsQ.isError ? (
+            <ErrorBox
+              message={studentsQ.error instanceof Error ? apiErrorLabel(t, studentsQ.error.message) : t.unknownError}
+              onRetry={() => void studentsQ.refetch()}
+            />
+          ) : students && students.items.length > 0 ? (
             <ul className="divide-y divide-border">
               {students.items.map((s) => (
                 <li key={s.id} className="flex items-center justify-between py-2 text-sm">
@@ -455,7 +476,7 @@ export default function Dashboard() {
                 <li key={f.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="font-medium text-text">{f.student_name ?? '—'}</span>
                   <span className="text-muted">
-                    <bdi>{formatEgp(f.amount, lang)}</bdi> · {feeStatusLabel(t, f.status)}
+                    <bdi>{formatMoney(f.amount, lang)}</bdi> · {feeStatusLabel(t, f.status)}
                   </span>
                 </li>
               ))}
