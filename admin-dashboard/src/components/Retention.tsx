@@ -9,11 +9,14 @@
  *   close action for staff. Closed/archived months accept no
  *   submissions or edits (enforced server-side).
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Archive, Lock, LockOpen } from 'lucide-react'
-import { api, qs } from '../lib/api'
+import {
+  useCloseHomeworkMonth,
+  useDeleteGroup,
+  useHomeworkMonths,
+} from '../lib/queries-components'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
-import type { HomeworkMonth } from '../lib/types'
 import { Button, Input } from './ui'
 import { ConfirmDialog } from './ConfirmDialog'
 import { toast } from 'sonner'
@@ -34,6 +37,7 @@ export function GroupDeleteDialog({
   onDeleted: () => void | Promise<void>
 }) {
   const { t } = useLang()
+  const deleteGroupM = useDeleteGroup(orgId)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -52,9 +56,9 @@ export function GroupDeleteDialog({
       onConfirm={async () => {
         setBusy(true)
         try {
-          await api(`/groups/${groupId}${qs({ organization_id: orgId })}`, {
-            method: 'DELETE',
-            body: { confirm_name: typed.trim() },
+          await deleteGroupM.mutateAsync({
+            groupId,
+            confirmName: typed.trim(),
           })
           onOpenChange(false)
           await onDeleted()
@@ -103,24 +107,12 @@ export function HomeworkMonthBar({
   canClose: boolean
 }) {
   const { t } = useLang()
-  const [months, setMonths] = useState<HomeworkMonth[]>([])
+  // A failed months load hides the bar (empty list), as before.
+  const monthsQ = useHomeworkMonths(orgId, groupId)
+  const months = monthsQ.isError ? [] : (monthsQ.data ?? [])
+  const closeMonthM = useCloseHomeworkMonth(orgId)
   const [confirmClose, setConfirmClose] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      const rows = await api<HomeworkMonth[]>(
-        `/homework/months${qs({ organization_id: orgId, group_id: groupId })}`,
-      )
-      setMonths(rows)
-    } catch {
-      setMonths([])
-    }
-  }, [orgId, groupId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   if (months.length === 0) return null
   const stateLabel = {
@@ -188,12 +180,8 @@ export function HomeworkMonthBar({
           if (!confirmClose) return
           setBusy(true)
           try {
-            await api(`/homework/months/close${qs({ organization_id: orgId })}`, {
-              method: 'POST',
-              body: { group_id: groupId, month: confirmClose },
-            })
+            await closeMonthM.mutateAsync({ groupId, month: confirmClose })
             setConfirmClose(null)
-            await load()
           } catch (err) {
             toast.error(
               err instanceof Error
