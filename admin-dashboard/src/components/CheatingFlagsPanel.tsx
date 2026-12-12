@@ -4,10 +4,9 @@
  * answer patterns, same device. Marks are never changed and nobody
  * is auto-punished; the panel says so in plain words.
  */
-import { useState } from 'react'
 import { toast } from 'sonner'
-import { fmt, useLang } from '../lib/i18n'
-import { getCheatingFlags, type CheatingFlags } from '../lib/phase23b'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
+import { useCheatingFlags } from '../lib/queries-finance'
 import { Button, Spinner } from './ui'
 
 export default function CheatingFlagsPanel({
@@ -18,17 +17,17 @@ export default function CheatingFlagsPanel({
   examId: string
 }) {
   const { t } = useLang()
-  const [flags, setFlags] = useState<CheatingFlags | null>(null)
-  const [loading, setLoading] = useState(false)
+  const flagsM = useCheatingFlags(orgId, examId)
+  const flags = flagsM.data ?? null
+  const loading = flagsM.isPending
 
   const load = async () => {
-    setLoading(true)
     try {
-      setFlags(await getCheatingFlags(orgId, examId))
+      await flagsM.mutateAsync()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
-    } finally {
-      setLoading(false)
+      toast.error(
+        err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+      )
     }
   }
 
@@ -49,7 +48,7 @@ export default function CheatingFlagsPanel({
           <ul className="mt-3 space-y-2">
             {flags.flagged.map((row) => (
               <li key={row.student_id} className="rounded-xl bg-surface-muted/50 p-3">
-                <p className="font-medium text-text">{row.student_name ?? row.student_id}</p>
+                <p className="font-medium text-text">{row.student_name ?? '—'}</p>
                 <ul className="mt-1 list-inside list-disc text-sm text-muted">
                   {row.flags.map((flag, i) => (
                     <li key={i}>
