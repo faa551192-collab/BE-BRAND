@@ -30,6 +30,7 @@ import { roleLabel, useLang } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
 import CommandPalette from './CommandPalette'
 import { SupportButton } from './SmartWidgets' // Phase 23A
+import { AnnouncementsBanner } from './GapQuickWins'
 import { pendingAttendance, replayAttendanceQueue } from '../lib/offlineQueue'
 import { saveLastRoute } from '../lib/phase23a'
 import { toast } from 'sonner'
@@ -45,42 +46,52 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { api, qs } from '../lib/api'
+import { cn } from '../lib/utils'
 import type { NotificationItem, Organization, Page } from '../lib/types'
 import { useCallback, useEffect } from 'react'
 
 const NAV = [
-  { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+  { to: '/', group: 'daily' as const, labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
   // Phase 18: the Teacher Hub. Teachers/assistants already land on it
   // at /, so this item is only for owners/admins (requiresManageOrg)
   // — otherwise the owner-teacher (Mostafa) could never reach his own
   // hub, business overview, or assistants section.
-  { to: '/teacher', labelKey: 'teacherHome' as const, icon: School, requiresManageOrg: true },
-  { to: '/platform', labelKey: 'platform' as const, icon: Crown, requiresSuperAdmin: true },
-  { to: '/subscription', labelKey: 'mySubscription' as const, icon: CreditCard, requiresManageOrg: true },
-  { to: '/organizations', labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
-  { to: '/students', labelKey: 'students' as const, icon: Users },
-  { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
-  { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
-  { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+  { to: '/teacher', group: 'daily' as const, labelKey: 'teacherHome' as const, icon: School, requiresManageOrg: true },
+  { to: '/platform', group: 'settings' as const, labelKey: 'platform' as const, icon: Crown, requiresSuperAdmin: true },
+  { to: '/subscription', group: 'settings' as const, labelKey: 'mySubscription' as const, icon: CreditCard, requiresManageOrg: true },
+  { to: '/organizations', group: 'settings' as const, labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
+  { to: '/students', group: 'studentsMoney' as const, labelKey: 'students' as const, icon: Users },
+  { to: '/groups', group: 'studentsMoney' as const, labelKey: 'groups' as const, icon: BookOpen },
+  { to: '/attendance', group: 'daily' as const, labelKey: 'attendance' as const, icon: CalendarCheck },
+  { to: '/exams', group: 'content' as const, labelKey: 'exams' as const, icon: GraduationCap },
   // Phase 21C: revision studio — AI drafts, speaking tasks,
   // leaderboard settings. Students/parents never see it (sidebar
   // filter below); their revision quizzes live on their home page.
-  { to: '/revision', labelKey: 'revisionStudio' as const, icon: Sparkles },
+  { to: '/revision', group: 'content' as const, labelKey: 'revisionStudio' as const, icon: Sparkles },
   // Phase 17 Step 7 (D-06): homework + lesson uploads. Students and
   // parents never see these items (sidebar filter below) — their
   // homework lives on their home pages.
-  { to: '/homework', labelKey: 'homework' as const, icon: NotebookPen },
-  { to: '/lessons', labelKey: 'lessons' as const, icon: Video },
-  { to: '/finance', labelKey: 'finance' as const, icon: Wallet },
-  { to: '/reports', labelKey: 'reports' as const, icon: FileText },
-  { to: '/calendar', labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
+  { to: '/homework', group: 'content' as const, labelKey: 'homework' as const, icon: NotebookPen },
+  { to: '/lessons', group: 'content' as const, labelKey: 'lessons' as const, icon: Video },
+  { to: '/finance', group: 'studentsMoney' as const, labelKey: 'finance' as const, icon: Wallet },
+  { to: '/reports', group: 'studentsMoney' as const, labelKey: 'reports' as const, icon: FileText },
+  { to: '/calendar', group: 'daily' as const, labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
   // Step 5: account page — student/parent only in the sidebar
   // filter below (staff reach it by URL; their settings live in
   // the org pages).
-  { to: '/profile', labelKey: 'profile' as const, icon: User },
+  { to: '/profile', group: 'settings' as const, labelKey: 'profile' as const, icon: User },
   // Phase 23B (§23.5/6/9): smart tools — staff only (students/
   // parents are filtered to dashboard/reports above).
-  { to: '/smart', labelKey: 'smartTools' as const, icon: Sparkles },
+  { to: '/smart', group: 'settings' as const, labelKey: 'smartTools' as const, icon: Sparkles },
+] as const
+
+/** Sidebar sections (internals wave): يومي / طلبة وفلوس / محتوى /
+ *  إعدادات — the teacher's day, not the route table's order. */
+const NAV_GROUPS = [
+  { id: 'daily', labelKey: 'navGroupDaily' },
+  { id: 'studentsMoney', labelKey: 'navGroupStudentsMoney' },
+  { id: 'content', labelKey: 'navGroupContent' },
+  { id: 'settings', labelKey: 'navGroupSettings' },
 ] as const
 
 /**
@@ -201,7 +212,7 @@ function NotificationBell() {
                 void markRead(n.id)
               }}
             >
-              <span className={`block text-sm font-semibold ${n.is_read ? 'opacity-60' : ''}`}>
+              <span className={cn('block text-sm font-semibold', n.is_read && 'opacity-60')}>
                 {n.title}
               </span>
               <span className="block text-xs text-muted">{n.body}</span>
@@ -228,6 +239,32 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const superNoOrg = isSuperAdmin && !org
   // Step 5: role-appropriate subtitle instead of «لوحة تحكم الأدمن»
   // for everyone.
+  // Same visibility rules as before grouping (Phase 11-14/Step 5):
+  // super-admin-no-org sees platform only; profile is student/parent
+  // only; finance needs canSeeFinance; manage-org items are
+  // OWNER/ADMIN only; students/parents see home+reports+calendar+
+  // profile only.
+  const navVisible = (item: (typeof NAV)[number]): boolean => {
+    if (superNoOrg && item.labelKey !== 'platform') return false
+    if (item.labelKey === 'profile' && !isStudent && !isParent) return false
+    if (item.labelKey === 'finance' && !canSeeFinance) return false
+    if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin)
+      return false
+    if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg)
+      return false
+    if (
+      (isStudent || isParent) &&
+      item.labelKey !== 'dashboard' &&
+      item.labelKey !== 'reports' &&
+      item.labelKey !== 'calendar' &&
+      item.labelKey !== 'profile'
+    )
+      return false
+    return true
+  }
+  // Group headers are a staff navigation aid; students/parents and
+  // the platform-only super admin keep a short flat list.
+  const showGroupHeaders = !isStudent && !isParent && !superNoOrg
   const subtitle = isStudent
     ? t.appSubtitleStudent
     : isParent
@@ -250,64 +287,57 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <span className="block text-xs text-muted">{subtitle}</span>
         </span>
       </Link>
-      <nav className="flex-1 space-y-1 px-3" aria-label={t.mainMenu}>
-        {NAV.map((item) => {
-          if (superNoOrg && item.labelKey !== 'platform') return null
-          if (item.labelKey === 'profile' && !isStudent && !isParent) return null
-          if (item.labelKey === 'finance' && !canSeeFinance) return null
-          // Phase 14: the platform page is SUPER_ADMIN only.
-          if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin) return null
-          // Phase 11: member management is owner/admin only — teachers and
-          // assistants never see the Organizations page (its members list
-          // is OWNER/ADMIN-only in the API).
-          if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg) return null
-          // Phase 12: students and parents see ONLY their home page —
-          // the admin pages are hidden from them (the backend forbids
-          // them there anyway; the nav just doesn't offer what they
-          // can't do). Phase 13: the Reports page is their own report,
-          // so students and parents see it too.
-          if (
-            (isStudent || isParent) &&
-            item.labelKey !== 'dashboard' &&
-            item.labelKey !== 'reports' &&
-            item.labelKey !== 'calendar' &&
-            item.labelKey !== 'profile'
+      <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label={t.mainMenu}>
+        {NAV_GROUPS.map((group) => {
+          const items = NAV.filter(
+            (item) => item.group === group.id && navVisible(item),
           )
-            return null
-          const Icon = item.icon
-          // Phase 11–12: the home item is the workspace for teachers, the
-          // student's own page for students, and the children page for
-          // parents.
-          const label =
-            item.labelKey === 'dashboard'
-              ? isStudent
-                ? t.studentHome
-                : isParent
-                  ? t.parentHome
-                  : isTeacher
-                    ? t.teacherHome
-                    : t[item.labelKey]
-              : t[item.labelKey]
+          if (items.length === 0) return null
           return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={'end' in item && item.end}
-              onClick={onNavigate}
-              onMouseEnter={() => prefetchRoute(item.to)}
-              onTouchStart={() => prefetchRoute(item.to)}
-              onFocus={() => prefetchRoute(item.to)}
-              className={({ isActive }) =>
-                `flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium leading-6 transition ${
-                  isActive
-                    ? 'bg-accent-soft text-accent-soft-text'
-                    : 'text-muted hover:bg-surface-muted'
-                }`
-              }
-            >
-              <Icon className="h-5 w-5 shrink-0" />
-              {label}
-            </NavLink>
+            <div key={group.id} className="mt-4 first:mt-1">
+              {showGroupHeaders && (
+                <p className="px-3 pb-1.5 text-xs font-bold text-faint">
+                  {t[group.labelKey]}
+                </p>
+              )}
+              <div className="space-y-1">
+                {items.map((item) => {
+                  const Icon = item.icon
+                  const label =
+                    item.labelKey === 'dashboard'
+                      ? isStudent
+                        ? t.studentHome
+                        : isParent
+                          ? t.parentHome
+                          : isTeacher
+                            ? t.teacherHome
+                            : t[item.labelKey]
+                      : t[item.labelKey]
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={'end' in item && item.end}
+                      onClick={onNavigate}
+                      onMouseEnter={() => prefetchRoute(item.to)}
+                      onTouchStart={() => prefetchRoute(item.to)}
+                      onFocus={() => prefetchRoute(item.to)}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium leading-6 transition',
+                          isActive
+                            ? 'bg-accent-soft text-accent-soft-text'
+                            : 'text-muted hover:bg-surface-muted',
+                        )
+                      }
+                    >
+                      <Icon className="h-5 w-5 shrink-0" />
+                      {label}
+                    </NavLink>
+                  )
+                })}
+              </div>
+            </div>
           )
         })}
       </nav>
@@ -332,20 +362,20 @@ function BottomNav() {
   const { org, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
   const superNoOrg = isSuperAdmin && !org
   const items = [
-    { to: '/', labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
+    { to: '/', group: 'daily' as const, labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
     // Phase 18: Teacher Hub for owners/admins (teachers already land
     // on it at /).
-    { to: '/teacher', labelKey: 'teacherHome' as const, icon: School },
-    { to: '/students', labelKey: 'students' as const, icon: Users },
-    { to: '/groups', labelKey: 'groups' as const, icon: BookOpen },
-    { to: '/attendance', labelKey: 'attendance' as const, icon: CalendarCheck },
-    { to: '/exams', labelKey: 'exams' as const, icon: GraduationCap },
+    { to: '/teacher', group: 'daily' as const, labelKey: 'teacherHome' as const, icon: School },
+    { to: '/students', group: 'studentsMoney' as const, labelKey: 'students' as const, icon: Users },
+    { to: '/groups', group: 'studentsMoney' as const, labelKey: 'groups' as const, icon: BookOpen },
+    { to: '/attendance', group: 'daily' as const, labelKey: 'attendance' as const, icon: CalendarCheck },
+    { to: '/exams', group: 'content' as const, labelKey: 'exams' as const, icon: GraduationCap },
     // Phase 17 Step 7: homework is a daily teacher destination.
-    { to: '/homework', labelKey: 'homework' as const, icon: NotebookPen },
-    { to: '/reports', labelKey: 'reports' as const, icon: FileText },
-    { to: '/calendar', labelKey: 'calendar' as const, icon: CalendarDays },
-    { to: '/profile', labelKey: 'profile' as const, icon: User },
-    { to: '/platform', labelKey: 'platform' as const, icon: Crown },
+    { to: '/homework', group: 'content' as const, labelKey: 'homework' as const, icon: NotebookPen },
+    { to: '/reports', group: 'studentsMoney' as const, labelKey: 'reports' as const, icon: FileText },
+    { to: '/calendar', group: 'daily' as const, labelKey: 'calendar' as const, icon: CalendarDays },
+    { to: '/profile', group: 'settings' as const, labelKey: 'profile' as const, icon: User },
+    { to: '/platform', group: 'settings' as const, labelKey: 'platform' as const, icon: Crown },
   ].filter((item) => {
     if (superNoOrg) return item.labelKey === 'platform'
     if (item.labelKey === 'platform') return false
@@ -394,9 +424,10 @@ function BottomNav() {
             onMouseEnter={() => prefetchRoute(item.to)}
             onFocus={() => prefetchRoute(item.to)}
             className={({ isActive }) =>
-              `flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2.5 text-xs font-medium leading-4 ${
-                isActive ? 'text-accent' : 'text-muted'
-              }`
+              cn(
+                'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2.5 text-xs font-medium leading-4',
+                isActive ? 'text-accent' : 'text-muted',
+              )
             }
           >
             <Icon className="h-5 w-5 shrink-0" />
@@ -524,7 +555,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
   }, [t, isStudent, isParent, isTeacher, isSuperAdmin, org])
 
   return (
-    <div className={`flex min-h-screen overflow-x-clip bg-background ${cinema ? 'student-cinema' : 'admin-daylight'}`}>
+    <div className={cn('flex min-h-screen overflow-x-clip bg-background', cinema ? 'student-cinema' : 'admin-daylight')}>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
@@ -639,6 +670,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
         </header>
 
         <PageTransition>
+          {/* Gap wave: platform announcements reach orgs (GET
+              /announcements/active); dismissible per browser. */}
+          <AnnouncementsBanner />
           <ErrorBoundary title={t.errorPageTitle}>
             {/* F1: lazy-route loading shows a skeleton in the content
                 area only — sidebar/header/bottom nav stay mounted. */}
