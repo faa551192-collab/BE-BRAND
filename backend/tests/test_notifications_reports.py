@@ -430,10 +430,15 @@ async def test_student_report_sections_and_finance_scope(session, client):
     r = await client.get(url, headers=auth_headers(ctx["tokens"]["PARENT"]))
     assert r.status_code == 200, r.text
     assert r.json()["finance"]["total_fees"] == 15000
-    # An assistant reads org-wide (existing pattern) — but never sees money.
+    # Dec 12: assistant supervision reads status only — totals and
+    # fee amounts null, status visible.
     r = await client.get(url, headers=auth_headers(ctx["tokens"]["ASSISTANT"]))
-    assert r.status_code == 200, r.text  # assistants read org-wide
-    assert r.json()["finance"] is None  # ... but never see money
+    assert r.status_code == 200, r.text
+    finance = r.json()["finance"]
+    assert finance["total_fees"] is None
+    assert finance["total_outstanding"] is None
+    assert finance["fees"][0]["status"] == "partial"
+    assert finance["fees"][0]["amount"] is None
     # Cross-org: 403 and data unchanged.
     r = await client.get(url, headers=auth_headers(ctx["tokens_b"]))
     assert r.status_code == 403, r.text
@@ -612,18 +617,25 @@ async def test_finance_visibility_student_and_parent(session, client):
     )
     assert r.status_code == 200, r.text
     assert r.json()["total_outstanding"] == 10000
-    # Teachers and assistants still see NO finance at all.
+    # Dec 12: teacher/assistant supervision sees STATUS only —
+    # amounts and totals null (teacher: own students; assistant:
+    # org-wide). Full matrix in test_gap_payment_privacy_vodafone.
     for role in ("TEACHER", "ASSISTANT"):
         r = await client.get(
             f"/api/v1/fees?organization_id={org.id}",
             headers=auth_headers(ctx["tokens"][role]),
         )
-        assert r.status_code == 403, (role, r.text)
+        assert r.status_code == 200, (role, r.text)
+        assert all(
+            item["amount"] is None and item["balance"] is None
+            for item in r.json()["items"]
+        )
         r = await client.get(
             f"/api/v1/finance/arrears?organization_id={org.id}",
             headers=auth_headers(ctx["tokens"][role]),
         )
-        assert r.status_code == 403, (role, r.text)
+        assert r.status_code == 200, (role, r.text)
+        assert r.json()["total_outstanding"] is None
     # Writes stay OWNER/ADMIN only.
     r = await client.post(
         f"/api/v1/fees?organization_id={org.id}",
