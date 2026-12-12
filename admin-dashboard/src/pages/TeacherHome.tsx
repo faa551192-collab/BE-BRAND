@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import type { Exam, Page } from '../lib/types'
 import {
@@ -114,7 +114,7 @@ export default function TeacherHome() {
       setHub(h)
       setExams(e)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -146,7 +146,7 @@ export default function TeacherHome() {
   const business = hub.business
 
   const createStudent = async (values: StudentFormValues) => {
-    if (!orgId) return
+    if (!orgId || busy) return
     setBusy(true)
     try {
       await api(`/students${qs({ organization_id: orgId })}`, {
@@ -158,7 +158,7 @@ export default function TeacherHome() {
       toast.success(t.studentAdded)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -171,7 +171,7 @@ export default function TeacherHome() {
       toast.success(t.groupDuplicated)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -183,13 +183,13 @@ export default function TeacherHome() {
       const e = await api<Page<Exam>>(`/exams${qs({ organization_id: orgId, per_page: 5 })}`)
       setExams(e)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const createAssistant = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
+    if (!orgId || busy) return
     setBusy(true)
     try {
       await api(`/organizations/${orgId}/members`, {
@@ -208,7 +208,7 @@ export default function TeacherHome() {
       toast.success(t.assistantAdded)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -224,7 +224,7 @@ export default function TeacherHome() {
       toast.success(t.jobChanged)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -250,7 +250,7 @@ export default function TeacherHome() {
               {sessionTime(s)}
             </span>
           )}
-          {s.name} · {s.grade_level}
+          {s.name} · {gradeLabel(t, s.grade_level)}
         </p>
         <p className="text-xs text-muted">
           {fmt(s.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: s.student_count })}
@@ -309,31 +309,34 @@ export default function TeacherHome() {
         />
       </div>
 
-      {/* Business overview — hidden entirely for assistants (the
-          backend returns business: null for them). */}
+      {/* Business overview — Dec 12 payment privacy: only the
+          owner sees amounts; supervision sees paid/unpaid counts
+          and who is unpaid (amounts arrive null). */}
       {business && (
         <Card className="mt-6 p-5">
           <h2 className="mb-3 font-bold text-text">{t.businessOverview}</h2>
+          {business.expected_piasters != null && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <p className="text-sm text-muted">{t.expectedMoney}</p>
               <p className="text-2xl font-bold text-text text-start">
-                {formatMoney(business.expected_piasters, lang)}
+                <bdi>{formatMoney(business.expected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
               <p className="text-2xl font-bold text-text text-start">
-                {formatMoney(business.collected_piasters, lang)}
+                <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
               <p className="text-2xl font-bold text-text text-start">
-                {formatMoney(business.remaining_piasters, lang)}
+                <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
           </div>
+          )}
           <p className="mt-3 text-sm text-muted">
             {t.paidStudentsLabel}: {business.paid_students} · {t.unpaidStudentsLabel}:{' '}
             {business.unpaid_students}
@@ -344,9 +347,13 @@ export default function TeacherHome() {
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th className="py-2 pe-2 text-start font-medium">{t.groups}</th>
-                    <th className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
-                    <th className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
-                    <th className="py-2 pe-2 text-start font-medium">{t.remainingMoney}</th>
+                    {business.expected_piasters != null && (
+                      <>
+                        <th className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
+                        <th className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
+                        <th className="py-2 pe-2 text-start font-medium">{t.remainingMoney}</th>
+                      </>
+                    )}
                     <th className="py-2 text-start font-medium">{t.paidStudentsLabel}</th>
                   </tr>
                 </thead>
@@ -354,15 +361,19 @@ export default function TeacherHome() {
                   {business.per_group.map((g) => (
                     <tr key={g.group_id} className="border-b border-border">
                       <td className="py-2 pe-2 font-medium text-text">{g.name}</td>
-                      <td className="py-2 pe-2 text-muted text-start">
-                        {formatMoney(g.expected_piasters, lang)}
-                      </td>
-                      <td className="py-2 pe-2 text-muted text-start">
-                        {formatMoney(g.collected_piasters, lang)}
-                      </td>
-                      <td className="py-2 pe-2 text-muted text-start">
-                        {formatMoney(g.remaining_piasters, lang)}
-                      </td>
+                      {business.expected_piasters != null && (
+                        <>
+                          <td className="py-2 pe-2 text-muted text-start">
+                            <bdi>{formatMoney(g.expected_piasters, lang)}</bdi>
+                          </td>
+                          <td className="py-2 pe-2 text-muted text-start">
+                            <bdi>{formatMoney(g.collected_piasters, lang)}</bdi>
+                          </td>
+                          <td className="py-2 pe-2 text-muted text-start">
+                            <bdi>{formatMoney(g.remaining_piasters, lang)}</bdi>
+                          </td>
+                        </>
+                      )}
                       <td className="py-2 text-muted">
                         {g.paid_students} / {g.paid_students + g.unpaid_students}
                       </td>
@@ -378,7 +389,7 @@ export default function TeacherHome() {
               {business.top_unpaid.map((u) => (
                 <li key={u.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                   <button
-                    className="font-medium text-text hover:underline"
+                    className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline"
                     onClick={() => openFile(u.student_id, u.full_name)}
                   >
                     {u.full_name ?? '—'}
@@ -389,7 +400,7 @@ export default function TeacherHome() {
                     ) : null}
                   </button>
                   <span className="text-muted">
-                    {formatMoney(u.balance_piasters, lang)}
+                    <bdi>{formatMoney(u.balance_piasters, lang)}</bdi>
                     {u.due_date ? ` · ${fmt(t.dueOn, { date: formatDate(u.due_date, lang) })}` : ''}
                     {u.days_overdue !== null && u.days_overdue !== undefined && u.days_overdue > 0
                       ? ` · ${fmt(t.overdueByDays, { days: u.days_overdue })}`
@@ -437,7 +448,7 @@ export default function TeacherHome() {
           <Card className="mt-6 p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-text">{t.todaySessionsTitle}</h2>
-              <Link to="/attendance" className="text-sm font-medium text-accent hover:underline">
+              <Link to="/attendance" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                 {t.attendancePageLink}
               </Link>
             </div>
@@ -465,7 +476,7 @@ export default function TeacherHome() {
                 <ul className="mb-3 divide-y divide-border">
                   {hub.alerts.late_payers.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="font-medium text-text hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
+                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
                         {a.full_name ?? '—'}
                         {a.code ? (
                           <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
@@ -474,7 +485,7 @@ export default function TeacherHome() {
                         ) : null}
                       </button>
                       <span className="text-muted">
-                        {a.balance_piasters !== undefined && formatMoney(a.balance_piasters, lang)}
+                        {a.balance_piasters !== undefined && <bdi>{formatMoney(a.balance_piasters, lang)}</bdi>}
                         {a.days_overdue !== undefined && a.days_overdue > 0
                           ? ` · ${fmt(t.overdueByDays, { days: a.days_overdue })}`
                           : ''}
@@ -490,7 +501,7 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.alerts.many_absences.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="font-medium text-text hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
+                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
                         {a.full_name ?? '—'}
                         {a.code ? (
                           <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
@@ -516,7 +527,7 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.needs_follow_up.map((f) => (
                     <li key={f.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="font-medium text-text hover:underline" onClick={() => openFile(f.student_id, f.full_name)}>
+                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(f.student_id, f.full_name)}>
                         {f.full_name ?? '—'}
                         {f.code ? (
                           <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
@@ -543,7 +554,7 @@ export default function TeacherHome() {
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-bold text-text">{t.pendingHomeworkTitle}</h2>
-                <Link to="/homework" className="text-sm font-medium text-accent hover:underline">
+                <Link to="/homework" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.openHomeworkPage}
                 </Link>
               </div>
@@ -595,7 +606,7 @@ export default function TeacherHome() {
                   <div>
                     <p className="text-sm text-muted">{t.weekCollected}</p>
                     <p className="text-2xl font-bold text-text ltr" dir="ltr">
-                      {formatMoney(hub.week_summary.collected_piasters, lang)}
+                      <bdi>{formatMoney(hub.week_summary.collected_piasters, lang)}</bdi>
                     </p>
                   </div>
                 )}
@@ -705,7 +716,7 @@ export default function TeacherHome() {
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-bold text-text">{t.myGroupsLabel}</h2>
-                <Link to="/groups" className="text-sm font-medium text-accent hover:underline">
+                <Link to="/groups" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.viewAll}
                 </Link>
               </div>
@@ -713,12 +724,12 @@ export default function TeacherHome() {
                 {groups.map((g) => (
                   <li key={g.group_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                     <span>
-                      <Link to="/groups" className="font-medium text-text hover:underline">
+                      <Link to="/groups" className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline">
                         {g.name}
                       </Link>
                       <span className="text-muted">
                         {' · '}
-                        {g.grade_level} ·{' '}
+                        {gradeLabel(t, g.grade_level)} ·{' '}
                         {fmt(g.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: g.student_count })}
                       </span>
                     </span>
@@ -748,7 +759,7 @@ export default function TeacherHome() {
             <Card className="p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-bold text-text">{t.latestExamsTitle}</h2>
-                <Link to="/exams" className="text-sm font-medium text-accent hover:underline">
+                <Link to="/exams" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.enterGradesLink}
                 </Link>
               </div>
@@ -818,7 +829,7 @@ export default function TeacherHome() {
                 <Select {...studentForm.register('grade_level')}>
                   {GRADES.map((g) => (
                     <option key={g} value={g}>
-                      {g}
+                      {gradeLabel(t, g)}
                     </option>
                   ))}
                 </Select>
