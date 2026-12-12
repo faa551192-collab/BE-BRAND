@@ -18,7 +18,7 @@ import {
   planNameLabel,
   roleLabel,
   subscriptionStatusLabel,
-  translateFor,
+  STRING_TABLES,
 } from '../lib/i18n'
 import type { Me } from '../lib/types'
 
@@ -64,15 +64,7 @@ describe('landing route by role (step 5)', () => {
 })
 
 describe('i18n mapping helpers (step 5)', () => {
-  const t = Object.fromEntries(
-    [
-      'roleStudent', 'roleParent', 'roleOrganizationOwner', 'roleSuperAdmin',
-      'gradePrep3', 'gradeNone', 'statusPartial', 'statusPaid', 'statusTrial',
-      'planStarter', 'paymentManual', 'paymentCash', 'examQuizNumber',
-      'demoLessonTitle', 'revisionMonthFeeTitle', 'invalidCredentials',
-      'studentNoCodeYet', 'unknownError',
-    ].map((k) => [k, translateFor('ar', k)]),
-  )
+  const t = STRING_TABLES.ar
 
   it('maps raw backend values to Arabic labels', () => {
     expect(roleLabel(t, 'STUDENT')).toBe('طالب')
