@@ -39,15 +39,20 @@ export function Card({
   children,
   className = '',
   style,
+  variant = 'default',
 }: {
   children: ReactNode
   className?: string
   style?: CSSProperties
+  /** Visual layer: glass (capped blur surfaces) / hero (black+red). */
+  variant?: 'default' | 'glass' | 'hero'
 }) {
   return (
     <div
       className={cn(
-        'ui-card rounded-2xl border border-border bg-surface shadow-sm',
+        'ui-card rounded-3xl border border-border bg-surface shadow-sm',
+        variant === 'glass' && 'bb-glass',
+        variant === 'hero' && 'bb-hero',
         className,
       )}
       style={style}
@@ -58,14 +63,17 @@ export function Card({
 }
 
 const buttonVariants = cva(
-  'ui-button inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-6 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
+  // Visual layer: every button is a capsule (owner reference,
+  // adapted); primary carries the red glow, staff secondary stays
+  // a soft pill with no colored glow (Option B guardrail).
+  'ui-button bb-capsule inline-flex min-h-12 items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold leading-6 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
   {
     variants: {
       variant: {
-        primary: 'bg-accent text-white hover:bg-accent-strong',
+        primary: 'bb-glow bg-accent text-white hover:bg-accent-strong',
         secondary:
-          'border border-border bg-surface text-text hover:bg-surface-muted',
-        danger: 'bg-danger text-white hover:bg-danger-strong',
+          'bb-chip border border-border bg-surface text-text hover:bg-surface-muted',
+        danger: 'bb-glow bg-danger text-white hover:bg-danger-strong',
         ghost: 'bg-transparent text-muted hover:bg-surface-muted',
       },
       size: {
@@ -254,7 +262,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         ref={ref}
         {...props}
         className={cn(
-          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20',
+          'ui-input bb-pill-input min-h-12 w-full border border-border bg-surface px-5 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20',
           props.className,
         )}
       />
@@ -269,7 +277,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
         ref={ref}
         {...props}
         className={cn(
-          'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
+          'ui-input bb-pill-input min-h-12 w-full border border-border bg-surface px-5 py-2.5 text-base leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
           props.className,
         )}
       />
@@ -286,7 +294,7 @@ export const Textarea = forwardRef<
       ref={ref}
       {...props}
       className={cn(
-        'ui-input min-h-12 w-full rounded-xl border border-border bg-surface px-4 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
+        'ui-input min-h-12 w-full rounded-3xl border border-border bg-surface px-5 py-3 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
         props.className,
       )}
     />
@@ -483,9 +491,18 @@ export function EmptyState({
   action?: ReactNode
 }) {
   const { t } = useLang()
+  // Visual layer: an empty state is a brand moment (red-glow mark
+  // + one clear next action), never a gray dead end — the student
+  // who finds nothing must still feel Be Brand, not a dead app.
   return (
-    <div className="px-4 py-8 text-center">
-      <p className="text-sm leading-6 text-muted">{message ?? t.empty}</p>
+    <div className="bb-empty px-4 py-8 text-center">
+      <span
+        className="bb-empty-mark mx-auto flex h-14 w-14 items-center justify-center rounded-full"
+        aria-hidden="true"
+      >
+        <span className="h-2.5 w-2.5 rounded-full bg-accent" />
+      </span>
+      <p className="mt-4 text-sm font-medium leading-6 text-muted">{message ?? t.empty}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   )
@@ -520,6 +537,7 @@ export function PageHeader({
   return (
     <div className="mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
+        <span className="bb-stat-bar mb-2.5 block h-1.5 w-10" aria-hidden="true" />
         <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
       </div>
@@ -538,12 +556,16 @@ export function Stat({
   sub?: string
 }) {
   return (
-    <Card className="p-4 sm:p-5">
-      <p className="text-sm leading-6 text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-extrabold leading-8 text-text sm:text-3xl sm:leading-9">
+    <Card className="relative overflow-hidden p-4 sm:p-5">
+      <span
+        className="bb-stat-bar absolute inset-y-4 start-0 w-1.5"
+        aria-hidden="true"
+      />
+      <p className="ps-3 text-sm leading-6 text-muted">{label}</p>
+      <p className="mt-1 ps-3 text-2xl font-extrabold leading-8 text-text sm:text-3xl sm:leading-9">
         <bdi>{value}</bdi>
       </p>
-      {sub && <p className="mt-1.5 text-xs leading-5 text-faint">{sub}</p>}
+      {sub && <p className="mt-1.5 ps-3 text-xs leading-5 text-faint">{sub}</p>}
     </Card>
   )
 }
