@@ -9,7 +9,7 @@
 
 import type { Group, GroupSchedule } from './types'
 import { API_URL } from './api'
-import { fmt, type Strings } from './i18n'
+import { fmt, type StringsSubset } from './i18n'
 
 /** The group cannot take another student. */
 export function isGroupFull(group: Pick<Group, 'student_count' | 'capacity'>): boolean {
@@ -61,7 +61,10 @@ export interface ReminderParams {
 }
 
 /** The prefilled WhatsApp reminder text for a late payer. */
-export function buildReminderMessage(params: ReminderParams, t: Strings): string {
+export function buildReminderMessage(
+  params: ReminderParams,
+  t: StringsSubset<'waReminderStart' | 'waReminderDue' | 'waReminderEnd'>,
+): string {
   const { studentName, amountText, dueText, orgName } = params
   return (
     fmt(t.waReminderStart, { org: orgName, student: studentName, amount: amountText }) +
@@ -81,7 +84,18 @@ export interface ReceiptTextParams {
 }
 
 /** The receipt as plain text for WhatsApp (wa.me prefill). */
-export function buildReceiptText(params: ReceiptTextParams, t: Strings): string {
+export function buildReceiptText(
+  params: ReceiptTextParams,
+  t: StringsSubset<
+    | 'waReceiptTitle'
+    | 'waReceiptStudent'
+    | 'waReceiptFee'
+    | 'waReceiptTotal'
+    | 'waReceiptPaid'
+    | 'waReceiptRemaining'
+    | 'waReceiptIssued'
+  >,
+): string {
   const {
     orgName,
     studentName,
