@@ -14,7 +14,7 @@ import {
   SkeletonRows,
 } from '../components/ui'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
-import { useLang } from '../lib/i18n'
+import { apiErrorLabel, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
 
 /**
@@ -51,8 +51,8 @@ export default function Notifications() {
       })
       // Keep the single-item flow simple: refresh the cached page.
       await refetch()
-    } catch {
-      // Non-critical; the item just stays unread.
+    } catch (err) {
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -80,7 +80,7 @@ export default function Notifications() {
   if (isError)
     return (
       <ErrorBox
-        message={error instanceof Error ? error.message : t.unknownError}
+        message={error instanceof Error ? apiErrorLabel(t, error.message) : t.unknownError}
         onRetry={() => void refetch()}
       />
     )
@@ -89,7 +89,7 @@ export default function Notifications() {
 
   return (
     <div>
-      <PageHeader title={t.notifications} subtitle={`${total} · ${t.unread}`} />
+      <PageHeader title={t.notifications} subtitle={unreadOnly ? `${total} · ${t.unread}` : `${total} · ${t.notifications}`} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {/* Phase H4: the All/Unread filter is a Radix Tabs control now —
             arrow-key movement between tabs and aria-selected come free. */}
@@ -105,7 +105,7 @@ export default function Notifications() {
             <TabsTrigger value="unread">{t.unread}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button variant="secondary" onClick={() => void markAll()} className="ms-auto">
+        <Button variant="secondary" disabled={markAllRead.isPending || total === 0} onClick={() => void markAll()} className="ms-auto">
           <CheckCheck className="h-4 w-4" /> {t.markAllRead}
         </Button>
       </div>
@@ -152,6 +152,7 @@ export default function Notifications() {
         <div className="mt-4 flex items-center justify-center gap-3 text-sm">
           <Button
             variant="secondary"
+            disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             {t.previous}
@@ -161,6 +162,7 @@ export default function Notifications() {
           </span>
           <Button
             variant="secondary"
+            disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >
             {t.next}
