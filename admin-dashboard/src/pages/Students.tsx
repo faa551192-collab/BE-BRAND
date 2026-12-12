@@ -25,6 +25,7 @@ import {
   Upload,
 } from 'lucide-react'
 import StudentFileDialog from '../components/StudentFileDialog'
+import { StudentLinksPanel } from '../components/GapQuickWins'
 import PhoneLink from '../components/PhoneLink'
 import {
   buildReminderMessage,
@@ -50,11 +51,11 @@ import {
   type LegacyColumnDef,
 } from '@tanstack/react-table/legacy'
 import { useAuth } from '../lib/auth'
-import { fmt, gradeLabel, useLang } from '../lib/i18n'
+import { apiErrorLabel, feeStatusLabel as feeStatusText, fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDate } from '../lib/format'
 import { api, qs, API_URL } from '../lib/api'
 import { useBranches, useInvalidateStudents, useStudents } from '../lib/queries'
-import type { Branch, Group, Guardian, Student } from '../lib/types'
+import type { Branch, Group, Student } from '../lib/types'
 import { formatEgp } from '../lib/types'
 import {
   Button,
@@ -68,6 +69,7 @@ import {
   Select,
   SkeletonRows,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
 
@@ -126,7 +128,7 @@ function StudentFormFields({
               value={b.id}
               disabled={!b.is_active && b.id !== currentBranchId}
             >
-              {b.name === 'Main' ? t.mainBranch : b.name}
+              {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
               {!b.is_active ? t.inactiveSuffix : ''}
             </option>
           ))}
@@ -158,7 +160,7 @@ function StudentFormFields({
 }
 
 export default function Students() {
-  const { org, canManageStudents, canManageOrg, canSeeFinance } = useAuth()
+  const { org, role, canManageStudents, canManageOrg, canSeeFinance } = useAuth()
   const { t, lang } = useLang()
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
@@ -175,7 +177,6 @@ export default function Students() {
   // Phase 20A: the FULL student file (row click) vs the simple edit
   // dialog (explicit edit button) — they are separate dialogs now.
   const [fileStudent, setFileStudent] = useState<Student | null>(null)
-  const [guardians, setGuardians] = useState<Guardian[]>([])
   const [importResult, setImportResult] = useState<string | null>(null)
   const [showImport, setShowImport] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -228,7 +229,7 @@ export default function Students() {
   })
   const errorMessage = isError
     ? error instanceof Error
-      ? error.message
+      ? apiErrorLabel(t, error.message)
       : t.unknownError
     : null
   // After a write, invalidate instead of re-fetching by hand: the query
@@ -247,13 +248,10 @@ export default function Students() {
   // string|null, and the table only needs a uniform column type.
   const columns: LegacyColumnDef<Student, any>[] = useMemo(() => {
     const helper = createColumnHelper<Student>()
-    const feeStatusLabel: Record<string, string> = {
-      unpaid: t.statusUnpaid,
-      partial: t.statusPartial,
-      paid: t.statusPaid,
-      none: t.feeStatusNone,
-    }
-    const feeColumn: LegacyColumnDef<Student, any> | null = canSeeFinance
+    // Dec 12: supervision (incl. teacher, own students) sees fee
+    // STATUS; remaining amount renders only when non-null (owner).
+    const feeColumn: LegacyColumnDef<Student, any> | null =
+      canSeeFinance || role === 'TEACHER'
       ? helper.accessor('fee_status', {
           header: t.feeStatusCol,
           enableSorting: false,
@@ -263,7 +261,7 @@ export default function Students() {
             return (
               <span className="whitespace-nowrap">
                 <span className="font-medium text-text">
-                  {feeStatusLabel[s.fee_status] ?? s.fee_status}
+                  {feeStatusText(t, s.fee_status)}
                 </span>
                 {s.fee_status !== 'none' && s.fee_remaining_piasters != null && (
                   <span className="block text-xs text-muted">
@@ -284,7 +282,7 @@ export default function Students() {
         header: () => (
           <input
             type="checkbox"
-            className="h-5 w-5 cursor-pointer accent-[#e8112d]"
+            className="h-6 w-6 cursor-pointer accent-[#e8112d]"
             aria-label={t.selectAll ?? ''}
             checked={
               (students?.items.length ?? 0) > 0 &&
@@ -303,7 +301,7 @@ export default function Students() {
         cell: (info) => (
           <input
             type="checkbox"
-            className="h-5 w-5 cursor-pointer accent-[#e8112d]"
+            className="h-6 w-6 cursor-pointer accent-[#e8112d]"
             aria-label={info.row.original.full_name}
             checked={selectedIds.has(info.row.original.id)}
             onChange={(e) => {
@@ -365,7 +363,7 @@ export default function Students() {
           (() => {
             const name = branches.find((b) => b.id === info.getValue())?.name
             if (!name) return '—'
-            return name === 'Main' ? t.mainBranch : name
+            return name === 'Main' || name === 'Main branch' ? t.mainBranch : name
           })(),
       }),
       helper.accessor('phone', {
@@ -391,7 +389,7 @@ export default function Students() {
         cell: (info) => (
           <button
             type="button"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-muted hover:bg-surface-muted hover:text-text"
+            className="inline-flex min-h-12 items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-muted hover:bg-surface-muted hover:text-text"
             onClick={(e) => {
               e.stopPropagation()
               openDetail(info.row.original)
@@ -402,7 +400,7 @@ export default function Students() {
         ),
       }),
     ]
-  }, [branches, students, selectedIds, lang, canSeeFinance])
+  }, [branches, students, selectedIds, lang, canSeeFinance, role])
   const table = useReactTable({
     data: students?.items ?? [],
     columns,
@@ -412,17 +410,6 @@ export default function Students() {
     getSortedRowModel: getSortedRowModel(),
   })
 
-  const loadGuardians = async (studentId: string) => {
-    if (!orgId) return
-    try {
-      const data = await api<Guardian[]>(
-        `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
-      )
-      setGuardians(data)
-    } catch {
-      setGuardians([])
-    }
-  }
 
   const openDetail = (s: Student) => {
     setSelected(s)
@@ -437,12 +424,10 @@ export default function Students() {
       notes: s.notes ?? '',
       branch_id: s.branch_id,
     })
-    void loadGuardians(s.id)
   }
 
   const closeDetail = () => {
     setSelected(null)
-    setGuardians([])
   }
 
   // Phase 20A: groups for the bulk "move to group" selector.
@@ -490,7 +475,7 @@ export default function Students() {
         toast.info(fmt(t.bulkSkippedSome, { count: result.skipped.length }))
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBulkBusy(false)
     }
@@ -498,7 +483,6 @@ export default function Students() {
 
   const bulkArchive = async () => {
     if (!orgId || selectedIds.size === 0) return
-    if (!window.confirm(fmt(t.archiveConfirm, { count: selectedIds.size }))) return
     setBulkBusy(true)
     setFormError(null)
     try {
@@ -513,7 +497,7 @@ export default function Students() {
       refresh()
       toast.success(fmt(t.bulkArchived, { count: result.archived.length }))
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBulkBusy(false)
     }
@@ -521,7 +505,6 @@ export default function Students() {
 
   const archiveOne = async (s: Student) => {
     if (!orgId) return
-    if (!window.confirm(fmt(t.archiveConfirm, { count: 1 }))) return
     setFormError(null)
     try {
       await api(`/students/${s.id}/archive${qs({ organization_id: orgId })}`, {
@@ -531,7 +514,7 @@ export default function Students() {
       refresh()
       toast.success(t.studentArchived)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -547,7 +530,7 @@ export default function Students() {
       refresh()
       toast.success(t.studentUnarchived)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -592,7 +575,7 @@ export default function Students() {
       refresh()
       toast.success(t.photoRemoved)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setPhotoBusy(false)
     }
@@ -616,7 +599,7 @@ export default function Students() {
       refresh()
       toast.success(t.studentAdded)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -635,13 +618,12 @@ export default function Students() {
       refresh()
       toast.success(t.saveChanges)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const deleteStudent = async () => {
     if (!orgId || !selected) return
-    if (!window.confirm(t.deleteStudentConfirm)) return
     setFormError(null)
     try {
       await api(`/students/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
@@ -649,12 +631,16 @@ export default function Students() {
       refresh()
       toast.success(t.studentDeleted)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
+  const [exporting, setExporting] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<'bulk' | 'archive' | 'delete' | null>(null)
   const exportCsv = async () => {
-    if (!orgId) return
+    if (!orgId || exporting) return
+    setExporting(true)
+    try {
     // Phase 17 Step 8 (D-03): cookies authenticate the download —
     // no Authorization header, no token read from anywhere.
     const res = await fetch(
@@ -672,6 +658,11 @@ export default function Students() {
     a.download = 'students.csv'
     a.click()
     URL.revokeObjectURL(url)
+    } catch {
+      setFormError(t.exportFailed)
+    } finally {
+      setExporting(false)
+    }
   }
 
   const importFile = async (file: File) => {
@@ -690,7 +681,7 @@ export default function Students() {
       setShowImport(false)
       refresh()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setImporting(false)
     }
@@ -716,12 +707,13 @@ export default function Students() {
 
   return (
     <div>
+      <ConfirmDialog open={pendingConfirm !== null} onOpenChange={(o) => !o && setPendingConfirm(null)} title={pendingConfirm === 'delete' ? t.deleteStudentConfirm : fmt(t.archiveConfirm, { count: pendingConfirm === 'bulk' ? selectedIds.size : 1 })} destructive busy={bulkBusy} onConfirm={async () => { if (pendingConfirm === 'bulk') await bulkArchive(); else if (pendingConfirm === 'archive' && selected) await archiveOne(selected); else if (pendingConfirm === 'delete') await deleteStudent(); setPendingConfirm(null) }} />
       <PageHeader
         title={t.students}
         subtitle={t.studentsSubtitle}
         actions={
           <>
-            <Button variant="secondary" onClick={() => void exportCsv()}>
+            <Button variant="secondary" disabled={exporting} onClick={() => void exportCsv()}>
               <Download className="h-4 w-4" /> {t.exportCsv}
             </Button>
             {canManageOrg && (
@@ -781,12 +773,12 @@ export default function Students() {
         </Card>
       )}
       {importResult && (
-        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {importResult}
         </div>
       )}
       {formError && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -812,7 +804,7 @@ export default function Students() {
               className="ps-9"
             />
           </div>
-          <Select value={grade} onChange={(e) => setGrade(e.target.value)} className="w-full sm:w-40" aria-label={t.gradeCol}>
+          <Select value={grade} onChange={(e) => { setGrade(e.target.value); setPage(1); setSelectedIds(new Set()) }} className="w-full sm:w-40" aria-label={t.gradeCol}>
             <option value="">{t.allGrades}</option>
             {GRADES.map((g) => (
               <option key={g} value={g}>
@@ -825,6 +817,7 @@ export default function Students() {
             onChange={(e) => {
               setBranch(e.target.value)
               setPage(1)
+              setSelectedIds(new Set())
             }}
             className="w-full sm:w-44"
             aria-label={t.filterByBranch}
@@ -832,7 +825,7 @@ export default function Students() {
             <option value="">{t.allBranches}</option>
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name === 'Main' ? t.mainBranch : b.name}
+                {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
               </option>
             ))}
           </Select>
@@ -887,7 +880,7 @@ export default function Students() {
               <Button
                 variant="secondary"
                 disabled={bulkBusy}
-                onClick={() => void bulkArchive()}
+                onClick={() => setPendingConfirm('bulk')}
               >
                 <Archive className="h-4 w-4" /> {t.bulkArchive}
               </Button>
@@ -911,7 +904,7 @@ export default function Students() {
           <form onSubmit={handleSubmit(createStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <StudentFormFields form={form} branches={branches} />
             <div className="flex items-end gap-2">
-              <Button type="submit">{t.saveStudent}</Button>
+              <Button type="submit" disabled={form.formState.isSubmitting}>{t.saveStudent}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
@@ -949,7 +942,7 @@ export default function Students() {
                           <button
                             type="button"
                             onClick={header.column.getToggleSortingHandler()}
-                            className="inline-flex min-h-11 items-center gap-1 font-medium text-muted hover:text-text"
+                            className="inline-flex min-h-12 items-center gap-1 font-medium text-muted hover:text-text"
                           >
                             {flexRender(
                               header.column.columnDef.header,
@@ -1004,7 +997,26 @@ export default function Students() {
         </Card>
       ) : (
         <Card>
-          <EmptyState />
+          <EmptyState
+            message={t.empty}
+            action={
+              q || grade || branch || archiveFilter !== 'active' ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setQ(''); setQInput(''); setGrade(''); setBranch('')
+                    setArchiveFilter('active'); setPage(1)
+                  }}
+                >
+                  {t.viewAll}
+                </Button>
+              ) : canManageStudents ? (
+                <Button onClick={() => { resetForm(); setShowCreate(true) }}>
+                  <Plus className="h-4 w-4" /> {t.addStudent}
+                </Button>
+              ) : undefined
+            }
+          />
         </Card>
       )}
 
@@ -1085,20 +1097,20 @@ export default function Students() {
             <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <StudentFormFields form={form} branches={branches} />
               <div className="flex items-end gap-2">
-                {canManageStudents && <Button type="submit">{t.saveChanges}</Button>}
+                {canManageStudents && <Button type="submit" disabled={form.formState.isSubmitting}>{t.saveChanges}</Button>}
                 {canManageOrg && (
                   selected.archived_at ? (
                     <Button variant="secondary" type="button" onClick={() => void unarchiveOne(selected)}>
                       {t.unarchiveStudentBtn}
                     </Button>
                   ) : (
-                    <Button variant="secondary" type="button" onClick={() => void archiveOne(selected)}>
+                    <Button variant="secondary" type="button" onClick={() => setPendingConfirm('archive')}>
                       <Archive className="h-4 w-4" /> {t.archiveStudentBtn}
                     </Button>
                   )
                 )}
                 {canManageOrg && (
-                  <Button variant="danger" type="button" onClick={() => void deleteStudent()}>
+                  <Button variant="danger" type="button" onClick={() => setPendingConfirm('delete')}>
                     {t.deleteStudent}
                   </Button>
                 )}
@@ -1106,19 +1118,8 @@ export default function Students() {
             </form>
 
             <div className="mt-6 border-t border-border pt-4">
-              <h3 className="mb-2 font-semibold text-text">{t.guardiansTitle}</h3>
-              {guardians.length > 0 ? (
-                <ul className="space-y-1 text-sm text-muted">
-                  {guardians.map((g) => (
-                    <li key={g.parent_user_id}>
-                      {g.parent_full_name ?? g.parent_email ?? g.parent_user_id}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-faint">{t.noGuardianYet}</p>
-              )}
-              <p className="mt-2 text-xs text-faint">
+              {orgId && <StudentLinksPanel orgId={orgId} studentId={selected.id} />}
+              <p className="mt-4 text-xs text-faint">
                 {t.createdAt}: {formatDate(selected.created_at, lang)}
               </p>
             </div>
@@ -1186,7 +1187,7 @@ export default function Students() {
                         href={url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                        className="inline-flex min-h-12 items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
                       >
                         <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
                       </a>
