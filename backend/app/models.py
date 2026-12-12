@@ -155,9 +155,9 @@ class Organization(Base, BaseMixin):
     # Phase 22B (white label — per-org identity, owner-approved
     # Dec 10): the org's own brand inside the app. logo_url is a
     # hosted image link the teacher pastes (durable);
-    # logo_upload_path is an optional file uploaded to the
-    # container's ephemeral disk (vanishes on redeploy — the UI
-    # says so; see app/white_label.py). Colors are #RRGGBB hex.
+    # logo_upload_path is the stored_files key of an uploaded logo
+    # (bytes in Postgres, survives redeploys; see app/storage.py).
+    # Colors are #RRGGBB hex.
     # login_theme: 'branded' (org colors + logo) or 'lamp'
     # (pull-lamp login); 'cinematic' is reserved for the
     # platform's own brand org (is_brand_org) and rejected for
@@ -175,7 +175,7 @@ class Organization(Base, BaseMixin):
     accent_color: Mapped[str | None] = mapped_column(Text, nullable=True)
     welcome_line: Mapped[str | None] = mapped_column(Text, nullable=True)
     signature_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Phone-uploaded signature image (ephemeral disk, like the logo).
+    # Phone-uploaded signature image key (stored_files, like the logo).
     signature_upload_path: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
@@ -194,6 +194,16 @@ class Organization(Base, BaseMixin):
     )
     public_links: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # Vodafone Cash (owner decision Dec 12, 2026): the OWNER's own
+    # Vodafone Cash number students/parents transfer fees to. Set
+    # by the owner only (identity/settings); NULL = rail not
+    # configured yet. Deliberately NOT part of the public identity
+    # or the generic org payload — it is served only to the owner
+    # and to a student/parent paying their own fee (see
+    # app/vodafone_cash.py), never to supervision or the public.
+    vodafone_cash_number: Mapped[str | None] = mapped_column(
+        Text, nullable=True
     )
 
 
@@ -448,12 +458,11 @@ class Student(Base, BaseMixin):
     # prep1 / prep2 / prep3 (+ later stages)
     grade_level: Mapped[str] = mapped_column(Text, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Phase 20A: the student's photo, stored under
-    # backend/storage/student_photos/<org_id>/<student_id>.<ext>
-    # (relative path; served only via the authenticated
-    # GET /students/{id}/photo endpoint). NULL = no photo yet.
-    # HONEST LIMIT: container disk is ephemeral — the file vanishes
-    # on redeploy, same as existing video uploads.
+    # Phase 20A: the student's photo key
+    # (student_photos/<org_id>/<student_id>.<ext>; bytes in
+    # stored_files since the gap-audit fix, served only via the
+    # authenticated GET /students/{id}/photo endpoint).
+    # NULL = no photo yet.
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Phase 20A: archive instead of delete. An archived student is
     # hidden from the active list, rosters and counts, but all data
@@ -1176,6 +1185,11 @@ class HomeworkSubmission(Base, BaseMixin):
             ["student_id", "organization_id"],
             ["students.id", "students.organization_id"],
         ),
+        # Gap wave: exactly two mark states (see mark column).
+        CheckConstraint(
+            "mark IS NULL OR mark IN ('pass', 'fail')",
+            name="ck_homework_submissions_mark",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1203,12 +1217,64 @@ class HomeworkSubmission(Base, BaseMixin):
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Teacher's written feedback on the submission.
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Gap wave (owner spec Dec 12): the teacher's mark is exactly
+    # two states — 'pass' (ناجح ويعدي) or 'fail' (فاشل: solved
+    # poorly, anything wrong, or not solved). NULL = not marked
+    # yet; a student with no submission at all is derived as
+    # 'missing' (لم يسلّم) by core.homework_roster, never stored.
+    # The numeric grade above stays for compatibility/history.
+    mark: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    marked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     graded_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
     graded_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class HomeworkSubmissionFile(Base, BaseMixin):
+    """One file of a homework submission (gap wave, owner spec
+    Dec 12): a student submits MULTIPLE photos from the phone
+    (camera or gallery) and/or a PDF. Each file's bytes live in
+    Postgres (stored_files, kind='homework') under storage_key —
+    durable across redeploys, served only through the auth-checked
+    download endpoint; the key is never exposed. The legacy single
+    file_* columns on HomeworkSubmission were backfilled into this
+    table by migration gaphw0000001 and are no longer written."""
+
+    __tablename__ = "homework_submission_files"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_homework_submission_files_id_org",
+        ),
+        ForeignKeyConstraint(
+            ["submission_id", "organization_id"],
+            ["homework_submissions.id", "homework_submissions.organization_id"],
+        ),
+        CheckConstraint(
+            "size_bytes > 0 AND size_bytes <= 10485760",
+            name="ck_homework_submission_files_size_cap",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, index=True
+    )
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
+    original_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class LearningMaterial(Base, BaseMixin):
@@ -1386,6 +1452,95 @@ class Payment(Base, BaseMixin):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     reversal_of: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("payments.id"), nullable=True
+    )
+
+
+class PaymentClaim(Base, BaseMixin):
+    """A student's/parent's Vodafone Cash payment claim (Dec 12).
+
+    The student transfers to the owner's Vodafone Cash number in
+    the Vodafone app, then submits the transaction reference here.
+    A claim is NOT money: status starts 'pending_confirmation' and
+    the fee stays unpaid until the OWNER confirms (which creates
+    the append-only Payment row, method='vodafone_cash', linked by
+    payment_id) or rejects with a reason. Manual confirmation only
+    — there is no gateway. The same transaction reference can
+    never back two live claims in one org (partial unique index:
+    pending + confirmed; a rejected claim frees its reference so a
+    corrected resubmission works). Tenant table: RLS policy +
+    FORCE, listed in tests/test_rls.py TENANT_TABLES.
+    """
+
+    __tablename__ = "payment_claims"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id", name="uq_payment_claims_id_org"
+        ),
+        CheckConstraint(
+            "amount_piasters > 0", name="ck_payment_claims_amount_positive"
+        ),
+        CheckConstraint(
+            "status IN ('pending_confirmation', 'confirmed', 'rejected')",
+            name="ck_payment_claims_status_valid",
+        ),
+        ForeignKeyConstraint(
+            ["fee_id", "organization_id"],
+            ["fees.id", "fees.organization_id"],
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+        ),
+        Index(
+            "uq_payment_claims_org_reference_live",
+            "organization_id",
+            "transaction_reference",
+            unique=True,
+            postgresql_where=text("status <> 'rejected'"),
+        ),
+        Index(
+            "ix_payment_claims_org_status",
+            "organization_id",
+            "status",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    fee_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    submitted_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False
+    )
+    # INTEGER piasters the student says they transferred.
+    amount_piasters: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Normalized (digits/letters, upper-case) Vodafone reference.
+    transaction_reference: Mapped[str] = mapped_column(
+        Text, nullable=False
+    )
+    # Optional screenshot: stored_files key (kind payment_screenshot).
+    screenshot_storage_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    screenshot_mime_type: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="pending_confirmation"
+    )
+    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    # The Payment row created on confirmation (NULL until then).
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("payments.id"), nullable=True
     )
 
@@ -2173,4 +2328,135 @@ class PreSessionAlert(Base, BaseMixin):
     )
     notification_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
+    )
+
+
+# --- Gap-audit fix wave: durable files + TOTP 2FA ---------------------------
+
+class StoredFile(Base, BaseMixin):
+    """One uploaded file's bytes, IN Postgres (gap-audit fix).
+
+    Logo / signature / student photo / homework files used to live on
+    the container's ephemeral disk and vanished on every redeploy.
+    They now live here (bytea), keyed by the SAME relative key the
+    existing *_path / file_storage_key columns already store, so no
+    API or frontend change was needed. Voice feedback already used
+    this pattern (voice_feedback.audio).
+
+    HONEST LIMIT: bytes in the DB grow the database (and every
+    backup). Per-kind caps are enforced in app/storage.py (images
+    2 MB, homework 10 MB) and the CHECK below bounds any single row
+    at 10 MB. Lesson VIDEOS deliberately do NOT live here (up to
+    500 MB each would crush the DB) — they stay on disk / link
+    sources until real object storage (step 7)."""
+
+    __tablename__ = "stored_files"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_stored_files_id_org"),
+        UniqueConstraint(
+            "organization_id", "storage_key",
+            name="uq_stored_files_org_key",
+        ),
+        CheckConstraint(
+            "kind IN ('logo', 'signature', 'student_photo', 'homework', "
+            "'payment_screenshot')",
+            name="ck_stored_files_kind",
+        ),
+        CheckConstraint(
+            "size_bytes > 0 AND size_bytes <= 10485760",
+            name="ck_stored_files_size_cap",
+        ),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class UserTotp(Base, BaseMixin):
+    """TOTP two-factor enrollment for one user (gap-audit fix).
+
+    Owner/admin/super-admin accounts only (enforced in app/totp.py).
+    ``secret_encrypted`` is the base32 TOTP secret Fernet-encrypted
+    with a key derived from the server secret — a DB leak alone does
+    not reveal live TOTP secrets. ``enabled`` flips true only after
+    the user proves possession with a valid code (confirm step).
+    ``last_used_counter`` makes every code single-use (replay of a
+    code inside its 30s window is refused). Recovery codes are
+    stored only as SHA-256 hashes, each single-use."""
+
+    __tablename__ = "user_totp"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_user_totp_user"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_used_counter: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    recovery_code_hashes: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
+
+class HomeworkMonthClosure(Base, BaseMixin):
+    """Retention (owner spec Dec 12): one row per (group, month) whose
+    homework is CLOSED. ``month_key`` is 'YYYY-MM' in Africa/Cairo; a
+    homework belongs to the month of its due_date, or of its creation
+    when it has no due_date. No row = the month is OPEN (submissions
+    and edits allowed). A row with ``archived_at`` NULL = CLOSED
+    (manual close, month may still be running). ``archived_at`` set =
+    ARCHIVED (the month has ended; the scheduled job sets both).
+    The closure row — not a flag on each homework — is the source of
+    truth, so homework created later into a closed month is closed
+    too. Tenant table: RLS policy + FORCE (migration gapret000001).
+    """
+
+    __tablename__ = "homework_month_closures"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_homework_month_closures_id_org",
+        ),
+        UniqueConstraint(
+            "group_id", "month_key",
+            name="uq_homework_month_closures_group_month",
+        ),
+        CheckConstraint(
+            "month_key ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'",
+            name="ck_homework_month_closures_month_key",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "organization_id"],
+            ["groups.id", "groups.organization_id"],
+        ),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    month_key: Mapped[str] = mapped_column(Text, nullable=False)
+    closed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # NULL = closed by hand while the month may still run;
+    # set = archived after the month ended.
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # NULL = closed by the scheduled month-end job, not a person.
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
     )
