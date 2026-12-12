@@ -144,9 +144,11 @@ describe('OrgIdentityForm phone-first order', () => {
     // The link is collapsed by default (no hosted link set).
     const details = paste.closest('details')
     expect(details?.open).toBe(false)
-    // ≥48px tap target, flexible width (no mobile overflow).
-    expect(upload.className).toContain('min-h-[52px]')
-    expect(upload.className).toContain('flex-1')
+    // ≥48px tap target (UploadField dropzone min-h-14), flexible
+    // width (no mobile overflow).
+    const dropzone = upload.closest('[role="button"]')
+    expect(dropzone?.className).toContain('min-h-14')
+    expect(dropzone?.parentElement?.className).toContain('flex-1')
     // Signature has its own phone upload too.
     expect(
       screen.getByText('ارفع صورة التوقيع من التليفون'),
