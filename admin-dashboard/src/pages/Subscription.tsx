@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
-import { api } from '../lib/api'
 import { apiErrorLabel, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
-import { formatEgp } from '../lib/types'
-import { formatDate } from '../lib/format'
-import type { OrgPricing, Subscription, UsageEntry } from '../lib/types'
+import { egpToPiasters, formatDate, formatMoney, formatPercent, piastersToEgp } from '../lib/format'
+import {
+  useOrgPricing,
+  useOrgSubscription,
+  useSaveOrgPricing,
+} from '../lib/queries-admin'
+import type { OrgPricing, UsageEntry } from '../lib/types'
 import {
   Button,
   Card,
@@ -13,13 +17,14 @@ import {
   Field,
   Input,
   PageHeader,
-  Spinner,
+  Skeleton,
+  SkeletonRows,
   Stat,
 } from '../components/ui'
 
 // Usage dimensions reuse the nav keys (students/groups/teachers/
 // lessons) so they follow the language toggle; an unknown dimension
-// falls back to its raw key.
+// renders as a dash, never its raw Latin key.
 const USAGE_LABELS: Record<string, TranslationKey> = {
   students: 'students',
   groups: 'groups',
@@ -34,13 +39,14 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
     <div>
       <div className="flex items-center justify-between text-sm">
         <span className="font-medium text-text">{label}</span>
-        <span className="text-muted ltr" dir="ltr">
-          {entry.used} / {entry.limit === null ? '∞' : entry.limit}
+        <span className="text-muted">
+          <bdi dir="ltr">{entry.used} / {entry.limit === null ? '∞' : entry.limit}</bdi>
+          {entry.limit !== null && entry.limit > 0 && <> · <bdi>{formatPercent(entry.used / entry.limit)}</bdi></>}
         </span>
       </div>
       <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-muted">
         <div
-          className={`h-full rounded-full ${pct !== null && pct >= 100 ? 'bg-rose-500' : 'bg-accent'}`}
+          className={`h-full rounded-full ${pct !== null && pct >= 100 ? 'bg-danger' : 'bg-accent'}`}
           style={{ width: pct === null ? '8%' : `${pct}%` }}
         />
       </div>
@@ -63,63 +69,40 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
 export default function Subscription() {
   const { t, lang } = useLang()
   const { org } = useAuth()
-  const [sub, setSub] = useState<Subscription | null>(null)
-  const [pricing, setPricing] = useState<OrgPricing | null>(null)
-  // Draft override prices in EGP, one per grade; '' = use the default.
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [pricingError, setPricingError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
   const orgId = org?.organizationId
   const currency = lang === 'ar' ? 'ج.م' : 'EGP'
 
+  // Per-section queries: subscription gates the page; pricing is a
+  // separate OWNER/ADMIN-only read whose failure hides only the
+  // pricing card (exactly the old behaviour).
+  const subQ = useOrgSubscription(orgId)
+  const pricingQ = useOrgPricing(orgId)
+  const savePricingM = useSaveOrgPricing(orgId)
+  const sub = subQ.data ?? null
+  const pricing: OrgPricing | null = pricingQ.isError ? null : (pricingQ.data ?? null)
+  // Draft override prices in EGP, one per grade; '' = use the default.
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [pricingError, setPricingError] = useState<string | null>(null)
+  const saving = savePricingM.isPending
+
+  // Seed the draft from the stored overrides whenever fresh pricing
+  // arrives (first load + after a save invalidates the query).
   useEffect(() => {
-    if (!orgId) return
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    ;(async () => {
-      try {
-        const data = await api<Subscription>(`/organizations/${orgId}/subscription`)
-        if (!cancelled) setSub(data)
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-      // Pricing is a separate, OWNER/ADMIN-only read: a failure here
-      // (e.g. a role that may see the subscription but not prices)
-      // hides the pricing section instead of breaking the page.
-      try {
-        const data = await api<OrgPricing>(`/organizations/${orgId}/pricing`)
-        if (cancelled) return
-        setPricing(data)
-        setDraft(
-          Object.fromEntries(
-            Object.entries(data.prices).map(([grade, price]) => [
-              grade,
-              price.override_piasters === null
-                ? ''
-                : String(price.override_piasters / 100),
-            ]),
-          ),
-        )
-      } catch {
-        if (!cancelled) setPricing(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [orgId])
+    if (!pricing) return
+    setDraft(
+      Object.fromEntries(
+        Object.entries(pricing.prices).map(([grade, price]) => [
+          grade,
+          price.override_piasters === null
+            ? ''
+            : String(piastersToEgp(price.override_piasters)),
+        ]),
+      ),
+    )
+  }, [pricing])
 
   async function savePricing() {
     if (!orgId || !pricing || saving) return
-    setSaving(true)
-    setSaved(false)
     setPricingError(null)
     try {
       // Only the grades whose draft differs from the stored override
@@ -128,7 +111,7 @@ export default function Subscription() {
       for (const [grade, price] of Object.entries(pricing.prices)) {
         const raw = (draft[grade] ?? '').trim()
         const current =
-          price.override_piasters === null ? '' : String(price.override_piasters / 100)
+          price.override_piasters === null ? '' : String(piastersToEgp(price.override_piasters))
         if (raw === current) continue
         if (raw === '') {
           body[`price_${grade}_piasters`] = null
@@ -137,41 +120,36 @@ export default function Subscription() {
           if (!Number.isFinite(egp) || egp <= 0) {
             throw new Error(t.invalidPrice)
           }
-          body[`price_${grade}_piasters`] = Math.round(egp * 100)
+          body[`price_${grade}_piasters`] = egpToPiasters(egp)
         }
       }
-      if (Object.keys(body).length === 0) {
-        setSaved(true)
-        return
+      if (Object.keys(body).length > 0) {
+        await savePricingM.mutateAsync(body)
       }
-      const data = await api<OrgPricing>(`/organizations/${orgId}/pricing`, {
-        method: 'PATCH',
-        body,
-      })
-      setPricing(data)
-      setDraft(
-        Object.fromEntries(
-          Object.entries(data.prices).map(([grade, price]) => [
-            grade,
-            price.override_piasters === null
-              ? ''
-              : String(price.override_piasters / 100),
-          ]),
-        ),
-      )
-      setSaved(true)
+      toast.success(t.pricingSaved)
     } catch (err) {
       setPricingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setSaving(false)
     }
   }
 
   if (!orgId) {
     return <PageHeader title={t.mySubscription} subtitle={t.noOrganization} />
   }
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
+  if (subQ.isPending)
+    return (
+      <div>
+        <PageHeader title={t.mySubscription} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+        <div className="mt-6">
+          <SkeletonRows rows={3} />
+        </div>
+      </div>
+    )
+  if (subQ.isError) return <ErrorBox message={subQ.error instanceof Error ? apiErrorLabel(t, subQ.error.message) : t.unknownError} onRetry={() => void subQ.refetch()} />
   if (!sub) return <EmptyState />
 
   const statusLabel = subscriptionStatusLabel(t, sub.effective_status)
@@ -215,13 +193,21 @@ export default function Subscription() {
           {Object.entries(sub.usage).map(([dimension, entry]) => (
             <UsageBar
               key={dimension}
-              label={t[USAGE_LABELS[dimension]] ?? dimension}
+              label={USAGE_LABELS[dimension] ? t[USAGE_LABELS[dimension]] : '—'}
               entry={entry}
             />
           ))}
         </div>
       </Card>
 
+      {pricingQ.isPending && (
+        <Card className="mt-6 p-5" aria-busy="true">
+          <Skeleton className="h-6 w-40" />
+          <div className="mt-4">
+            <SkeletonRows rows={3} />
+          </div>
+        </Card>
+      )}
       {pricing && (
         <Card className="mt-6 p-5">
           <h2 className="font-bold text-text">{t.orgPricing}</h2>
@@ -248,7 +234,7 @@ export default function Subscription() {
                       </span>
                     </div>
                     <div className="mt-0.5 text-sm text-muted">
-                      <bdi>{formatEgp(price.effective_piasters, lang)}</bdi>{' '}
+                      <bdi>{formatMoney(price.effective_piasters, lang)}</bdi>{' '}
                       {t.pricingPerMonth}
                     </div>
                   </div>
@@ -262,7 +248,7 @@ export default function Subscription() {
                         dir="ltr"
                         className="ltr text-start"
                         aria-label={`${gradeText} (${currency})`}
-                        placeholder={String(price.effective_piasters / 100)}
+                        placeholder={String(piastersToEgp(price.effective_piasters))}
                         value={draft[grade] ?? ''}
                         onChange={(e) =>
                           setDraft((d) => ({ ...d, [grade]: e.target.value }))
@@ -275,7 +261,6 @@ export default function Subscription() {
             })}
           </div>
           {pricingError && <ErrorBox message={pricingError} />}
-          {saved && <p role="status" className="mt-3 text-sm font-semibold text-success-soft-text">{t.pricingSaved}</p>}
           <Button className="mt-4" onClick={savePricing} disabled={saving}>
             {t.savePricing}
           </Button>
