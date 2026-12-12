@@ -24,7 +24,7 @@ import {
 
 export type Lang = 'ar' | 'en'
 
-const STRINGS: Record<Lang, Record<string, string>> = {
+const STRINGS = {
   ar: {
     appName: 'Be Brand',
     appSubtitle: 'لوحة تحكم الأدمن',
@@ -167,7 +167,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     supportGrants: 'دخول الدعم النشط حاليًا',
     grantedBy: 'مُنح بواسطة',
     supportEndsAt: 'ينتهي في',
-    supportGrantHint: 'المنح والإلغاء من صفحة الدعم (بحد أقصى 8 ساعات، مسجلة).',
+    supportGrantHint: 'امنح أو ألغِ دخول الدعم من هنا (بحد أقصى 8 ساعات، وكل منح/إلغاء مسجل في سجل التدقيق).',
     abuseDetection: 'كشف إساءة الاستخدام',
     flaggedOrganizations: 'منظمات عليها علامة',
     abuseReasonAbnormalStudents: 'عدد طلاب غير طبيعي',
@@ -434,8 +434,19 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     branchColon: 'الفرع:',
     tableSchedule: 'الجدول',
     tableStudentCount: 'عدد الطلاب',
-    deleteGroupConfirm: 'حذف هذه المجموعة؟ (يُمنع الحذف إذا كان بها طلاب مسجّلون)',
+    deleteGroupConfirm: 'حذف المجموعة بكل بياناتها نهائيًا؟',
     deleteGroup: 'حذف المجموعة',
+    deleteGroupWarning: 'سيتم حذف المجموعة وكل ما يخصها نهائيًا: الحضور والواجبات والامتحانات والدرجات والدروس والملفات. حسابات الطلاب وملفاتهم ومصروفاتهم لن تُحذف. لا يمكن التراجع.',
+    deleteGroupTypeName: 'اكتب اسم المجموعة بالضبط للتأكيد: {name}',
+    deleteGroupOwnerOnly: 'حذف المجموعة بكل بياناتها متاح لمالك المنظمة فقط',
+    homeworkMonths: 'شهور الواجبات',
+    homeworkMonthAll: 'كل الشهور',
+    homeworkMonthOpen: 'مفتوح',
+    homeworkMonthClosed: 'مقفل',
+    homeworkMonthArchived: 'مؤرشف',
+    homeworkMonthClose: 'قفل الشهر',
+    homeworkMonthCloseConfirm: 'قفل واجبات شهر {month}؟ لن يقبل تسليمات أو تعديلات بعد القفل.',
+    homeworkMonthCount: '{count} واجب',
     enrolledStudents: 'الطلاب المسجّلون ({count})',
     noEnrolledStudents: 'لا يوجد طلاب مسجّلون بعد',
     remove: 'إزالة',
@@ -504,6 +515,26 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     submitHomework: 'تسليم الواجب',
     noHomeworkYet: 'لا توجد واجبات بعد',
     canEditBeforeGrading: 'تقدر تعدّل إجابتك وتسلّم تاني قبل التصحيح.',
+    // Gap wave — homework mark/roster/notify (owner spec Dec 12)
+    homeworkMarkPass: 'ناجح ويعدي',
+    homeworkMarkFail: 'فاشل',
+    homeworkStatePending: 'سلّم — بانتظار التصحيح',
+    homeworkStateMissing: 'لم يسلّم',
+    homeworkNotifyParent: 'بلّغ ولي الأمر',
+    homeworkNotifySent: 'تم إبلاغ ولي الأمر داخل التطبيق',
+    homeworkNotifyNoPhone: 'تم الإبلاغ داخل التطبيق — مفيش رقم واتساب لولي الأمر على ملف الطالب',
+    homeworkNotifyWhatsapp: 'افتح واتساب ولي الأمر',
+    homeworkMarkSaved: 'تم تسجيل النتيجة',
+    homeworkCountsLine: 'سلّموا {pending} · ناجح {pass} · فاشل {fail} · لم يسلّموا {missing} · الكل {total}',
+    homeworkCameraLabel: 'صوّر الواجب بالكاميرا',
+    homeworkGalleryLabel: 'اختار صور أو PDF من التليفون',
+    homeworkFilesTitle: 'صور وملفات التسليم',
+    homeworkDeleteFile: 'احذف الملف',
+    homeworkDownloadFile: 'تنزيل',
+    homeworkViewFile: 'عرض',
+    homeworkNoFilesYet: 'لسه مفيش صور أو ملفات مسلّمة.',
+    homeworkStudentFilesCount: '{count} ملف',
+    homeworkResultLabel: 'النتيجة:',
     // Phase 20C — homework file uploads
     attachFileLabel: 'أرفق صورة أو PDF (اختياري)',
     uploadFileBtn: 'رفع الملف',
@@ -1219,7 +1250,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     profileEmail: 'البريد الإلكتروني',
     profileRole: 'الدور',
     profileOrganization: 'المنظمة',
-    profilePasswordNote: 'تغيير كلمة المرور من هنا لسه مش متاح. لو عايز تغيّرها أو نسيتها، كلّم المدرس أو إدارة المركز على واتساب.',
+    profilePasswordNote: 'غيّر كلمة المرور من هنا. لو نسيت الحالية، كلّم المدرس أو إدارة المركز على واتساب.',
     profileContactTeacher: 'كلّم المدرس على واتساب',
     feesRemainingLabel: 'المتبقي',
     // Step 5 integration: strings extracted from pages (were inline
@@ -1232,6 +1263,45 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     noScheduleYetParent: 'لسه مفيش حصص جاية مسجلة في التقويم.',
     noScheduleYetStudent: 'لسه مفيش مواعيد حصص مسجلة — اسأل المستر عن موعد حصتك.',
     howToPayTitle: 'إزاي تدفع المتبقي؟',
+    vcName: 'فودافون كاش',
+    vcPayTitle: 'ادفع فودافون كاش',
+    vcPayDesc: 'حوّل من تطبيق فودافون كاش، وبعدين ابعت الرقم المرجعي هنا. الدفع بيبقى مؤكد بس لما المستر يأكّد الاستلام.',
+    vcNotConfigured: 'الدفع بفودافون كاش لسه مش مفعّل — اسأل السنتر عن طريقة الدفع.',
+    vcReferenceLabel: 'الرقم المرجعي',
+    vcReferenceField: 'الرقم المرجعي للعملية',
+    vcReferenceExample: 'مثال: 123456789',
+    vcPendingNote: 'طلبك وصل وهيتراجع — الرسوم هتفضل «مش مدفوعة» لحد التأكيد.',
+    vcNumberLabel: 'رقم فودافون كاش',
+    vcYourNumber: 'رقم فودافون كاش بتاعك',
+    vcCopyNumber: 'نسخ الرقم',
+    vcNumberCopied: 'اتنسخ الرقم',
+    vcAmountDue: 'المبلغ المطلوب',
+    vcScreenshotOptional: 'صورة الشاشة (اختياري)',
+    vcScreenshot: 'صورة الشاشة',
+    vcSending: 'جاري الإرسال…',
+    vcSubmitClaim: 'إرسال طلب التأكيد',
+    vcClaimSubmitted: 'تم إرسال طلب الدفع — قيد التأكيد',
+    vcSettingsConfigured: 'الطلاب وأولياء الأمور يقدروا يحوّلوا على رقمك ويبعتوا الرقم المرجعي، وانت تأكّد الاستلام من هنا. الإشراف يشوف مين دفع بس — من غير أي مبالغ.',
+    vcSettingsEmpty: 'لسه مفيش رقم — حط رقم فودافون كاش بتاعك عشان الطلاب يقدروا يدفعوا عليه من التطبيق.',
+    vcSaving: 'جاري الحفظ…',
+    vcSaveNumber: 'حفظ الرقم',
+    vcNumberSaved: 'اتحفظ رقم فودافون كاش — الطلاب يقدروا يدفعوا عليه دلوقتي',
+    vcNumberRemoved: 'اتشال رقم فودافون كاش',
+    vcConfirmedToast: 'تم تأكيد الدفع ✅',
+    vcRejectReasonRequired: 'اكتب سبب الرفض الأول',
+    vcRejectedToast: 'اترفض الطلب واتبلغ الطالب',
+    vcScreenshotOpenFailed: 'معرفناش نفتح الصورة',
+    vcNoClaims: 'مفيش طلبات دفع فودافون كاش لسه.',
+    vcReferenceShort: 'مرجع',
+    vcRejectionReason: 'سبب الرفض',
+    vcRejectReasonExample: 'مثال: الرقم المرجعي غلط',
+    vcConfirmReceipt: 'تأكيد الاستلام',
+    vcReject: 'رفض',
+    vcStatusPending: 'قيد التأكيد — لسه مش مدفوع',
+    vcStatusConfirmed: 'تم التأكيد — مدفوع ✅',
+    vcStatusRejected: 'اترفض — راجع الرقم المرجعي',
+    financeSupervisionNote: 'الإشراف يشوف مين دفع ومين لسه (الحالة وتاريخ الاستحقاق) — المبالغ والإجماليات للمالك بس.',
+    arrearsStudentsCount: '{count} طالب لسه عليهم رسوم',
     howToPayBodyParent: 'المتبقي {amount}. ادفع في السنتر، أو كلّم المستر على واتساب وهو هيقولك طريقة الدفع.',
     howToPayBodyStudent: 'المتبقي عليك {amount}. ادفع في السنتر، أو كلّم المستر على واتساب وهو هيقولك طريقة الدفع.',
     payViaWhatsapp: 'كلّم المستر على واتساب',
@@ -1284,6 +1354,94 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     auditActionPaymentRecorded: 'تسجيل دفعة',
     auditActionSupportGrantCreated: 'منح صلاحية دعم',
     auditActionSupportTicketCreated: 'فتح تذكرة دعم',
+    saving: 'جارٍ الحفظ…',
+    examSubmitted: 'تم تسليم الامتحان بنجاح',
+    noFeesStudent: 'لسه مفيش رسوم مسجلة عليك.',
+    fieldRequired: 'مطلوب',
+    confirmDefault: 'تأكيد',
+    navGroupDaily: 'يومي',
+    navGroupStudentsMoney: 'طلبة وفلوس',
+    navGroupContent: 'محتوى',
+    navGroupSettings: 'إعدادات',
+    uploadChoose: 'اختر ملفًا من موبايلك',
+    uploadDropHere: 'أو اسحب الملف وحطه هنا',
+    uploadDropActive: 'سيب الملف هنا وهنرفعه على طول',
+    uploadUploading: 'جارٍ الرفع… {pct}%',
+    uploadDone: 'تم الرفع',
+    uploadEta: 'متبقي حوالي {seconds} ثانية',
+    uploadFailed: 'الرفع مكملش',
+    uploadRetry: 'حاول تاني',
+    uploadRemove: 'شيل الملف',
+    uploadTooLarge: 'الملف كبير قوي — أقصى حجم {max}',
+    uploadBadType: 'نوع الملف ده مش مدعوم هنا',
+    inviteWelcomeTitle: 'أهلًا بيك يا بطل',
+    inviteSubtitle: 'سجّل بياناتك وهتنضم لمجموعتك على طول',
+    inviteGroupLine: '{org} · {group} · {grade}',
+    inviteName: 'اسمك بالكامل',
+    inviteNamePlaceholder: 'اكتب اسمك زي ما هو في الكشف',
+    invitePhone: 'رقم موبايلك',
+    inviteParentPhone: 'رقم موبايل ولي الأمر',
+    invitePhoneHint: 'رقم مصري 11 رقم بيبدأ بـ 01',
+    inviteSubmit: 'سجّلني في المجموعة',
+    inviteSubmitting: 'جارٍ التسجيل…',
+    inviteSuccessTitle: 'تمام يا بطل، اتسجلت!',
+    inviteSuccessBody: 'اسمك بقى في مجموعة «{group}». المدرس هيتواصل معاك بمعاد الحصة وبيانات الدخول.',
+    inviteInvalidTitle: 'الرابط ده مش صح',
+    inviteInvalidBody: 'اتأكد إنك نسخت الرابط كامل زي ما وصلك، أو اطلب من المدرس يبعتلك رابط جديد.',
+    inviteGoneTitle: 'الرابط ده خلص',
+    inviteGoneBody: 'الرابط ده اتستخدم قبل كده أو انتهت صلاحيته. اطلب من المدرس رابط تسجيل جديد.',
+    inviteNameRequired: 'اكتب اسمك بالكامل عشان نعرفك في الكشف',
+    invitePhoneInvalid: 'اكتب رقم موبايل مصري صحيح (11 رقم بيبدأ بـ 01) أو سيبه فاضي',
+    inviteLoadError: 'معرفناش نحمّل بيانات التسجيل. اتأكد من النت وحاول تاني.',
+    changePasswordTitle: 'تغيير كلمة المرور',
+    currentPassword: 'كلمة المرور الحالية',
+    newPassword: 'كلمة المرور الجديدة',
+    confirmNewPassword: 'اكتب كلمة المرور الجديدة تاني',
+    changePasswordSubmit: 'غيّر كلمة المرور',
+    changePasswordDone: 'اتغيرت كلمة المرور. استخدم الجديدة من دلوقتي.',
+    passwordTooShort: 'كلمة المرور الجديدة لازم تكون 8 حروف على الأقل',
+    passwordMismatch: 'كلمة المرور الجديدة مش زي اللي كتبتها تاني',
+    passwordSameAsCurrent: 'كلمة المرور الجديدة لازم تكون مختلفة عن الحالية',
+    // Gap wave FINAL: promised-but-missing UI quick wins
+    linkGuardianBtn: 'اربط ولي أمر',
+    pickParentAccount: 'اختر حساب ولي الأمر…',
+    noParentAccounts: 'لا توجد حسابات أولياء أمور في المنظمة بعد — أضف ولي الأمر من صفحة المنظمات أولًا',
+    guardianLinked: 'تم ربط ولي الأمر بالطالب',
+    guardianUnlinked: 'تم فك ربط ولي الأمر',
+    unlinkBtn: 'فك الربط',
+    unlinkGuardianConfirm: 'فك ربط ولي الأمر {name} من هذا الطالب؟',
+    studentAccountTitle: 'حساب دخول الطالب',
+    noStudentAccountYet: 'لا يوجد حساب دخول مرتبط بهذا الطالب بعد',
+    pickStudentAccount: 'اختر حساب الطالب…',
+    noStudentAccounts: 'لا توجد حسابات طلاب في المنظمة بعد — أضف حساب الطالب من صفحة المنظمات أولًا',
+    linkStudentAccountBtn: 'اربط حساب الطالب',
+    studentAccountLinked: 'تم ربط حساب الطالب',
+    studentAccountUnlinked: 'تم فك ربط حساب الطالب',
+    unlinkStudentConfirm: 'فك ربط حساب {name} من هذا الطالب؟',
+    platformAnnouncements: 'إعلانات المنصة',
+    dismissAnnouncement: 'إخفاء الإعلان',
+    notifPrefsTitle: 'تفضيلات الإشعارات',
+    notifPrefsHint: 'موافقتك على استقبال رسائل واتساب من المنظمة. بدون موافقة صريحة لن يتم إرسال أي رسالة.',
+    whatsappOptIn: 'أوافق على رسائل واتساب',
+    whatsappOptedIn: 'مفعّلة — ستصلك رسائل واتساب',
+    whatsappOptedOut: 'غير مفعّلة — لن تصلك رسائل واتساب',
+    notifPrefsSaved: 'تم حفظ تفضيلات الإشعارات',
+    attendanceCorrectBtn: 'تصحيح',
+    attendanceCorrectTitle: 'تصحيح حضور {name}',
+    attendanceCorrected: 'تم تصحيح الحضور',
+    supportGrantBtn: 'منح دخول الدعم',
+    supportRevokeBtn: 'إلغاء دخول الدعم',
+    supportDurationMinutes: 'المدة (بالدقائق، بحد أقصى 480)',
+    supportReason: 'سبب الدخول',
+    supportReasonPlaceholder: 'اكتب سبب دخول الدعم (يُسجَّل في سجل التدقيق)',
+    supportGrantConfirm: 'منح دخول الدعم لمنظمة {name} لمدة {minutes} دقيقة؟',
+    supportRevokeConfirm: 'إلغاء دخول الدعم لمنظمة {name} الآن؟',
+    supportGranted: 'تم منح دخول الدعم',
+    supportRevoked: 'تم إلغاء دخول الدعم',
+    supportStatusActive: 'دخول الدعم مفعّل حتى {time}',
+    supportStatusInactive: 'لا يوجد دخول دعم مفعّل لهذه المنظمة',
+    pickOrganizationPlaceholder: 'اختر المنظمة…',
+    supportOrgLabel: 'منظمة دخول الدعم',
   },
   en: {
     appName: 'Be Brand',
@@ -1427,7 +1585,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     supportGrants: 'Currently active support access',
     grantedBy: 'Granted by',
     supportEndsAt: 'Ends at',
-    supportGrantHint: 'Grants and revokes live on the support page (max 8 hours, logged).',
+    supportGrantHint: 'Grant or revoke support access here (max 8 hours; every grant/revoke is audit-logged).',
     abuseDetection: 'Abuse detection',
     flaggedOrganizations: 'Flagged organizations',
     abuseReasonAbnormalStudents: 'Abnormal student count',
@@ -1694,8 +1852,19 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     branchColon: 'Branch:',
     tableSchedule: 'Schedule',
     tableStudentCount: 'Students',
-    deleteGroupConfirm: 'Delete this group? (Groups with enrolled students cannot be deleted)',
+    deleteGroupConfirm: 'Delete this group with ALL its data, permanently?',
     deleteGroup: 'Delete group',
+    deleteGroupWarning: 'The group and everything that belongs to it will be permanently deleted: attendance, homework, exams, grades, lessons and files. Student accounts, files and fees are NOT deleted. This cannot be undone.',
+    deleteGroupTypeName: 'Type the exact group name to confirm: {name}',
+    deleteGroupOwnerOnly: 'Deleting a group with all its data is owner-only',
+    homeworkMonths: 'Homework months',
+    homeworkMonthAll: 'All months',
+    homeworkMonthOpen: 'Open',
+    homeworkMonthClosed: 'Closed',
+    homeworkMonthArchived: 'Archived',
+    homeworkMonthClose: 'Close month',
+    homeworkMonthCloseConfirm: 'Close homework for {month}? No submissions or edits will be accepted after closing.',
+    homeworkMonthCount: '{count} homework',
     enrolledStudents: 'Enrolled students ({count})',
     noEnrolledStudents: 'No students enrolled yet',
     remove: 'Remove',
@@ -1764,6 +1933,26 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     submitHomework: 'Submit homework',
     noHomeworkYet: 'No homework yet',
     canEditBeforeGrading: 'You can edit your answer and resubmit before grading.',
+    // Gap wave — homework mark/roster/notify (owner spec Dec 12)
+    homeworkMarkPass: 'Pass',
+    homeworkMarkFail: 'Fail',
+    homeworkStatePending: 'Submitted — awaiting marking',
+    homeworkStateMissing: 'Not submitted',
+    homeworkNotifyParent: 'Notify parent',
+    homeworkNotifySent: 'Parent notified in the app',
+    homeworkNotifyNoPhone: 'Notified in the app — no parent WhatsApp number on the student record',
+    homeworkNotifyWhatsapp: 'Open parent WhatsApp',
+    homeworkMarkSaved: 'Result saved',
+    homeworkCountsLine: 'Pending {pending} · Pass {pass} · Fail {fail} · Missing {missing} · Total {total}',
+    homeworkCameraLabel: 'Photograph homework with camera',
+    homeworkGalleryLabel: 'Choose photos or PDF from phone',
+    homeworkFilesTitle: 'Submitted photos & files',
+    homeworkDeleteFile: 'Delete file',
+    homeworkDownloadFile: 'Download',
+    homeworkViewFile: 'View',
+    homeworkNoFilesYet: 'No photos or files submitted yet.',
+    homeworkStudentFilesCount: '{count} files',
+    homeworkResultLabel: 'Result:',
     // Phase 20C — homework file uploads
     attachFileLabel: 'Attach a photo or PDF (optional)',
     uploadFileBtn: 'Upload file',
@@ -2479,7 +2668,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     profileEmail: 'Email',
     profileRole: 'Role',
     profileOrganization: 'Organization',
-    profilePasswordNote: 'Changing your password here is not available yet. To change it, or if you forgot it, message your teacher or the center on WhatsApp.',
+    profilePasswordNote: 'Change your password here. If you forgot the current one, message your teacher or the center on WhatsApp.',
     profileContactTeacher: 'Message your teacher on WhatsApp',
     feesRemainingLabel: 'Remaining',
     // Step 5 integration: strings extracted from pages (were inline
@@ -2492,6 +2681,45 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     noScheduleYetParent: 'No upcoming sessions recorded in the calendar yet.',
     noScheduleYetStudent: 'No session schedule recorded yet — ask your teacher.',
     howToPayTitle: 'How to pay the remaining balance?',
+    vcName: 'Vodafone Cash',
+    vcPayTitle: 'Pay with Vodafone Cash',
+    vcPayDesc: 'Transfer from the Vodafone Cash app, then send the reference number here. Payment is only confirmed once the teacher confirms receipt.',
+    vcNotConfigured: 'Vodafone Cash payment is not enabled yet — ask the center how to pay.',
+    vcReferenceLabel: 'Reference number',
+    vcReferenceField: 'Transaction reference number',
+    vcReferenceExample: 'Example: 123456789',
+    vcPendingNote: 'Your request arrived and will be reviewed — the fee stays “unpaid” until confirmation.',
+    vcNumberLabel: 'Vodafone Cash number',
+    vcYourNumber: 'Your Vodafone Cash number',
+    vcCopyNumber: 'Copy number',
+    vcNumberCopied: 'Number copied',
+    vcAmountDue: 'Amount due',
+    vcScreenshotOptional: 'Screenshot (optional)',
+    vcScreenshot: 'Screenshot',
+    vcSending: 'Sending…',
+    vcSubmitClaim: 'Send confirmation request',
+    vcClaimSubmitted: 'Payment request sent — pending confirmation',
+    vcSettingsConfigured: 'Students and parents can transfer to your number and send the reference number, and you confirm receipt here. Supervision only sees who paid — never any amounts.',
+    vcSettingsEmpty: 'No number yet — add your Vodafone Cash number so students can pay you from the app.',
+    vcSaving: 'Saving…',
+    vcSaveNumber: 'Save number',
+    vcNumberSaved: 'Vodafone Cash number saved — students can pay you on it now',
+    vcNumberRemoved: 'Vodafone Cash number removed',
+    vcConfirmedToast: 'Payment confirmed ✅',
+    vcRejectReasonRequired: 'Write the rejection reason first',
+    vcRejectedToast: 'Request rejected and the student was notified',
+    vcScreenshotOpenFailed: 'Could not open the screenshot',
+    vcNoClaims: 'No Vodafone Cash payment requests yet.',
+    vcReferenceShort: 'Ref',
+    vcRejectionReason: 'Rejection reason',
+    vcRejectReasonExample: 'Example: wrong reference number',
+    vcConfirmReceipt: 'Confirm receipt',
+    vcReject: 'Reject',
+    vcStatusPending: 'Pending confirmation — not paid yet',
+    vcStatusConfirmed: 'Confirmed — paid ✅',
+    vcStatusRejected: 'Rejected — check the reference number',
+    financeSupervisionNote: 'Supervision sees who paid and who has not (status and due date) — amounts and totals are for the owner only.',
+    arrearsStudentsCount: '{count} students still owe fees',
     howToPayBodyParent: 'Remaining: {amount}. Pay at the center, or message the teacher on WhatsApp.',
     howToPayBodyStudent: 'You still owe {amount}. Pay at the center, or message your teacher on WhatsApp for payment options.',
     payViaWhatsapp: 'Message the teacher on WhatsApp',
@@ -2544,10 +2772,125 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     auditActionPaymentRecorded: 'Payment recorded',
     auditActionSupportGrantCreated: 'Support access granted',
     auditActionSupportTicketCreated: 'Support ticket opened',
+    saving: 'Saving…',
+    examSubmitted: 'Exam submitted successfully',
+    noFeesStudent: 'No fees recorded for you yet.',
+    fieldRequired: 'Required',
+    confirmDefault: 'Confirm',
+    navGroupDaily: 'Daily',
+    navGroupStudentsMoney: 'Students & money',
+    navGroupContent: 'Content',
+    navGroupSettings: 'Settings',
+    uploadChoose: 'Choose a file from your phone',
+    uploadDropHere: 'or drag the file and drop it here',
+    uploadDropActive: 'Drop the file here and we will upload it right away',
+    uploadUploading: 'Uploading… {pct}%',
+    uploadDone: 'Uploaded',
+    uploadEta: 'about {seconds}s left',
+    uploadFailed: 'Upload did not finish',
+    uploadRetry: 'Try again',
+    uploadRemove: 'Remove file',
+    uploadTooLarge: 'File is too large — max size {max}',
+    uploadBadType: 'This file type is not supported here',
+    inviteWelcomeTitle: 'Welcome, champion',
+    inviteSubtitle: 'Register your details and you will join your group right away',
+    inviteGroupLine: '{org} · {group} · {grade}',
+    inviteName: 'Your full name',
+    inviteNamePlaceholder: 'Write your name as it appears on the roster',
+    invitePhone: 'Your mobile number',
+    inviteParentPhone: "Parent's mobile number",
+    invitePhoneHint: 'Egyptian number: 11 digits starting with 01',
+    inviteSubmit: 'Register me in the group',
+    inviteSubmitting: 'Registering…',
+    inviteSuccessTitle: 'Done, champion — you are registered!',
+    inviteSuccessBody: 'Your name is now in the “{group}” group. Your teacher will contact you with the session time and login details.',
+    inviteInvalidTitle: 'This link is not right',
+    inviteInvalidBody: 'Make sure you copied the full link as you received it, or ask your teacher to send a new one.',
+    inviteGoneTitle: 'This link has expired',
+    inviteGoneBody: 'This link was already used or has expired. Ask your teacher for a new registration link.',
+    inviteNameRequired: 'Write your full name so we recognise you on the roster',
+    invitePhoneInvalid: 'Write a valid Egyptian mobile number (11 digits starting with 01) or leave it empty',
+    inviteLoadError: 'We could not load the registration details. Check your connection and try again.',
+    changePasswordTitle: 'Change password',
+    currentPassword: 'Current password',
+    newPassword: 'New password',
+    confirmNewPassword: 'Repeat the new password',
+    changePasswordSubmit: 'Change password',
+    changePasswordDone: 'Password changed. Use the new one from now on.',
+    passwordTooShort: 'The new password must be at least 8 characters',
+    passwordMismatch: 'The new password does not match the repeated one',
+    passwordSameAsCurrent: 'The new password must differ from the current one',
+    // Gap wave FINAL: promised-but-missing UI quick wins
+    linkGuardianBtn: 'Link guardian',
+    pickParentAccount: 'Pick a guardian account…',
+    noParentAccounts: 'No guardian accounts in this organization yet — add the guardian from the Organizations page first',
+    guardianLinked: 'Guardian linked to the student',
+    guardianUnlinked: 'Guardian unlinked',
+    unlinkBtn: 'Unlink',
+    unlinkGuardianConfirm: 'Unlink guardian {name} from this student?',
+    studentAccountTitle: 'Student login account',
+    noStudentAccountYet: 'No login account linked to this student yet',
+    pickStudentAccount: 'Pick a student account…',
+    noStudentAccounts: 'No student accounts in this organization yet — add the student account from the Organizations page first',
+    linkStudentAccountBtn: 'Link student account',
+    studentAccountLinked: 'Student account linked',
+    studentAccountUnlinked: 'Student account unlinked',
+    unlinkStudentConfirm: 'Unlink account {name} from this student?',
+    platformAnnouncements: 'Platform announcements',
+    dismissAnnouncement: 'Dismiss announcement',
+    notifPrefsTitle: 'Notification preferences',
+    notifPrefsHint: 'Your consent to receive WhatsApp messages from the organization. Without explicit consent nothing is sent.',
+    whatsappOptIn: 'I agree to WhatsApp messages',
+    whatsappOptedIn: 'On — you will receive WhatsApp messages',
+    whatsappOptedOut: 'Off — you will not receive WhatsApp messages',
+    notifPrefsSaved: 'Notification preferences saved',
+    attendanceCorrectBtn: 'Correct',
+    attendanceCorrectTitle: 'Correct attendance for {name}',
+    attendanceCorrected: 'Attendance corrected',
+    supportGrantBtn: 'Grant support access',
+    supportRevokeBtn: 'Revoke support access',
+    supportDurationMinutes: 'Duration (minutes, max 480)',
+    supportReason: 'Reason for access',
+    supportReasonPlaceholder: 'Write the reason for support access (recorded in the audit log)',
+    supportGrantConfirm: 'Grant support access to {name} for {minutes} minutes?',
+    supportRevokeConfirm: 'Revoke support access for {name} now?',
+    supportGranted: 'Support access granted',
+    supportRevoked: 'Support access revoked',
+    supportStatusActive: 'Support access is active until {time}',
+    supportStatusInactive: 'No active support access for this organization',
+    pickOrganizationPlaceholder: 'Pick an organization…',
+    supportOrgLabel: 'Support-access organization',
   },
 } as const
 
-export type Strings = Record<string, string>
+/**
+ * Typed translation keys (internals wave): `t` is keyed by the Arabic
+ * table's keys, so a typo'd `t.someKey` is a COMPILE error instead of
+ * a silent `undefined` at runtime (three such keys were live:
+ * saving/examSubmitted/noFeesStudent). The two assertions below make
+ * ar/en parity a compile error too: a key added to one language
+ * without the other fails typecheck. A runtime parity test also
+ * guards the tables (internals-wave.test.tsx).
+ */
+export type TranslationKey = keyof typeof STRINGS.ar
+export type Strings = Record<TranslationKey, string>
+/** A helper that reads only some keys takes this subset, so tests
+ *  and partial tables stay honest without faking a full Strings. */
+export type StringsSubset<K extends TranslationKey> = Pick<Strings, K>
+type _EnCoversAr = Record<TranslationKey, string> extends {
+  [K in keyof typeof STRINGS.en]: string
+}
+  ? true
+  : never
+type _ArCoversEn = Record<keyof typeof STRINGS.en, string> extends {
+  [K in TranslationKey]: string
+}
+  ? true
+  : never
+const _parityCheck: [_EnCoversAr, _ArCoversEn] = [true, true]
+void _parityCheck
+/** The raw tables, exported for the ar/en parity test only. */
+export const STRING_TABLES: Record<Lang, Strings> = STRINGS
 
 interface LangState {
   lang: Lang
@@ -2589,7 +2932,7 @@ export function fmt(
   })
 }
 
-export function translateFor(lang: Lang, key: string): string {
+export function translateFor(lang: Lang, key: TranslationKey): string {
   return STRINGS[lang][key] ?? STRINGS.ar[key] ?? key
 }
 
@@ -2600,7 +2943,7 @@ export function translateFor(lang: Lang, key: string): string {
  * saved language from localStorage (the same key the provider
  * writes), falling back to Arabic, exactly like the provider does.
  */
-export function translateOutsideReact(key: string): string {
+export function translateOutsideReact(key: TranslationKey): string {
   const saved =
     typeof localStorage !== 'undefined' ? localStorage.getItem(LANG_KEY) : null
   const lang: Lang = saved === 'en' ? 'en' : 'ar'
@@ -2630,9 +2973,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     // this language (falling back to Arabic), so the record is correct
     // on the first render after a toggle — no async-switch flash.
     const fixedT = i18n.getFixedT(lang)
-    const t: Strings = Object.fromEntries(
+    const t = Object.fromEntries(
       Object.keys(STRINGS[lang]).map((key) => [key, fixedT(key)]),
-    )
+    ) as Strings
     return {
       lang,
       dir,
@@ -2663,7 +3006,15 @@ export function useLang(): LangState {
 
 /** Arabic/English label for a membership role (never the raw enum). */
 export function roleLabel(
-  t: Strings,
+  t: StringsSubset<
+    | 'roleSuperAdmin'
+    | 'roleOrganizationOwner'
+    | 'roleAdmin'
+    | 'roleTeacher'
+    | 'roleAssistant'
+    | 'roleStudent'
+    | 'roleParent'
+  >,
   role: string | null | undefined,
   isSuperAdmin = false,
 ): string {
@@ -2689,7 +3040,8 @@ export function roleLabel(
 }
 
 /** `prep1|prep2|prep3` (any casing/spacing) → أولى/تانية/تالتة إعدادي. */
-export function gradeLabel(t: Strings, grade: string | null | undefined): string {
+export function gradeLabel(
+  t: StringsSubset<'gradeNone' | 'gradePrep1' | 'gradePrep2' | 'gradePrep3'>, grade: string | null | undefined): string {
   if (!grade) return t.gradeNone
   const key = grade.toLowerCase().replace(/[\s_-]/g, '')
   if (key === 'prep1') return t.gradePrep1
@@ -2699,7 +3051,8 @@ export function gradeLabel(t: Strings, grade: string | null | undefined): string
 }
 
 /** Fee status: paid / partial / unpaid / none. */
-export function feeStatusLabel(t: Strings, status: string | null | undefined): string {
+export function feeStatusLabel(
+  t: StringsSubset<'statusPaid' | 'statusPartial' | 'statusUnpaid' | 'feeStatusNone'>, status: string | null | undefined): string {
   switch (status) {
     case 'paid':
       return t.statusPaid
@@ -2716,7 +3069,13 @@ export function feeStatusLabel(t: Strings, status: string | null | undefined): s
 
 /** Subscription/org status: trial / active / past_due / suspended / cancelled. */
 export function subscriptionStatusLabel(
-  t: Strings,
+  t: StringsSubset<
+    | 'statusTrial'
+    | 'statusActive'
+    | 'statusPastDue'
+    | 'statusSuspended'
+    | 'statusCancelled'
+  >,
   status: string | null | undefined,
 ): string {
   switch (status) {
@@ -2736,7 +3095,8 @@ export function subscriptionStatusLabel(
 }
 
 /** Built-in plan names (starter/growth/pro); custom plan names pass through. */
-export function planNameLabel(t: Strings, name: string | null | undefined): string {
+export function planNameLabel(
+  t: StringsSubset<'planStarter' | 'planGrowth' | 'planPro'>, name: string | null | undefined): string {
   switch ((name ?? '').trim().toLowerCase()) {
     case 'starter':
       return t.planStarter
@@ -2751,7 +3111,9 @@ export function planNameLabel(t: Strings, name: string | null | undefined): stri
 
 /** Payment method / provider: cash / transfer / other / manual. */
 export function paymentMethodLabel(
-  t: Strings,
+  t: StringsSubset<
+    'paymentCash' | 'paymentTransfer' | 'paymentOther' | 'paymentManual'
+  >,
   method: string | null | undefined,
 ): string {
   switch ((method ?? '').trim().toLowerCase()) {
@@ -2773,7 +3135,8 @@ export function paymentMethodLabel(
  * Arabic UI ("Demo Lesson", "Revision month fee", exam code
  * "quiz1"). Real teacher-entered titles pass through unchanged.
  */
-export function displayTextLabel(t: Strings, text: string | null | undefined): string {
+export function displayTextLabel(
+  t: StringsSubset<'demoLessonTitle' | 'revisionMonthFeeTitle' | 'examQuizNumber'>, text: string | null | undefined): string {
   if (!text) return '—'
   const trimmed = text.trim()
   if (trimmed === 'Demo Lesson') return t.demoLessonTitle
@@ -2788,7 +3151,15 @@ export function displayTextLabel(t: Strings, text: string | null | undefined): s
  * message is English) into the current language. Unknown messages
  * pass through so real server detail is never hidden.
  */
-export function apiErrorLabel(t: Strings, message: string | null | undefined): string {
+export function apiErrorLabel(
+  t: StringsSubset<
+    | 'unknownError'
+    | 'invalidCredentials'
+    | 'studentNoCodeYet'
+    | 'noPermissionOrg'
+    | 'videoMissing'
+    | 'videoUnavailable'
+  >, message: string | null | undefined): string {
   if (!message) return t.unknownError
   if (message.startsWith('Invalid email or password')) return t.invalidCredentials
   if (message.startsWith('This student has no code yet')) return t.studentNoCodeYet
