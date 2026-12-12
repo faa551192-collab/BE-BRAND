@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Copy, Plus } from 'lucide-react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import {
   Dialog,
   DialogContent,
@@ -9,31 +12,31 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { useAuth } from '../lib/auth'
-import { api, ApiError, qs } from '../lib/api'
+import { ApiError } from '../lib/api'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatDate } from '../lib/format'
-import { duplicateExam } from '../lib/teacherHub'
+import { useExamResults, useExams, useGroups } from '../lib/queries'
+import {
+  useCorrectExamResult,
+  useCreateExam,
+  useDuplicateExam,
+  useExamEnrollments,
+  useExamQuestions,
+  useGradeSummaryTab,
+  useReplaceExamQuestions,
+  useSubmitExamResults,
+} from '../lib/queries-finance'
 import McqEditor from '../components/McqEditor'
 import CheatingFlagsPanel from '../components/CheatingFlagsPanel' // Phase 23B
 import {
   blankQuestion,
-  getExamQuestions,
   isFormsUrl,
-  replaceExamQuestions,
   validateMcqQuestions,
-  type ExamMode,
-  type ExamQuestions,
   type McqQuestionInput,
 } from '../lib/phase19'
-import type {
-  Enrollment,
-  Exam,
-  ExamResult,
-  GradeSummaryRow,
-  Group,
-  Page,
-} from '../lib/types'
+import type { Exam } from '../lib/types'
 import {
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -42,7 +45,9 @@ import {
   Input,
   PageHeader,
   Pagination,
+  PercentText,
   Select,
+  SkeletonRows,
   Spinner,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -52,55 +57,64 @@ type Tab = 'list' | 'summary'
 export default function Exams() {
   const { org, canManageStudents, role, assistantJob, user } = useAuth()
   const { t, lang } = useLang()
+  const orgId = org?.organizationId
   const [tab, setTab] = useState<Tab>('list')
-  const [exams, setExams] = useState<Page<Exam> | null>(null)
   const [page, setPage] = useState(1)
-  const [groups, setGroups] = useState<Group[]>([])
   const [groupFilter, setGroupFilter] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [dialogBusy, setDialogBusy] = useState(false)
   const [pendingCorrect, setPendingCorrect] = useState<{ studentId: string; name: string; total: number; value: string } | null>(null)
   const createFormRef = useRef<HTMLDivElement>(null)
-  const titleInputRef = useRef<HTMLInputElement>(null)
-
-  // Create exam form.
-  const [title, setTitle] = useState('')
-  const [totalMarks, setTotalMarks] = useState('10')
-  const [examDate, setExamDate] = useState('')
-  const [examGroupId, setExamGroupId] = useState('')
-  // Phase 19: exam mode — manual (grade entry) / forms (Google Forms
-  // link) / mcq (built-in questions with correct answers).
-  const [examMode, setExamMode] = useState<ExamMode>('manual')
-  const [formsUrl, setFormsUrl] = useState('')
+  const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [mcqQuestions, setMcqQuestions] = useState<McqQuestionInput[]>([blankQuestion()])
-  // Phase 21C: kind — a regular exam, or a revision quiz (same
-  // builder, same take + auto-grade flow; the kind only decides
-  // where the student sees it).
-  const [examKind, setExamKind] = useState<'exam' | 'revision'>('exam')
-
-  // Phase 19: an MCQ exam's questions WITH answers (teacher view).
-  const [questions, setQuestions] = useState<ExamQuestions | null>(null)
-  const [questionsLoading, setQuestionsLoading] = useState(false)
+  const [selected, setSelected] = useState<Exam | null>(null)
+  const [marks, setMarks] = useState<Record<string, string>>({})
   const [editingQuestions, setEditingQuestions] = useState(false)
   const [editQuestions, setEditQuestions] = useState<McqQuestionInput[]>([])
   const [questionsLocked, setQuestionsLocked] = useState(false)
-
-  // Selected exam → results.
-  const [selected, setSelected] = useState<Exam | null>(null)
-  const [results, setResults] = useState<Page<ExamResult> | null>(null)
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
-  const [marks, setMarks] = useState<Record<string, string>>({})
-
-  // Summary.
-  const [summary, setSummary] = useState<Page<GradeSummaryRow> | null>(null)
   const [sumPage, setSumPage] = useState(1)
 
-  const orgId = org?.organizationId
+  // Per-section queries: list / summary / dialog sections each
+  // load and fail on their own; summary only when its tab opens.
+  const groupsQ = useGroups(orgId, { per_page: 100 })
+  const groups = groupsQ.data?.items ?? []
+  const examsQ = useExams(orgId, {
+    group_id: groupFilter || undefined,
+    page,
+    per_page: 20,
+  })
+  const exams = examsQ.data ?? null
+  const summaryQ = useGradeSummaryTab(
+    orgId,
+    { group_id: groupFilter || undefined, page: sumPage },
+    tab === 'summary',
+  )
+  const summary = summaryQ.data ?? null
+  const resultsQ = useExamResults(orgId, selected?.id)
+  const results = resultsQ.data ?? null
+  const enrollmentsQ = useExamEnrollments(orgId, selected)
+  const enrollments = enrollmentsQ.data ?? []
+  const questionsQ = useExamQuestions(orgId, selected)
+  const questions = questionsQ.data ?? null
+  const errorOf = (q: { isError: boolean; error: unknown }) =>
+    q.isError
+      ? q.error instanceof Error
+        ? apiErrorLabel(t, q.error.message)
+        : t.unknownError
+      : null
+
+  const createExamM = useCreateExam(orgId)
+  const replaceQuestionsM = useReplaceExamQuestions(orgId)
+  const submitResultsM = useSubmitExamResults(orgId)
+  const correctResultM = useCorrectExamResult(orgId)
+  const duplicateExamM = useDuplicateExam(orgId)
+  const saving = createExamM.isPending
+  const dialogBusy =
+    replaceQuestionsM.isPending ||
+    submitResultsM.isPending ||
+    correctResultM.isPending ||
+    duplicateExamM.isPending
 
   // Owner bug Dec 11: who may create, mirrored from the backend
   // (_exam_write_scope): OWNER/ADMIN any exam, TEACHER only their own
@@ -117,22 +131,50 @@ export default function Exams() {
     ? groups.filter((g) => g.teacher_user_id === user?.id)
     : groups
 
+  // Create-exam form: RHF + Zod (Students pattern). Mode-specific
+  // rules (Forms URL, MCQ questions, teacher group) stay in the
+  // submit handler; every failure lands in the in-form alert next
+  // to Save (owner bug Dec 11 — never only a banner off-screen).
+  const examSchema = useMemo(
+    () =>
+      z.object({
+        title: z.string().trim().min(1, t.examTitleRequired),
+        totalMarks: z
+          .string()
+          .refine((v) => Number(v) > 0, t.examTotalMarksRequired),
+        examDate: z.string(),
+        groupId: z.string(),
+        mode: z.enum(['manual', 'forms', 'mcq']),
+        formsUrl: z.string(),
+        kind: z.enum(['exam', 'revision']),
+      }),
+    [t],
+  )
+  type ExamFormValues = z.infer<typeof examSchema>
+  const examForm = useForm<ExamFormValues>({
+    resolver: zodResolver(examSchema),
+    defaultValues: {
+      title: '',
+      totalMarks: '10',
+      examDate: '',
+      groupId: '',
+      mode: 'manual',
+      formsUrl: '',
+      kind: 'exam',
+    },
+  })
+  const examMode = examForm.watch('mode')
+  const titleField = examForm.register('title')
+  const examGroupId = examForm.watch('groupId')
+
   const openCreate = () => {
     setFormError(null)
-    // Preset today so the native mm/dd/yyyy date field is never a
-    // field he must fight before saving (it stays optional).
-    if (!examDate) {
-      const now = new Date()
-      setExamDate(
-        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`,
-      )
-    }
     setSuccess(null)
     // Teacher: preselect their own group instead of the forbidden
     // general exam (groups may still be loading — the effect below
     // fills it in when they arrive).
-    if (isTeacherOnly && !examGroupId && selectableGroups.length > 0) {
-      setExamGroupId(selectableGroups[0].id)
+    if (isTeacherOnly && !examForm.getValues('groupId') && selectableGroups.length > 0) {
+      examForm.setValue('groupId', selectableGroups[0].id)
     }
     setShowCreate(true)
   }
@@ -142,6 +184,15 @@ export default function Exams() {
   // «إضافة امتحان» could look like nothing happened.
   useEffect(() => {
     if (!showCreate) return
+    // Preset today AFTER the form mounts: setValue on an
+    // unregistered field does not reach the date input.
+    if (!examForm.getValues('examDate')) {
+      const now = new Date()
+      examForm.setValue(
+        'examDate',
+        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`,
+      )
+    }
     const el = createFormRef.current
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -151,153 +202,17 @@ export default function Exams() {
 
   useEffect(() => {
     if (showCreate && isTeacherOnly && !examGroupId && selectableGroups.length > 0) {
-      setExamGroupId(selectableGroups[0].id)
+      examForm.setValue('groupId', selectableGroups[0].id)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showCreate, isTeacherOnly, examGroupId, selectableGroups])
-
-  const loadGroups = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
-      )
-      setGroups(data.items)
-    } catch {
-      setGroups([])
-    }
-  }, [orgId])
-
-  const loadExams = useCallback(async () => {
-    if (!orgId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const data = await api<Page<Exam>>(
-        `/exams${qs({ organization_id: orgId, group_id: groupFilter || undefined, page, per_page: 20 })}`,
-      )
-      setExams(data)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, groupFilter, page])
-
-  useEffect(() => {
-    void loadGroups()
-    void loadExams()
-  }, [loadGroups, loadExams])
-
-  const loadSummary = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<Page<GradeSummaryRow>>(
-        `/exams/summary${qs({ organization_id: orgId, group_id: groupFilter || undefined, page: sumPage, per_page: 20 })}`,
-      )
-      setSummary(data)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
-  }, [orgId, groupFilter, sumPage])
-
-  useEffect(() => {
-    if (tab === 'summary') void loadSummary()
-  }, [tab, loadSummary])
-
-  const loadResults = useCallback(
-    async (exam: Exam) => {
-      if (!orgId) return
-      try {
-        const data = await api<Page<ExamResult>>(
-          `/exams/${exam.id}/results${qs({ organization_id: orgId, per_page: 100 })}`,
-        )
-        setResults(data)
-      } catch {
-        setResults(null)
-      }
-      // Enrolled students for bulk entry (org-wide exam → all org students).
-      try {
-        if (exam.group_id) {
-          const data = await api<Enrollment[]>(
-            `/groups/${exam.group_id}/enrollments${qs({ organization_id: orgId })}`,
-          )
-          setEnrollments(data)
-        } else {
-          const data = await api<Page<{ id: string; full_name: string; grade_level: string }>>(
-            `/students${qs({ organization_id: orgId, per_page: 100 })}`,
-          )
-          setEnrollments(
-            data.items.map((s) => ({
-              group_id: '',
-              student_id: s.id,
-              full_name: s.full_name,
-              grade_level: s.grade_level,
-              enrolled_at: '',
-            })),
-          )
-        }
-      } catch {
-        setEnrollments([])
-      }
-    },
-    [orgId],
-  )
-
-  const loadQuestions = useCallback(
-    async (exam: Exam) => {
-      if (!orgId || exam.mode !== 'mcq') {
-        setQuestions(null)
-        return
-      }
-      setQuestionsLoading(true)
-      setQuestionsLocked(false)
-      try {
-        setQuestions(await getExamQuestions(orgId, exam.id))
-      } catch {
-        setQuestions(null)
-      } finally {
-        setQuestionsLoading(false)
-      }
-    },
-    [orgId],
-  )
 
   const openExam = (exam: Exam) => {
     setSelected(exam)
     setMarks({})
     setEditingQuestions(false)
     setEditQuestions([])
-    void loadResults(exam)
-    void loadQuestions(exam)
-  }
-
-  const saveQuestions = async () => {
-    if (!orgId || !selected || dialogBusy) return
-    const err = validateMcqQuestions(editQuestions)
-    if (err) {
-      setFormError(mcqErrorText(err))
-      return
-    }
-    setFormError(null)
-    setDialogBusy(true)
-    try {
-      const saved = await replaceExamQuestions(orgId, selected.id, editQuestions)
-      setQuestions(saved)
-      setEditingQuestions(false)
-      toast.success(t.questionsSaved)
-    } catch (err) {
-      // 422 = locked: students have submitted (or results exist).
-      if (err instanceof ApiError && err.status === 422) {
-        setQuestionsLocked(true)
-        setEditingQuestions(false)
-        setFormError(t.questionsLocked)
-      } else {
-        setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      }
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setDialogBusy(false)
-    }
+    setQuestionsLocked(false)
   }
 
   const mcqErrorText = (err: NonNullable<ReturnType<typeof validateMcqQuestions>>): string => {
@@ -321,85 +236,102 @@ export default function Exams() {
     return t.examModeBadgeManual
   }
 
-  const createExam = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!orgId || saving) return
-    // Owner bug Dec 11: validate here, in plain words, and show the
-    // error INSIDE the form next to Save. Native `required` bubbles
-    // point at a field that may be scrolled off-screen on a phone,
-    // so tapping Save looked like it did nothing.
-    const fail = (message: string) => {
-      setFormError(message)
-      toast.error(message)
-    }
-    if (!title.trim()) {
-      fail(t.examTitleRequired)
-      titleInputRef.current?.focus()
+  const fail = (message: string) => {
+    setFormError(message)
+    toast.error(message)
+  }
+
+  const saveQuestions = async () => {
+    if (!orgId || !selected || dialogBusy) return
+    const err = validateMcqQuestions(editQuestions)
+    if (err) {
+      setFormError(mcqErrorText(err))
       return
-    }
-    if (!(Number(totalMarks) > 0)) {
-      fail(t.examTotalMarksRequired)
-      return
-    }
-    if (isTeacherOnly && !examGroupId) {
-      fail(selectableGroups.length === 0 ? t.examNoOwnGroup : t.examGroupRequired)
-      return
-    }
-    // Phase 19: mode-specific validation before the request.
-    if (examMode === 'forms' && !isFormsUrl(formsUrl)) {
-      fail(t.mcqInvalidUrl)
-      return
-    }
-    if (examMode === 'mcq') {
-      const err = validateMcqQuestions(mcqQuestions)
-      if (err) {
-        fail(mcqErrorText(err))
-        return
-      }
     }
     setFormError(null)
-    setSaving(true)
     try {
-      const created = await api<Exam>(`/exams${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: {
-          title: title.trim(),
-          total_marks: Number(totalMarks),
-          exam_date: examDate || null,
-          group_id: examGroupId || null,
-          mode: examMode,
-          forms_url: examMode === 'forms' ? formsUrl.trim() : null,
-          questions: examMode === 'mcq' ? mcqQuestions : null,
-          kind: examKind,
-        },
+      await replaceQuestionsM.mutateAsync({
+        examId: selected.id,
+        questions: editQuestions,
       })
-      setTitle('')
-      setTotalMarks('10')
-      setExamDate('')
-      setExamGroupId('')
-      setExamMode('manual')
-      setExamKind('exam')
-      setFormsUrl('')
-      setMcqQuestions([blankQuestion()])
-      setShowCreate(false)
-      // Visible proof it worked, and land on the list where the new
-      // exam actually shows (a group filter / summary tab / later
-      // page used to hide the just-created exam completely).
-      toast.success(
-        fmt(t.examCreated, { title: created.title }) +
-          (created.mode === 'manual' ? ` — ${t.examCreatedManualNext}` : ''),
-      )
-      const needsReset = tab !== 'list' || groupFilter !== '' || page !== 1
-      setTab('list')
-      setGroupFilter('')
-      setPage(1)
-      if (!needsReset) await loadExams()
+      setEditingQuestions(false)
+      toast.success(t.questionsSaved)
     } catch (err) {
-      fail(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setSaving(false)
+      // 422 = locked: students have submitted (or results exist).
+      if (err instanceof ApiError && err.status === 422) {
+        setQuestionsLocked(true)
+        setEditingQuestions(false)
+        setFormError(t.questionsLocked)
+      } else {
+        setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      }
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
+
+  const createExam = examForm.handleSubmit(
+    async (values) => {
+      if (!orgId || saving) return
+      if (isTeacherOnly && !values.groupId) {
+        fail(selectableGroups.length === 0 ? t.examNoOwnGroup : t.examGroupRequired)
+        return
+      }
+      // Phase 19: mode-specific validation before the request.
+      if (values.mode === 'forms' && !isFormsUrl(values.formsUrl)) {
+        fail(t.mcqInvalidUrl)
+        return
+      }
+      if (values.mode === 'mcq') {
+        const err = validateMcqQuestions(mcqQuestions)
+        if (err) {
+          fail(mcqErrorText(err))
+          return
+        }
+      }
+      setFormError(null)
+      try {
+        const created = await createExamM.mutateAsync({
+          title: values.title.trim(),
+          total_marks: Number(values.totalMarks),
+          exam_date: values.examDate || null,
+          group_id: values.groupId || null,
+          mode: values.mode,
+          forms_url: values.mode === 'forms' ? values.formsUrl.trim() : null,
+          questions: values.mode === 'mcq' ? mcqQuestions : null,
+          kind: values.kind,
+        })
+        // Clear the fields but keep the date: reset() would also
+        // blank the (detached) date input, and reopening presets
+        // today again anyway.
+        examForm.setValue('title', '')
+        examForm.setValue('totalMarks', '10')
+        examForm.setValue('groupId', '')
+        examForm.setValue('mode', 'manual')
+        examForm.setValue('formsUrl', '')
+        examForm.setValue('kind', 'exam')
+        setMcqQuestions([blankQuestion()])
+        setShowCreate(false)
+        // Visible proof it worked, and land on the list where the new
+        // exam actually shows (a group filter / summary tab / later
+        // page used to hide the just-created exam completely).
+        toast.success(
+          fmt(t.examCreated, { title: created.title }) +
+            (created.mode === 'manual' ? ` — ${t.examCreatedManualNext}` : ''),
+        )
+        setTab('list')
+        setGroupFilter('')
+        setPage(1)
+      } catch (err) {
+        fail(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      }
+    },
+    (errors) => {
+      // Zod failures surface in the same in-form alert next to Save.
+      const first = errors.title ?? errors.totalMarks
+      if (first?.message) fail(first.message)
+      if (errors.title) titleInputRef.current?.focus()
+    },
+  )
 
   const submitResults = async (e: FormEvent) => {
     e.preventDefault()
@@ -413,41 +345,31 @@ export default function Exams() {
       setFormError(t.enterAtLeastOne)
       return
     }
-    setDialogBusy(true)
     try {
-      await api(`/exams/${selected.id}/results${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: { results: resultsBody },
-      })
+      await submitResultsM.mutateAsync({ examId: selected.id, results: resultsBody })
       const doneMsg = fmt(t[resultsBody.length === 1 ? 'resultsRecordedOne' : 'resultsRecordedOther'], { count: resultsBody.length })
       setSuccess(doneMsg)
       toast.success(doneMsg)
       setMarks({})
-      await loadResults(selected)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setDialogBusy(false)
     }
   }
 
   const correctResult = async (studentId: string, newMarks: string) => {
     if (!orgId || !selected || dialogBusy) return
     setFormError(null)
-    setDialogBusy(true)
     try {
-      await api(`/exams/${selected.id}/results/${studentId}${qs({ organization_id: orgId })}`, {
-        method: 'PATCH',
-        body: { marks: Number(newMarks) },
+      await correctResultM.mutateAsync({
+        examId: selected.id,
+        studentId,
+        marks: Number(newMarks),
       })
-      await loadResults(selected)
       toast.success(t.gradeRecorded)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setDialogBusy(false)
     }
   }
 
@@ -509,23 +431,25 @@ export default function Exams() {
         <Card className="mb-4 scroll-mt-24 p-5">
           <div ref={createFormRef} className="scroll-mt-24" />
           <h2 className="mb-4 font-bold text-text">{t.addExamTitle}</h2>
-          <form onSubmit={createExam} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <form onSubmit={createExam} noValidate className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="col-span-2">
               <Field label={t.examTitle}>
                 <Input
-                  ref={titleInputRef}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  {...titleField}
+                  ref={(el) => {
+                    titleField.ref(el)
+                    titleInputRef.current = el
+                  }}
                 />
               </Field>
             </div>
             <Field label={t.totalMarks}>
               <Input
                 type="number"
+                inputMode="decimal"
                 min="0.01"
                 step="0.01"
-                value={totalMarks}
-                onChange={(e) => setTotalMarks(e.target.value)}
+                {...examForm.register('totalMarks')}
                 dir="ltr"
                 className="ltr text-left"
               />
@@ -534,8 +458,7 @@ export default function Exams() {
               <Input
                 type="date"
                 lang={lang === 'ar' ? 'ar-EG' : 'en'}
-                value={examDate}
-                onChange={(e) => setExamDate(e.target.value)}
+                {...examForm.register('examDate')}
                 dir="ltr"
                 className="ltr text-left"
               />
@@ -545,7 +468,7 @@ export default function Exams() {
             </p>
             <div className="col-span-2">
             <Field label={t.groupOrGeneral}>
-              <Select value={examGroupId} onChange={(e) => setExamGroupId(e.target.value)}>
+              <Select {...examForm.register('groupId')}>
                 {isTeacherOnly ? (
                   <option value="">{t.examPickGroup}</option>
                 ) : (
@@ -561,11 +484,7 @@ export default function Exams() {
             </div>
             <div className="col-span-2">
             <Field label={t.examMode}>
-              <Select
-                value={examMode}
-                onChange={(e) => setExamMode(e.target.value as ExamMode)}
-                className="sm:col-span-2"
-              >
+              <Select {...examForm.register('mode')} className="sm:col-span-2">
                 <option value="manual">{t.examModeManual}</option>
                 <option value="forms">{t.examModeForms}</option>
                 <option value="mcq">{t.examModeMcq}</option>
@@ -591,11 +510,7 @@ export default function Exams() {
                 builder, the kind only decides the student's view. */}
             <div className="col-span-2">
             <Field label={t.examKind}>
-              <Select
-                value={examKind}
-                onChange={(e) => setExamKind(e.target.value as 'exam' | 'revision')}
-                className="sm:col-span-2"
-              >
+              <Select {...examForm.register('kind')} className="sm:col-span-2">
                 <option value="exam">{t.examKindExam}</option>
                 <option value="revision">{t.examKindRevision}</option>
               </Select>
@@ -606,8 +521,7 @@ export default function Exams() {
                 <Field label={t.formsUrlLabel}>
                   <Input
                     type="url"
-                    value={formsUrl}
-                    onChange={(e) => setFormsUrl(e.target.value)}
+                    {...examForm.register('formsUrl')}
                     placeholder="https://forms.gle/…"
                     dir="ltr"
                     className="ltr text-left"
@@ -644,10 +558,10 @@ export default function Exams() {
 
       {tab === 'list' && (
         <>
-          {loading ? (
-            <Spinner />
-          ) : error ? (
-            <ErrorBox message={error} onRetry={() => void loadExams()} />
+          {examsQ.isPending ? (
+            <SkeletonRows rows={4} />
+          ) : errorOf(examsQ) ? (
+            <ErrorBox message={errorOf(examsQ) as string} onRetry={() => void examsQ.refetch()} />
           ) : exams && exams.items.length > 0 ? (
             <Card>
               <div className="overflow-x-auto">
@@ -674,18 +588,18 @@ export default function Exams() {
                               own badge so the teacher sees at a
                               glance which rows are revision. */}
                           {ex.kind === 'revision' && (
-                            <span className="ms-2 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-bold text-accent-soft-text">
+                            <Badge tone="accent" className="ms-2">
                               {t.revisionBadge}
-                            </span>
+                            </Badge>
                           )}
                         </td>
                         <td className="px-4 py-3 text-muted">
-                          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold">
+                          <Badge>
                             {modeBadge(ex.mode)}
                             {ex.mode === 'mcq' && ex.question_count
                               ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
                               : ''}
-                          </span>
+                          </Badge>
                         </td>
                         <td className="px-4 py-3 text-muted">{ex.group_name ?? t.general}</td>
                         <td className="px-4 py-3 text-muted">{ex.total_marks}</td>
@@ -712,7 +626,11 @@ export default function Exams() {
 
       {tab === 'summary' && (
         <Card>
-          {summary && summary.items.length > 0 ? (
+          {summaryQ.isPending ? (
+            <SkeletonRows rows={4} />
+          ) : errorOf(summaryQ) && !summary ? (
+            <ErrorBox message={errorOf(summaryQ) as string} onRetry={() => void summaryQ.refetch()} />
+          ) : summary && summary.items.length > 0 ? (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -733,9 +651,13 @@ export default function Exams() {
                         <td className="px-4 py-3 text-muted">{row.total_obtained}</td>
                         <td className="px-4 py-3 text-muted">{row.total_marks}</td>
                         <td className="px-4 py-3 text-muted">
-                          {row.average_percentage === null
-                            ? '—'
-                            : `${row.average_percentage.toFixed(1)}%`}
+                          <PercentText
+                            rate={
+                              row.average_percentage === null
+                                ? null
+                                : row.average_percentage / 100
+                            }
+                          />
                         </td>
                       </tr>
                     ))}
@@ -744,10 +666,6 @@ export default function Exams() {
               </div>
               <Pagination page={sumPage} perPage={20} total={summary.total} onPage={setSumPage} />
             </>
-          ) : loading ? (
-            <Spinner />
-          ) : error ? (
-            <ErrorBox message={error} onRetry={() => void loadSummary()} />
           ) : (
             <EmptyState message={t.noGradesYet} />
           )}
@@ -771,15 +689,11 @@ export default function Exams() {
                   disabled={dialogBusy}
                   onClick={async () => {
                     if (!orgId || dialogBusy) return
-                    setDialogBusy(true)
                     try {
-                      await duplicateExam(orgId, selected.id)
+                      await duplicateExamM.mutateAsync(selected.id)
                       toast.success(t.examDuplicated)
-                      await loadExams()
                     } catch (err) {
                       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-                    } finally {
-                      setDialogBusy(false)
                     }
                   }}
                 >
@@ -836,7 +750,7 @@ export default function Exams() {
                     </Button>
                   )}
                 </div>
-                {questionsLoading ? (
+                {questionsQ.isPending ? (
                   <Spinner />
                 ) : editingQuestions ? (
                   <div className="space-y-3">
@@ -869,6 +783,8 @@ export default function Exams() {
                       </li>
                     ))}
                   </ol>
+                ) : errorOf(questionsQ) ? (
+                  <ErrorBox message={errorOf(questionsQ) as string} onRetry={() => void questionsQ.refetch()} />
                 ) : (
                   <p className="text-sm text-faint">{t.noResultsYet}</p>
                 )}
@@ -876,7 +792,11 @@ export default function Exams() {
             )}
 
             <h3 className="mb-2 font-semibold text-text">{t.recordedResults}</h3>
-            {results && results.items.length > 0 ? (
+            {resultsQ.isPending ? (
+              <Spinner />
+            ) : errorOf(resultsQ) ? (
+              <ErrorBox message={errorOf(resultsQ) as string} onRetry={() => void resultsQ.refetch()} />
+            ) : results && results.items.length > 0 ? (
               <div className="mb-6 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
@@ -897,7 +817,9 @@ export default function Exams() {
                           {r.marks} / {r.total_marks}
                         </td>
                         <td className="px-3 py-2 text-muted">
-                          {r.percentage === null ? '—' : `${r.percentage.toFixed(1)}%`}
+                          <PercentText
+                            rate={r.percentage === null ? null : r.percentage / 100}
+                          />
                         </td>
                         <td className="px-3 py-2">
                           {canManageStudents && (
