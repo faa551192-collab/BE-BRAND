@@ -75,3 +75,205 @@ async def paymob_webhook(request: Request):
         return await core_service.handle_paymob_webhook(
             session, payload, signature=signature
         )
+
+
+# --- Vodafone Cash (owner decision Dec 12, 2026) ---------------------------
+# Manual-confirmation rail to the owner's own number; see
+# app/vodafone_cash.py. Pending claim != paid; only the owner
+# confirms. Supervision sees claim status, never amounts.
+
+from datetime import date, datetime  # noqa: E402
+
+from fastapi import File, Form, Response, UploadFile  # noqa: E402
+
+from app import vodafone_cash as vc_service  # noqa: E402
+
+claims_router = APIRouter(prefix="/finance", tags=["payments"])
+org_vc_router = APIRouter(prefix="/organizations", tags=["payments"])
+
+
+class VodafoneCashSettingsOut(BaseModel):
+    configured: bool
+    # Owner only; None for supervision / when not configured.
+    vodafone_cash_number: str | None
+
+
+class VodafoneCashSettingsIn(BaseModel):
+    vodafone_cash_number: str | None = None
+
+
+class PaymentClaimOut(BaseModel):
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    fee_id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str | None
+    # None for supervision (Dec 12 payment privacy).
+    amount_piasters: int | None
+    transaction_reference: str | None
+    has_screenshot: bool
+    status: str
+    rejection_reason: str | None
+    payment_id: uuid.UUID | None
+    created_at: datetime
+    reviewed_at: datetime | None
+    # Confirm response extras.
+    fee_status: str | None = None
+    fee_balance_piasters: int | None = None
+
+
+class VodafoneCashPayViewOut(BaseModel):
+    fee_id: uuid.UUID
+    student_id: uuid.UUID
+    status: str
+    due_date: date | None
+    configured: bool
+    vodafone_cash_number: str | None
+    amount_due_piasters: int | None
+    steps: list[str]
+    pending_claim: PaymentClaimOut | None
+
+
+class RejectClaimIn(BaseModel):
+    reason: str
+
+
+@org_vc_router.get(
+    "/{organization_id}/vodafone-cash",
+    response_model=VodafoneCashSettingsOut,
+)
+async def get_vodafone_cash_settings(
+    organization_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await vc_service.get_vodafone_cash_settings(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@org_vc_router.patch(
+    "/{organization_id}/vodafone-cash",
+    response_model=VodafoneCashSettingsOut,
+)
+async def set_vodafone_cash_number(
+    organization_id: uuid.UUID,
+    payload: VodafoneCashSettingsIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """OWNER only: set/clear his Vodafone Cash number."""
+    return await vc_service.set_vodafone_cash_number(
+        session,
+        user=user,
+        organization_id=organization_id,
+        number=payload.vodafone_cash_number,
+    )
+
+
+@router.get("/{fee_id}/vodafone-cash", response_model=VodafoneCashPayViewOut)
+async def vodafone_cash_pay_view(
+    fee_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """«ادفع فودافون كاش»: number, amount due, steps, pending state."""
+    return await vc_service.vodafone_cash_pay_view(
+        session, user=user, organization_id=organization_id, fee_id=fee_id
+    )
+
+
+@router.post(
+    "/{fee_id}/vodafone-cash-claims",
+    response_model=PaymentClaimOut,
+    status_code=201,
+)
+async def submit_vodafone_cash_claim(
+    fee_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    transaction_reference: str = Form(...),
+    amount_piasters: int | None = Form(None),
+    screenshot: UploadFile | None = File(None),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Student/parent submits the transfer reference (+ optional
+    screenshot). The claim is pending_confirmation — NOT paid."""
+    shot = None
+    if screenshot is not None and screenshot.filename:
+        data = await screenshot.read(2 * 1024 * 1024 + 1)
+        shot = (data, (screenshot.content_type or "").lower())
+    return await vc_service.submit_claim(
+        session,
+        user=user,
+        organization_id=organization_id,
+        fee_id=fee_id,
+        transaction_reference=transaction_reference,
+        amount_piasters=amount_piasters,
+        screenshot=shot,
+    )
+
+
+@claims_router.get(
+    "/payment-claims", response_model=list[PaymentClaimOut]
+)
+async def list_payment_claims(
+    organization_id: uuid.UUID = Query(...),
+    status: str | None = Query(None),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await vc_service.list_claims(
+        session, user=user, organization_id=organization_id, status=status
+    )
+
+
+@claims_router.post(
+    "/payment-claims/{claim_id}/confirm", response_model=PaymentClaimOut
+)
+async def confirm_payment_claim(
+    claim_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """OWNER only: money arrived — fee becomes paid/partial."""
+    return await vc_service.confirm_claim(
+        session, user=user, organization_id=organization_id,
+        claim_id=claim_id,
+    )
+
+
+@claims_router.post(
+    "/payment-claims/{claim_id}/reject", response_model=PaymentClaimOut
+)
+async def reject_payment_claim(
+    claim_id: uuid.UUID,
+    payload: RejectClaimIn,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """OWNER only: reject with a reason; fee stays unpaid."""
+    return await vc_service.reject_claim(
+        session, user=user, organization_id=organization_id,
+        claim_id=claim_id, reason=payload.reason,
+    )
+
+
+@claims_router.get("/payment-claims/{claim_id}/screenshot")
+async def payment_claim_screenshot(
+    claim_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    data, media_type = await vc_service.claim_screenshot(
+        session, user=user, organization_id=organization_id,
+        claim_id=claim_id,
+    )
+    return Response(
+        content=data, media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
