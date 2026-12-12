@@ -1363,6 +1363,17 @@ async def pre_session_alerts_job(ctx) -> None:
         logger.info("sent %d pre-session alert(s)", count)
 
 
+async def close_homework_months_job(ctx) -> None:
+    """Cron (daily): retention — close+archive every elapsed
+    homework month (owner spec Dec 12). Idempotent."""
+    from app.retention import close_elapsed_homework_months
+
+    async with job_session(None) as session:
+        count = await close_elapsed_homework_months(session)
+    if count:
+        logger.info("closed/archived %d homework month(s)", count)
+
+
 class WorkerSettings:
     """arq worker settings — run with ``arq app.jobs.WorkerSettings``
     (or ``python -m backend.worker``)."""
@@ -1397,6 +1408,9 @@ class WorkerSettings:
         # every 5 minutes (same cadence as the reaper).
         cron(surface_due_scheduled_messages_job, minute=_REAPER_CRON_MINUTES),
         cron(pre_session_alerts_job, minute=_REAPER_CRON_MINUTES),
+        # Retention (Dec 12): daily 00:05 UTC (~02:05 Cairo) —
+        # close+archive elapsed homework months.
+        cron(close_homework_months_job, hour={0}, minute={5}),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_tries = MAX_TRIES
