@@ -15,7 +15,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { LanguageProvider } from '../lib/i18n'
+import { queryClient } from '../lib/queryClient'
 import Exams from '../pages/Exams'
 
 const ORG_ID = '11111111-1111-1111-1111-111111111111'
@@ -107,9 +109,11 @@ function installFetch(opts: { failCreate?: boolean } = {}) {
 
 function renderPage() {
   return render(
-    <LanguageProvider>
-      <Exams />
-    </LanguageProvider>,
+    <QueryClientProvider client={queryClient}>
+      <LanguageProvider>
+        <Exams />
+      </LanguageProvider>
+    </QueryClientProvider>,
   )
 }
 
