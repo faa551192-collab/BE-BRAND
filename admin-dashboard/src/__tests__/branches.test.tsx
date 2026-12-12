@@ -218,8 +218,8 @@ describe('branches on the Organizations page', () => {
     await loginAs(user)
     await screen.findByRole('link', { name: 'التقارير' })
     await goTo(user, 'المنظمات')
-    expect(await screen.findByText('الفرع الرئيسي')).toBeInTheDocument()
-    expect(screen.getByText('فرع شبرا')).toBeInTheDocument()
+    expect(await screen.findByText(/الفرع الرئيسي/)).toBeInTheDocument()
+    expect(screen.getByText(/فرع شبرا/)).toBeInTheDocument()
     expect(screen.getByText('افتراضي')).toBeInTheDocument()
   })
 
@@ -230,7 +230,7 @@ describe('branches on the Organizations page', () => {
     await loginAs(user)
     await screen.findByRole('link', { name: 'التقارير' })
     await goTo(user, 'المنظمات')
-    await screen.findByText('الفرع الرئيسي')
+    await screen.findByText(/الفرع الرئيسي/)
     await user.type(screen.getByLabelText('اسم الفرع'), 'فرع منطي')
     await user.click(screen.getByRole('button', { name: 'إضافة الفرع' }))
     await waitFor(() => {
@@ -246,7 +246,7 @@ describe('branches on the Organizations page', () => {
     await loginAs(user)
     await screen.findByRole('link', { name: 'التقارير' })
     await goTo(user, 'المنظمات')
-    await screen.findByText('فرع شبرا')
+    await screen.findByText(/فرع شبرا/)
     await user.click(screen.getByRole('button', { name: 'تعيين افتراضيًا' }))
     await waitFor(() => {
       expect(bodies.some((b) => b.is_default === true)).toBe(true)
@@ -260,10 +260,10 @@ describe('branches on the Organizations page', () => {
     await loginAs(user)
     await screen.findByRole('link', { name: 'التقارير' })
     await goTo(user, 'المنظمات')
-    await screen.findByText('فرع شبرا')
+    await screen.findByText(/فرع شبرا/)
     // The second branch is non-default, so it has a deactivate button.
-    window.confirm = vi.fn(() => true)
     await user.click(screen.getByRole('button', { name: 'إلغاء التفعيل' }))
+    await user.click(await screen.findByRole('button', { name: 'تأكيد' }))
     await waitFor(() => {
       expect(
         calls.some((c) => c.startsWith('DELETE') && c.includes('/branches/')),
