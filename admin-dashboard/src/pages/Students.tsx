@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -14,9 +14,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Camera,
   Download,
-  ImagePlus,
   MessageCircle,
   Pencil,
   Plus,
@@ -52,14 +50,27 @@ import {
 } from '@tanstack/react-table/legacy'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, feeStatusLabel as feeStatusText, fmt, gradeLabel, useLang } from '../lib/i18n'
-import { formatDate } from '../lib/format'
-import { api, qs, API_URL } from '../lib/api'
-import { useBranches, useInvalidateStudents, useStudents } from '../lib/queries'
-import type { Branch, Group, Student } from '../lib/types'
-import { formatEgp } from '../lib/types'
+import { formatMoney } from '../lib/format'
+import { useBranches, useStudents } from '../lib/queries'
+import {
+  useArchiveStudent,
+  useBulkStudents,
+  useCreateStudent,
+  useDeleteStudent,
+  useExportStudentsCsv,
+  useGroupsPicker,
+  useImportStudents,
+  useRemoveStudentPhoto,
+  useUnarchiveStudent,
+  useUpdateStudent,
+  useUploadStudentPhoto,
+} from '../lib/queries-students'
+import { UploadField } from '../components/UploadField'
+import type { Branch, Student } from '../lib/types'
 import {
   Button,
   Card,
+  DateText,
   EmptyState,
   ErrorBox,
   Field,
@@ -95,19 +106,13 @@ function StudentFormFields({
   const currentBranchId = form.watch('branch_id')
   return (
     <>
-      <Field label={t.fullNameLabel}>
+      <Field label={t.fullNameLabel} error={errors.full_name?.message}>
         <Input {...register('full_name')} />
-        {errors.full_name && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.full_name.message}</p>
-        )}
       </Field>
-      <Field label={t.studentCodeLabel}>
+      <Field label={t.studentCodeLabel} error={errors.code?.message}>
         <Input {...register('code')} dir="ltr" className="ltr text-left" placeholder={t.studentCodeHint} />
-        {errors.code && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.code.message}</p>
-        )}
       </Field>
-      <Field label={t.gradeLevelLabel}>
+      <Field label={t.gradeLevelLabel} error={errors.grade_level?.message}>
         <Select {...register('grade_level')}>
           {GRADES.map((g) => (
             <option key={g} value={g}>
@@ -115,9 +120,6 @@ function StudentFormFields({
             </option>
           ))}
         </Select>
-        {errors.grade_level && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.grade_level.message}</p>
-        )}
       </Field>
       <Field label={t.branchLabel}>
         <Select {...register('branch_id')}>
@@ -134,26 +136,17 @@ function StudentFormFields({
           ))}
         </Select>
       </Field>
-      <Field label={t.studentPhone}>
+      <Field label={t.studentPhone} error={errors.phone?.message}>
         {/* Phase 22C: type="tel" + inputMode="tel" opens the numeric
             keyboard on phones. Validation/normalization unchanged
             (Phase 21 Arabic-Indic digits still handled by the schema). */}
         <Input {...register('phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
-        {errors.phone && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.phone.message}</p>
-        )}
       </Field>
-      <Field label={t.parentPhone}>
+      <Field label={t.parentPhone} error={errors.parent_phone?.message}>
         <Input {...register('parent_phone')} type="tel" inputMode="tel" dir="ltr" className="ltr text-left" />
-        {errors.parent_phone && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.parent_phone.message}</p>
-        )}
       </Field>
-      <Field label={t.notesLabel}>
+      <Field label={t.notesLabel} error={errors.notes?.message}>
         <Input {...register('notes')} />
-        {errors.notes && (
-          <p className="mt-1 text-xs font-medium text-danger">{errors.notes.message}</p>
-        )}
       </Field>
     </>
   )
@@ -179,18 +172,10 @@ export default function Students() {
   const [fileStudent, setFileStudent] = useState<Student | null>(null)
   const [importResult, setImportResult] = useState<string | null>(null)
   const [showImport, setShowImport] = useState(false)
-  const [importing, setImporting] = useState(false)
-  const fileRef = useRef<HTMLInputElement>(null)
   // Phase 20A: bulk selection (ids of the loaded page).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkGroupId, setBulkGroupId] = useState('')
-  const [groups, setGroups] = useState<Group[]>([])
   const [showWhatsapp, setShowWhatsapp] = useState(false)
-  const [bulkBusy, setBulkBusy] = useState(false)
-  // Phase 20A: photo upload (gallery / camera).
-  const photoGalleryRef = useRef<HTMLInputElement>(null)
-  const photoCameraRef = useRef<HTMLInputElement>(null)
-  const [photoBusy, setPhotoBusy] = useState(false)
 
   // Phase H3: one Hook Form instance for create + edit, validated by
   // the Zod schema (localized errors — rebuilt when the language
@@ -205,7 +190,8 @@ export default function Students() {
   const orgId = org?.organizationId
 
   // Phase 17 Step 2: branches for the filter + the form selector.
-  const { data: branchesData } = useBranches(orgId)
+  const branchesQ = useBranches(orgId)
+  const branchesData = branchesQ.data
   const branches: Branch[] = branchesData?.items ?? []
 
   // Phase H1: the list is a cached query — revisiting the page (or
@@ -234,10 +220,22 @@ export default function Students() {
     : null
   // After a write, invalidate instead of re-fetching by hand: the query
   // refetches in the background and the list updates when data arrives.
-  const invalidateStudents = useInvalidateStudents()
-  const refresh = () => {
-    if (orgId) void invalidateStudents(orgId)
-  }
+  // Group A internals: every write is a mutation (lib/queries-students)
+  // that invalidates the students/groups/hub families on success —
+  // no manual refetch, and each section fails on its own.
+  const groupsQ = useGroupsPicker(orgId)
+  const groups = groupsQ.data ?? []
+  const bulkMutation = useBulkStudents(orgId)
+  const archiveMutation = useArchiveStudent(orgId)
+  const unarchiveMutation = useUnarchiveStudent(orgId)
+  const deleteMutation = useDeleteStudent(orgId)
+  const createMutation = useCreateStudent(orgId)
+  const updateMutation = useUpdateStudent(orgId)
+  const photoUploadMutation = useUploadStudentPhoto(orgId)
+  const photoRemoveMutation = useRemoveStudentPhoto(orgId)
+  const importMutation = useImportStudents(orgId)
+  const exportMutation = useExportStudentsCsv(orgId)
+  const bulkBusy = bulkMutation.isPending
 
   // Phase H3: TanStack Table drives the list — sortable columns, rows
   // rendered from the table model. Sorting applies to the LOADED page
@@ -266,7 +264,7 @@ export default function Students() {
                 {s.fee_status !== 'none' && s.fee_remaining_piasters != null && (
                   <span className="block text-xs text-muted">
                     {fmt(t.feeRemainingShort, {
-                      amount: formatEgp(s.fee_remaining_piasters, lang),
+                      amount: formatMoney(s.fee_remaining_piasters, lang),
                     })}
                   </span>
                 )}
@@ -280,9 +278,10 @@ export default function Students() {
       helper.display({
         id: 'select',
         header: () => (
+          <label className="flex min-h-12 min-w-12 cursor-pointer items-center justify-center">
           <input
             type="checkbox"
-            className="h-6 w-6 cursor-pointer accent-[#e8112d]"
+            className="h-6 w-6 cursor-pointer accent-accent"
             aria-label={t.selectAll ?? ''}
             checked={
               (students?.items.length ?? 0) > 0 &&
@@ -297,11 +296,16 @@ export default function Students() {
               setSelectedIds(next)
             }}
           />
+          </label>
         ),
         cell: (info) => (
+          <label
+            className="flex min-h-12 min-w-12 cursor-pointer items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
           <input
             type="checkbox"
-            className="h-6 w-6 cursor-pointer accent-[#e8112d]"
+            className="h-6 w-6 cursor-pointer accent-accent"
             aria-label={info.row.original.full_name}
             checked={selectedIds.has(info.row.original.id)}
             onChange={(e) => {
@@ -312,6 +316,7 @@ export default function Students() {
             }}
             onClick={(e) => e.stopPropagation()}
           />
+          </label>
         ),
       }),
       helper.accessor('full_name', {
@@ -430,76 +435,41 @@ export default function Students() {
     setSelected(null)
   }
 
-  // Phase 20A: groups for the bulk "move to group" selector.
-  useEffect(() => {
-    if (!orgId) return
-    let cancelled = false
-    void api<{ items: Group[] }>(
-      `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
-    )
-      .then((data) => {
-        if (!cancelled) setGroups(data.items)
-      })
-      .catch(() => {
-        if (!cancelled) setGroups([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [orgId])
-
   const selectedStudents = (students?.items ?? []).filter((s) =>
     selectedIds.has(s.id),
   )
 
   const bulkMove = async () => {
     if (!orgId || selectedIds.size === 0 || !bulkGroupId) return
-    setBulkBusy(true)
     setFormError(null)
     try {
-      const result = await api<{
-        moved: string[]
-        skipped: { student_id: string; reason: string }[]
-      }>(`/students/bulk${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: {
-          student_ids: [...selectedIds],
-          action: 'move_group',
-          group_id: bulkGroupId,
-        },
+      const result = await bulkMutation.mutateAsync({
+        student_ids: [...selectedIds],
+        action: 'move_group',
+        group_id: bulkGroupId,
       })
       setSelectedIds(new Set())
-      refresh()
-      toast.success(fmt(t.bulkMoved, { count: result.moved.length }))
+      toast.success(fmt(t.bulkMoved, { count: result.moved?.length ?? 0 }))
       if (result.skipped.length > 0) {
         toast.info(fmt(t.bulkSkippedSome, { count: result.skipped.length }))
       }
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBulkBusy(false)
     }
   }
 
   const bulkArchive = async () => {
     if (!orgId || selectedIds.size === 0) return
-    setBulkBusy(true)
     setFormError(null)
     try {
-      const result = await api<{
-        archived: string[]
-        skipped: { student_id: string; reason: string }[]
-      }>(`/students/bulk${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: { student_ids: [...selectedIds], action: 'archive' },
+      const result = await bulkMutation.mutateAsync({
+        student_ids: [...selectedIds],
+        action: 'archive',
       })
       setSelectedIds(new Set())
-      refresh()
-      toast.success(fmt(t.bulkArchived, { count: result.archived.length }))
+      toast.success(fmt(t.bulkArchived, { count: result.archived?.length ?? 0 }))
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBulkBusy(false)
     }
   }
 
@@ -507,11 +477,8 @@ export default function Students() {
     if (!orgId) return
     setFormError(null)
     try {
-      await api(`/students/${s.id}/archive${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-      })
+      await archiveMutation.mutateAsync(s.id)
       closeDetail()
-      refresh()
       toast.success(t.studentArchived)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
@@ -522,62 +489,40 @@ export default function Students() {
     if (!orgId) return
     setFormError(null)
     try {
-      const updated = await api<Student>(
-        `/students/${s.id}/unarchive${qs({ organization_id: orgId })}`,
-        { method: 'POST' },
-      )
+      const updated = await unarchiveMutation.mutateAsync(s.id)
       setSelected(updated)
-      refresh()
       toast.success(t.studentUnarchived)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
-  const uploadPhoto = async (file: File) => {
-    if (!orgId || !selected) return
-    setPhotoBusy(true)
-    setFormError(null)
-    try {
-      const ready = await resizeImageFile(file, 512)
-      const form = new FormData()
-      form.append('file', ready)
-      const updated = await api<Student>(
-        `/students/${selected.id}/photo${qs({ organization_id: orgId })}`,
-        { method: 'POST', formData: form },
-      )
-      setSelected(updated)
-      refresh()
-      toast.success(t.photoUploaded)
-    } catch (err) {
-      setFormError(
-        err instanceof UnsupportedImageError
-          ? t.imageUnsupported
-          : err instanceof Error
-            ? err.message
-            : t.unknownError,
-      )
-    } finally {
-      setPhotoBusy(false)
-    }
+  // Photo upload goes through the shared UploadField (progress +
+  // thumbnail + retry-in-place); it owns the file row, this owns the
+  // request. Errors throw so UploadField keeps the file for retry.
+  const uploadPhoto = async (
+    file: File,
+    onProgress: (percent: number) => void,
+  ) => {
+    if (!orgId || !selected) throw new Error(t.unknownError)
+    const updated = await photoUploadMutation.mutateAsync({
+      studentId: selected.id,
+      file,
+      onProgress,
+    })
+    setSelected(updated)
+    toast.success(t.photoUploaded)
   }
 
   const removePhoto = async () => {
     if (!orgId || !selected) return
-    setPhotoBusy(true)
     setFormError(null)
     try {
-      const updated = await api<Student>(
-        `/students/${selected.id}/photo${qs({ organization_id: orgId })}`,
-        { method: 'DELETE' },
-      )
+      const updated = await photoRemoveMutation.mutateAsync(selected.id)
       setSelected(updated)
-      refresh()
       toast.success(t.photoRemoved)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setPhotoBusy(false)
     }
   }
 
@@ -590,13 +535,9 @@ export default function Students() {
     if (!orgId) return
     setFormError(null)
     try {
-      await api<Student>(`/students${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-        body: studentFormToPayload(values),
-      })
+      await createMutation.mutateAsync(studentFormToPayload(values))
       resetForm()
       setShowCreate(false)
-      refresh()
       toast.success(t.studentAdded)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
@@ -607,15 +548,11 @@ export default function Students() {
     if (!orgId || !selected) return
     setFormError(null)
     try {
-      const updated = await api<Student>(
-        `/students/${selected.id}${qs({ organization_id: orgId })}`,
-        {
-          method: 'PATCH',
-          body: studentFormToPayload(values),
-        },
-      )
+      const updated = await updateMutation.mutateAsync({
+        studentId: selected.id,
+        payload: studentFormToPayload(values),
+      })
       setSelected(updated)
-      refresh()
       toast.success(t.saveChanges)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
@@ -626,65 +563,48 @@ export default function Students() {
     if (!orgId || !selected) return
     setFormError(null)
     try {
-      await api(`/students/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
+      await deleteMutation.mutateAsync(selected.id)
       closeDetail()
-      refresh()
       toast.success(t.studentDeleted)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
-  const [exporting, setExporting] = useState(false)
   const [pendingConfirm, setPendingConfirm] = useState<'bulk' | 'archive' | 'delete' | null>(null)
   const exportCsv = async () => {
-    if (!orgId || exporting) return
-    setExporting(true)
+    if (!orgId || exportMutation.isPending) return
     try {
-    // Phase 17 Step 8 (D-03): cookies authenticate the download —
-    // no Authorization header, no token read from anywhere.
-    const res = await fetch(
-      `${API_URL}/students/export${qs({ organization_id: orgId })}`,
-      { credentials: 'include' },
-    )
-    if (!res.ok) {
-      setFormError(t.exportFailed)
-      return
-    }
-    const blob = await res.blob()
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'students.csv'
-    a.click()
-    URL.revokeObjectURL(url)
+      const blob = await exportMutation.mutateAsync()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'students.csv'
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success(t.smartExportDone)
     } catch {
       setFormError(t.exportFailed)
-    } finally {
-      setExporting(false)
+      toast.error(t.exportFailed)
     }
   }
 
-  const importFile = async (file: File) => {
-    if (!orgId) return
+  // Import via UploadField: progress + retry-in-place; a failure
+  // throws so the file row stays with its Arabic error.
+  const importFile = async (
+    file: File,
+    onProgress: (percent: number) => void,
+  ) => {
+    if (!orgId) throw new Error(t.unknownError)
     setImportResult(null)
     setFormError(null)
-    setImporting(true)
-    const form = new FormData()
-    form.append('file', file)
-    try {
-      const result = await api<{ created: number; student_ids: string[] }>(
-        `/students/import${qs({ organization_id: orgId })}`,
-        { method: 'POST', formData: form },
-      )
-      setImportResult(fmt(result.created === 1 ? t.studentsImportedOne : t.studentsImportedOther, { count: result.created }))
-      setShowImport(false)
-      refresh()
-    } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setImporting(false)
-    }
+    const result = await importMutation.mutateAsync({ file, onProgress })
+    const message = fmt(
+      result.created === 1 ? t.studentsImportedOne : t.studentsImportedOther,
+      { count: result.created },
+    )
+    setImportResult(message)
+    toast.success(message)
   }
 
   // Step 5: a ready-made template with the exact columns the
@@ -707,13 +627,13 @@ export default function Students() {
 
   return (
     <div>
-      <ConfirmDialog open={pendingConfirm !== null} onOpenChange={(o) => !o && setPendingConfirm(null)} title={pendingConfirm === 'delete' ? t.deleteStudentConfirm : fmt(t.archiveConfirm, { count: pendingConfirm === 'bulk' ? selectedIds.size : 1 })} destructive busy={bulkBusy} onConfirm={async () => { if (pendingConfirm === 'bulk') await bulkArchive(); else if (pendingConfirm === 'archive' && selected) await archiveOne(selected); else if (pendingConfirm === 'delete') await deleteStudent(); setPendingConfirm(null) }} />
+      <ConfirmDialog open={pendingConfirm !== null} onOpenChange={(o) => !o && setPendingConfirm(null)} title={pendingConfirm === 'delete' ? t.deleteStudentConfirm : fmt(t.archiveConfirm, { count: pendingConfirm === 'bulk' ? selectedIds.size : 1 })} destructive busy={bulkBusy || archiveMutation.isPending || deleteMutation.isPending} onConfirm={async () => { if (pendingConfirm === 'bulk') await bulkArchive(); else if (pendingConfirm === 'archive' && selected) await archiveOne(selected); else if (pendingConfirm === 'delete') await deleteStudent(); setPendingConfirm(null) }} />
       <PageHeader
         title={t.students}
         subtitle={t.studentsSubtitle}
         actions={
           <>
-            <Button variant="secondary" disabled={exporting} onClick={() => void exportCsv()}>
+            <Button variant="secondary" disabled={exportMutation.isPending} onClick={() => void exportCsv()}>
               <Download className="h-4 w-4" /> {t.exportCsv}
             </Button>
             {canManageOrg && (
@@ -725,17 +645,6 @@ export default function Students() {
                 >
                   <Upload className="h-4 w-4" /> {t.importExcel}
                 </Button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) void importFile(f)
-                    e.target.value = ''
-                  }}
-                />
               </>
             )}
             {canManageStudents && (
@@ -758,11 +667,15 @@ export default function Students() {
           <p className="mb-3 text-sm text-muted">
             {t.importPanelBody}
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={importing} onClick={() => fileRef.current?.click()}>
-              <Upload className="h-4 w-4" />{' '}
-              {importing ? t.importingNow : t.importChooseFile}
-            </Button>
+          <div className="flex flex-wrap items-start gap-2">
+            <UploadField
+              label={t.importChooseFile}
+              accept=".xlsx,.xls,.csv"
+              onUpload={importFile}
+              formatError={(err) =>
+                err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
+              }
+            />
             <Button variant="secondary" onClick={downloadImportTemplate}>
               {t.importTemplate}
             </Button>
@@ -780,6 +693,14 @@ export default function Students() {
       {formError && (
         <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
+        </div>
+      )}
+      {branchesQ.isError && (
+        <div className="mb-4">
+          <ErrorBox
+            message={branchesQ.error instanceof Error ? apiErrorLabel(t, branchesQ.error.message) : t.unknownError}
+            onRetry={() => void branchesQ.refetch()}
+          />
         </div>
       )}
 
@@ -856,6 +777,14 @@ export default function Students() {
                 { count: selectedIds.size },
               )}
             </span>
+            {groupsQ.isError ? (
+              <span className="flex items-center gap-2 text-sm text-danger">
+                {t.error}
+                <Button variant="secondary" onClick={() => void groupsQ.refetch()}>
+                  {t.retry}
+                </Button>
+              </span>
+            ) : (
             <Select
               value={bulkGroupId}
               onChange={(e) => setBulkGroupId(e.target.value)}
@@ -869,9 +798,10 @@ export default function Students() {
                 </option>
               ))}
             </Select>
+            )}
             <Button
               variant="secondary"
-              disabled={!bulkGroupId || bulkBusy}
+              disabled={!bulkGroupId || bulkBusy || groupsQ.isPending}
               onClick={() => void bulkMove()}
             >
               {t.bulkMoveToGroup}
@@ -1042,56 +972,46 @@ export default function Students() {
                   </span>
                 )
               })()}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  type="button"
-                  disabled={photoBusy}
-                  onClick={() => photoGalleryRef.current?.click()}
-                >
-                  <ImagePlus className="h-4 w-4" /> {t.uploadPhoto}
-                </Button>
-                <Button
-                  variant="secondary"
-                  type="button"
-                  disabled={photoBusy}
-                  onClick={() => photoCameraRef.current?.click()}
-                >
-                  <Camera className="h-4 w-4" /> {t.takePhoto}
-                </Button>
+              <div className="flex flex-wrap items-start gap-2">
+                <UploadField
+                  label={t.uploadPhoto}
+                  accept="image/*"
+                  hideDone
+                  prepare={(f) => resizeImageFile(f, 512)}
+                  onUpload={uploadPhoto}
+                  formatError={(err) =>
+                    err instanceof UnsupportedImageError
+                      ? t.imageUnsupported
+                      : err instanceof Error
+                        ? apiErrorLabel(t, err.message)
+                        : t.unknownError
+                  }
+                />
+                <UploadField
+                  label={t.takePhoto}
+                  accept="image/*"
+                  capture="environment"
+                  hideDone
+                  prepare={(f) => resizeImageFile(f, 512)}
+                  onUpload={uploadPhoto}
+                  formatError={(err) =>
+                    err instanceof UnsupportedImageError
+                      ? t.imageUnsupported
+                      : err instanceof Error
+                        ? apiErrorLabel(t, err.message)
+                        : t.unknownError
+                  }
+                />
                 {selected.photo_url && (
                   <Button
                     variant="ghost"
                     type="button"
-                    disabled={photoBusy}
+                    disabled={photoRemoveMutation.isPending}
                     onClick={() => void removePhoto()}
                   >
                     <Trash2 className="h-4 w-4" /> {t.removePhoto}
                   </Button>
                 )}
-                <input
-                  ref={photoGalleryRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) void uploadPhoto(f)
-                    e.target.value = ''
-                  }}
-                />
-                <input
-                  ref={photoCameraRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) void uploadPhoto(f)
-                    e.target.value = ''
-                  }}
-                />
               </div>
             </div>
             <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1100,7 +1020,7 @@ export default function Students() {
                 {canManageStudents && <Button type="submit" disabled={form.formState.isSubmitting}>{t.saveChanges}</Button>}
                 {canManageOrg && (
                   selected.archived_at ? (
-                    <Button variant="secondary" type="button" onClick={() => void unarchiveOne(selected)}>
+                    <Button variant="secondary" type="button" disabled={unarchiveMutation.isPending} onClick={() => void unarchiveOne(selected)}>
                       {t.unarchiveStudentBtn}
                     </Button>
                   ) : (
@@ -1120,7 +1040,7 @@ export default function Students() {
             <div className="mt-6 border-t border-border pt-4">
               {orgId && <StudentLinksPanel orgId={orgId} studentId={selected.id} />}
               <p className="mt-4 text-xs text-faint">
-                {t.createdAt}: {formatDate(selected.created_at, lang)}
+                {t.createdAt}: <DateText iso={selected.created_at} />
               </p>
             </div>
           </DialogContent>
@@ -1158,7 +1078,7 @@ export default function Students() {
                       studentName: s.full_name,
                       amountText:
                         s.fee_remaining_piasters != null
-                          ? formatEgp(s.fee_remaining_piasters, lang)
+                          ? formatMoney(s.fee_remaining_piasters, lang)
                           : '',
                       dueText: null,
                       orgName: 'Be Brand',
