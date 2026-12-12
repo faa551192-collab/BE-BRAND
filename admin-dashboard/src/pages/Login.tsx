@@ -118,7 +118,7 @@ export default function Login() {
           aria-label={showPassword ? t.hidePassword : t.showPassword}
           aria-pressed={showPassword}
           title={showPassword ? t.hidePassword : t.showPassword}
-          className={`absolute end-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl ${
+          className={`absolute end-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full ${
             dark ? 'text-zinc-300 hover:text-white' : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
@@ -161,7 +161,7 @@ export default function Login() {
         </div>
         {forgotOpen && (
           <div
-            className={`rounded-xl border px-3 py-2 text-sm ${
+            className={`rounded-2xl border px-4 py-3 text-sm ${
               dark
                 ? 'border-white/25 bg-white/10 text-zinc-100'
                 : 'border-black/15 bg-zinc-50 text-zinc-800'
@@ -193,7 +193,7 @@ export default function Login() {
     accent: string,
     footer?: ReactNode,
   ) => (
-    <Card className="animate-fade-up relative w-full max-w-md border-white/15 bg-[#141416] p-6 shadow-2xl sm:p-8">
+    <Card variant="glass" className="animate-fade-up relative w-full max-w-md border-white/15 bg-[#141416] p-6 shadow-2xl sm:p-8">
       {header}
       <form onSubmit={submit} className="space-y-5">
         <Field label={t.email} error={errors.email?.message}>
@@ -210,7 +210,7 @@ export default function Login() {
         {passwordField(true)}
 
         {error && (
-          <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+          <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
             {error}
           </div>
         )}
@@ -265,7 +265,7 @@ export default function Login() {
             <img
               src="/brand/teacher.jpg"
               alt={t.teacherName}
-              className="mx-auto h-20 w-20 rounded-full object-cover ring-2 ring-[#e8112d] ring-offset-4 ring-offset-[#141416]"
+              className="bb-glow mx-auto h-20 w-20 rounded-full object-cover ring-2 ring-[#e8112d] ring-offset-4 ring-offset-[#141416]"
             />
             <h1 className="mt-5 text-3xl font-black tracking-tight text-white">
               {t.appName}
@@ -398,7 +398,7 @@ export default function Login() {
           aria-hidden="true"
         />
         <div className="relative w-full max-w-md">
-          <div className="rounded-2xl border border-black/10 bg-white p-8 shadow-2xl">
+          <div className="rounded-[2rem] border border-black/10 bg-white p-8 shadow-[0_24px_48px_-24px_rgba(0,0,0,0.28)]">
             <div className="mb-6 text-center">
               {src ? (
                 <img
@@ -440,7 +440,7 @@ export default function Login() {
               </Field>
               {passwordField(false)}
               {error && (
-                <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
+                <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
                   {error}
                 </div>
               )}
@@ -476,7 +476,7 @@ export default function Login() {
       {formCard(
         <div className="mb-6 text-center">
           <span
-            className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#e8112d] text-2xl font-black text-white ring-2 ring-white/20 ring-offset-4 ring-offset-[#141416]"
+            className="bb-glow mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#e8112d] text-2xl font-black text-white ring-2 ring-white/20 ring-offset-4 ring-offset-[#141416]"
             aria-hidden="true"
           >
             BE
