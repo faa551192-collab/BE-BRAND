@@ -15,9 +15,9 @@ import {
   isGroupFull,
   resolvePhotoUrl,
 } from '../lib/phase20a'
-import type { Strings } from '../lib/i18n'
+import type { StringsSubset } from '../lib/i18n'
 
-const T_AR: Strings = {
+const T_AR: StringsSubset<'waReminderStart'|'waReminderDue'|'waReminderEnd'|'waReceiptTitle'|'waReceiptStudent'|'waReceiptFee'|'waReceiptTotal'|'waReceiptPaid'|'waReceiptRemaining'|'waReceiptIssued'> = {
   waReminderStart: 'السلام عليكم، تذكير من {org}: المتبقي على {student} {amount}',
   waReminderDue: ' (الاستحقاق {due})',
   waReminderEnd: '. برجاء السداد في أقرب وقت. شكرًا!',
@@ -30,7 +30,7 @@ const T_AR: Strings = {
   waReceiptIssued: 'التاريخ: {date}',
 }
 
-const T_EN: Strings = {
+const T_EN: typeof T_AR = {
   waReminderStart: 'Hello, this is a reminder from {org}: the remaining fees for {student} are {amount}',
   waReminderDue: ' (due {due})',
   waReminderEnd: '. Please pay at your earliest convenience. Thank you!',
