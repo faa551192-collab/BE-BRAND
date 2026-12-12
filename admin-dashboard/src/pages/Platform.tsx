@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, planNameLabel, subscriptionStatusLabel, useLang, gradeLabel, type TranslationKey } from '../lib/i18n'
+import { formatDate } from '../lib/format'
+import { toast } from 'sonner'
 import { formatDateTime } from '../lib/format'
 import {
   formatEgp,
@@ -36,10 +38,11 @@ import {
   Spinner,
   Stat,
 } from '../components/ui'
+import { SupportGrantPanel } from '../components/GapQuickWins'
 
 const STATUS_OPTIONS = ['trial', 'active', 'past_due', 'suspended', 'cancelled']
 
-const STATUS_LABEL: Record<string, string> = {
+const STATUS_LABEL: Record<string, TranslationKey> = {
   trial: 'statusTrial',
   active: 'statusActive',
   past_due: 'statusPastDue',
@@ -47,46 +50,46 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'statusCancelled',
 }
 
-const HEALTH_LABEL: Record<string, string> = {
+const HEALTH_LABEL: Record<string, TranslationKey> = {
   live: 'orgStatusLive',
   dead: 'orgStatusDead',
   at_risk: 'orgStatusAtRisk',
 }
 
-const CHURN_REASON_LABEL: Record<string, string> = {
+const CHURN_REASON_LABEL: Record<string, TranslationKey> = {
   past_due: 'churnReasonPastDue',
   trial_ending_soon: 'churnReasonTrialEnding',
   inactive: 'churnReasonInactive',
   low_health_score: 'churnReasonLowScore',
 }
 
-const CHURN_ACTION_LABEL: Record<string, string> = {
+const CHURN_ACTION_LABEL: Record<string, TranslationKey> = {
   send_renewal_reminder: 'suggestedActionRenewal',
   offer_paid_plan_before_trial_ends: 'suggestedActionOfferPlan',
   check_in_offer_setup_help: 'suggestedActionCheckIn',
 }
 
-const FUNNEL_STAGE_LABEL: Record<string, string> = {
+const FUNNEL_STAGE_LABEL: Record<string, TranslationKey> = {
   created: 'stageCreated',
   group_added: 'stageGroupAdded',
   students_added: 'stageStudentsAdded',
   first_attendance: 'stageFirstAttendance',
 }
 
-const TICKET_STATUS_LABEL: Record<string, string> = {
+const TICKET_STATUS_LABEL: Record<string, TranslationKey> = {
   open: 'ticketOpen',
   in_progress: 'ticketInProgress',
   resolved: 'ticketResolved',
 }
 
-const ABUSE_REASON_LABEL: Record<string, string> = {
+const ABUSE_REASON_LABEL: Record<string, TranslationKey> = {
   abnormal_students: 'abuseReasonAbnormalStudents',
   suspicious_name: 'abuseReasonSuspiciousName',
 }
 
 // Audit event code -> i18n key (auditAction*); unknown codes fall
 // back to the raw code (honest, never hidden).
-const AUDIT_ACTION_LABEL: Record<string, string> = {
+const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
   'auth.login': 'auditActionAuthLogin',
   'auth.logout': 'auditActionAuthLogout',
   'auth.login_failed': 'auditActionAuthLoginFailed',
@@ -110,7 +113,7 @@ const AUDIT_ACTION_LABEL: Record<string, string> = {
 
 function fmtDate(value: string | null | undefined, lang: string): string {
   if (!value) return ''
-  return new Date(value).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')
+  return formatDate(value, lang === 'en' ? 'en' : 'ar')
 }
 
 function fmtGb(bytes: number): string {
@@ -194,6 +197,7 @@ export default function Platform() {
     max_video_lessons: '',
   })
   const [planError, setPlanError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     // Only the very first load shows the full-page spinner; later
@@ -246,7 +250,7 @@ export default function Platform() {
       take(9, setSystemHealth)
       take(10, (v: { items: PlatformAuditLogRow[]; total: number }) => setAuditRows(v.items))
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       firstLoadDone.current = true
       setLoading(false)
@@ -304,7 +308,9 @@ export default function Platform() {
         })
       }
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t.unknownError)
+      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -312,7 +318,8 @@ export default function Platform() {
   // API takes integer piasters; blank clears the override back to
   // the platform default. Only grades the admin touched are sent.
   const savePricing = async () => {
-    if (!editing) return
+    if (busy || !editing) return
+    setBusy(true)
     setPricingError(null)
     const toPiasters = (v: string) =>
       v.trim() === '' ? null : Math.round(Number(v) * 100)
@@ -323,6 +330,10 @@ export default function Platform() {
       if (raw.trim() === '') {
         // Blank means "clear the override" only when one existed.
         if (pricing?.prices[g]?.override_piasters != null) body[`${g}_piasters`] = null
+      } else if (!Number.isFinite(Number(raw)) || Number(raw) <= 0) {
+        setPricingError(t.invalidPrice)
+        setBusy(false)
+        return
       } else {
         body[`${g}_piasters`] = toPiasters(raw)
       }
@@ -333,12 +344,17 @@ export default function Platform() {
         { method: 'PATCH', body },
       )
       setPricing(updated)
+      toast.success(t.pricingSaved)
     } catch (err) {
-      setPricingError(err instanceof Error ? err.message : t.unknownError)
+      setPricingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const createTicket = async () => {
+    if (busy) return
+    setBusy(true)
     setTicketError(null)
     try {
       await api<SupportTicket>('/platform/support/tickets', {
@@ -353,11 +369,15 @@ export default function Platform() {
       setNewTicket({ organization_id: '', subject: '', note: '' })
       await load()
     } catch (err) {
-      setTicketError(err instanceof Error ? err.message : t.unknownError)
+      setTicketError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const setTicketStatus = async (ticket: SupportTicket, status: string) => {
+    if (busy) return
+    setBusy(true)
     setTicketError(null)
     try {
       await api<SupportTicket>(`/platform/support/tickets/${ticket.id}`, {
@@ -366,15 +386,20 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setTicketError(err instanceof Error ? err.message : t.unknownError)
+      setTicketError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const controlAction = async (action: 'warn' | 'suspend') => {
+    if (busy) return
+    setBusy(true)
     setControlError(null)
     setControlDone(null)
     if (!controlOrgId || !controlReason.trim()) {
       setControlError(t.warnReason)
+      setBusy(false)
       return
     }
     try {
@@ -389,11 +414,15 @@ export default function Platform() {
       setControlReason('')
       await load()
     } catch (err) {
-      setControlError(err instanceof Error ? err.message : t.unknownError)
+      setControlError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const createAnnouncement = async () => {
+    if (busy) return
+    setBusy(true)
     setAnnouncementError(null)
     try {
       await api<PlatformAnnouncement>('/platform/announcements', {
@@ -405,11 +434,15 @@ export default function Platform() {
       setNewAnnouncement({ title: '', body: '' })
       await load()
     } catch (err) {
-      setAnnouncementError(err instanceof Error ? err.message : t.unknownError)
+      setAnnouncementError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const retractAnnouncement = async (ann: PlatformAnnouncement) => {
+    if (busy) return
+    setBusy(true)
     setAnnouncementError(null)
     try {
       await api<PlatformAnnouncement>(`/platform/announcements/${ann.id}`, {
@@ -418,7 +451,9 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setAnnouncementError(err instanceof Error ? err.message : t.unknownError)
+      setAnnouncementError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -437,7 +472,7 @@ export default function Platform() {
       setEditing(null)
       await load()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t.unknownError)
+      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setSaving(false)
     }
@@ -447,6 +482,8 @@ export default function Platform() {
   // org's public landing page. The org's own students can still
   // sign in — only the public page goes away.
   const toggleLanding = async (row: PlatformOrgRow) => {
+    if (busy) return
+    setBusy(true)
     setSaveError(null)
     try {
       await api(`/organizations/${row.organization_id}/identity`, {
@@ -455,11 +492,15 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t.unknownError)
+      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const createPlan = async () => {
+    if (busy) return
+    setBusy(true)
     setPlanError(null)
     const toLimit = (v: string) => (v.trim() === '' ? null : Number(v))
     try {
@@ -495,11 +536,15 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : t.unknownError)
+      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const setDefaultPlan = async (plan: SubscriptionPlan) => {
+    if (busy) return
+    setBusy(true)
     try {
       await api<SubscriptionPlan>(`/platform/plans/${plan.id}`, {
         method: 'PATCH',
@@ -507,7 +552,9 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : t.unknownError)
+      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -517,6 +564,8 @@ export default function Platform() {
   // price_monthly_piasters + trial_days. EGP in the form,
   // piasters only at the API boundary.
   const savePlanEdit = async () => {
+    if (busy) return
+    setBusy(true)
     if (!editingPlan) return
     setPlanError(null)
     try {
@@ -530,11 +579,15 @@ export default function Platform() {
       setEditingPlan(null)
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : t.unknownError)
+      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const togglePlanActive = async (plan: SubscriptionPlan) => {
+    if (busy) return
+    setBusy(true)
     try {
       await api<SubscriptionPlan>(`/platform/plans/${plan.id}`, {
         method: 'PATCH',
@@ -542,7 +595,9 @@ export default function Platform() {
       })
       await load()
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : t.unknownError)
+      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -571,7 +626,7 @@ export default function Platform() {
               placeholder={t.search}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="w-44"
+              className="w-full sm:w-44"
             />
             <Select
               value={statusFilter}
@@ -579,7 +634,7 @@ export default function Platform() {
                 setStatusFilter(e.target.value)
                 setPage(1)
               }}
-              className="w-40"
+              className="w-full sm:w-40"
             >
               <option value="">{t.orgStatus}</option>
               {STATUS_OPTIONS.map((s) => (
@@ -610,9 +665,9 @@ export default function Platform() {
                   {orgs.items.map((row) => (
                     <tr key={row.organization_id} className="border-b border-border">
                       <td className="py-2 font-medium text-text">{row.name}</td>
-                      <td className="py-2 text-muted">{row.plan_name}</td>
+                      <td className="py-2 text-muted">{planNameLabel(t, row.plan_name)}</td>
                       <td className="py-2 text-muted">
-                        {t[STATUS_LABEL[row.subscription_status]] ?? row.subscription_status}
+                        {subscriptionStatusLabel(t, row.subscription_status)}
                       </td>
                       <td className="py-2 pe-3 text-muted text-start">
                         {row.students_count}
@@ -839,15 +894,9 @@ export default function Platform() {
                       )}
                     </td>
                     <td className="py-2 text-muted">
-                      {p.grade_level === 'prep1'
-                        ? t.gradePrep1
-                        : p.grade_level === 'prep2'
-                          ? t.gradePrep2
-                          : p.grade_level === 'prep3'
-                            ? t.gradePrep3
-                            : t.gradeNone}
+{gradeLabel(t, p.grade_level)}
                     </td>
-                    <td className="py-2 text-muted">{formatEgp(p.price_monthly_piasters, lang)}</td>
+                    <td className="py-2 text-muted"><bdi>{formatEgp(p.price_monthly_piasters, lang)}</bdi></td>
                     <td className="py-2 text-muted ltr" dir="ltr">
                       {p.trial_days}
                     </td>
@@ -980,7 +1029,7 @@ export default function Platform() {
                     {money.top_paying_organizations.map((row) => (
                       <tr key={row.organization_id} className="border-b border-border">
                         <td className="py-2 font-medium text-text">{row.name}</td>
-                        <td className="py-2 text-muted">{formatEgp(row.monthly_piasters, lang)}</td>
+                        <td className="py-2 text-muted"><bdi>{formatEgp(row.monthly_piasters, lang)}</bdi></td>
                       </tr>
                     ))}
                   </tbody>
@@ -1227,6 +1276,15 @@ export default function Platform() {
           ) : (
             <p className="text-sm text-muted">{t.noGrants}</p>
           )}
+          {/* Gap wave: grant/revoke/status UI for /auth/support/*
+              (previously grants were list-only). */}
+          <SupportGrantPanel
+            organizations={(orgs?.items ?? []).map((o) => ({
+              organization_id: o.organization_id,
+              name: o.name,
+            }))}
+            onChanged={() => void load()}
+          />
         </Card>
       )}
 
@@ -1462,7 +1520,7 @@ export default function Platform() {
                 placeholder={t.auditLog}
                 value={auditInput}
                 onChange={(e) => setAuditInput(e.target.value)}
-                className="w-44"
+                className="w-full sm:w-44"
               />
               <Button variant="secondary" onClick={() => void load()}>
                 {t.search}
