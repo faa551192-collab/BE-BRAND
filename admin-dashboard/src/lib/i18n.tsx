@@ -36,6 +36,7 @@ const STRINGS = {
     loggingIn: 'جارٍ تسجيل الدخول…',
     logout: 'تسجيل الخروج',
     dashboard: 'لوحة التحكم',
+    dashboardShort: 'اللوحة',
     teacherHome: 'مجموعاتي',
     studentHome: 'صفحتي',
     parentHome: 'أولادي',
@@ -105,6 +106,15 @@ const STRINGS = {
     gradePrep1: 'أولى إعدادي',
     gradePrep2: 'تانية إعدادي',
     gradePrep3: 'تالتة إعدادي',
+    gradeSec1: 'أولى ثانوي',
+    gradeSec2: 'تانية ثانوي',
+    gradeSec3: 'تالتة ثانوي',
+    gradePrimary1: 'أولى ابتدائي',
+    gradePrimary2: 'تانية ابتدائي',
+    gradePrimary3: 'تالتة ابتدائي',
+    gradePrimary4: 'رابعة ابتدائي',
+    gradePrimary5: 'خامسة ابتدائي',
+    gradePrimary6: 'سادسة ابتدائي',
     gradeNone: '—',
     priceMonthly: 'السعر الشهري',
     trialDays: 'أيام التجربة',
@@ -1474,6 +1484,7 @@ const STRINGS = {
     loggingIn: 'Signing in…',
     logout: 'Sign out',
     dashboard: 'Dashboard',
+    dashboardShort: 'Home',
     teacherHome: 'My workspace',
     studentHome: 'My page',
     parentHome: 'My children',
@@ -1543,6 +1554,15 @@ const STRINGS = {
     gradePrep1: 'Prep 1',
     gradePrep2: 'Prep 2',
     gradePrep3: 'Prep 3',
+    gradeSec1: 'Secondary 1',
+    gradeSec2: 'Secondary 2',
+    gradeSec3: 'Secondary 3',
+    gradePrimary1: 'Primary 1',
+    gradePrimary2: 'Primary 2',
+    gradePrimary3: 'Primary 3',
+    gradePrimary4: 'Primary 4',
+    gradePrimary5: 'Primary 5',
+    gradePrimary6: 'Primary 6',
     gradeNone: '—',
     priceMonthly: 'Monthly price',
     trialDays: 'Trial days',
@@ -3079,15 +3099,35 @@ export function roleLabel(
   }
 }
 
-/** `prep1|prep2|prep3` (any casing/spacing) → أولى/تانية/تالتة إعدادي. */
+/** Grade codes → human labels, never raw: `prep1..3` إعدادي,
+ *  `sec1..3` ثانوي, `1..6` ابتدائي. Unknown codes render '—'
+ *  (visual layer: sec1/sec2/sec3 leaked raw in the students
+ *  filter because only prep codes were mapped). */
 export function gradeLabel(
-  t: StringsSubset<'gradeNone' | 'gradePrep1' | 'gradePrep2' | 'gradePrep3'>, grade: string | null | undefined): string {
+  t: StringsSubset<
+    | 'gradeNone'
+    | 'gradePrep1' | 'gradePrep2' | 'gradePrep3'
+    | 'gradeSec1' | 'gradeSec2' | 'gradeSec3'
+    | 'gradePrimary1' | 'gradePrimary2' | 'gradePrimary3'
+    | 'gradePrimary4' | 'gradePrimary5' | 'gradePrimary6'
+  >, grade: string | null | undefined): string {
   if (!grade) return t.gradeNone
   const key = grade.toLowerCase().replace(/[\s_-]/g, '')
-  if (key === 'prep1') return t.gradePrep1
-  if (key === 'prep2') return t.gradePrep2
-  if (key === 'prep3') return t.gradePrep3
-  return grade
+  switch (key) {
+    case 'prep1': return t.gradePrep1
+    case 'prep2': return t.gradePrep2
+    case 'prep3': return t.gradePrep3
+    case 'sec1': return t.gradeSec1
+    case 'sec2': return t.gradeSec2
+    case 'sec3': return t.gradeSec3
+    case '1': return t.gradePrimary1
+    case '2': return t.gradePrimary2
+    case '3': return t.gradePrimary3
+    case '4': return t.gradePrimary4
+    case '5': return t.gradePrimary5
+    case '6': return t.gradePrimary6
+    default: return t.gradeNone
+  }
 }
 
 /** Fee status: paid / partial / unpaid / none. */
