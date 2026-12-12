@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, ApiError, qs } from '../lib/api'
-import { fmt, useLang, type Strings } from '../lib/i18n'
+import { apiErrorLabel, fmt, paymentMethodLabel, useLang, type Strings, gradeLabel } from '../lib/i18n'
 import {
   getLeaderboard,
   listSpeakingSubmissions,
@@ -54,6 +54,7 @@ import {
   Textarea,
 } from '../components/ui'
 import ExamTakeDialog from '../components/ExamTakeDialog'
+import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 
 /** Attendance rate is a 0..1 fraction from the API; display as %. */
 function pct(rate: number | null): string {
@@ -285,7 +286,9 @@ export default function StudentHome() {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [hwError, setHwError] = useState<string | null>(null)
   const [hwSuccess, setHwSuccess] = useState<string | null>(null)
+  const [submitBusy, setSubmitBusy] = useState(false)
   const [fees, setFees] = useState<Fee[]>([])
+  const [payFeeId, setPayFeeId] = useState<string | null>(null)
   const [payments, setPayments] = useState<CollectionHistory['items']>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -322,7 +325,7 @@ export default function StudentHome() {
         setLoading(false)
         return
       }
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       setLoading(false)
       return
     }
@@ -433,7 +436,7 @@ export default function StudentHome() {
       )
       setAttendanceRate(attSummary.items[0]?.rate ?? null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -448,7 +451,7 @@ export default function StudentHome() {
    * the backend rejects resubmission with 422. Voice recording is
    * parked: answers are text only. */
   const submitSpeakingAnswer = async (task: SpeakingTask) => {
-    if (!orgId) return
+    if (!orgId || submitBusy) return
     const answer = speakingAnswers[task.id]
     if (!answer || !answer.trim()) {
       setSpeakingError(t.writeAnswerFirst)
@@ -456,12 +459,15 @@ export default function StudentHome() {
     }
     setSpeakingError(null)
     setSpeakingSuccess(null)
+    setSubmitBusy(true)
     try {
       const sub = await submitSpeaking(orgId, task.id, answer)
       setMySpeakingSubs((m) => ({ ...m, [task.id]: sub }))
       setSpeakingSuccess(t.speakingSubmitted)
     } catch (err) {
-      setSpeakingError(err instanceof Error ? err.message : t.unknownError)
+      setSpeakingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setSubmitBusy(false)
     }
   }
 
@@ -469,7 +475,7 @@ export default function StudentHome() {
    * my answer for one homework. A graded submission is final — the
    * backend rejects resubmission with 422. */
   const submitHomework = async (hw: Homework) => {
-    if (!orgId) return
+    if (!orgId || submitBusy) return
     const answer = answers[hw.id]
     if (!answer || !answer.trim()) {
       setHwError(t.writeAnswerFirst)
@@ -477,6 +483,7 @@ export default function StudentHome() {
     }
     setHwError(null)
     setHwSuccess(null)
+    setSubmitBusy(true)
     try {
       const sub = await api<HomeworkSubmission>(
         `/homework/${hw.id}/submissions${qs({ organization_id: orgId })}`,
@@ -485,13 +492,15 @@ export default function StudentHome() {
       setMySubmissions((m) => ({ ...m, [hw.id]: sub }))
       setHwSuccess(t.homeworkSubmitted)
     } catch (err) {
-      setHwError(err instanceof Error ? err.message : t.unknownError)
+      setHwError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setSubmitBusy(false)
     }
   }
 
   const streak = useMemo(() => attendanceStreak(records), [records])
-  const feesBalance = useMemo(() => fees.reduce((s, f) => s + f.balance, 0), [fees])
-  const feesTotal = useMemo(() => fees.reduce((s, f) => s + f.amount, 0), [fees])
+  const feesBalance = useMemo(() => fees.reduce((s, f) => s + (f.balance ?? 0), 0), [fees])
+  const feesTotal = useMemo(() => fees.reduce((s, f) => s + (f.amount ?? 0), 0), [fees])
   const badges = useMemo(
     () =>
       earnedBadges({
@@ -527,8 +536,7 @@ export default function StudentHome() {
     )
   }
 
-  const gradeLabel =
-    me.grade_level === 'prep1' ? t.gradePrep1 : me.grade_level === 'prep2' ? t.gradePrep2 : t.gradePrep3
+  const myGradeLabel = gradeLabel(t, me.grade_level)
   const firstName = me.full_name.split(' ')[0]
   // Phase 21C: revision quizzes are exam rows with kind='revision' —
   // they get their own section; the exams card keeps regular exams.
@@ -560,7 +568,7 @@ export default function StudentHome() {
             <div className="min-w-0">
               <p className="inline-flex items-center gap-2 text-xs font-black tracking-widest text-muted">
                 <span className="h-2 w-8 rounded-full bg-accent" />
-                BE BRAND · {gradeLabel}
+                BE BRAND · {myGradeLabel}
               </p>
               <h1 className="mt-4 text-4xl font-black leading-[1.1] text-white sm:text-5xl">
                 {fmt(t.helloName, { name: firstName })}
@@ -729,7 +737,7 @@ export default function StudentHome() {
                   <div className="min-w-0">
                     <p className="truncate font-bold text-text">{g.name}</p>
                     <p className="mt-0.5 text-xs text-muted">
-                      {g.grade_level === 'prep1' ? t.gradePrep1 : g.grade_level === 'prep2' ? t.gradePrep2 : g.grade_level === 'prep3' ? t.gradePrep3 : g.grade_level}
+                      {gradeLabel(t, g.grade_level)}
                       {g.schedule_note ? ` · ${g.schedule_note}` : ''}
                     </p>
                   </div>
@@ -816,7 +824,7 @@ export default function StudentHome() {
                   <p className="font-bold text-text">{ex.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {ex.group_name ?? t.general}
-                    {ex.exam_date ? ` · ${ex.exam_date}` : ''}
+                    {ex.exam_date ? ` · ${formatDate(ex.exam_date, lang)}` : ''}
                     {ex.mode === 'mcq' && ex.question_count
                       ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
                       : ''}
@@ -857,7 +865,7 @@ export default function StudentHome() {
                   <p className="font-bold text-text">{ex.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {ex.group_name ?? t.general}
-                    {ex.exam_date ? ` · ${ex.exam_date}` : ''}
+                    {ex.exam_date ? ` · ${formatDate(ex.exam_date, lang)}` : ''}
                     {ex.mode === 'mcq' && ex.question_count
                       ? ` · ${fmt(ex.question_count === 1 ? t.questionCountOne : t.questionCountOther, { count: ex.question_count })}`
                       : ''}
@@ -927,7 +935,7 @@ export default function StudentHome() {
                           }
                         />
                       </Field>
-                      <Button onClick={() => void submitSpeakingAnswer(task)}>
+                      <Button disabled={submitBusy} onClick={() => void submitSpeakingAnswer(task)}>
                         {t.submitSpeaking}
                       </Button>
                     </div>
@@ -1020,7 +1028,7 @@ export default function StudentHome() {
                           ? ` · ${(m.file_size_bytes / 1024 / 1024).toFixed(1)} MB`
                           : ''}
                       </p>
-                      <span className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
+                      <span className="mt-4 inline-flex min-h-12 items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
                         <PlayCircle className="h-4 w-4" /> {t.watchLessonBtn}
                       </span>
                     </div>
@@ -1083,7 +1091,7 @@ export default function StudentHome() {
                   </div>
                   <p className="mt-1 text-xs text-muted">
                     {hw.group_name ?? ''}
-                    {hw.due_date ? ` · ${fmt(t.dueBefore, { date: hw.due_date })}` : ''}
+                    {hw.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(hw.due_date, lang) })}` : ''}
                   </p>
                   {hw.description && (
                     <p className="mt-2 text-sm leading-relaxed text-text">{hw.description}</p>
@@ -1111,7 +1119,7 @@ export default function StudentHome() {
                           placeholder={t.answerPlaceholder}
                         />
                       </Field>
-                      <Button type="submit" className="mt-2">
+                      <Button type="submit" className="mt-2" disabled={submitBusy}>
                         {mine ? t.resubmit : t.submitHomework}
                       </Button>
                     </form>
@@ -1160,6 +1168,15 @@ export default function StudentHome() {
                   <span className="font-bold text-text">
                     {formatEgp(f.amount, lang)} · {t.paidBare} {formatEgp(f.paid, lang)} · {t.remainingBare} {formatEgp(f.balance, lang)}
                   </span>
+                  {f.status !== 'paid' && (
+                    <Button
+                      type="button"
+                      className="min-h-12"
+                      onClick={() => setPayFeeId(f.id)}
+                    >
+                      {t.vcPayTitle}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1183,6 +1200,14 @@ export default function StudentHome() {
                 )}
               </div>
             )}
+            {orgId && (
+              <VodafoneCashPayDialog
+                orgId={orgId}
+                feeId={payFeeId}
+                open={payFeeId !== null}
+                onClose={() => setPayFeeId(null)}
+              />
+            )}
             {payments.length > 0 && (
               <div className="mt-4 border-t border-border pt-4">
                 <h3 className="mb-2 text-sm font-bold text-text">{t.myPaymentsTitle}</h3>
@@ -1190,7 +1215,7 @@ export default function StudentHome() {
                   {payments.map((p) => (
                     <li key={p.id} className="flex items-center justify-between py-2 text-sm">
                       <span className="text-muted">
-                        {p.method} · {formatDate(p.received_at, lang)}
+                        {paymentMethodLabel(t, p.method)} · {formatDate(p.received_at, lang)}
                       </span>
                       <span className="font-bold text-emerald-400">
                         <bdi>{formatEgp(p.amount, lang)}</bdi>
@@ -1220,7 +1245,7 @@ export default function StudentHome() {
             {records.slice(0, 5).map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-2 py-3 text-sm">
                 <span className="text-text">
-                  {r.session_date} · {r.group_name ?? ''}
+                  {formatDate(r.session_date, lang)} · {r.group_name ?? ''}
                 </span>
                 <span
                   className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
