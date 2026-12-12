@@ -7,7 +7,7 @@
  * printable view in the Reports page (window.print, same
  * `.print-sheet` pattern as the receipt / group sheet).
  */
-import type { Strings } from './i18n'
+import type { StringsSubset } from './i18n'
 
 export interface ParentReportTextParams {
   studentName: string
@@ -22,13 +22,13 @@ export interface ParentReportTextParams {
 /** One short line the parent can read at a glance in WhatsApp. */
 export function buildParentReportText(
   params: ParentReportTextParams,
-  t: Strings,
+  t: StringsSubset<'parentReportMsg'>,
 ): string {
   const attendance =
     params.attendancePct === null ? '—' : String(params.attendancePct)
   const average =
     params.averagePct === null ? '—' : String(params.averagePct)
-  return (t.parentReportMsg as string)
+  return t.parentReportMsg
     .replace('{name}', params.studentName)
     .replace('{attendance}', attendance)
     .replace('{average}', average)
