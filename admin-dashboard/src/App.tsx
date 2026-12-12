@@ -46,6 +46,8 @@ const Calendar = lazy(routeImporters.calendar) // Phase 23A
 const SmartTools = lazy(routeImporters.smart)
 // Step 5: basic account page (student/parent nav; route for all).
 const Profile = lazy(routeImporters.profile)
+// Internals wave: public invite registration — no login.
+const InviteRegister = lazy(routeImporters.inviteRegister)
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -124,6 +126,16 @@ export default function App() {
                 {/* Phase 22B: the org's own login link — same page as
                     /login?org=<slug>, reached from the landing page. */}
                 <Route path="/o/:slug/login" element={<Login />} />
+                {/* Public student invite link (WhatsApp): registers
+                    and auto-enrolls, no account needed. */}
+                <Route
+                  path="/invite/:token"
+                  element={
+                    <Suspense fallback={<Spinner />}>
+                      <InviteRegister />
+                    </Suspense>
+                  }
+                />
                 <Route
                   element={
                     <ProtectedRoute>
