@@ -1,29 +1,52 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
-import { apiErrorLabel, fmt, planNameLabel, subscriptionStatusLabel, useLang, gradeLabel, type TranslationKey } from '../lib/i18n'
-import { formatDate } from '../lib/format'
+import { useEffect, useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { toast } from 'sonner'
-import { formatDateTime } from '../lib/format'
+import { useAuth } from '../lib/auth'
+import { apiErrorLabel, fmt, planNameLabel, subscriptionStatusLabel, useLang, gradeLabel, type TranslationKey } from '../lib/i18n'
 import {
-  formatEgp,
-  type AbuseFlags,
-  type ChurnRow,
-  type MoneyOverview,
-  type OnboardingFunnel,
-  type OrgHealthRow,
-  type OrgPricing,
-  type Page,
-  type PlatformAnnouncement,
-  type PlatformAuditLogRow,
-  type PlatformOrgRow,
-  type PlatformStats,
-  type StarTeacherRow,
-  type Subscription,
-  type SubscriptionPlan,
-  type SupportGrant,
-  type SupportTicket,
-  type SystemHealth,
+  egpToPiasters,
+  formatDate,
+  formatDateTime,
+  formatFileSize,
+  formatMoney,
+  formatPercent,
+  piastersToEgp,
+} from '../lib/format'
+import {
+  useCreateAnnouncement,
+  useCreatePlan,
+  useCreateTicket,
+  useInvalidatePlatform,
+  useOrgControl,
+  usePatchPlan,
+  usePlatformAbuse,
+  usePlatformAnnouncements,
+  usePlatformAudit,
+  usePlatformChurn,
+  usePlatformFunnel,
+  usePlatformGrants,
+  usePlatformMoney,
+  usePlatformOrgHealth,
+  usePlatformOrgPricing,
+  usePlatformOrgSubscription,
+  usePlatformOrgs,
+  usePlatformPlans,
+  usePlatformStars,
+  usePlatformStats,
+  usePlatformSystemHealth,
+  usePlatformTickets,
+  useRetractAnnouncement,
+  useSavePlatformPricing,
+  useSavePlatformSubscription,
+  useSetTicketStatus,
+  useUpdateOrgIdentity,
+} from '../lib/queries-admin'
+import type {
+  PlatformOrgRow,
+  SubscriptionPlan,
+  SupportTicket,
 } from '../lib/types'
 import {
   Button,
@@ -35,7 +58,8 @@ import {
   PageHeader,
   Pagination,
   Select,
-  Spinner,
+  Skeleton,
+  SkeletonRows,
   Stat,
 } from '../components/ui'
 import { SupportGrantPanel } from '../components/GapQuickWins'
@@ -116,10 +140,6 @@ function fmtDate(value: string | null | undefined, lang: string): string {
   return formatDate(value, lang === 'en' ? 'en' : 'ar')
 }
 
-function fmtGb(bytes: number): string {
-  return `${(bytes / 1e9).toFixed(1)} GB`
-}
-
 /** Phase 14: the platform admin page (SUPER_ADMIN only). Real data from
  * the backend — platform stats, every organization's subscription,
  * plan management. Changing a plan or a subscription status calls the
@@ -129,39 +149,17 @@ function fmtGb(bytes: number): string {
 export default function Platform() {
   const { t, lang } = useLang()
   const { isSuperAdmin } = useAuth()
-  const [stats, setStats] = useState<PlatformStats | null>(null)
-  const [orgs, setOrgs] = useState<Page<PlatformOrgRow> | null>(null)
-  const [plans, setPlans] = useState<SubscriptionPlan[]>([])
-  // Phase 22A: command-center sections. Each loads independently —
-  // a failed section stays hidden instead of breaking the whole
-  // page (and the older tests that mock only the three core calls).
-  const [money, setMoney] = useState<MoneyOverview | null>(null)
-  const [orgHealth, setOrgHealth] = useState<OrgHealthRow[] | null>(null)
-  const [churn, setChurn] = useState<ChurnRow[] | null>(null)
-  const [funnel, setFunnel] = useState<OnboardingFunnel | null>(null)
-  const [stars, setStars] = useState<StarTeacherRow[] | null>(null)
-  const [tickets, setTickets] = useState<SupportTicket[] | null>(null)
-  const [grants, setGrants] = useState<SupportGrant[] | null>(null)
-  const [abuse, setAbuse] = useState<AbuseFlags | null>(null)
-  const [announcements, setAnnouncements] = useState<PlatformAnnouncement[] | null>(null)
-  const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null)
-  const [auditRows, setAuditRows] = useState<PlatformAuditLogRow[] | null>(null)
   const [auditAction, setAuditAction] = useState('')
   const [showNewTicket, setShowNewTicket] = useState(false)
-  const [newTicket, setNewTicket] = useState({ organization_id: '', subject: '', note: '' })
   const [ticketError, setTicketError] = useState<string | null>(null)
   const [controlOrgId, setControlOrgId] = useState('')
   const [controlReason, setControlReason] = useState('')
   const [controlError, setControlError] = useState<string | null>(null)
   const [controlDone, setControlDone] = useState<string | null>(null)
   const [showNewAnnouncement, setShowNewAnnouncement] = useState(false)
-  const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '' })
   const [announcementError, setAnnouncementError] = useState<string | null>(null)
-  const [pricing, setPricing] = useState<OrgPricing | null>(null)
   const [priceEgp, setPriceEgp] = useState({ prep1: '', prep2: '', prep3: '' })
   const [pricingError, setPricingError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState('')
   const [search, setSearch] = useState('')
   // Step 5: the inputs own their text; the query value follows
@@ -173,93 +171,134 @@ export default function Platform() {
   const [confirmAnnouncement, setConfirmAnnouncement] = useState(false)
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null)
   const [planEdit, setPlanEdit] = useState({ price_egp: '', trial_days: '' })
-  const firstLoadDone = useRef(false)
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<PlatformOrgRow | null>(null)
   const [editPlanId, setEditPlanId] = useState('')
   const [editStatus, setEditStatus] = useState('')
-  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [showNewPlan, setShowNewPlan] = useState(false)
-  const [newPlan, setNewPlan] = useState({
-    name: '',
-    slug: '',
-    description: '',
-    grade_level: '',
-    // The form works in EGP — a human types "250" meaning 250 جنيه.
-    // Convert to integer piasters only at the API boundary (×100);
-    // the backend still stores money as integer piasters.
-    price_monthly_egp: 0,
-    trial_days: 30,
-    max_students: '',
-    max_groups: '',
-    max_teachers: '',
-    max_video_lessons: '',
-  })
   const [planError, setPlanError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
-  const load = useCallback(async () => {
-    // Only the very first load shows the full-page spinner; later
-    // reloads (search, mutations) keep the page — and the focused
-    // search input — mounted.
-    if (!firstLoadDone.current) setLoading(true)
-    setError(null)
-    try {
-      // Core three (stats/orgs/plans) must load; the command-center
-      // sections are optional — allSettled so one failing section
-      // never hides the whole page.
-      const core = await Promise.all([
-        api<PlatformStats>('/platform/stats'),
-        api<Page<PlatformOrgRow>>(
-          `/platform/organizations${qs({ status: statusFilter || null, q: search || null, page, per_page: 20 })}`,
-        ),
-        api<SubscriptionPlan[]>('/platform/plans'),
-      ])
-      setStats(core[0])
-      setOrgs(core[1])
-      setPlans(core[2])
-      const settled = await Promise.allSettled([
-        api<MoneyOverview>('/platform/money'),
-        api<OrgHealthRow[]>('/platform/org-health'),
-        api<ChurnRow[]>('/platform/churn'),
-        api<OnboardingFunnel>('/platform/onboarding'),
-        api<StarTeacherRow[]>('/platform/star-teachers'),
-        api<{ items: SupportTicket[]; total: number }>('/platform/support/tickets?per_page=20'),
-        api<SupportGrant[]>('/platform/support/grants'),
-        api<AbuseFlags>('/platform/abuse'),
-        api<PlatformAnnouncement[]>('/platform/announcements'),
-        api<SystemHealth>('/platform/system-health'),
-        api<{ items: PlatformAuditLogRow[]; total: number }>(
-          `/platform/audit-logs${qs({ action: auditAction || null, per_page: 20 })}`,
-        ),
-      ])
-      const take = <T,>(i: number, set: (v: T) => void) => {
-        const r = settled[i]
-        if (r.status === 'fulfilled') set(r.value as T)
-      }
-      take(0, setMoney)
-      take(1, setOrgHealth)
-      take(2, setChurn)
-      take(3, setFunnel)
-      take(4, setStars)
-      take(5, (v: { items: SupportTicket[]; total: number }) => setTickets(v.items))
-      take(6, setGrants)
-      take(7, setAbuse)
-      take(8, setAnnouncements)
-      take(9, setSystemHealth)
-      take(10, (v: { items: PlatformAuditLogRow[]; total: number }) => setAuditRows(v.items))
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      firstLoadDone.current = true
-      setLoading(false)
-    }
-  }, [statusFilter, search, page, auditAction])
+  // Per-section queries (lib/queries-admin.ts), all gated on
+  // isSuperAdmin exactly as the page was: a non-admin fires no
+  // platform request and sees the same header-only screen; the
+  // backend enforces SUPER_ADMIN on every endpoint regardless.
+  // Core three (stats/orgs/plans) gate the page; each
+  // command-center section hides on its own error.
+  const statsQ = usePlatformStats(isSuperAdmin)
+  const orgsQ = usePlatformOrgs({ status: statusFilter, search, page }, isSuperAdmin)
+  const plansQ = usePlatformPlans(isSuperAdmin)
+  const moneyQ = usePlatformMoney(isSuperAdmin)
+  const orgHealthQ = usePlatformOrgHealth(isSuperAdmin)
+  const churnQ = usePlatformChurn(isSuperAdmin)
+  const funnelQ = usePlatformFunnel(isSuperAdmin)
+  const starsQ = usePlatformStars(isSuperAdmin)
+  const ticketsQ = usePlatformTickets(isSuperAdmin)
+  const grantsQ = usePlatformGrants(isSuperAdmin)
+  const abuseQ = usePlatformAbuse(isSuperAdmin)
+  const announcementsQ = usePlatformAnnouncements(isSuperAdmin)
+  const systemHealthQ = usePlatformSystemHealth(isSuperAdmin)
+  const auditQ = usePlatformAudit(auditAction, isSuperAdmin)
+  const editSubQ = usePlatformOrgSubscription(editing?.organization_id ?? null)
+  const editPricingQ = usePlatformOrgPricing(editing?.organization_id ?? null)
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const stats = statsQ.data ?? null
+  const orgs = orgsQ.data ?? null
+  const plans = plansQ.data ?? []
+  const money = moneyQ.isError ? null : (moneyQ.data ?? null)
+  const orgHealth = orgHealthQ.isError ? null : (orgHealthQ.data ?? null)
+  const churn = churnQ.isError ? null : (churnQ.data ?? null)
+  const funnel = funnelQ.isError ? null : (funnelQ.data ?? null)
+  const stars = starsQ.isError ? null : (starsQ.data ?? null)
+  const tickets = ticketsQ.isError ? null : (ticketsQ.data ?? null)
+  const grants = grantsQ.isError ? null : (grantsQ.data ?? null)
+  const abuse = abuseQ.isError ? null : (abuseQ.data ?? null)
+  const announcements = announcementsQ.isError ? null : (announcementsQ.data ?? null)
+  const systemHealth = systemHealthQ.isError ? null : (systemHealthQ.data ?? null)
+  const auditRows = auditQ.isError ? null : (auditQ.data ?? null)
+  // A malformed pricing payload must never take the page down.
+  const pricing =
+    editPricingQ.data &&
+    typeof editPricingQ.data === 'object' &&
+    editPricingQ.data.prices &&
+    typeof editPricingQ.data.prices === 'object'
+      ? editPricingQ.data
+      : null
+
+  const invalidatePlatform = useInvalidatePlatform()
+  const savePricingM = useSavePlatformPricing()
+  const createTicketM = useCreateTicket()
+  const setTicketStatusM = useSetTicketStatus()
+  const orgControlM = useOrgControl()
+  const createAnnouncementM = useCreateAnnouncement()
+  const retractAnnouncementM = useRetractAnnouncement()
+  const saveSubscriptionM = useSavePlatformSubscription()
+  const updateIdentityM = useUpdateOrgIdentity()
+  const createPlanM = useCreatePlan()
+  const patchPlanM = usePatchPlan()
+  const busy =
+    savePricingM.isPending ||
+    createTicketM.isPending ||
+    setTicketStatusM.isPending ||
+    orgControlM.isPending ||
+    createAnnouncementM.isPending ||
+    retractAnnouncementM.isPending ||
+    updateIdentityM.isPending ||
+    createPlanM.isPending ||
+    patchPlanM.isPending
+  const saving = saveSubscriptionM.isPending
+
+  const errLabel = (err: unknown) =>
+    err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
+
+  // Create panels are react-hook-form + Zod (in-place field errors);
+  // the small inline editors (control/pricing/plan-edit/subscription)
+  // stay controlled state tied to the selected row.
+  const required = z.string().trim().min(1, t.fieldRequired)
+  const ticketForm = useForm({
+    resolver: zodResolver(
+      z.object({ organization_id: required, subject: required, note: z.string() }),
+    ),
+    defaultValues: { organization_id: '', subject: '', note: '' },
+  })
+  const announcementForm = useForm({
+    resolver: zodResolver(z.object({ title: required, body: required })),
+    defaultValues: { title: '', body: '' },
+  })
+  const planForm = useForm({
+    resolver: zodResolver(
+      z.object({
+        name: required,
+        slug: required,
+        description: z.string(),
+        grade_level: z.string(),
+        // The form works in EGP — a human types "250" meaning 250 EGP.
+        // Convert to integer piasters only at the API boundary;
+        // the backend still stores money as integer piasters.
+        price_monthly_egp: z.coerce.number().min(0, t.invalidPrice),
+        trial_days: z.coerce.number().int().min(0, t.fieldRequired),
+        max_students: z.string(),
+        max_groups: z.string(),
+        max_teachers: z.string(),
+        max_video_lessons: z.string(),
+      }),
+    ),
+    defaultValues: {
+      name: '',
+      slug: '',
+      description: '',
+      grade_level: '',
+      price_monthly_egp: 0,
+      trial_days: 30,
+      max_students: '',
+      max_groups: '',
+      max_teachers: '',
+      max_video_lessons: '',
+    },
+  })
+  const newTicket = ticketForm.watch()
+  const newAnnouncement = announcementForm.watch()
+  const newPlan = planForm.watch()
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -274,44 +313,69 @@ export default function Platform() {
     return () => window.clearTimeout(id)
   }, [auditInput])
 
+  // Seed the edit drawer once per opened org (subscription +
+  // pricing queries); later refetches must not stomp typed values.
+  const seededOrgRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!editing) {
+      seededOrgRef.current = null
+      return
+    }
+    if (seededOrgRef.current === editing.organization_id) return
+    if (editSubQ.data) {
+      setEditPlanId(editSubQ.data.plan_id)
+      setEditStatus(editSubQ.data.status)
+    }
+    if (pricing) {
+      const toEgp = (p: number | null) => (p === null ? '' : String(piastersToEgp(p)))
+      setPriceEgp({
+        prep1: toEgp(pricing.prices.prep1?.override_piasters ?? null),
+        prep2: toEgp(pricing.prices.prep2?.override_piasters ?? null),
+        prep3: toEgp(pricing.prices.prep3?.override_piasters ?? null),
+      })
+    }
+    if (editSubQ.data && pricing) seededOrgRef.current = editing.organization_id
+    if (editSubQ.isError) setSaveError(errLabel(editSubQ.error))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, editSubQ.data, editSubQ.isError, pricing])
+
   if (!isSuperAdmin) {
     return <PageHeader title={t.platform} subtitle={t.error} />
   }
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
+  const corePending = statsQ.isPending || orgsQ.isPending || plansQ.isPending
+  const coreError = [statsQ, orgsQ, plansQ].find((q) => q.isError && !q.data)
+  if (corePending)
+    return (
+      <div>
+        <PageHeader title={t.platform} />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+        <div className="mt-6">
+          <SkeletonRows rows={4} />
+        </div>
+      </div>
+    )
+  if (coreError)
+    return (
+      <ErrorBox
+        message={errLabel(coreError.error)}
+        onRetry={() => {
+          void statsQ.refetch()
+          void orgsQ.refetch()
+          void plansQ.refetch()
+        }}
+      />
+    )
 
-  const openEdit = async (row: PlatformOrgRow) => {
+  const openEdit = (row: PlatformOrgRow) => {
     setEditing(row)
     setSaveError(null)
-    setPricing(null)
     setPricingError(null)
     setPriceEgp({ prep1: '', prep2: '', prep3: '' })
-    try {
-      const [sub, pr] = await Promise.all([
-        api<Subscription>(
-          `/platform/organizations/${row.organization_id}/subscription`,
-        ),
-        api<OrgPricing>(`/platform/organizations/${row.organization_id}/pricing`),
-      ])
-      setEditPlanId(sub.plan_id)
-      setEditStatus(sub.status)
-      // A malformed pricing payload must never take the whole page
-      // down: only store it when it has the expected shape.
-      if (pr && typeof pr === 'object' && pr.prices && typeof pr.prices === 'object') {
-        setPricing(pr)
-        const toEgp = (p: number | null) =>
-          p === null ? '' : String(p / 100)
-        setPriceEgp({
-          prep1: toEgp(pr.prices.prep1?.override_piasters ?? null),
-          prep2: toEgp(pr.prices.prep2?.override_piasters ?? null),
-          prep3: toEgp(pr.prices.prep3?.override_piasters ?? null),
-        })
-      }
-    } catch (err) {
-      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
-    }
+    seededOrgRef.current = null
   }
 
   // Phase 22A: per-org price override — the form works in EGP, the
@@ -319,10 +383,7 @@ export default function Platform() {
   // the platform default. Only grades the admin touched are sent.
   const savePricing = async () => {
     if (busy || !editing) return
-    setBusy(true)
     setPricingError(null)
-    const toPiasters = (v: string) =>
-      v.trim() === '' ? null : Math.round(Number(v) * 100)
     const body: Record<string, number | null> = {}
     const grades = ['prep1', 'prep2', 'prep3'] as const
     for (const g of grades) {
@@ -332,149 +393,107 @@ export default function Platform() {
         if (pricing?.prices[g]?.override_piasters != null) body[`${g}_piasters`] = null
       } else if (!Number.isFinite(Number(raw)) || Number(raw) <= 0) {
         setPricingError(t.invalidPrice)
-        setBusy(false)
         return
       } else {
-        body[`${g}_piasters`] = toPiasters(raw)
+        body[`${g}_piasters`] = egpToPiasters(Number(raw))
       }
     }
     try {
-      const updated = await api<OrgPricing>(
-        `/platform/organizations/${editing.organization_id}/pricing`,
-        { method: 'PATCH', body },
-      )
-      setPricing(updated)
+      await savePricingM.mutateAsync({ orgId: editing.organization_id, body })
+      seededOrgRef.current = null
       toast.success(t.pricingSaved)
     } catch (err) {
-      setPricingError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setPricingError(errLabel(err))
     }
   }
 
-  const createTicket = async () => {
-    if (busy) return
-    setBusy(true)
+  const createTicket = ticketForm.handleSubmit(async (values) => {
     setTicketError(null)
     try {
-      await api<SupportTicket>('/platform/support/tickets', {
-        method: 'POST',
-        body: {
-          organization_id: newTicket.organization_id,
-          subject: newTicket.subject.trim(),
-          note: newTicket.note.trim() || null,
-        },
+      await createTicketM.mutateAsync({
+        organization_id: values.organization_id,
+        subject: values.subject.trim(),
+        note: values.note.trim() || null,
       })
       setShowNewTicket(false)
-      setNewTicket({ organization_id: '', subject: '', note: '' })
-      await load()
+      ticketForm.reset()
+      toast.success(t.ticketCreated)
     } catch (err) {
-      setTicketError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setTicketError(errLabel(err))
     }
-  }
+  })
 
   const setTicketStatus = async (ticket: SupportTicket, status: string) => {
     if (busy) return
-    setBusy(true)
     setTicketError(null)
     try {
-      await api<SupportTicket>(`/platform/support/tickets/${ticket.id}`, {
-        method: 'PATCH',
-        body: { status },
-      })
-      await load()
+      await setTicketStatusM.mutateAsync({ id: ticket.id, status })
     } catch (err) {
-      setTicketError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setTicketError(errLabel(err))
     }
   }
 
   const controlAction = async (action: 'warn' | 'suspend') => {
     if (busy) return
-    setBusy(true)
     setControlError(null)
     setControlDone(null)
     if (!controlOrgId || !controlReason.trim()) {
       setControlError(t.warnReason)
-      setBusy(false)
       return
     }
     try {
-      await api(`/platform/organizations/${controlOrgId}/${action}`, {
-        method: 'POST',
-        body: { reason: controlReason.trim() },
+      await orgControlM.mutateAsync({
+        orgId: controlOrgId,
+        action,
+        reason: controlReason.trim(),
       })
-      setControlDone(
-        action === 'warn' ? t.warnOrg : t.suspendOrg,
-      )
+      setControlDone(action === 'warn' ? t.warnOrg : t.suspendOrg)
       setPendingControl(null)
       setControlReason('')
-      await load()
     } catch (err) {
-      setControlError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setControlError(errLabel(err))
     }
   }
 
-  const createAnnouncement = async () => {
-    if (busy) return
-    setBusy(true)
+  const createAnnouncement = announcementForm.handleSubmit(async (values) => {
     setAnnouncementError(null)
     try {
-      await api<PlatformAnnouncement>('/platform/announcements', {
-        method: 'POST',
-        body: { title: newAnnouncement.title.trim(), body: newAnnouncement.body.trim() },
+      await createAnnouncementM.mutateAsync({
+        title: values.title.trim(),
+        body: values.body.trim(),
       })
       setShowNewAnnouncement(false)
       setConfirmAnnouncement(false)
-      setNewAnnouncement({ title: '', body: '' })
-      await load()
+      announcementForm.reset()
+      toast.success(t.announcementPublished)
     } catch (err) {
-      setAnnouncementError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setAnnouncementError(errLabel(err))
     }
-  }
+  })
 
-  const retractAnnouncement = async (ann: PlatformAnnouncement) => {
+  const retractAnnouncement = async (ann: { id: string }) => {
     if (busy) return
-    setBusy(true)
     setAnnouncementError(null)
     try {
-      await api<PlatformAnnouncement>(`/platform/announcements/${ann.id}`, {
-        method: 'PATCH',
-        body: { is_active: false },
-      })
-      await load()
+      await retractAnnouncementM.mutateAsync(ann.id)
     } catch (err) {
-      setAnnouncementError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setAnnouncementError(errLabel(err))
     }
   }
 
   const saveEdit = async () => {
     if (!editing) return
-    setSaving(true)
     setSaveError(null)
     try {
-      await api<Subscription>(
-        `/platform/organizations/${editing.organization_id}/subscription`,
-        {
-          method: 'PATCH',
-          body: { plan_id: editPlanId || undefined, status: editStatus || undefined },
-        },
-      )
+      await saveSubscriptionM.mutateAsync({
+        orgId: editing.organization_id,
+        planId: editPlanId || undefined,
+        status: editStatus || undefined,
+      })
       setEditing(null)
-      await load()
+      toast.success(t.subscriptionSaved)
     } catch (err) {
-      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setSaving(false)
+      setSaveError(errLabel(err))
     }
   }
 
@@ -483,122 +502,90 @@ export default function Platform() {
   // sign in — only the public page goes away.
   const toggleLanding = async (row: PlatformOrgRow) => {
     if (busy) return
-    setBusy(true)
     setSaveError(null)
     try {
-      await api(`/organizations/${row.organization_id}/identity`, {
-        method: 'PATCH',
+      await updateIdentityM.mutateAsync({
+        orgId: row.organization_id,
         body: { landing_public: !row.landing_public },
       })
-      await load()
     } catch (err) {
-      setSaveError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setSaveError(errLabel(err))
     }
   }
 
-  const createPlan = async () => {
-    if (busy) return
-    setBusy(true)
+  const createPlan = planForm.handleSubmit(async (values) => {
     setPlanError(null)
     const toLimit = (v: string) => (v.trim() === '' ? null : Number(v))
     try {
-      await api<SubscriptionPlan>('/platform/plans', {
-        method: 'POST',
-        body: {
-          name: newPlan.name.trim(),
-          slug: newPlan.slug.trim().toLowerCase(),
-          description: newPlan.description.trim() || null,
-          grade_level: newPlan.grade_level || null,
-          price_monthly_piasters: Math.round(Number(newPlan.price_monthly_egp) * 100),
-          currency: 'EGP',
-          trial_days: Number(newPlan.trial_days),
-          max_students: toLimit(newPlan.max_students),
-          max_groups: toLimit(newPlan.max_groups),
-          max_teachers: toLimit(newPlan.max_teachers),
-          max_video_lessons: toLimit(newPlan.max_video_lessons),
-          is_default: false,
-        },
+      await createPlanM.mutateAsync({
+        name: values.name.trim(),
+        slug: values.slug.trim().toLowerCase(),
+        description: values.description.trim() || null,
+        grade_level: values.grade_level || null,
+        price_monthly_piasters: egpToPiasters(Number(values.price_monthly_egp)),
+        currency: 'EGP',
+        trial_days: Number(values.trial_days),
+        max_students: toLimit(values.max_students),
+        max_groups: toLimit(values.max_groups),
+        max_teachers: toLimit(values.max_teachers),
+        max_video_lessons: toLimit(values.max_video_lessons),
+        is_default: false,
       })
       setShowNewPlan(false)
-      setNewPlan({
-        name: '',
-        slug: '',
-        description: '',
-        grade_level: '',
-        price_monthly_egp: 0,
-        trial_days: 30,
-        max_students: '',
-        max_groups: '',
-        max_teachers: '',
-        max_video_lessons: '',
-      })
-      await load()
+      planForm.reset()
+      toast.success(t.planSaved)
     } catch (err) {
-      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setPlanError(errLabel(err))
     }
-  }
+  })
 
   const setDefaultPlan = async (plan: SubscriptionPlan) => {
     if (busy) return
-    setBusy(true)
     try {
-      await api<SubscriptionPlan>(`/platform/plans/${plan.id}`, {
-        method: 'PATCH',
-        body: { is_default: true },
-      })
-      await load()
+      await patchPlanM.mutateAsync({ id: plan.id, body: { is_default: true } })
+      toast.success(t.planSaved)
     } catch (err) {
-      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setPlanError(errLabel(err))
     }
   }
 
-  // Step 5: edit an EXISTING plan's price/trial. Assumption
-  // (stated in the report): PATCH /platform/plans/{id} — already
-  // used below for is_default/is_active — accepts
-  // price_monthly_piasters + trial_days. EGP in the form,
-  // piasters only at the API boundary.
+  // Step 5: edit an EXISTING plan's price/trial. PATCH
+  // /platform/plans/{id} accepts price_monthly_piasters +
+  // trial_days. EGP in the form, piasters only at the API boundary.
   const savePlanEdit = async () => {
-    if (busy) return
-    setBusy(true)
-    if (!editingPlan) return
+    if (busy || !editingPlan) return
     setPlanError(null)
     try {
-      await api<SubscriptionPlan>(`/platform/plans/${editingPlan.id}`, {
-        method: 'PATCH',
+      await patchPlanM.mutateAsync({
+        id: editingPlan.id,
         body: {
-          price_monthly_piasters: Math.round(Number(planEdit.price_egp || 0) * 100),
+          price_monthly_piasters: egpToPiasters(Number(planEdit.price_egp || 0)),
           trial_days: Number(planEdit.trial_days || 0),
         },
       })
       setEditingPlan(null)
-      await load()
+      toast.success(t.planSaved)
     } catch (err) {
-      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setPlanError(errLabel(err))
     }
   }
 
   const togglePlanActive = async (plan: SubscriptionPlan) => {
     if (busy) return
-    setBusy(true)
     try {
-      await api<SubscriptionPlan>(`/platform/plans/${plan.id}`, {
-        method: 'PATCH',
+      await patchPlanM.mutateAsync({
+        id: plan.id,
         body: { is_active: !plan.is_active },
       })
-      await load()
+      toast.success(t.planSaved)
     } catch (err) {
-      setPlanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      setPlanError(errLabel(err))
     }
+  }
+
+  const searchAudit = () => {
+    setAuditAction(auditInput.trim())
+    void invalidatePlatform()
   }
 
   return (
@@ -612,7 +599,7 @@ export default function Platform() {
           <Stat label={t.totalGroups} value={String(stats.total_groups)} />
           <Stat
             label={t.studentFeesCollectedLabel}
-            value={formatEgp(stats.total_payments_received_piasters, lang)}
+            value={formatMoney(stats.total_payments_received_piasters, lang)}
             sub={t.studentFeesCollectedHint}
           />
         </div>
@@ -623,6 +610,7 @@ export default function Platform() {
           <h2 className="font-bold text-text">{t.organizations}</h2>
           <div className="ms-auto flex flex-wrap items-center gap-2">
             <Input
+              aria-label={t.search}
               placeholder={t.search}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -719,7 +707,7 @@ export default function Platform() {
               <Select value={editPlanId} onChange={(e) => setEditPlanId(e.target.value)}>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({formatEgp(p.price_monthly_piasters, lang)})
+                    {p.name} ({formatMoney(p.price_monthly_piasters, lang)})
                   </option>
                 ))}
               </Select>
@@ -777,9 +765,9 @@ export default function Platform() {
             </div>
             {pricing && (
               <p className="mt-2 text-sm text-muted ltr" dir="ltr">
-                {formatEgp(pricing.prices.prep1?.effective_piasters ?? 0, lang)} /{' '}
-                {formatEgp(pricing.prices.prep2?.effective_piasters ?? 0, lang)} /{' '}
-                {formatEgp(pricing.prices.prep3?.effective_piasters ?? 0, lang)}
+                {formatMoney(pricing.prices.prep1?.effective_piasters ?? 0, lang)} /{' '}
+                {formatMoney(pricing.prices.prep2?.effective_piasters ?? 0, lang)} /{' '}
+                {formatMoney(pricing.prices.prep3?.effective_piasters ?? 0, lang)}
               </p>
             )}
             <div className="mt-4">
@@ -801,61 +789,31 @@ export default function Platform() {
         {planError && <ErrorBox message={planError} />}
         {showNewPlan && (
           <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
-            <Field label={t.planName}>
-              <Input
-                value={newPlan.name}
-                onChange={(e) => setNewPlan({ ...newPlan, name: e.target.value })}
-              />
+            <Field label={t.planName} error={planForm.formState.errors.name?.message}>
+              <Input {...planForm.register('name')} />
             </Field>
-            <Field label={t.planSlug}>
-              <Input
-                value={newPlan.slug}
-                onChange={(e) => setNewPlan({ ...newPlan, slug: e.target.value })}
-              />
+            <Field label={t.planSlug} error={planForm.formState.errors.slug?.message}>
+              <Input {...planForm.register('slug')} dir="ltr" className="ltr text-left" />
             </Field>
             <Field label={t.planDescription}>
-              <Input
-                value={newPlan.description}
-                onChange={(e) => setNewPlan({ ...newPlan, description: e.target.value })}
-              />
+              <Input {...planForm.register('description')} />
             </Field>
             <Field label={t.planGrade}>
-              <Select
-                value={newPlan.grade_level}
-                onChange={(e) => setNewPlan({ ...newPlan, grade_level: e.target.value })}
-              >
+              <Select {...planForm.register('grade_level')}>
                 <option value="">{t.gradeNone}</option>
                 <option value="prep1">{t.gradePrep1}</option>
                 <option value="prep2">{t.gradePrep2}</option>
                 <option value="prep3">{t.gradePrep3}</option>
               </Select>
             </Field>
-            <Field label={t.priceMonthlyEgp}>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={newPlan.price_monthly_egp}
-                onChange={(e) =>
-                  setNewPlan({ ...newPlan, price_monthly_egp: Number(e.target.value) })
-                }
-              />
+            <Field label={t.priceMonthlyEgp} error={planForm.formState.errors.price_monthly_egp?.message}>
+              <Input type="number" min={0} step="0.01" inputMode="decimal" {...planForm.register('price_monthly_egp')} />
             </Field>
-            <Field label={t.trialDays}>
-              <Input
-                type="number"
-                min={0}
-                value={newPlan.trial_days}
-                onChange={(e) => setNewPlan({ ...newPlan, trial_days: Number(e.target.value) })}
-              />
+            <Field label={t.trialDays} error={planForm.formState.errors.trial_days?.message}>
+              <Input type="number" min={0} inputMode="numeric" {...planForm.register('trial_days')} />
             </Field>
             <Field label={t.studentsLimitHint}>
-              <Input
-                type="number"
-                min={0}
-                value={newPlan.max_students}
-                onChange={(e) => setNewPlan({ ...newPlan, max_students: e.target.value })}
-              />
+              <Input type="number" min={0} inputMode="numeric" {...planForm.register('max_students')} />
             </Field>
             <div className="sm:col-span-2">
               <Button onClick={() => void createPlan()} disabled={!newPlan.name || !newPlan.slug}>
@@ -896,7 +854,7 @@ export default function Platform() {
                     <td className="py-2 text-muted">
 {gradeLabel(t, p.grade_level)}
                     </td>
-                    <td className="py-2 text-muted"><bdi>{formatEgp(p.price_monthly_piasters, lang)}</bdi></td>
+                    <td className="py-2 text-muted"><bdi>{formatMoney(p.price_monthly_piasters, lang)}</bdi></td>
                     <td className="py-2 text-muted ltr" dir="ltr">
                       {p.trial_days}
                     </td>
@@ -911,7 +869,7 @@ export default function Platform() {
                           onClick={() => {
                             setEditingPlan(p)
                             setPlanEdit({
-                              price_egp: String(p.price_monthly_piasters / 100),
+                              price_egp: String(piastersToEgp(p.price_monthly_piasters)),
                               trial_days: String(p.trial_days),
                             })
                           }}
@@ -978,7 +936,7 @@ export default function Platform() {
             {t.platformRevenueHint}
           </p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label={t.mrr} value={formatEgp(money.platform_saas_mrr_piasters ?? money.mrr_piasters, lang)} />
+            <Stat label={t.mrr} value={formatMoney(money.platform_saas_mrr_piasters ?? money.mrr_piasters, lang)} />
             <Stat
               label={t.paidOrganizations}
               value={`${money.paid_organizations} / ${money.total_organizations}`}
@@ -991,7 +949,7 @@ export default function Platform() {
                 money.trial_to_paid_conversion_rate === null ||
                 money.trial_to_paid_conversion_rate === undefined
                   ? t.conversionNoTrialsYet
-                  : `${(money.trial_to_paid_conversion_rate * 100).toFixed(1)}%`
+                  : formatPercent(money.trial_to_paid_conversion_rate, lang)
               }
               sub={
                 money.trial_ended_organizations !== undefined
@@ -1005,13 +963,13 @@ export default function Platform() {
             {money.student_fees_collected_piasters !== undefined && (
               <Stat
                 label={t.studentFeesCollectedLabel}
-                value={formatEgp(money.student_fees_collected_piasters, lang)}
+                value={formatMoney(money.student_fees_collected_piasters, lang)}
                 sub={t.studentFeesCollectedHint}
               />
             )}
             <Stat
               label={t.churn30d}
-              value={`${money.churned_last_30d}${money.churn_rate_30d === null ? '' : ` (${(money.churn_rate_30d * 100).toFixed(1)}%)`}`}
+              value={`${money.churned_last_30d}${money.churn_rate_30d === null ? '' : ` (${formatPercent(money.churn_rate_30d, lang)})`}`}
             />
           </div>
           {money.top_paying_organizations.length > 0 && (
@@ -1029,7 +987,7 @@ export default function Platform() {
                     {money.top_paying_organizations.map((row) => (
                       <tr key={row.organization_id} className="border-b border-border">
                         <td className="py-2 font-medium text-text">{row.name}</td>
-                        <td className="py-2 text-muted"><bdi>{formatEgp(row.monthly_piasters, lang)}</bdi></td>
+                        <td className="py-2 text-muted"><bdi>{formatMoney(row.monthly_piasters, lang)}</bdi></td>
                       </tr>
                     ))}
                   </tbody>
@@ -1063,7 +1021,7 @@ export default function Platform() {
                       <span>{row.health_score}</span> <span className="text-faint">/ 100</span>
                     </td>
                     <td className="py-2 text-muted">
-                      {t[HEALTH_LABEL[row.status]] ?? row.status}
+                      {HEALTH_LABEL[row.status] ? t[HEALTH_LABEL[row.status]] : '—'}
                     </td>
                     <td className="py-2 text-muted ltr" dir="ltr">
                       {row.students_count}
@@ -1101,10 +1059,10 @@ export default function Platform() {
                         <span>{row.health_score}</span> <span className="text-faint">/ 100</span>
                       </td>
                       <td className="py-2 text-muted">
-                        {t[CHURN_REASON_LABEL[row.reason]] ?? row.reason}
+                        {CHURN_REASON_LABEL[row.reason] ? t[CHURN_REASON_LABEL[row.reason]] : '—'}
                       </td>
                       <td className="py-2 text-muted">
-                        {t[CHURN_ACTION_LABEL[row.suggested_action]] ?? row.suggested_action}
+                        {CHURN_ACTION_LABEL[row.suggested_action] ? t[CHURN_ACTION_LABEL[row.suggested_action]] : '—'}
                       </td>
                     </tr>
                   ))}
@@ -1119,7 +1077,7 @@ export default function Platform() {
             {Object.entries(FUNNEL_STAGE_LABEL).map(([stage, key]) => (
               <Stat
                 key={stage}
-                label={t[key] ?? stage}
+                label={t[key]}
                 value={String(funnel.stages[stage] ?? 0)}
               />
             ))}
@@ -1178,11 +1136,8 @@ export default function Platform() {
           {ticketError && <ErrorBox message={ticketError} />}
           {showNewTicket && (
             <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
-              <Field label={t.organization}>
-                <Select
-                  value={newTicket.organization_id}
-                  onChange={(e) => setNewTicket({ ...newTicket, organization_id: e.target.value })}
-                >
+              <Field label={t.organization} error={ticketForm.formState.errors.organization_id?.message}>
+                <Select {...ticketForm.register('organization_id')}>
                   <option value="">{t.organization}</option>
                   {(orgs?.items ?? []).map((o) => (
                     <option key={o.organization_id} value={o.organization_id}>
@@ -1191,18 +1146,12 @@ export default function Platform() {
                   ))}
                 </Select>
               </Field>
-              <Field label={t.ticketSubject}>
-                <Input
-                  value={newTicket.subject}
-                  onChange={(e) => setNewTicket({ ...newTicket, subject: e.target.value })}
-                />
+              <Field label={t.ticketSubject} error={ticketForm.formState.errors.subject?.message}>
+                <Input {...ticketForm.register('subject')} />
               </Field>
               <div className="sm:col-span-2">
                 <Field label={t.ticketNote}>
-                  <Input
-                    value={newTicket.note}
-                    onChange={(e) => setNewTicket({ ...newTicket, note: e.target.value })}
-                  />
+                  <Input {...ticketForm.register('note')} />
                 </Field>
               </div>
               <div className="sm:col-span-2">
@@ -1232,7 +1181,7 @@ export default function Platform() {
                       <td className="py-2 font-medium text-text">{ticket.organization_name}</td>
                       <td className="py-2 text-muted">{ticket.subject}</td>
                       <td className="py-2 text-muted">
-                        {t[TICKET_STATUS_LABEL[ticket.status]] ?? ticket.status}
+                        {TICKET_STATUS_LABEL[ticket.status] ? t[TICKET_STATUS_LABEL[ticket.status]] : '—'}
                       </td>
                       <td className="py-2">
                         <div className="flex gap-2">
@@ -1283,7 +1232,7 @@ export default function Platform() {
               organization_id: o.organization_id,
               name: o.name,
             }))}
-            onChanged={() => void load()}
+            onChanged={() => void invalidatePlatform()}
           />
         </Card>
       )}
@@ -1313,7 +1262,7 @@ export default function Platform() {
                         {row.students_count}
                       </td>
                       <td className="py-2 text-muted">
-                        {row.reasons.map((r) => t[ABUSE_REASON_LABEL[r]] ?? r).join(lang === 'ar' ? '\u060C ' : ', ')}
+                        {row.reasons.map((r) => (ABUSE_REASON_LABEL[r] ? t[ABUSE_REASON_LABEL[r]] : '—')).join(lang === 'ar' ? '\u060C ' : ', ')}
                       </td>
                     </tr>
                   ))}
@@ -1356,7 +1305,7 @@ export default function Platform() {
               {t.warnOrg}
             </Button>
             <Button
-              variant="secondary"
+              variant="danger"
               disabled={!controlOrgId || !controlReason.trim()}
               onClick={() => setPendingControl('suspend')}
             >
@@ -1398,17 +1347,11 @@ export default function Platform() {
           {announcementError && <ErrorBox message={announcementError} />}
           {showNewAnnouncement && (
             <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4">
-              <Field label={t.announcementTitle}>
-                <Input
-                  value={newAnnouncement.title}
-                  onChange={(e) => setNewAnnouncement({ ...newAnnouncement, title: e.target.value })}
-                />
+              <Field label={t.announcementTitle} error={announcementForm.formState.errors.title?.message}>
+                <Input {...announcementForm.register('title')} />
               </Field>
-              <Field label={t.announcementBody}>
-                <Input
-                  value={newAnnouncement.body}
-                  onChange={(e) => setNewAnnouncement({ ...newAnnouncement, body: e.target.value })}
-                />
+              <Field label={t.announcementBody} error={announcementForm.formState.errors.body?.message}>
+                <Input {...announcementForm.register('body')} />
               </Field>
               {confirmAnnouncement ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -1436,7 +1379,7 @@ export default function Platform() {
                     variant="secondary"
                     onClick={() => {
                       setShowNewAnnouncement(false)
-                      setNewAnnouncement({ title: '', body: '' })
+                      announcementForm.reset()
                     }}
                   >
                     {t.cancel}
@@ -1485,7 +1428,7 @@ export default function Platform() {
             <Stat label={t.runningJobs} value={String(systemHealth.jobs.running_count)} />
             <Stat
               label={t.storageUsage}
-              value={`${fmtGb(systemHealth.storage.disk_used_bytes)} / ${fmtGb(systemHealth.storage.disk_total_bytes)}`}
+              value={`${formatFileSize(systemHealth.storage.disk_used_bytes, lang)} / ${formatFileSize(systemHealth.storage.disk_total_bytes, lang)}`}
             />
           </div>
           {systemHealth.jobs.failed.length > 0 && (
@@ -1517,12 +1460,13 @@ export default function Platform() {
             <h2 className="font-bold text-text">{t.auditLogFull}</h2>
             <div className="ms-auto flex gap-2">
               <Input
+                aria-label={t.auditLog}
                 placeholder={t.auditLog}
                 value={auditInput}
                 onChange={(e) => setAuditInput(e.target.value)}
                 className="w-full sm:w-44"
               />
-              <Button variant="secondary" onClick={() => void load()}>
+              <Button variant="secondary" onClick={searchAudit}>
                 {t.search}
               </Button>
             </div>
