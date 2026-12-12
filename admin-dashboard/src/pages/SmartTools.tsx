@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
 import {
   contactPickerAvailable,
@@ -44,7 +44,7 @@ import {
 } from '../components/ui'
 
 export default function SmartTools() {
-  const { org, canManageOrg } = useAuth()
+  const { org, isOwner } = useAuth()
   const { t, lang } = useLang()
   const orgId = org?.organizationId
 
@@ -95,7 +95,7 @@ export default function SmartTools() {
       setPendingRows(rows)
       setPreview(result.rows)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -111,13 +111,17 @@ export default function SmartTools() {
   }
 
   const onFile = async (file: File | null) => {
-    if (!file) return
-    const text = await file.text()
-    await runPreview(parseContactsFile(file.name, text))
+    if (!file || busy) return
+    try {
+      const text = await file.text()
+      await runPreview(parseContactsFile(file.name, text))
+    } catch {
+      toast.error(t.smartContactsPickerFailed)
+    }
   }
 
   const onImport = async () => {
-    if (!orgId) return
+    if (!orgId || busy) return
     setBusy(true)
     try {
       const result = await importContacts(
@@ -130,7 +134,7 @@ export default function SmartTools() {
       setPreview(null)
       setPendingRows([])
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -138,7 +142,7 @@ export default function SmartTools() {
 
   const onSchedule = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId || !msgWhen) return
+    if (!orgId || !msgWhen || busy) return
     setBusy(true)
     try {
       await createScheduledMessage(orgId, {
@@ -158,7 +162,7 @@ export default function SmartTools() {
       setMsgPhone('')
       await loadMessages()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -168,12 +172,15 @@ export default function SmartTools() {
     id: string,
     action: 'cancel' | 'mark-sent',
   ) => {
-    if (!orgId) return
+    if (!orgId || busy) return
+    setBusy(true)
     try {
       await scheduledMessageAction(orgId, id, action)
       await loadMessages()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -223,7 +230,7 @@ export default function SmartTools() {
           ) : (
             <p className="text-sm text-muted">{t.smartContactsPickerUnavailable}</p>
           )}
-          <label className="cursor-pointer rounded-xl border border-border px-4 py-2 text-sm font-medium text-text">
+          <label className="inline-flex min-h-12 cursor-pointer items-center rounded-xl border border-border px-4 py-2 text-sm font-semibold text-text hover:bg-surface-muted">
             {t.smartContactsFile}
             <input
               type="file"
@@ -367,7 +374,7 @@ export default function SmartTools() {
                         href={m.wa_link}
                         target="_blank"
                         rel="noreferrer"
-                        className="rounded-xl bg-accent px-3 py-2 text-sm font-medium text-white"
+                        className="inline-flex min-h-12 items-center rounded-xl bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700"
                       >
                         {t.smartSendWhatsapp}
                       </a>
@@ -400,7 +407,7 @@ export default function SmartTools() {
       <Card className="p-5">
         <h2 className="font-bold text-text">{t.smartExportTitle}</h2>
         <p className="mt-1 text-sm text-muted">{t.smartExportHint}</p>
-        {canManageOrg ? (
+        {isOwner ? (
           <Button
             className="mt-4"
             disabled={busy}
@@ -410,7 +417,7 @@ export default function SmartTools() {
                 await downloadOrgExport(orgId)
                 toast.success(t.smartExportDone)
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : t.unknownError)
+                toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
               } finally {
                 setBusy(false)
               }
