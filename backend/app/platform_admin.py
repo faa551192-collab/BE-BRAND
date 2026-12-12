@@ -54,6 +54,7 @@ from app.models import (
     OrganizationMembership,
     Payment,
     PlatformAnnouncement,
+    StoredFile,
     Student,
     SupportTicket,
     User,
@@ -1250,9 +1251,10 @@ async def system_health(session: AsyncSession) -> dict:
     - storage: disk usage of the volume holding the upload storage
       dir + the storage dir's own size (walk capped at 20,000 files —
       past that the size is marked truncated rather than walked
-      forever). Uploaded files still live on ephemeral disk (known
-      open item: real object storage), so this number is the live
-      disk, not a bucket.
+      forever). Logo/photo/homework bytes live in Postgres
+      (stored_files) and are reported separately as
+      db_stored_files_*; the disk number now covers lesson videos
+      and scratch only (ephemeral — object storage is step 7).
     """
     await set_platform_context(session)
     from app.config import settings
@@ -1314,6 +1316,14 @@ async def system_health(session: AsyncSession) -> dict:
                 continue
         if truncated:
             break
+    db_files = (
+        await session.execute(
+            select(
+                func.count(StoredFile.id),
+                func.coalesce(func.sum(StoredFile.size_bytes), 0),
+            )
+        )
+    ).one()
     return {
         "database_ok": db_ok,
         "jobs": {
@@ -1349,6 +1359,8 @@ async def system_health(session: AsyncSession) -> dict:
             "storage_dir_bytes": total_size,
             "storage_dir_files": files,
             "storage_dir_truncated": truncated,
+            "db_stored_files_count": int(db_files[0]),
+            "db_stored_files_bytes": int(db_files[1]),
         },
     }
 
