@@ -204,7 +204,7 @@ describe('Radix Tabs', () => {
     await loginAs(user)
     await user.click(screen.getByLabelText('الإشعارات'))
     await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
-    await screen.findByText('2 · غير مقروءة')
+    await screen.findByText('2 · الإشعارات')
     const unreadTab = screen.getByRole('tab', { name: 'غير مقروءة' })
     const allTab = screen.getByRole('tab', { name: 'عرض الكل' })
     expect(allTab).toHaveAttribute('data-state', 'active')
