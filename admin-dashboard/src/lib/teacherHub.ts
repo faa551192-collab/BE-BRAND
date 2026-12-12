@@ -133,7 +133,9 @@ export interface StudentFileHomework {
   homework_id: string
   title: string
   due_date: string | null
-  status: string
+  /** Null when never submitted (state === 'missing'): the file lists
+   *  assignments for the student's groups, not only submissions. */
+  status: string | null
   grade: number | null
   total_marks: number
   feedback: string | null
