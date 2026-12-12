@@ -249,9 +249,14 @@ describe('SupportGrantPanel', () => {
 
 describe('attendance correction wiring (source guard)', () => {
   it('Attendance page PATCHes /attendance/{id} via ConfirmDialog', async () => {
+    // Group A internals: the PATCH moved into the useCorrectAttendance
+    // mutation (lib/queries-students); the page keeps ConfirmDialog.
     const src = (await import('../pages/Attendance.tsx?raw')).default as string
-    expect(src).toContain('/attendance/${correcting.id}')
-    expect(src).toContain("method: 'PATCH'")
+    const hooks = (await import('../lib/queries-students.ts?raw'))
+      .default as string
+    expect(hooks).toContain('/attendance/${recordId}')
+    expect(hooks).toContain("method: 'PATCH'")
+    expect(src).toContain('useCorrectAttendance')
     expect(src).toContain('ConfirmDialog')
     expect(src).toContain('attendanceCorrectBtn')
   })
