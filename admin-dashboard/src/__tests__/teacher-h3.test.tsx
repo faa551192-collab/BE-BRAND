@@ -310,7 +310,7 @@ describe('attendance marking list (virtualization)', () => {
     expect(renderedRows).toBeLessThan(100)
   })
 
-  it('gives the status buttons a 44px touch target', async () => {
+  it('gives the status buttons a 48px touch target', async () => {
     installFetch(ME_TEACHER)
     const user = userEvent.setup()
     render(<App />)
@@ -320,7 +320,7 @@ describe('attendance marking list (virtualization)', () => {
     await user.click(within(sidebarNav).getByRole('link', { name: 'الحضور' }))
     const list = await screen.findByTestId('marking-list')
     const statusButton = within(list).getAllByRole('button', { name: 'حاضر' })[0]
-    expect(statusButton.className).toContain('min-h-11')
+    expect(statusButton.className).toContain('min-h-12')
   })
 })
 
