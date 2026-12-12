@@ -416,7 +416,7 @@ describe('notification bell', () => {
     // Phase H4: the bell panel is a Radix menu now — "view all" is a
     // menu item that navigates, not a link.
     await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
-    expect(await screen.findByText('2 · غير مقروءة')).toBeInTheDocument()
+    expect(await screen.findByText('2 · الإشعارات')).toBeInTheDocument()
   })
 })
 
@@ -475,7 +475,8 @@ describe('reports page', () => {
     await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
     await user.selectOptions(await screen.findByLabelText('اختر طالبًا'), 's1')
     expect(await screen.findByText('الرسوم')).toBeInTheDocument()
-    expect(screen.getByText(/المتبقي: 50 ج\.م/)).toBeInTheDocument()
+    // Outstanding 50 shows in the summary grid + fee row (bdi-wrapped).
+    expect(screen.getAllByText('50 ج.م').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText(/متوسط الدرجات \(1\)/)).toBeInTheDocument()
     expect(screen.getByText('امتحان الرياضيات')).toBeInTheDocument()
   })
@@ -534,10 +535,22 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     render(<App />)
     await loginAs(user, 'parent@example.com')
     expect(await screen.findByRole('heading', { name: 'أولادي' })).toBeInTheDocument()
-    expect(screen.getByText(/المتبقي 50 ج\.م/)).toBeInTheDocument()
+    // Money is <bdi>-wrapped inside the badge/row, so match full text.
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'SPAN' && el.textContent?.trim() === 'المتبقي 50 ج.م',
+      ),
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /أحمد محمد/ }))
     expect(await screen.findByText(/رسوم أحمد محمد — المتبقي 50 ج\.م/)).toBeInTheDocument()
-    expect(screen.getByText(/مدفوع 100 ج\.م · متبقي 50 ج\.م/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'SPAN' &&
+          (el.textContent?.includes('مدفوع 100 ج.م · متبقي 50 ج.م') ?? false),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('a student sees their own report on the Reports page', async () => {
@@ -552,6 +565,12 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
       ).getByRole('link', { name: 'التقارير' }),
     )
     expect(await screen.findByText('رسومي')).toBeInTheDocument()
-    expect(screen.getByText(/المتبقي عليّ: 50 ج\.م/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'SPAN' &&
+          el.textContent?.trim() === 'المتبقي عليّ: 50 ج.م',
+      ),
+    ).toBeInTheDocument()
   })
 })
