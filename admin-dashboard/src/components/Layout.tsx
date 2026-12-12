@@ -45,10 +45,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import { api, qs } from '../lib/api'
+import {
+  useBellMarkAllRead,
+  useBellNotifications,
+  useMarkNotificationRead,
+  useMyOrganizations,
+  useReplayAttendance,
+  useUnreadCount,
+} from '../lib/queries-student'
 import { cn } from '../lib/utils'
-import type { NotificationItem, Organization, Page } from '../lib/types'
-import { useCallback, useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 
 const NAV = [
   { to: '/', group: 'daily' as const, labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
@@ -106,74 +112,31 @@ function NotificationBell() {
   const { org } = useAuth()
   const { t } = useLang()
   const navigate = useNavigate()
-  const [count, setCount] = useState(0)
-  const [items, setItems] = useState<NotificationItem[]>([])
-  const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState(false)
   const orgId = org?.organizationId
 
-  const loadCount = useCallback(async () => {
-    if (!orgId) return
-    try {
-      const data = await api<{ unread_count: number }>(
-        `/notifications/unread-count${qs({ organization_id: orgId })}`,
-      )
-      setCount(data.unread_count)
-    } catch {
-      // Bell is non-critical; a failed count just hides the badge.
-    }
-  }, [orgId])
+  // Unread count polls every 60s (refetchInterval); a failed count
+  // just hides the badge. Items load when the menu opens.
+  const countQ = useUnreadCount(orgId)
+  const count = countQ.data ?? 0
+  const itemsQ = useBellNotifications(orgId, open)
+  const items = itemsQ.data ?? []
+  const loading = open && itemsQ.isPending
+  const markOne = useMarkNotificationRead(orgId)
+  const markAllM = useBellMarkAllRead(orgId)
 
-  useEffect(() => {
-    void loadCount()
-    const timer = window.setInterval(() => void loadCount(), 60000)
-    return () => window.clearInterval(timer)
-  }, [loadCount])
-
-  const loadItems = async () => {
+  const markRead = (id: string) => {
     if (!orgId) return
-    setLoading(true)
-    try {
-      const page = await api<Page<NotificationItem>>(
-        `/notifications${qs({ organization_id: orgId, per_page: 10 })}`,
-      )
-      setItems(page.items)
-    } catch {
-      setItems([])
-    } finally {
-      setLoading(false)
-    }
+    markOne.mutate(id) // non-critical; the list page still works
   }
 
-  const markRead = async (id: string) => {
+  const markAll = () => {
     if (!orgId) return
-    try {
-      await api(`/notifications/${id}/read${qs({ organization_id: orgId })}`, {
-        method: 'PATCH',
-      })
-      setItems((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
-      )
-      setCount((c) => Math.max(0, c - 1))
-    } catch {
-      // Non-critical; the list page still works.
-    }
-  }
-
-  const markAll = async () => {
-    if (!orgId) return
-    try {
-      await api(`/notifications/read-all${qs({ organization_id: orgId })}`, {
-        method: 'POST',
-      })
-      setItems((prev) => prev.map((n) => ({ ...n, is_read: true })))
-      setCount(0)
-    } catch {
-      // Non-critical; the list page still works.
-    }
+    markAllM.mutate()
   }
 
   return (
-    <DropdownMenu onOpenChange={(open) => open && void loadItems()}>
+    <DropdownMenu onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
           className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-text hover:bg-surface-muted"
@@ -191,8 +154,8 @@ function NotificationBell() {
         <DropdownMenuLabel className="flex items-center justify-between">
           <span>{t.notifications}</span>
           <button
-            onClick={() => void markAll()}
-            className="inline-flex min-h-11 items-center px-2 text-xs font-semibold text-accent hover:text-accent-strong"
+            onClick={markAll}
+            className="inline-flex min-h-12 items-center px-2 text-xs font-semibold text-accent hover:text-accent-strong"
           >
             {t.markAllRead}
           </button>
@@ -210,7 +173,7 @@ function NotificationBell() {
               onSelect={(e) => {
                 // Keep the menu open after marking one read.
                 e.preventDefault()
-                void markRead(n.id)
+                markRead(n.id)
               }}
             >
               <span className={cn('block text-sm font-semibold', n.is_read && 'opacity-60')}>
@@ -475,8 +438,14 @@ export default function Layout({ children }: { children?: ReactNode }) {
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [orgs, setOrgs] = useState<Organization[]>([])
-  const [orgError, setOrgError] = useState(false)
+  const membershipOrgIds = useMemo(
+    () => user?.memberships.map((m) => m.organization_id) ?? [],
+    [user],
+  )
+  const orgsQ = useMyOrganizations(membershipOrgIds)
+  const orgs = orgsQ.data?.orgs ?? []
+  const orgError = orgsQ.data?.failed ?? false
+  const replayM = useReplayAttendance()
 
   // Phase H3: Ctrl/Cmd+K opens the command palette from anywhere.
   useEffect(() => {
@@ -501,10 +470,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
       const pending = await pendingAttendance()
       if (pending.length === 0) return
       const { sent } = await replayAttendanceQueue(async (item) => {
-        await api(`/attendance${qs({ organization_id: item.organizationId })}`, {
-          method: 'POST',
-          body: { group_id: item.groupId, session_date: item.sessionDate, records: item.records },
-        })
+        await replayM.mutateAsync(item)
       })
       if (sent > 0) toast.success(t.offlineSynced)
     }
@@ -514,27 +480,8 @@ export default function Layout({ children }: { children?: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Load the organizations the user belongs to (for the org switcher).
-  // SUPER_ADMIN has no memberships: org switching is not available.
-  useEffect(() => {
-    if (!user) return
-    let cancelled = false
-    ;(async () => {
-      const loaded: Organization[] = []
-      for (const m of user.memberships) {
-        try {
-          const orgData = await api<Organization>(`/organizations/${m.organization_id}`)
-          loaded.push(orgData)
-        } catch {
-          setOrgError(true)
-        }
-      }
-      if (!cancelled) setOrgs(loaded)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [user])
+  // Organizations for the org switcher come from useMyOrganizations
+  // above (SUPER_ADMIN has no memberships: no switching).
 
   const handleLogout = async () => {
     await logout()
@@ -579,7 +526,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           />
           <aside className="absolute inset-y-0 start-0 w-64 bg-surface shadow-xl">
             <button
-              className="absolute end-2 top-2 flex h-11 w-11 items-center justify-center rounded-xl text-muted hover:bg-surface-muted"
+              className="absolute end-2 top-2 flex h-12 w-12 items-center justify-center rounded-xl text-muted hover:bg-surface-muted"
               onClick={() => setMenuOpen(false)}
               aria-label={t.closeMenu}
             >
