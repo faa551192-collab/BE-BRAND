@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react'
 import { MessageCircle, User } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api } from '../lib/api'
+import { useOrganization } from '../lib/queries-student'
 import { roleLabel, useLang } from '../lib/i18n'
 import { whatsappUrl } from '../lib/whatsapp'
-import type { Organization } from '../lib/types'
 import { Card, PageHeader } from '../components/ui'
 import { ChangePasswordForm } from '../components/ChangePasswordForm'
 import { NotificationPreferencesCard } from '../components/GapQuickWins'
@@ -20,23 +18,9 @@ import { NotificationPreferencesCard } from '../components/GapQuickWins'
 export default function Profile() {
   const { user, org, role, isSuperAdmin } = useAuth()
   const { t } = useLang()
-  const [orgData, setOrgData] = useState<Organization | null>(null)
-
   const orgId = org?.organizationId
-  useEffect(() => {
-    if (!orgId) return
-    let cancelled = false
-    api<Organization>(`/organizations/${orgId}`)
-      .then((data) => {
-        if (!cancelled) setOrgData(data)
-      })
-      .catch(() => {
-        // Non-critical: the page still shows the user's own info.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [orgId])
+  // Non-critical: a failed org read still shows the user's own info.
+  const { data: orgData, isPending: orgPending } = useOrganization(orgId)
 
   const wa = whatsappUrl(orgData?.phone, t.forgotPassword)
 
@@ -45,7 +29,7 @@ export default function Profile() {
     { label: t.profileEmail, value: user?.email ?? '—', ltr: true },
     { label: t.profileRole, value: roleLabel(t, role, isSuperAdmin) },
     ...(orgId
-      ? [{ label: t.profileOrganization, value: orgData?.name ?? t.loading }]
+      ? [{ label: t.profileOrganization, value: orgData?.name ?? (orgPending ? t.loading : '—') }]
       : []),
   ]
 
