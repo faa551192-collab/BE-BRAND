@@ -389,9 +389,10 @@ describe('reports: group comparison + at-risk', () => {
     expect(await screen.findByText(/مجموعة أ/)).toBeInTheDocument()
     expect(screen.getByText(/مجموعة ب/)).toBeInTheDocument()
     // Attendance 100% / 50% and the 80% average of group A.
-    expect(screen.getAllByText('100%').length).toBeGreaterThan(0)
-    expect(screen.getByText('50%')).toBeInTheDocument()
-    expect(screen.getByText('80%')).toBeInTheDocument()
+    // Unified formatPercent (Intl ar-EG) wraps the % in bidi marks.
+    expect(screen.getAllByText('100\u200e%\u200e').length).toBeGreaterThan(0)
+    expect(screen.getByText('50\u200e%\u200e')).toBeInTheDocument()
+    expect(screen.getByText('80\u200e%\u200e')).toBeInTheDocument()
   })
 
   it('flags at-risk students with the reason shown', async () => {
