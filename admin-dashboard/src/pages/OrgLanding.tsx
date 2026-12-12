@@ -21,7 +21,7 @@ import {
   Send,
   Youtube,
 } from 'lucide-react'
-import { useLang } from '../lib/i18n'
+import { gradeLabel, useLang } from '../lib/i18n'
 import { formatEgp } from '../lib/types'
 import { whatsappUrl } from '../lib/whatsapp'
 import {
@@ -30,13 +30,7 @@ import {
   orgColors,
   type PublicOrg,
 } from '../lib/whiteLabel'
-import { Button, Card, ErrorBox, Spinner } from '../components/ui'
-
-const GRADE_LABEL: Record<string, string> = {
-  prep1: 'gradePrep1',
-  prep2: 'gradePrep2',
-  prep3: 'gradePrep3',
-}
+import { Card, ErrorBox, Spinner } from '../components/ui'
 
 export default function OrgLanding() {
   const { t, lang } = useLang()
@@ -80,7 +74,7 @@ export default function OrgLanding() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf9f7] px-4 text-center">
         <h1 className="text-xl font-bold text-text">{t.orgLandingNotFound}</h1>
-        <Link to="/login" className="mt-4 text-sm font-medium text-accent underline">
+        <Link to="/login" className="mt-4 inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
           {t.loginTitle}
         </Link>
       </div>
@@ -109,7 +103,7 @@ export default function OrgLanding() {
       key={label}
       href={href}
       {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-      className="flex items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm font-medium text-text shadow-sm transition hover:border-accent"
+      className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm font-medium text-text shadow-sm transition hover:border-accent"
     >
       <span style={{ color: colors.primary }}>{icon}</span>
       {label}
@@ -205,7 +199,7 @@ export default function OrgLanding() {
                   <span className="font-medium text-text">
                     {g.name}
                     <span className="ms-2 text-muted">
-                      {t[GRADE_LABEL[g.grade_level]] ?? g.grade_level}
+                      {gradeLabel(t, g.grade_level)}
                     </span>
                   </span>
                   <span className="font-bold" style={{ color: colors.primary }}>
@@ -213,7 +207,7 @@ export default function OrgLanding() {
                       ? t.orgLandingPriceOnRequest
                       : g.price_piasters === 0
                         ? t.orgLandingFree
-                        : `${formatEgp(g.price_piasters, lang)} ${t.orgLandingPerMonth}`}
+                        : <><bdi>{formatEgp(g.price_piasters, lang)}</bdi> {t.orgLandingPerMonth}</>}
                   </span>
                 </li>
               ))}
@@ -224,20 +218,20 @@ export default function OrgLanding() {
         {/* Book + login */}
         <div className="mt-8 space-y-3 text-center">
           {bookUrl ? (
-            <a href={bookUrl} target="_blank" rel="noreferrer">
-              <Button
-                type="button"
-                className="w-full py-3 text-base font-extrabold text-white shadow-lg"
-                style={{ backgroundColor: colors.primary }}
-              >
-                <MessageCircle className="h-5 w-5" /> {t.orgLandingBook}
-              </Button>
+            <a
+              href={bookUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-extrabold text-white shadow-lg"
+              style={{ backgroundColor: colors.primary }}
+            >
+              <MessageCircle className="h-5 w-5" /> {t.orgLandingBook}
             </a>
           ) : null}
           <div>
             <Link
               to={`/o/${org.slug}/login`}
-              className="inline-flex items-center gap-1 text-sm font-medium text-accent underline"
+              className="inline-flex min-h-12 items-center gap-1 text-sm font-semibold text-text underline-offset-4 hover:underline"
             >
               <LogIn className="h-4 w-4" /> {t.loginTitle}
             </Link>
