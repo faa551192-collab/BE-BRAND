@@ -41,7 +41,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -106,6 +106,23 @@ class HomeworkOut(BaseModel):
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
+    # Retention (Dec 12): the homework's month + honest state.
+    month: str | None = None
+    month_state: str = "open"
+
+
+class HomeworkMonthOut(BaseModel):
+    group_id: uuid.UUID
+    month: str
+    state: str
+    homework_count: int = 0
+    closed_at: datetime | None = None
+    archived_at: datetime | None = None
+
+
+class HomeworkMonthCloseRequest(BaseModel):
+    group_id: uuid.UUID
+    month: str
 
 
 class HomeworkPage(BaseModel):
@@ -124,6 +141,59 @@ class SubmissionGradeRequest(BaseModel):
     feedback: str | None = None
 
 
+class SubmissionFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    mime_type: str
+    original_name: str | None
+    size_bytes: int
+    created_at: datetime
+
+
+class SubmissionMarkRequest(BaseModel):
+    # Exactly two states (owner spec Dec 12).
+    mark: str = Field(pattern="^(pass|fail)$")
+    feedback: str | None = None
+
+
+class RosterStudentOut(BaseModel):
+    student_id: uuid.UUID
+    student_name: str
+    student_code: str | None
+    parent_phone: str | None
+    # submitted_pending / pass / fail / missing (derived server-side)
+    state: str
+    submission: "SubmissionOut | None"
+
+
+class RosterCountsOut(BaseModel):
+    submitted_pending: int
+    pass_: int = Field(alias="pass")
+    fail: int
+    missing: int
+    total: int
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RosterOut(BaseModel):
+    homework_id: uuid.UUID
+    group_id: uuid.UUID
+    group_name: str | None
+    counts: RosterCountsOut
+    students: list[RosterStudentOut]
+
+
+class NotifyParentOut(BaseModel):
+    student_id: uuid.UUID
+    state: str
+    message: str
+    in_app_recipients: int
+    whatsapp_url: str | None
+    parent_phone_present: bool
+
+
 class SubmissionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -138,6 +208,12 @@ class SubmissionOut(BaseModel):
     feedback: str | None
     graded_by: uuid.UUID | None
     graded_at: datetime | None
+    # Gap wave: two-state mark + derived state + all files.
+    mark: str | None = None
+    marked_by: uuid.UUID | None = None
+    marked_at: datetime | None = None
+    state: str = "missing"
+    files: list[SubmissionFileOut] = []
     # Phase 20C: file submission (photo/PDF). The storage key is
     # never exposed; file_available + the download endpoint serve it.
     file_available: bool = False
@@ -183,6 +259,7 @@ async def create_homework(
 async def list_homework(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
+    month: str | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -195,6 +272,7 @@ async def list_homework(
         group_id=group_id,
         page=page,
         per_page=per_page,
+        month=month,
     )
     return HomeworkPage(
         items=[HomeworkOut(**item) for item in items],
@@ -202,6 +280,58 @@ async def list_homework(
         page=page,
         per_page=per_page,
     )
+
+
+@router.get("/months", response_model=list[HomeworkMonthOut])
+async def list_homework_months(
+    organization_id: uuid.UUID = Query(...),
+    group_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Retention (Dec 12): browse a group's homework by month —
+    every month with homework, newest first, open/closed/archived."""
+    from app import retention
+    from app.models import Group
+    from app.tenancy import load_org_row
+
+    group = await load_org_row(session, Group, group_id, organization_id)
+    if group.deleted_at is not None:
+        from app.errors import ApiError
+
+        raise ApiError(404, "not_found", "Group not found.")
+    await core_service._homework_read_scope(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group=group,
+        strict_group=True,
+    )
+    rows = await retention.list_homework_months(
+        session, organization_id=organization_id, group_id=group_id
+    )
+    return [HomeworkMonthOut(**row) for row in rows]
+
+
+@router.post("/months/close", response_model=HomeworkMonthOut)
+async def close_homework_month(
+    payload: HomeworkMonthCloseRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Retention (Dec 12): manual close of one group+month
+    (OWNER/ADMIN or the group's teacher)."""
+    from app import retention
+
+    row = await retention.close_homework_month(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=payload.group_id,
+        month_key=payload.month,
+    )
+    return HomeworkMonthOut(**row)
 
 
 @router.get("/{homework_id}", response_model=HomeworkOut)
@@ -346,19 +476,17 @@ async def download_submission_file(
     """Phase 20C: download one submission's uploaded file (inline,
     so the teacher opens the image/PDF in the browser and grades
     it). Auth-checked on every call; the file is never served from
-    a public path. HONEST LIMIT: the file lives on ephemeral disk
-    and vanishes on redeploy."""
-    row, path = await core_service.get_submission_file(
+    a public path. Bytes live in Postgres and survive redeploys."""
+    row, data = await core_service.get_submission_file(
         session,
         user=user,
         organization_id=organization_id,
         homework_id=homework_id,
         student_id=student_id,
     )
-    return FileResponse(
-        path,
+    return Response(
+        content=data,
         media_type=row.file_mime_type or "application/octet-stream",
-        filename=row.file_original_name or "homework",
         headers={
             "Content-Disposition": (
                 f'inline; filename="{row.file_original_name or "homework"}"'
@@ -389,5 +517,131 @@ async def grade_submission(
         student_id=student_id,
         grade=payload.grade,
         feedback=payload.feedback,
+    )
+    return SubmissionOut(**row)
+
+
+# --- gap wave endpoints (owner spec Dec 12) --------------------------------
+
+
+@router.get("/{homework_id}/roster", response_model=RosterOut)
+async def homework_roster(
+    homework_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Teacher file-system view: whole group, student -> files,
+    derived states + glance counts. Staff only."""
+    row = await core_service.homework_roster(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+    )
+    return RosterOut(**row)
+
+
+@router.patch(
+    "/{homework_id}/submissions/{student_id}/mark",
+    response_model=SubmissionOut,
+)
+async def mark_submission(
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    payload: SubmissionMarkRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Mark one student pass (ناجح ويعدي) or fail (فاشل) — the only
+    two states. Works for a non-submitter too (fail = not solved)."""
+    row = await core_service.mark_submission(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        student_id=student_id,
+        mark=payload.mark,
+        feedback=payload.feedback,
+    )
+    return SubmissionOut(**row)
+
+
+@router.post(
+    "/{homework_id}/submissions/{student_id}/notify-parent",
+    response_model=NotifyParentOut,
+)
+async def notify_parent(
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """One-tap «بلّغ ولي الأمر» (fail/missing only): in-app parent
+    notification + wa.me link with homework name and result."""
+    row = await core_service.notify_parent_homework(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        student_id=student_id,
+    )
+    return NotifyParentOut(**row)
+
+
+@router.get("/{homework_id}/submissions/{student_id}/files/{file_id}")
+async def download_submission_file_by_id(
+    homework_id: uuid.UUID,
+    student_id: uuid.UUID,
+    file_id: uuid.UUID,
+    download: bool = Query(False),
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """One submitted photo/PDF: inline by default (teacher views it
+    in the page), ?download=true saves it. Auth-checked per call."""
+    row, data = await core_service.get_submission_file_by_id(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        student_id=student_id,
+        file_id=file_id,
+    )
+    disposition = "attachment" if download else "inline"
+    return Response(
+        content=data,
+        media_type=row.mime_type,
+        headers={
+            "Content-Disposition": (
+                f'{disposition}; filename="{row.original_name or "homework"}"'
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.delete(
+    "/{homework_id}/submissions/files/{file_id}",
+    response_model=SubmissionOut,
+)
+async def delete_submission_file(
+    homework_id: uuid.UUID,
+    file_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Student removes one of their own files before marking."""
+    row = await core_service.delete_submission_file(
+        session,
+        user=user,
+        organization_id=organization_id,
+        homework_id=homework_id,
+        file_id=file_id,
     )
     return SubmissionOut(**row)
