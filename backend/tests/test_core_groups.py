@@ -247,11 +247,15 @@ async def test_update_group(client, session):
     assert response.status_code == 403
 
 
-async def test_delete_group_blocked_while_enrolled(client, session):
+async def test_delete_group_cascade_owner_typed_confirm(client, session):
+    """Retention (Dec 12): delete = hard cascade, OWNER only, typed
+    exact-name confirmation. Enrolled students survive."""
     setup = await org_with_roles(session, client)
     org = setup["org"]
     owner = setup["tokens"]["ORGANIZATION_OWNER"]
-    group = await make_group_via_api(client, setup["tokens"], org.id)
+    group = await make_group_via_api(
+        client, setup["tokens"], org.id, name="Delete Me"
+    )
     student = await make_student_via_api(client, setup["tokens"], org.id)
     response = await client.post(
         _enroll_url(org.id, group["id"]),
@@ -259,38 +263,45 @@ async def test_delete_group_blocked_while_enrolled(client, session):
         headers=auth_headers(owner),
     )
     assert response.status_code == 201
-    # Delete blocked while enrolled.
-    response = await client.delete(
-        _item_url(org.id, group["id"]), headers=auth_headers(owner)
-    )
-    assert response.status_code == 409
-    # Teacher cannot delete at all.
-    response = await client.delete(
-        _item_url(org.id, group["id"]),
-        headers=auth_headers(setup["tokens"]["TEACHER"]),
-    )
-    assert response.status_code == 403
-    # Remove the enrollment, then delete works (soft).
-    response = await client.delete(
-        f"/api/v1/groups/{group['id']}/enrollments/{student['id']}"
-        f"?organization_id={org.id}",
+    # No confirmation / wrong name -> 422, group untouched.
+    for payload in (None, {"confirm_name": "nope"}):
+        response = await client.request(
+            "DELETE", _item_url(org.id, group["id"]),
+            json=payload, headers=auth_headers(owner),
+        )
+        assert response.status_code == 422, response.text
+    # Teacher and ADMIN cannot delete at all (OWNER only).
+    for role in ("TEACHER", "ADMIN"):
+        response = await client.request(
+            "DELETE", _item_url(org.id, group["id"]),
+            json={"confirm_name": "Delete Me"},
+            headers=auth_headers(setup["tokens"][role]),
+        )
+        assert response.status_code == 403, (role, response.text)
+    # Owner + exact name -> cascade even while enrolled.
+    response = await client.request(
+        "DELETE", _item_url(org.id, group["id"]),
+        json={"confirm_name": "Delete Me"},
         headers=auth_headers(owner),
     )
     assert response.status_code == 200, response.text
-    response = await client.delete(
-        _item_url(org.id, group["id"]), headers=auth_headers(owner)
-    )
-    assert response.status_code == 200
-    # Soft-deleted: get 404, second delete 404.
+    assert response.json()["deleted_counts"]["group_enrollments"] == 1
+    # Group gone; second delete 404; student survives.
     response = await client.get(
         _item_url(org.id, group["id"]), headers=auth_headers(owner)
     )
     assert response.status_code == 404
-    response = await client.delete(
-        _item_url(org.id, group["id"]), headers=auth_headers(owner)
+    response = await client.request(
+        "DELETE", _item_url(org.id, group["id"]),
+        json={"confirm_name": "Delete Me"},
+        headers=auth_headers(owner),
     )
     assert response.status_code == 404
-
+    response = await client.get(
+        f"/api/v1/students/{student['id']}?organization_id={org.id}",
+        headers=auth_headers(owner),
+    )
+    assert response.status_code == 200, response.text
 
 # --- enrollments ---------------------------------------------------------------
 
