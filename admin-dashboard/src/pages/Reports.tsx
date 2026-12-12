@@ -14,7 +14,7 @@ import type {
 } from '../lib/types'
 import { formatEgp } from '../lib/types'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
-import { displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
+import { apiErrorLabel, displayTextLabel, feeStatusLabel, fmt, gradeLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { formatDate, formatDateTime } from '../lib/format'
 import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
 
@@ -28,6 +28,28 @@ import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
  * money (OWNER/ADMIN, or the student/parent themself).
  */
 type Tab = 'student' | 'group' | 'compare' | 'at-risk' | 'audit'
+
+const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
+  'auth.login': 'auditActionAuthLogin',
+  'auth.logout': 'auditActionAuthLogout',
+  'auth.login_failed': 'auditActionAuthLoginFailed',
+  'auth.register': 'auditActionAuthRegister',
+  'organization.created': 'auditActionOrganizationCreated',
+  'organization.updated': 'auditActionOrganizationUpdated',
+  'organization.warned': 'auditActionOrganizationWarned',
+  'organization.suspended': 'auditActionOrganizationSuspended',
+  'subscription.created': 'auditActionSubscriptionCreated',
+  'subscription.updated': 'auditActionSubscriptionUpdated',
+  'plan.created': 'auditActionPlanCreated',
+  'plan.updated': 'auditActionPlanUpdated',
+  'announcement.created': 'auditActionAnnouncementCreated',
+  'announcement.retracted': 'auditActionAnnouncementRetracted',
+  'student.created': 'auditActionStudentCreated',
+  'student.imported': 'auditActionStudentImported',
+  'payment.recorded': 'auditActionPaymentRecorded',
+  'support.grant_created': 'auditActionSupportGrantCreated',
+  'support.ticket_created': 'auditActionSupportTicketCreated',
+}
 
 function pct(rate: number | null): string {
   if (rate === null) return '—'
@@ -79,7 +101,7 @@ export default function Reports() {
         setGroups(g.items)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -99,7 +121,7 @@ export default function Reports() {
       )
       setStudentReport(report)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -115,7 +137,7 @@ export default function Reports() {
       )
       setGroupReport(report)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -131,7 +153,7 @@ export default function Reports() {
       )
       setCompareRows(rows)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -147,7 +169,7 @@ export default function Reports() {
       )
       setAtRiskRows(rows)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -164,7 +186,7 @@ export default function Reports() {
       setAudit(data.items)
       setAuditTotal(data.total)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -224,7 +246,7 @@ export default function Reports() {
               setSelectedStudent(e.target.value)
               setStudentReport(null)
             }}
-            className={`mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent ${
+            className={`mb-4 min-h-12 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ${
               isStudent || isParent ? '[color-scheme:dark]' : ''
             }`}
             aria-label={t.pickStudent}
@@ -270,7 +292,7 @@ export default function Reports() {
               setSelectedGroup(e.target.value)
               setGroupReport(null)
             }}
-            className={`mb-4 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-accent ${
+            className={`mb-4 min-h-12 w-full max-w-md rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ${
               isStudent || isParent ? '[color-scheme:dark]' : ''
             }`}
             aria-label={t.pickGroup}
@@ -306,7 +328,7 @@ export default function Reports() {
                 if (e.key === 'Enter') void loadAudit()
               }}
               placeholder="fees.created"
-              className="ms-auto w-48 rounded-xl border border-border px-3 py-2 text-sm outline-none focus:border-accent ltr"
+              className="ms-auto min-h-12 w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ltr sm:w-48"
               dir="ltr"
             />
             <Button variant="secondary" onClick={() => void loadAudit()}>
@@ -319,8 +341,8 @@ export default function Reports() {
             <ul className="divide-y divide-border">
               {audit.map((row) => (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="font-mono text-xs font-semibold text-accent-soft-text ltr" dir="ltr">
-                    {row.action}
+                  <span className="text-sm font-semibold text-text">
+                    {t[AUDIT_ACTION_LABEL[row.action]] ?? row.action}
                   </span>
                   <span className="text-xs text-muted ltr" dir="ltr">
                     {formatDateTime(row.created_at, lang)}
@@ -388,10 +410,10 @@ function StudentReportView({
             {/* Step 5: «رسومي/المتبقي عليّ» is the student's own
                 voice — admin/parent views get neutral wording. */}
             <h3 className="font-bold text-text">{isStudent ? t.myFees : t.fees}</h3>
-            {report.finance.total_fees > 0 && (
+            {(report.finance.total_fees ?? 0) > 0 && (
               <span className="ms-auto rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">
                 {isStudent ? t.totalBalance : t.feesRemainingLabel}:{' '}
-                {formatEgp(report.finance.total_outstanding, lang)}
+                <bdi>{formatEgp(report.finance.total_outstanding, lang)}</bdi>
               </span>
             )}
           </div>
@@ -401,6 +423,7 @@ function StudentReportView({
             <EmptyState message={t.noFees} />
           ) : (
             <>
+          {report.finance.total_fees != null && (
           <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
             <div>
               <p className="font-bold text-text"><bdi>{formatEgp(report.finance.total_fees, lang)}</bdi></p>
@@ -415,6 +438,7 @@ function StudentReportView({
               <p className="text-xs text-muted">{isStudent ? t.totalBalance : t.feesRemainingLabel}</p>
             </div>
           </div>
+          )}
           <ul className="divide-y divide-border">
             {report.finance.fees.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
@@ -423,10 +447,16 @@ function StudentReportView({
                   {f.due_date ? ` · ${formatDate(f.due_date, lang)}` : ''}
                 </span>
                 <span className="font-bold text-text">
-                  <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
-                  <bdi>{formatEgp(f.paid, lang)}</bdi> ·{' '}
-                  {isStudent ? t.totalBalance : t.feesRemainingLabel}{' '}
-                  <bdi>{formatEgp(f.balance, lang)}</bdi>
+                  {f.amount == null ? (
+                    feeStatusLabel(t, f.status)
+                  ) : (
+                    <>
+                      <bdi>{formatEgp(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
+                      <bdi>{formatEgp(f.paid, lang)}</bdi> ·{' '}
+                      {isStudent ? t.totalBalance : t.feesRemainingLabel}{' '}
+                      <bdi>{formatEgp(f.balance, lang)}</bdi>
+                    </>
+                  )}
                 </span>
               </li>
             ))}
