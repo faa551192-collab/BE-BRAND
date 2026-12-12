@@ -771,6 +771,138 @@ async def test_student_file_teacher_own_student_with_fees(client, session):
     assert r.json()["fees"][0]["balance"] == 10000
 
 
+async def test_student_file_homework_missing_submitted_and_history(
+    client, session
+):
+    """Regression: an assignment for the student's active group must
+    appear in the student file even before any submission exists
+    (state 'missing', null submission fields) — it used to vanish
+    («لا توجد واجبات بعد») because the query joined FROM submissions.
+    Assignments of groups the student is not in stay hidden, and a
+    homework with a submission stays as history after the enrollment
+    ends, while an unsubmitted one from that group drops off."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import update
+
+    from app.models import GroupEnrollment
+
+    ctx = await _setup(client, session)
+    org, tokens = ctx["org"], ctx["setup"]["tokens"]
+    owner_h = auth_headers(tokens["ORGANIZATION_OWNER"])
+    file_url = (
+        f"/api/v1/teacher/students/{ctx['s1']['id']}/file"
+        f"?organization_id={org.id}"
+    )
+
+    async def _homework(group_id, title, due):
+        r = await client.post(
+            f"/api/v1/homework?organization_id={org.id}",
+            json={
+                "group_id": group_id,
+                "title": title,
+                "due_date": due.isoformat(),
+                "total_marks": 10,
+            },
+            headers=owner_h,
+        )
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    async def _file_homework():
+        r = await client.get(file_url, headers=owner_h)
+        assert r.status_code == 200, r.text
+        return {h["homework_id"]: h for h in r.json()["homework"]}
+
+    # Link the STUDENT user so s1 can really submit.
+    r = await client.post(
+        f"/api/v1/students/{ctx['s1']['id']}/student-link"
+        f"?organization_id={org.id}",
+        json={"user_id": str(ctx["setup"]["users"]["STUDENT"].id)},
+        headers=owner_h,
+    )
+    assert r.status_code == 201, r.text
+
+    hw = await _homework(ctx["group"]["id"], "Unit 1 homework", NEXT_WEEK)
+    other = await _homework(
+        ctx["group_other"]["id"], "Other group homework", NEXT_WEEK
+    )
+
+    # No submission yet: listed as missing, submission fields null,
+    # and the other group's assignment is not leaked in.
+    homework = await _file_homework()
+    assert set(homework) == {hw["id"]}
+    assert other["id"] not in homework
+    entry = homework[hw["id"]]
+    assert entry["title"] == "Unit 1 homework"
+    assert entry["due_date"] == NEXT_WEEK.isoformat()
+    assert entry["total_marks"] == 10
+    assert entry["state"] == "missing"
+    assert entry["status"] is None
+    assert entry["grade"] is None
+    assert entry["feedback"] is None
+    assert entry["mark"] is None
+    assert entry["file_count"] == 0
+    assert entry["file_available"] is False
+    assert entry["file_mime_type"] is None
+    assert entry["file_original_name"] is None
+
+    # After a real submission: submitted_pending; after the teacher
+    # mark: pass.
+    r = await client.post(
+        f"/api/v1/homework/{hw['id']}/submissions"
+        f"?organization_id={org.id}",
+        json={"content": "My answers"},
+        headers=auth_headers(tokens["STUDENT"]),
+    )
+    assert r.status_code == 201, r.text
+    entry = (await _file_homework())[hw["id"]]
+    assert entry["state"] == "submitted_pending"
+    assert entry["status"] == "submitted"
+    r = await client.patch(
+        f"/api/v1/homework/{hw['id']}/submissions/{ctx['s1']['id']}/mark"
+        f"?organization_id={org.id}",
+        json={"mark": "pass"},
+        headers=auth_headers(tokens["TEACHER"]),
+    )
+    assert r.status_code == 200, r.text
+    entry = (await _file_homework())[hw["id"]]
+    assert entry["state"] == "pass"
+    assert entry["mark"] == "pass"
+
+    # History: a submitted homework survives the enrollment ending
+    # (transfer out); a new unsubmitted one from that group does not
+    # appear once the student is no longer actively enrolled.
+    history = await _homework(
+        ctx["group"]["id"], "History homework", TODAY + timedelta(days=14)
+    )
+    r = await client.post(
+        f"/api/v1/homework/{history['id']}/submissions"
+        f"?organization_id={org.id}",
+        json={"content": "Old answers"},
+        headers=auth_headers(tokens["STUDENT"]),
+    )
+    assert r.status_code == 201, r.text
+    await session.execute(
+        update(GroupEnrollment)
+        .where(
+            GroupEnrollment.organization_id == org.id,
+            GroupEnrollment.student_id == uuid.UUID(ctx["s1"]["id"]),
+            GroupEnrollment.ended_at.is_(None),
+        )
+        .values(ended_at=datetime.now(timezone.utc))
+    )
+    await session.commit()
+    after = await _homework(
+        ctx["group"]["id"], "After leaving", TODAY + timedelta(days=21)
+    )
+    homework = await _file_homework()
+    assert set(homework) == {hw["id"], history["id"]}
+    assert after["id"] not in homework
+    assert homework[history["id"]]["state"] == "submitted_pending"
+    assert homework[hw["id"]]["state"] == "pass"
+
+
 # --- assistant management & job gating -----------------------------------------------
 
 async def _make_assistant(client, tokens, org_id, job, email=None):
