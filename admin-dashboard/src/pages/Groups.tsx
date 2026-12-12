@@ -11,7 +11,7 @@ import PrintSheetDialog from '../components/PrintSheetDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang, type Strings } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, type Strings, gradeLabel } from '../lib/i18n'
 import { useBranches } from '../lib/queries'
 import { duplicateGroup } from '../lib/teacherHub'
 import { formatSchedules, isGroupFull } from '../lib/phase20a'
@@ -37,6 +37,7 @@ import {
   Select,
   Spinner,
 } from '../components/ui'
+import { GroupDeleteDialog } from '../components/Retention'
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
 
@@ -139,7 +140,7 @@ function ScheduleEditor({
 }
 
 export default function Groups() {
-  const { org, canManageStudents, canManageOrg, canSeeFinance } = useAuth()
+  const { org, canManageStudents, canManageOrg, canSeeFinance, isOwner } = useAuth()
   const { t, lang } = useLang()
   const [groups, setGroups] = useState<Page<Group> | null>(null)
   const [page, setPage] = useState(1)
@@ -157,6 +158,8 @@ export default function Groups() {
   const [summary, setSummary] = useState<GroupSummary | null>(null)
   const [bulkIds, setBulkIds] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const [name, setName] = useState('')
   const [gradeLevel, setGradeLevel] = useState('prep1')
@@ -186,7 +189,7 @@ export default function Groups() {
       )
       setGroups(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -257,6 +260,8 @@ export default function Groups() {
   const createGroup = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId) return
+    if (busy) return
+    setBusy(true)
     setFormError(null)
     try {
       await api<Group>(`/groups${qs({ organization_id: orgId })}`, {
@@ -280,13 +285,18 @@ export default function Groups() {
       setShowCreate(false)
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
   const updateGroup = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId || !selected) return
+    if (busy) return
+    setBusy(true)
     setFormError(null)
     try {
       const updated = await api<Group>(
@@ -322,20 +332,10 @@ export default function Groups() {
       void loadSummary(updated.id)
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
-    }
-  }
-
-  const deleteGroup = async () => {
-    if (!orgId || !selected) return
-    if (!window.confirm(t.deleteGroupConfirm)) return
-    setFormError(null)
-    try {
-      await api(`/groups/${selected.id}${qs({ organization_id: orgId })}`, { method: 'DELETE' })
-      setSelected(null)
-      await load()
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -349,13 +349,15 @@ export default function Groups() {
       toast.success(t.groupDuplicated)
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
   const enroll = async (e: FormEvent) => {
     e.preventDefault()
     if (!orgId || !selected || !enrollStudentId) return
+    if (busy) return
+    setBusy(true)
     setFormError(null)
     try {
       await api(`/groups/${selected.id}/enrollments${qs({ organization_id: orgId })}`, {
@@ -366,7 +368,10 @@ export default function Groups() {
       await loadEnrollments(selected.id)
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -381,7 +386,7 @@ export default function Groups() {
       await loadEnrollments(selected.id)
       await load()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -412,7 +417,7 @@ export default function Groups() {
       await load()
       void loadSummary(selected.id)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBulkBusy(false)
     }
@@ -424,6 +429,16 @@ export default function Groups() {
 
   return (
     <div>
+      {selected && orgId && (
+        <GroupDeleteDialog
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          orgId={orgId}
+          groupId={selected.id}
+          groupName={selected.name}
+          onDeleted={async () => { setSelected(null); await load() }}
+        />
+      )}
       <PageHeader
         title={t.groups}
         subtitle={t.groupsSubtitle}
@@ -446,7 +461,7 @@ export default function Groups() {
       />
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
@@ -462,7 +477,7 @@ export default function Groups() {
               <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
                 {GRADES.map((g) => (
                   <option key={g} value={g}>
-                    {g}
+                    {gradeLabel(t, g)}
                   </option>
                 ))}
               </Select>
@@ -475,7 +490,7 @@ export default function Groups() {
                 <option value="">{t.defaultBranch}</option>
                 {activeBranches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name}
+                    {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
                   </option>
                 ))}
               </Select>
@@ -506,7 +521,7 @@ export default function Groups() {
             </Field>
             <ScheduleEditor t={t} value={schedules} onChange={setSchedules} />
             <div className="flex items-end gap-2">
-              <Button type="submit">{t.saveGroup}</Button>
+              <Button type="submit" disabled={busy}>{t.saveGroup}</Button>
               <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
@@ -565,9 +580,9 @@ export default function Groups() {
                     onClick={() => openDetail(g)}
                   >
                     <td className="px-4 py-3 font-medium text-text">{g.name}</td>
-                    <td className="px-4 py-3 text-muted">{g.grade_level}</td>
+                    <td className="px-4 py-3 text-muted">{gradeLabel(t, g.grade_level)}</td>
                     <td className="px-4 py-3 text-muted">
-                      {(branches?.items ?? []).find((b) => b.id === g.branch_id)?.name ?? '—'}
+                      {(() => { const n = (branches?.items ?? []).find((b) => b.id === g.branch_id)?.name; return !n ? '—' : n === 'Main' || n === 'Main branch' ? t.mainBranch : n })()}
                     </td>
                     <td className="px-4 py-3 text-muted">
                       {formatSchedules(g.schedules, [
@@ -582,7 +597,7 @@ export default function Groups() {
                     </td>
                     <td className="px-4 py-3 text-muted">
                       {g.effective_price_piasters != null
-                        ? formatEgp(g.effective_price_piasters, lang)
+                        ? <bdi>{formatEgp(g.effective_price_piasters, lang)}</bdi>
                         : '—'}
                     </td>
                     <td className="px-4 py-3 text-muted">
@@ -602,7 +617,10 @@ export default function Groups() {
         </Card>
       ) : (
         <Card>
-          <EmptyState />
+          <EmptyState
+            message={filterBranch ? t.empty : t.noGroupsStat}
+            action={canManageStudents && !filterBranch ? <Button onClick={() => setShowCreate(true)}>{t.addGroup}</Button> : undefined}
+          />
         </Card>
       )}
 
@@ -620,7 +638,7 @@ export default function Groups() {
                 <Select value={gradeLevel} onChange={(e) => setGradeLevel(e.target.value)}>
                   {GRADES.map((g) => (
                     <option key={g} value={g}>
-                      {g}
+                      {gradeLabel(t, g)}
                     </option>
                   ))}
                 </Select>
@@ -636,7 +654,7 @@ export default function Groups() {
                       value={b.id}
                       disabled={!b.is_active && b.id !== editBranchId}
                     >
-                      {b.name}
+                      {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
                       {!b.is_active ? t.inactiveSuffix : ''}
                     </option>
                   ))}
@@ -668,7 +686,7 @@ export default function Groups() {
               </Field>
               <ScheduleEditor t={t} value={schedules} onChange={setSchedules} />
               <div className="flex items-end gap-2">
-                {canManageStudents && <Button type="submit">{t.saveChanges}</Button>}
+                {canManageStudents && <Button type="submit" disabled={busy}>{t.saveChanges}</Button>}
                 {canManageStudents && (
                   <Button variant="secondary" type="button" onClick={() => void onDuplicateGroup()}>
                     <Copy className="h-4 w-4" /> {t.duplicateGroupBtn}
@@ -688,11 +706,13 @@ export default function Groups() {
                 >
                   <Printer className="h-4 w-4" /> {t.printAllQrCards}
                 </Button>
-                {canManageOrg && (
-                  <Button variant="danger" type="button" onClick={() => void deleteGroup()}>
+                {isOwner ? (
+                  <Button variant="danger" type="button" onClick={() => setConfirmDelete(true)}>
                     {t.deleteGroup}
                   </Button>
-                )}
+                ) : canManageOrg ? (
+                  <span className="text-sm text-muted">{t.deleteGroupOwnerOnly}</span>
+                ) : null}
               </div>
             </form>
 
@@ -705,7 +725,7 @@ export default function Groups() {
                   {enrollments.map((en) => (
                     <li key={en.student_id} className="flex items-center justify-between py-1">
                       <span className="text-text">
-                        {en.full_name} · {en.grade_level}
+                        {en.full_name} · {gradeLabel(t, en.grade_level)}
                       </span>
                       {canManageStudents && (
                         <Button variant="ghost" onClick={() => void unenroll(en.student_id)}>
@@ -721,7 +741,7 @@ export default function Groups() {
 
               {canManageStudents && (
                 <>
-                  <form onSubmit={enroll} className="mt-4 flex gap-2">
+                  <form onSubmit={enroll} className="mt-4 flex flex-col gap-2 sm:flex-row">
                     <Select
                       value={enrollStudentId}
                       onChange={(e) => setEnrollStudentId(e.target.value)}
@@ -730,13 +750,13 @@ export default function Groups() {
                       <option value="">{t.pickStudentToEnroll}</option>
                       {allStudents.map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.full_name} · {s.grade_level}
+                          {s.full_name} · {gradeLabel(t, s.grade_level)}
                         </option>
                       ))}
                     </Select>
                     <Button
                       type="submit"
-                      disabled={!enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
+                      disabled={busy || !enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
                       title={
                         selected.capacity != null && enrollments.length >= selected.capacity
                           ? t.enrollDisabledFull
@@ -757,9 +777,10 @@ export default function Groups() {
                       {allStudents
                         .filter((s) => !enrollments.some((e) => e.student_id === s.id))
                         .map((s) => (
-                          <label key={s.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm text-text">
+                          <label key={s.id} className="flex min-h-12 cursor-pointer items-center gap-2 py-1 text-sm text-text">
                             <input
                               type="checkbox"
+                              className="h-6 w-6 shrink-0"
                               checked={bulkIds.has(s.id)}
                               onChange={(e) => {
                                 const next = new Set(bulkIds)
@@ -768,7 +789,7 @@ export default function Groups() {
                                 setBulkIds(next)
                               }}
                             />
-                            {s.full_name} · {s.grade_level}
+                            {s.full_name} · {gradeLabel(t, s.grade_level)}
                           </label>
                         ))}
                     </div>
@@ -821,7 +842,7 @@ export default function Groups() {
                       <div className="rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.collectedCol}</p>
                         <p className="text-lg font-bold text-text">
-                          {formatEgp(summary.money.collected_piasters, lang)}
+                          <bdi>{formatEgp(summary.money.collected_piasters, lang)}</bdi>
                         </p>
                         <p className="text-xs text-faint">
                           {t.expectedCol}: {formatEgp(summary.money.expected_piasters, lang)}
@@ -830,7 +851,7 @@ export default function Groups() {
                       <div className="rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.remainingCol}</p>
                         <p className="text-lg font-bold text-text">
-                          {formatEgp(summary.money.remaining_piasters, lang)}
+                          <bdi>{formatEgp(summary.money.remaining_piasters, lang)}</bdi>
                         </p>
                         <p className="text-xs text-faint">
                           {fmt(t.paidStudentsCount, { count: summary.money.paid_students })}
@@ -851,7 +872,7 @@ export default function Groups() {
                         {summary.money.students.map((row) => (
                           <li key={row.student_id} className="flex items-center justify-between py-1">
                             <span className="text-text">{row.full_name ?? '—'}</span>
-                            <span className={row.remaining > 0 ? 'font-medium text-danger' : 'text-muted'}>
+                            <span className={(row.remaining ?? 0) > 0 || row.status === 'unpaid' || row.status === 'partial' ? 'font-medium text-danger' : 'text-muted'}>
                               {/* Phase 21B: a student with no fees at
                                   all is NOT "paid" — and a fully
                                   waived student shows as waived, not
@@ -859,8 +880,14 @@ export default function Groups() {
                                   and `status` per student). */}
                               {row.status === 'none'
                                 ? t.noFeeRecorded
-                                : row.remaining > 0
-                                  ? fmt(t.feeRemainingShort, { amount: formatEgp(row.remaining, lang) })
+                                : row.remaining == null
+                                  ? row.status === 'paid'
+                                    ? t.statusPaid
+                                    : row.status === 'partial'
+                                      ? t.statusPartial
+                                      : t.statusUnpaid
+                                  : row.remaining > 0
+                                    ? fmt(t.feeRemainingShort, { amount: formatEgp(row.remaining, lang) })
                                   : (row.waived ?? 0) > 0
                                     ? fmt(t.waivedShort, { amount: formatEgp(row.waived ?? 0, lang) })
                                     : t.statusPaid}
