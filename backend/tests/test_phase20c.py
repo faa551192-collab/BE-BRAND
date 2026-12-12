@@ -300,14 +300,17 @@ async def test_homework_file_upload_download_grade_and_student_file(
     assert r.headers["content-type"].startswith("image/png")
     assert "inline" in r.headers["content-disposition"]
 
-    # Re-upload replaces the file (same submission row).
+    # Gap wave: a second upload APPENDS (same submission row, both
+    # files kept); the legacy download serves the latest file.
     r = await _upload_file(
         client, tokens, org.id, hw["id"], filename="hw.pdf",
         mime="application/pdf", data=PDF_BYTES,
     )
     assert r.status_code == 201, r.text
     assert r.json()["id"] == sub["id"]
-    assert r.json()["file_mime_type"] == "application/pdf"
+    assert [f["mime_type"] for f in r.json()["files"]] == [
+        "image/png", "application/pdf",
+    ]
     r = await client.get(
         _download_url(org.id, hw["id"], setup["s1"]["id"]), headers=teacher
     )
