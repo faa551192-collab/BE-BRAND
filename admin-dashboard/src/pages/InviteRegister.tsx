@@ -17,28 +17,16 @@
  * surface, the white-on-white login bug cannot recur here) and is
  * mobile-first: one column, >=48px targets, Arabic first.
  */
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { Link, useParams } from 'react-router-dom'
 import { CheckCircle2, Link2Off, TriangleAlert } from 'lucide-react'
-import { api, ApiError } from '../lib/api'
+import { ApiError } from '../lib/api'
+import { usePublicInvite, useRedeemInvite, type InviteRedeemResult, type PublicInvite } from '../lib/queries-student'
 import { apiErrorLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
-
-interface PublicInvite {
-  organization_name: string | null
-  group_name: string | null
-  grade_level: string | null
-  student_name: string | null
-  expires_at: string | null
-}
-
-interface RedeemResult {
-  student_id: string
-  full_name: string
-  group_id: string
-  group_name: string | null
-  status: string
-}
 
 type LoadState =
   | { kind: 'loading' }
@@ -46,6 +34,12 @@ type LoadState =
   | { kind: 'invalid' }
   | { kind: 'gone' }
   | { kind: 'error' }
+
+interface FormValues {
+  name: string
+  phone: string
+  parentPhone: string
+}
 
 /** Egyptian mobile: 01[0125] + 8 digits; accepts +20 / spaces. */
 export function normalizeEgyptianPhone(raw: string): string | null {
@@ -74,90 +68,94 @@ function Shell({ children }: { children: ReactNode }) {
 export default function InviteRegister() {
   const { t } = useLang()
   const { token } = useParams<{ token: string }>()
-  const [state, setState] = useState<LoadState>({ kind: 'loading' })
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [parentPhone, setParentPhone] = useState('')
-  const [errors, setErrors] = useState<{
-    name?: string
-    phone?: string
-    parentPhone?: string
-  }>({})
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState<RedeemResult | null>(null)
+  const inviteQ = usePublicInvite(token)
+  const redeem = useRedeemInvite(token)
+  const [done, setDone] = useState<InviteRedeemResult | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // A redeem 410/404 flips the page to gone/invalid, as before.
+  const [redeemGone, setRedeemGone] = useState<'gone' | 'invalid' | null>(null)
 
-  const load = useCallback(async () => {
-    if (!token) {
-      setState({ kind: 'invalid' })
-      return
-    }
-    setState({ kind: 'loading' })
-    try {
-      const invite = await api<PublicInvite>(
-        `/invites/${encodeURIComponent(token)}`,
-      )
-      setState({ kind: 'ready', invite })
-      if (invite.student_name) setName(invite.student_name)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setState({ kind: 'invalid' })
-      } else if (err instanceof ApiError && err.status === 410) {
-        setState({ kind: 'gone' })
-      } else {
-        setState({ kind: 'error' })
-      }
-    }
-  }, [token])
+  const schema = useMemo(
+    () =>
+      z.object({
+        name: z
+          .string()
+          .refine((v) => v.trim().length >= 2, t.inviteNameRequired),
+        phone: z
+          .string()
+          .refine(
+            (v) => !v.trim() || normalizeEgyptianPhone(v) !== null,
+            t.invitePhoneInvalid,
+          ),
+        parentPhone: z
+          .string()
+          .refine(
+            (v) => !v.trim() || normalizeEgyptianPhone(v) !== null,
+            t.invitePhoneInvalid,
+          ),
+      }),
+    [t],
+  )
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    formState: { errors },
+  } = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: '', phone: '', parentPhone: '' },
+  })
 
+  // Prefill the name the teacher registered for this invite.
+  const inviteName = inviteQ.data?.student_name
   useEffect(() => {
-    void load()
-  }, [load])
+    if (inviteName) setValue('name', inviteName)
+  }, [inviteName, setValue])
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
+  const state: LoadState = redeemGone
+    ? { kind: redeemGone }
+    : !token
+      ? { kind: 'invalid' }
+      : inviteQ.isPending
+        ? { kind: 'loading' }
+        : inviteQ.isError
+          ? inviteQ.error instanceof ApiError && inviteQ.error.status === 404
+            ? { kind: 'invalid' }
+            : inviteQ.error instanceof ApiError && inviteQ.error.status === 410
+              ? { kind: 'gone' }
+              : { kind: 'error' }
+          : { kind: 'ready', invite: inviteQ.data }
+
+  const busy = redeem.isPending
+  const submit = handleSubmit((values) => {
     if (!token || state.kind !== 'ready' || busy) return
-    const found: typeof errors = {}
-    if (name.trim().length < 2) found.name = t.inviteNameRequired
-    const phoneNorm = phone.trim() ? normalizeEgyptianPhone(phone) : null
-    if (phone.trim() && !phoneNorm) found.phone = t.invitePhoneInvalid
-    const parentNorm = parentPhone.trim()
-      ? normalizeEgyptianPhone(parentPhone)
-      : null
-    if (parentPhone.trim() && !parentNorm) {
-      found.parentPhone = t.invitePhoneInvalid
-    }
-    setErrors(found)
-    if (Object.keys(found).length > 0) return
-    setBusy(true)
     setSubmitError(null)
-    try {
-      const result = await api<RedeemResult>(
-        `/invites/${encodeURIComponent(token)}/redeem`,
-        {
-          method: 'POST',
-          body: {
-            full_name: name.trim(),
-            phone: phoneNorm,
-            parent_phone: parentNorm,
-          },
+    redeem.mutate(
+      {
+        full_name: values.name.trim(),
+        phone: values.phone.trim()
+          ? normalizeEgyptianPhone(values.phone)
+          : null,
+        parent_phone: values.parentPhone.trim()
+          ? normalizeEgyptianPhone(values.parentPhone)
+          : null,
+      },
+      {
+        onSuccess: (result) => setDone(result),
+        onError: (err) => {
+          if (err instanceof ApiError && err.status === 410) {
+            setRedeemGone('gone')
+          } else if (err instanceof ApiError && err.status === 404) {
+            setRedeemGone('invalid')
+          } else {
+            setSubmitError(
+              err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+            )
+          }
         },
-      )
-      setDone(result)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 410) {
-        setState({ kind: 'gone' })
-      } else if (err instanceof ApiError && err.status === 404) {
-        setState({ kind: 'invalid' })
-      } else {
-        setSubmitError(
-          err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
-        )
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
+      },
+    )
+  })
 
   if (done) {
     return (
@@ -218,7 +216,7 @@ export default function InviteRegister() {
             aria-hidden="true"
           />
           <p className="mt-4 leading-7 text-muted">{t.inviteLoadError}</p>
-          <Button className="mt-5 w-full" onClick={() => void load()}>
+          <Button className="mt-5 w-full" onClick={() => void inviteQ.refetch()}>
             {t.retry}
           </Button>
         </Card>
@@ -242,42 +240,39 @@ export default function InviteRegister() {
           })}
         </p>
         <form onSubmit={submit} className="mt-5 space-y-4" noValidate>
-          <Field label={t.inviteName} required error={errors.name}>
+          <Field label={t.inviteName} required error={errors.name?.message}>
             <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               placeholder={t.inviteNamePlaceholder}
               autoComplete="name"
               maxLength={120}
+              {...register('name')}
             />
           </Field>
           <Field
             label={t.invitePhone}
             hint={t.invitePhoneHint}
-            error={errors.phone}
+            error={errors.phone?.message}
           >
             <Input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
               inputMode="tel"
               autoComplete="tel"
               placeholder="01xxxxxxxxx"
               dir="ltr"
               className="ltr text-left"
+              {...register('phone')}
             />
           </Field>
           <Field
             label={t.inviteParentPhone}
             hint={t.invitePhoneHint}
-            error={errors.parentPhone}
+            error={errors.parentPhone?.message}
           >
             <Input
-              value={parentPhone}
-              onChange={(e) => setParentPhone(e.target.value)}
               inputMode="tel"
               placeholder="01xxxxxxxxx"
               dir="ltr"
               className="ltr text-left"
+              {...register('parentPhone')}
             />
           </Field>
           {submitError && (
