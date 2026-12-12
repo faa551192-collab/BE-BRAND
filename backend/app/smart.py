@@ -129,9 +129,23 @@ async def calendar_events(session, *, user, organization_id, year, month):
         if group_ok(h.group_id):
             events.append({"type": "homework", "date": h.due_date.isoformat(), "title": h.title,
                            "group_id": str(h.group_id), "id": str(h.id)})
-    # Fees: staff see org fees; student/parent only their own.
+    # Fees (Dec 12 payment privacy): supervision sees fee DUE
+    # events (status) with amount_piasters=None; only the owner
+    # and a student/parent on their own fees see the amount. A
+    # teacher's fee events are scoped to their own students.
+    show_amounts = membership.role in (
+        "ORGANIZATION_OWNER", "STUDENT", "PARENT",
+    )
     fee_stmt = scoped_select(Fee, organization_id).where(
         Fee.due_date >= first, Fee.due_date <= last, Fee.status != "paid")
+    if membership.role == "TEACHER":
+        own_students = set((await session.execute(
+            select(GroupEnrollment.student_id).where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.group_id.in_(group_ids or set()),
+                GroupEnrollment.ended_at.is_(None)))).scalars().all())
+        fee_stmt = fee_stmt.where(Fee.student_id.in_(own_students)) \
+            if own_students else None
     if student_ids is not None:
         if not student_ids:
             fee_stmt = None
@@ -141,7 +155,8 @@ async def calendar_events(session, *, user, organization_id, year, month):
         for f in (await session.execute(fee_stmt)).scalars().all():
             events.append({"type": "fee", "date": f.due_date.isoformat(),
                            "title": f.description or "Fee due",
-                           "amount_piasters": f.amount, "student_id": str(f.student_id),
+                           "amount_piasters": f.amount if show_amounts else None,
+                           "student_id": str(f.student_id),
                            "id": str(f.id)})
     events.sort(key=lambda x: (x["date"], x.get("start_time") or "", x["type"]))
     return {"year": year, "month": month, "events": events}
@@ -199,9 +214,37 @@ async def today_digest(session, *, user, organization_id, today=None):
 
 # --- push ---------------------------------------------------------------
 
+def _b64url_decoded_len(value: str | None) -> int | None:
+    if not value:
+        return None
+    import base64
+
+    try:
+        padded = value.strip() + "=" * (-len(value.strip()) % 4)
+        return len(base64.urlsafe_b64decode(padded))
+    except Exception:
+        return None
+
+
 def push_enabled() -> bool:
-    return bool(settings.vapid_public_key and settings.vapid_private_key
-                and settings.vapid_subject)
+    """True only when VAPID is actually usable (gap-audit fix):
+    presence alone used to report enabled=true for garbage keys
+    while every send silently failed. Public key must decode to a
+    65-byte uncompressed P-256 point (0x04 || X || Y), private key
+    to a 32-byte scalar (or be a PEM block), subject a mailto:/https:
+    URI as the Web Push spec requires."""
+    pub = (settings.vapid_public_key or "").strip()
+    priv = (settings.vapid_private_key or "").strip()
+    subject = (settings.vapid_subject or "").strip()
+    if not (pub and priv and subject):
+        return False
+    if not (subject.startswith("mailto:") or subject.startswith("https://")):
+        return False
+    if _b64url_decoded_len(pub) != 65:
+        return False
+    if priv.startswith("-----BEGIN"):
+        return "PRIVATE KEY" in priv
+    return _b64url_decoded_len(priv) == 32
 
 
 async def push_status(session, *, user, organization_id):
