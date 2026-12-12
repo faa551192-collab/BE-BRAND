@@ -393,7 +393,9 @@ describe('teacher hub (RTL, Arabic)', () => {
     expect(screen.getByText(/2 تسليم/)).toBeInTheDocument()
     // Week summary: 6 sessions, 87.5% attendance, 420 EGP collected.
     expect(screen.getByText('ملخص الأسبوع')).toBeInTheDocument()
-    expect(screen.getByText('87.5%')).toBeInTheDocument()
+    // Unified formatPercent renders whole percents (87.5 -> 88)
+    // with bidi marks around the % sign.
+    expect(screen.getByText('88\u200e%\u200e')).toBeInTheDocument()
     expect(screen.getByText('420 ج.م')).toBeInTheDocument()
     // Record-attendance links exist for the unrecorded groups, and
     // the morning group's link points at its group.
@@ -461,7 +463,9 @@ describe('assistant hub', () => {
     expect(screen.getByText('مجموعة أ')).toBeInTheDocument()
     expect(screen.getByText('كثيرو الغياب')).toBeInTheDocument()
     expect(screen.getByText('ملخص الأسبوع')).toBeInTheDocument()
-    expect(screen.getByText('87.5%')).toBeInTheDocument()
+    // Unified formatPercent renders whole percents (87.5 -> 88)
+    // with bidi marks around the % sign.
+    expect(screen.getByText('88\u200e%\u200e')).toBeInTheDocument()
   })
 })
 
