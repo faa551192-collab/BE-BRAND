@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { LanguageProvider } from '../lib/i18n'
+import { queryClient } from '../lib/queryClient'
 import TeacherHome from '../pages/TeacherHome'
 
 const ORG_ID = '11111111-1111-1111-1111-111111111111'
@@ -127,11 +129,13 @@ afterEach(() => {
 
 function renderHome() {
   return render(
-    <MemoryRouter>
-      <LanguageProvider>
-        <TeacherHome />
-      </LanguageProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <LanguageProvider>
+          <TeacherHome />
+        </LanguageProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -142,14 +146,14 @@ describe('assistants management', () => {
     renderHome()
 
     await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 })
-    expect(screen.getByText('المساعدون')).toBeInTheDocument()
+    expect(await screen.findByText('المساعدون')).toBeInTheDocument()
     const row = screen.getByText('مساعد أول').closest('li')
     expect(row).not.toBeNull()
     expect(within(row as HTMLElement).getByText('الحضور', { selector: 'span' })).toBeInTheDocument()
 
     // Create a grades-job assistant.
-    await user.type(screen.getByLabelText('البريد الإلكتروني'), 'new-asst@example.com')
-    await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
+    await user.type(screen.getByLabelText(/البريد الإلكتروني/), 'new-asst@example.com')
+    await user.type(screen.getByLabelText(/كلمة المرور/), 'secret123')
     await user.type(screen.getByLabelText('الاسم الكامل'), 'مساعد جديد')
     await user.selectOptions(screen.getByLabelText('المهمة'), 'grades')
     await user.click(screen.getByRole('button', { name: /إضافة مساعد/ }))
@@ -175,7 +179,7 @@ describe('assistants management', () => {
     await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 })
     // The per-assistant job select (labelled with the assistant name).
     await user.selectOptions(
-      screen.getByLabelText('المهمة — مساعد أول'),
+      await screen.findByLabelText('المهمة — مساعد أول'),
       'fees',
     )
     await waitFor(() =>
