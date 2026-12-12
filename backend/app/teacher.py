@@ -22,7 +22,7 @@ import secrets
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
@@ -893,15 +893,53 @@ async def get_student_file(
         organization_id=organization_id,
         student=student,
     )
+    # Homework: every assignment of the student's ACTIVE groups
+    # (even before any submission — state derives to 'missing'),
+    # PLUS any homework this student already submitted to, so
+    # history survives a transfer out of the group. The submission
+    # is LEFT-joined for this student only; org scoping on every
+    # table keeps tenant isolation.
+    active_group_ids = (
+        select(GroupEnrollment.group_id)
+        .join(Group, Group.id == GroupEnrollment.group_id)
+        .where(
+            GroupEnrollment.organization_id == organization_id,
+            GroupEnrollment.student_id == student.id,
+            GroupEnrollment.ended_at.is_(None),
+            Group.organization_id == organization_id,
+            Group.deleted_at.is_(None),
+        )
+    )
+    has_submission = (
+        select(HomeworkSubmission.id)
+        .where(
+            HomeworkSubmission.organization_id == organization_id,
+            HomeworkSubmission.student_id == student.id,
+            HomeworkSubmission.homework_id == Homework.id,
+        )
+        .correlate(Homework)
+        .exists()
+    )
     subs_rows = (
         await session.execute(
-            select(HomeworkSubmission, Homework)
-            .join(Homework, Homework.id == HomeworkSubmission.homework_id)
+            select(Homework, HomeworkSubmission)
+            .outerjoin(
+                HomeworkSubmission,
+                and_(
+                    HomeworkSubmission.homework_id == Homework.id,
+                    HomeworkSubmission.organization_id == organization_id,
+                    HomeworkSubmission.student_id == student.id,
+                ),
+            )
             .where(
-                HomeworkSubmission.organization_id == organization_id,
-                HomeworkSubmission.student_id == student.id,
+                Homework.organization_id == organization_id,
+                or_(
+                    Homework.group_id.in_(active_group_ids),
+                    has_submission,
+                ),
             )
             .order_by(Homework.due_date.desc().nulls_last())
+            .limit(100)
         )
     ).all()
     notes = await list_notes(
@@ -911,8 +949,43 @@ async def get_student_file(
     # the student file flags availability + the latest file's type,
     # plus the two-state mark.
     hw_files = await core_service._submission_files(
-        session, organization_id, [sub.id for sub, _hw in subs_rows]
+        session,
+        organization_id,
+        [sub.id for _hw, sub in subs_rows if sub is not None],
     )
+    homework_out = []
+    for hw, sub in subs_rows:
+        files = hw_files.get(sub.id, []) if sub is not None else []
+        homework_out.append(
+            {
+                "homework_id": hw.id,
+                "title": hw.title,
+                "due_date": hw.due_date,
+                "status": sub.status if sub is not None else None,
+                "grade": sub.grade if sub is not None else None,
+                "total_marks": hw.total_marks,
+                "feedback": sub.feedback if sub is not None else None,
+                # Phase 20C + gap wave: files are flagged here
+                # (opened from Homework); latest file wins the type.
+                "mark": sub.mark if sub is not None else None,
+                "state": core_service._homework_state(sub, bool(files)),
+                "file_count": len(files),
+                "file_available": bool(files)
+                or (sub is not None and sub.file_storage_key is not None),
+                "file_mime_type": (
+                    files[-1].mime_type
+                    if files
+                    else (sub.file_mime_type if sub is not None else None)
+                ),
+                "file_original_name": (
+                    files[-1].original_name
+                    if files
+                    else (
+                        sub.file_original_name if sub is not None else None
+                    )
+                ),
+            }
+        )
     return {
         "student": core_service._student_out(student),
         "groups": [
@@ -945,37 +1018,7 @@ async def get_student_file(
             for result, exam in results_rows
         ],
         "fees": fees_rows,
-        "homework": [
-            {
-                "homework_id": hw.id,
-                "title": hw.title,
-                "due_date": hw.due_date,
-                "status": sub.status,
-                "grade": sub.grade,
-                "total_marks": hw.total_marks,
-                "feedback": sub.feedback,
-                # Phase 20C + gap wave: files are flagged here
-                # (opened from Homework); latest file wins the type.
-                "mark": sub.mark,
-                "state": core_service._homework_state(
-                    sub, bool(hw_files.get(sub.id))
-                ),
-                "file_count": len(hw_files.get(sub.id, [])),
-                "file_available": bool(hw_files.get(sub.id))
-                or sub.file_storage_key is not None,
-                "file_mime_type": (
-                    hw_files[sub.id][-1].mime_type
-                    if hw_files.get(sub.id)
-                    else sub.file_mime_type
-                ),
-                "file_original_name": (
-                    hw_files[sub.id][-1].original_name
-                    if hw_files.get(sub.id)
-                    else sub.file_original_name
-                ),
-            }
-            for sub, hw in subs_rows
-        ],
+        "homework": homework_out,
         "notes": notes,
     }
 
