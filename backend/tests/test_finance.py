@@ -387,13 +387,15 @@ async def test_payment_validation(client, session):
 
 
 async def test_payment_roles_forbidden(client, session):
-    """Phase 13 rule 4 change: finance WRITES stay OWNER/ADMIN only,
-    and TEACHER/ASSISTANT still see no finance at all — but an
-    unlinked STUDENT/PARENT gets the empty-state contract on lists
-    (200 + empty) and a 403 on a single fee outside their scope.
-    The positive read cases (student sees OWN fee,
-    parent sees a LINKED child's fee) are proved in
-    test_notifications_reports.py::test_finance_visibility_for_students_and_parents.
+    """Dec 12 payment privacy (supersedes Phase 13 rule 4 reads):
+    finance WRITES stay OWNER/ADMIN (+ fees-scoped assistant);
+    TEACHER/ASSISTANT supervision reads STATUS only — amounts and
+    totals are null in the payload, teacher scoped to own students
+    (this fixture's teacher has none, so the fee is a 403 and
+    arrears is an empty status list). Unlinked STUDENT/PARENT get
+    the empty-state contract on lists and 403 on a single fee.
+    Full per-role amounts matrix:
+    test_gap_payment_privacy_vodafone.py.
     """
     setup, s1, _s2 = await _setup(client, session)
     org_id = setup["org"].id
@@ -404,16 +406,34 @@ async def test_payment_roles_forbidden(client, session):
             client, tokens, org_id, fee["id"], 1000, role=role
         )
         assert response.status_code == 403, (role, response.text)
-    for role in ("TEACHER", "ASSISTANT"):
-        response = await client.get(
-            _fee_url(org_id, fee["id"]),
-            headers=auth_headers(tokens[role]),
-        )
-        assert response.status_code == 403, (role, response.text)
-        response = await client.get(
-            _arrears_url(org_id), headers=auth_headers(tokens[role])
-        )
-        assert response.status_code == 403, (role, response.text)
+    # Teacher (no own students here): fee out of scope, arrears empty.
+    response = await client.get(
+        _fee_url(org_id, fee["id"]), headers=auth_headers(tokens["TEACHER"])
+    )
+    assert response.status_code == 403, response.text
+    response = await client.get(
+        _arrears_url(org_id), headers=auth_headers(tokens["TEACHER"])
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+    assert response.json()["total_outstanding"] is None
+    # Assistant supervision: status visible, every amount null.
+    response = await client.get(
+        _fee_url(org_id, fee["id"]),
+        headers=auth_headers(tokens["ASSISTANT"]),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "unpaid"
+    assert body["amount"] is None and body["balance"] is None
+    response = await client.get(
+        _arrears_url(org_id), headers=auth_headers(tokens["ASSISTANT"])
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["total_outstanding"] is None
+    assert all(
+        item["balance"] is None for item in response.json()["items"]
+    )
     # Unlinked STUDENT/PARENT (this fixture links nobody): a fee they
     # cannot see is a 403 (same as any other student's fee — no
     # existence leak either way), while the arrears list is an empty
