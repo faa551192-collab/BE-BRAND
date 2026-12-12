@@ -5,8 +5,11 @@ Base path /api/v1/groups. The organization is selected with a required
 authority — membership in that organization is verified on every call
 (SEC-AUTHZ-03) and a non-member gets a generic 403.
 
-Group deletion is soft and blocked (409) while students are enrolled —
-remove the enrollments first (API spec §2).
+Group deletion (retention, owner spec Dec 12) deletes the group WITH
+ALL its details — hard cascade, ORGANIZATION_OWNER only, and only
+with the group's exact name typed as confirmation. Student-owned
+records (students, fees/payments, links, notes) survive; see
+app/retention.py for the precise semantics.
 """
 
 import uuid
@@ -125,16 +128,18 @@ class BulkEnrollmentsOut(BaseModel):
 class GroupSummaryStudent(BaseModel):
     student_id: uuid.UUID
     full_name: str | None
-    total_fees: int
-    paid: int
-    remaining: int
+    # None for supervision (status-only, Dec 12 payment privacy).
+    total_fees: int | None
+    paid: int | None
+    waived: int | None = None
+    remaining: int | None
     status: str
 
 
 class GroupSummaryMoney(BaseModel):
-    expected_piasters: int
-    collected_piasters: int
-    remaining_piasters: int
+    expected_piasters: int | None
+    collected_piasters: int | None
+    remaining_piasters: int | None
     paid_students: int
     unpaid_students: int
     students: list[GroupSummaryStudent]
@@ -256,17 +261,26 @@ async def update_group(
     return GroupOut(**group)
 
 
+class GroupDeleteRequest(BaseModel):
+    # Typed confirmation: must equal the group's exact name.
+    confirm_name: str | None = None
+
+
 @router.delete("/{group_id}")
 async def delete_group(
     group_id: uuid.UUID,
+    payload: GroupDeleteRequest | None = None,
     organization_id: uuid.UUID = Query(...),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    await core_service.delete_group(
-        session, user=user, organization_id=organization_id, group_id=group_id
+    return await core_service.delete_group(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        confirm_name=payload.confirm_name if payload else None,
     )
-    return {"status": "ok"}
 
 
 # --- enrollments -----------------------------------------------------------
