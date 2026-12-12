@@ -4,12 +4,15 @@ import { useSearchParams } from 'react-router-dom'
 import { Printer, QrCode, ScanLine } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
+import { formatDate } from '../lib/format'
 import { scanAttendance, type ScanResult } from '../lib/phase19'
 import { pendingAttendance, queueAttendance } from '../lib/offlineQueue' // Phase 23A
 import QrScanner from '../components/QrScanner'
 import QrCardDialog from '../components/QrCardDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { toast } from 'sonner'
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -35,12 +38,15 @@ import {
 type Tab = 'record' | 'list' | 'summary'
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10)
+  // Local calendar date (Cairo), not UTC — toISOString() is still
+  // yesterday in the early morning hours.
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 export default function Attendance() {
   const { org, canManageStudents } = useAuth()
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const STATUS_LABELS: Record<AttendanceStatus, string> = {
     present: t.statusPresent,
     absent: t.statusAbsent,
@@ -104,8 +110,14 @@ export default function Attendance() {
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
 
   const [records, setRecords] = useState<Page<AttendanceRecord> | null>(null)
+  // Gap wave: attendance correction (PATCH /attendance/{id}) — a
+  // wrong mark can now be fixed from the records table.
+  const [correcting, setCorrecting] = useState<AttendanceRecord | null>(null)
+  const [correctStatus, setCorrectStatus] = useState<AttendanceStatus>('present')
+  const [correctBusy, setCorrectBusy] = useState(false)
   const [recPage, setRecPage] = useState(1)
   const [summary, setSummary] = useState<Page<AttendanceSummaryRow> | null>(null)
   const [sumPage, setSumPage] = useState(1)
@@ -129,7 +141,7 @@ export default function Attendance() {
         const res = await scanAttendance(orgId, groupId, payload, sessionDate)
         setScanHistory((h) => [res, ...h].slice(0, 10))
       } catch (err) {
-        setScanError(err instanceof Error ? err.message : t.unknownError)
+        setScanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       } finally {
         setScanBusy(false)
       }
@@ -150,7 +162,7 @@ export default function Attendance() {
       if (requested) setGroupId(requested.id)
       else if (data.items.length > 0 && !groupId) setGroupId(data.items[0].id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -238,7 +250,7 @@ export default function Attendance() {
       )
       setRecords(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }, [orgId, groupId, recPage])
 
@@ -250,7 +262,7 @@ export default function Attendance() {
       )
       setSummary(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }, [orgId, groupId, sumPage])
 
@@ -259,9 +271,37 @@ export default function Attendance() {
     if (tab === 'summary') void loadSummary()
   }, [tab, loadRecords, loadSummary])
 
+  const correctRecord = async () => {
+    if (!orgId || !correcting) return
+    setCorrectBusy(true)
+    try {
+      const updated = await api<AttendanceRecord>(
+        `/attendance/${correcting.id}${qs({ organization_id: orgId })}`,
+        { method: 'PATCH', body: { status: correctStatus } },
+      )
+      setRecords((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((r) =>
+                r.id === updated.id ? { ...r, status: updated.status } : r,
+              ),
+            }
+          : prev,
+      )
+      toast.success(t.attendanceCorrected)
+      setCorrecting(null)
+    } catch (err) {
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setCorrectBusy(false)
+    }
+  }
+
   const submitSession = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId || !groupId) return
+    if (!orgId || !groupId || saving) return
+    setSaving(true)
     setFormError(null)
     setSuccess(null)
     const recordsBody = enrollments.map((en) => ({
@@ -285,8 +325,10 @@ export default function Attendance() {
         const pending = await pendingAttendance()
         setSuccess(fmt(t.offlineQueued, { count: pending.length }))
       } else {
-        setFormError(err instanceof Error ? err.message : t.unknownError)
+        setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -294,7 +336,7 @@ export default function Attendance() {
     return <PageHeader title={t.attendance} subtitle={t.noOrgShort} />
   }
   if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => window.location.reload()} />
+  if (error) return <ErrorBox message={error} onRetry={() => void loadGroups()} />
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'record', label: t.recordSession },
@@ -321,10 +363,10 @@ export default function Attendance() {
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-end gap-3">
           <Field label={t.groupSingular}>
-            <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} className="w-56">
+            <Select value={groupId} onChange={(e) => { setGroupId(e.target.value); setRecPage(1); setSumPage(1) }} className="w-full sm:w-56">
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} · {g.grade_level}
+                  {g.name} · {gradeLabel(t, g.grade_level)}
                 </option>
               ))}
             </Select>
@@ -363,12 +405,12 @@ export default function Attendance() {
       </Card>
 
       {formError && (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
           {formError}
         </div>
       )}
       {success && (
-        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
           {success}
         </div>
       )}
@@ -456,15 +498,15 @@ export default function Attendance() {
                             </span>
                           ) : null}
                         </span>
-                        <span className="w-14 shrink-0 text-sm text-muted">
-                          {en.grade_level}
+                        <span className="hidden w-20 shrink-0 text-sm text-muted min-[420px]:block">
+                          {gradeLabel(t, en.grade_level)}
                         </span>
                         <button
                           type="button"
                           onClick={() => setQrStudent(en)}
                           aria-label={`${t.qrCard}: ${en.full_name}`}
                           title={t.qrCard}
-                          className="shrink-0 rounded-lg bg-surface-muted p-2 text-muted hover:bg-surface-muted hover:text-text"
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-muted hover:text-text"
                         >
                           <QrCode className="h-4 w-4" />
                         </button>
@@ -474,10 +516,11 @@ export default function Attendance() {
                               <button
                                 key={status}
                                 type="button"
+                                aria-pressed={marks[en.student_id] === status}
                                 onClick={() =>
                                   setMarks((m) => ({ ...m, [en.student_id]: status }))
                                 }
-                                className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition ${
+                                className={`min-h-12 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
                                   marks[en.student_id] === status
                                     ? status === 'present'
                                       ? 'bg-green-600 text-white'
@@ -499,7 +542,7 @@ export default function Attendance() {
               </div>
               {canManageStudents && (
                 <div className="p-4">
-                  <Button type="submit">{t.saveSessionAttendance}</Button>
+                  <Button type="submit" disabled={saving}>{t.saveSessionAttendance}</Button>
                 </div>
               )}
             </form>
@@ -521,6 +564,7 @@ export default function Attendance() {
                       <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                       <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
+                      <th className="px-4 py-3 text-start font-medium">{t.attendanceCorrectBtn}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -530,10 +574,23 @@ export default function Attendance() {
                           {r.student_name ?? '—'}
                         </td>
                         <td className="px-4 py-3 text-muted">{r.group_name ?? '—'}</td>
-                        <td className="px-4 py-3 ltr text-left" dir="ltr">
-                          {r.session_date}
+                        <td className="px-4 py-3 text-muted">
+                          {formatDate(r.session_date, lang)}
                         </td>
                         <td className="px-4 py-3 text-muted">{STATUS_LABELS[r.status]}</td>
+                        <td className="px-2 py-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="min-h-12"
+                            onClick={() => {
+                              setCorrecting(r)
+                              setCorrectStatus(r.status)
+                            }}
+                          >
+                            {t.attendanceCorrectBtn}
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -542,7 +599,7 @@ export default function Attendance() {
               <Pagination page={recPage} perPage={20} total={records.total} onPage={setRecPage} />
             </>
           ) : (
-            <EmptyState />
+            <EmptyState message={t.empty} />
           )}
         </Card>
       )}
@@ -587,6 +644,29 @@ export default function Attendance() {
         </Card>
       )}
 
+      <ConfirmDialog
+        open={correcting !== null}
+        onOpenChange={(o) => !o && setCorrecting(null)}
+        title={fmt(t.attendanceCorrectTitle, {
+          name: correcting?.student_name ?? '',
+        })}
+        confirmLabel={t.save}
+        busy={correctBusy}
+        onConfirm={correctRecord}
+      >
+        <Field label={t.tableStatus}>
+          <Select
+            value={correctStatus}
+            onChange={(e) => setCorrectStatus(e.target.value as AttendanceStatus)}
+          >
+            {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map((status) => (
+              <option key={status} value={status}>
+                {STATUS_LABELS[status]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </ConfirmDialog>
       {qrStudent && orgId && (
         <QrCardDialog
           orgId={orgId}
