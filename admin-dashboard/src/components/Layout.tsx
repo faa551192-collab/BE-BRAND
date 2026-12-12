@@ -76,9 +76,10 @@ const NAV = [
   { to: '/finance', group: 'studentsMoney' as const, labelKey: 'finance' as const, icon: Wallet },
   { to: '/reports', group: 'studentsMoney' as const, labelKey: 'reports' as const, icon: FileText },
   { to: '/calendar', group: 'daily' as const, labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
-  // Step 5: account page — student/parent only in the sidebar
-  // filter below (staff reach it by URL; their settings live in
-  // the org pages).
+  // Account page (حسابي) — visible to EVERY role in the sidebar
+  // filter below, staff and super-admin included: it is the only
+  // place to change your own password, so hiding it from staff
+  // made that unreachable without typing the URL.
   { to: '/profile', group: 'settings' as const, labelKey: 'profile' as const, icon: User },
   // Phase 23B (§23.5/6/9): smart tools — staff only (students/
   // parents are filtered to dashboard/reports above).
@@ -239,14 +240,15 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const superNoOrg = isSuperAdmin && !org
   // Step 5: role-appropriate subtitle instead of «لوحة تحكم الأدمن»
   // for everyone.
-  // Same visibility rules as before grouping (Phase 11-14/Step 5):
-  // super-admin-no-org sees platform only; profile is student/parent
-  // only; finance needs canSeeFinance; manage-org items are
-  // OWNER/ADMIN only; students/parents see home+reports+calendar+
-  // profile only.
+  // Same visibility rules as before grouping (Phase 11-14/Step 5),
+  // except profile (حسابي), which every role sees — including the
+  // super-admin with no org, who otherwise had no way to reach
+  // change-password. Finance needs canSeeFinance; manage-org items
+  // are OWNER/ADMIN only; students/parents see home+reports+
+  // calendar+profile only.
   const navVisible = (item: (typeof NAV)[number]): boolean => {
-    if (superNoOrg && item.labelKey !== 'platform') return false
-    if (item.labelKey === 'profile' && !isStudent && !isParent) return false
+    if (superNoOrg && item.labelKey !== 'platform' && item.labelKey !== 'profile')
+      return false
     if (item.labelKey === 'finance' && !canSeeFinance) return false
     if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin)
       return false
@@ -342,11 +344,18 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         })}
       </nav>
       {/* Step 5: name + role label — the raw org id (bf3c5974) and
-          raw role enum (STUDENT/PARENT/…) leaked here on every page. */}
-      <div className="border-t border-border px-5 py-4 text-xs text-faint">
+          raw role enum (STUDENT/PARENT/…) leaked here on every page.
+          The whole block is a ≥48px link to حسابي (/profile) for
+          every role, so the account page is one obvious tap away. */}
+      <Link
+        to="/profile"
+        onClick={onNavigate}
+        aria-label={t.profile}
+        className="flex min-h-12 flex-col justify-center border-t border-border px-5 py-4 text-xs text-faint transition hover:bg-surface-muted"
+      >
         <p className="truncate text-sm font-semibold text-text">{user?.full_name ?? '—'}</p>
         <p className="mt-0.5">{roleLabel(t, role, isSuperAdmin)}</p>
-      </div>
+      </Link>
     </div>
   )
 }
@@ -651,13 +660,15 @@ export default function Layout({ children }: { children?: ReactNode }) {
             >
               {t.language}
             </button>
-            {cinema ? (
-              <Link to="/profile" className="hidden text-sm font-medium text-muted hover:text-text sm:block">
-                {user?.full_name}
-              </Link>
-            ) : (
-              <span className="hidden text-sm text-muted sm:block">{user?.full_name}</span>
-            )}
+            {/* Header name links to حسابي (/profile) for every role
+                (was student/parent only, plain text for staff). */}
+            <Link
+              to="/profile"
+              aria-label={t.profile}
+              className="hidden min-h-12 items-center px-2 text-sm font-medium text-muted hover:text-text sm:flex"
+            >
+              {user?.full_name}
+            </Link>
             <button
               onClick={handleLogout}
               aria-label={t.logout}
