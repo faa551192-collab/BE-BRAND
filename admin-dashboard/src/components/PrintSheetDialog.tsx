@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog'
-import { Button, EmptyState, ErrorBox, Spinner } from './ui'
+import { Button, EmptyState, EnumLabel, ErrorBox, Spinner } from './ui'
 import { useLang } from '../lib/i18n'
 import { getPrintSheet, type PrintSheet } from '../lib/teacherHub'
 
@@ -72,7 +72,7 @@ export default function PrintSheetDialog({
           <>
             <div className="print-sheet mb-4">
               <h2 className="mb-1 text-lg font-bold text-text">
-                {sheet.group.name} · {sheet.group.grade_level}
+                {sheet.group.name} · <EnumLabel kind="grade" value={sheet.group.grade_level} />
               </h2>
               <p className="mb-3 text-sm text-muted">
                 {t.statusPresent}: ✓ · {t.statusAbsent}: ✗ · {t.statusLate}: ◷
