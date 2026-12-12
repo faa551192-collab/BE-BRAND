@@ -58,6 +58,7 @@ TENANT_TABLES = [
     # the Phase 15 list never included them.
     "homework",
     "homework_submissions",
+    "homework_submission_files",
     "fees",
     "payments",
     "learning_materials",
@@ -104,6 +105,12 @@ TENANT_TABLES = [
     "scheduled_messages",
     "exam_attempts",
     "pre_session_alerts",
+    # Gap-audit: durable uploaded-file bytes (bytea) are tenant rows.
+    "stored_files",
+    # Retention (Dec 12): homework month closures are tenant rows.
+    "homework_month_closures",
+    # Dec 12: Vodafone Cash payment claims are tenant rows.
+    "payment_claims",
 ]
 
 
