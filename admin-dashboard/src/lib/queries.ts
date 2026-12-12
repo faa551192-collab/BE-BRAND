@@ -532,3 +532,74 @@ export function useTodayDigest(orgId: string | undefined) {
     enabled: !!orgId,
   })
 }
+
+// --- Substitute delegations + org members (Calendar slice, I3) -----------
+// Calendar was the last page hand-rolling useEffect+setState for these
+// lists; each query is independent so one failing endpoint never blanks
+// the others (the Step 5 allSettled behaviour, now structural).
+
+export interface Delegation {
+  id: string
+  group_name: string | null
+  substitute_name: string | null
+  starts_at: string
+  ends_at: string
+  active: boolean
+}
+
+export interface OrgMember {
+  user_id: string
+  full_name?: string
+  email?: string
+  role: string
+}
+
+export function useDelegations(orgId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.calendar(orgId), 'delegations'],
+    queryFn: async () => {
+      const rows = await api<Delegation[]>(
+        `/smart/delegations${qs({ organization_id: orgId })}`,
+      )
+      return Array.isArray(rows) ? rows : []
+    },
+    enabled: !!orgId,
+  })
+}
+
+export function useOrgMembers(orgId: string | undefined) {
+  return useQuery({
+    queryKey: ['org-members', orgId],
+    queryFn: async () => {
+      const page = await api<Page<OrgMember>>(
+        `/organizations/${orgId}/members${qs({ per_page: 100 })}`,
+      )
+      return page.items ?? []
+    },
+    enabled: !!orgId,
+  })
+}
+
+export interface CreateDelegationInput {
+  group_id: string
+  substitute_user_id: string
+  starts_at: string
+  ends_at: string
+}
+
+/** Create a substitute delegation; refreshes the delegations list and
+ *  the calendar month (sessions change hands) on success. */
+export function useCreateDelegation(orgId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CreateDelegationInput) =>
+      api(`/smart/delegations${qs({ organization_id: orgId })}`, {
+        method: 'POST',
+        body: input,
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.calendar(orgId),
+      }),
+  })
+}
