@@ -17,10 +17,10 @@
 //   nothing here awards points by hand.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { BookOpen, Mic, Sparkles, Trophy } from 'lucide-react'
+import { Mic, Sparkles, Trophy } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api, qs } from '../lib/api'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import McqEditor from '../components/McqEditor'
 import {
   blankQuestion,
@@ -63,6 +63,7 @@ import {
   Spinner,
   Textarea,
 } from '../components/ui'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 export default function Revision() {
   const { org } = useAuth()
@@ -75,6 +76,8 @@ export default function Revision() {
   const [settings, setSettings] = useState<LeaderboardSettings | null>(null)
   const [board, setBoard] = useState<Leaderboard | null>(null)
   const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<RevisionDraft | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // AI draft create form.
@@ -123,7 +126,7 @@ export default function Revision() {
         setBoard(null)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -164,7 +167,8 @@ export default function Revision() {
 
   const submitDraft = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
+    if (!orgId || busy) return
+    setBusy(true)
     setDraftError(null)
     try {
       await createDraft(orgId, {
@@ -180,7 +184,9 @@ export default function Revision() {
       toast.success(t.draftCreated)
       await reloadDrafts()
     } catch (err) {
-      setDraftError(err instanceof Error ? err.message : t.unknownError)
+      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -200,7 +206,7 @@ export default function Revision() {
         setAiNotice(err instanceof Error ? err.message : t.aiUnavailable)
         await reloadDrafts()
       } else {
-        setDraftError(err instanceof Error ? err.message : t.unknownError)
+        setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
     }
   }
@@ -220,7 +226,7 @@ export default function Revision() {
           : [blankQuestion()],
       )
     } catch (err) {
-      setDraftError(err instanceof Error ? err.message : t.unknownError)
+      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -238,7 +244,7 @@ export default function Revision() {
       toast.success(t.questionsSaved)
       await reloadDrafts()
     } catch (err) {
-      setDraftError(err instanceof Error ? err.message : t.unknownError)
+      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -254,7 +260,7 @@ export default function Revision() {
       setEditingDraft(null)
       await reloadDrafts()
     } catch (err) {
-      setDraftError(err instanceof Error ? err.message : t.unknownError)
+      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -265,7 +271,7 @@ export default function Revision() {
       toast.success(t.draftDeleted)
       await reloadDrafts()
     } catch (err) {
-      setDraftError(err instanceof Error ? err.message : t.unknownError)
+      setDraftError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -273,7 +279,8 @@ export default function Revision() {
 
   const submitTask = async (e: FormEvent) => {
     e.preventDefault()
-    if (!orgId) return
+    if (!orgId || busy) return
+    setBusy(true)
     setTaskError(null)
     try {
       await createSpeakingTask(orgId, {
@@ -289,7 +296,9 @@ export default function Revision() {
       toast.success(t.speakingTaskCreated)
       setTasks(await listSpeakingTasks(orgId))
     } catch (err) {
-      setTaskError(err instanceof Error ? err.message : t.unknownError)
+      setTaskError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -324,7 +333,7 @@ export default function Revision() {
       const page = await listSpeakingSubmissions(orgId, task.id)
       setSubmissions(page.items)
     } catch (err) {
-      setTaskError(err instanceof Error ? err.message : t.unknownError)
+      setTaskError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -342,7 +351,7 @@ export default function Revision() {
         setBoard(null)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -356,6 +365,7 @@ export default function Revision() {
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)} title={t.deleteDraft} destructive busy={busy} onConfirm={async () => { if (pendingDelete) await onDeleteDraft(pendingDelete); setPendingDelete(null) }} />
       <PageHeader title={t.revisionStudio} subtitle={t.aiDraftHint} />
 
       {error && <ErrorBox message={error} onRetry={() => void loadAll()} />}
@@ -375,7 +385,7 @@ export default function Revision() {
               <option value="">{t.general}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} · {g.grade_level}
+                  {g.name} · {gradeLabel(t, g.grade_level)}
                 </option>
               ))}
             </Select>
@@ -403,7 +413,7 @@ export default function Revision() {
             <p className="mt-1 text-xs text-muted">{t.lessonTextHint}</p>
           </div>
           <div className="flex items-end">
-            <Button type="submit">{t.createDraft}</Button>
+            <Button type="submit" disabled={busy}>{t.createDraft}</Button>
           </div>
         </form>
         {draftError && <ErrorBox message={draftError} />}
@@ -439,7 +449,7 @@ export default function Revision() {
                             {t.editQuestions}
                           </Button>
                           <Button onClick={() => void onPublish(d)}>{t.publishDraft}</Button>
-                          <Button variant="secondary" onClick={() => void onDeleteDraft(d)}>
+                          <Button variant="secondary" onClick={() => setPendingDelete(d)}>
                             {t.deleteDraft}
                           </Button>
                         </>
@@ -483,7 +493,7 @@ export default function Revision() {
               <option value="">{t.transferPickGroup}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} · {g.grade_level}
+                  {g.name} · {gradeLabel(t, g.grade_level)}
                 </option>
               ))}
             </Select>
@@ -511,7 +521,7 @@ export default function Revision() {
             </Field>
           </div>
           <div className="flex items-end">
-            <Button type="submit">{t.createSpeakingTask}</Button>
+            <Button type="submit" disabled={busy}>{t.createSpeakingTask}</Button>
           </div>
         </form>
         {taskError && <ErrorBox message={taskError} />}
@@ -527,9 +537,9 @@ export default function Revision() {
                       <p className="mt-0.5 text-xs text-muted">
                         {task.group_name ?? t.general}
                         {task.time_limit_minutes
-                          ? ` · ${task.time_limit_minutes} min`
+                          ? ` · ${t.speakingTimeLimit}: ${task.time_limit_minutes}`
                           : ` · ${t.speakingNoLimit}`}
-                        {!task.is_active && ' · ⏸'}
+                        {!task.is_active && ` · ${t.inactive}`}
                       </p>
                     </div>
                     <Button variant="secondary" onClick={() => void toggleSubmissions(task)}>
@@ -591,17 +601,19 @@ export default function Revision() {
         <p className="mb-4 text-xs text-muted">{t.leaderboardHint}</p>
         {settings && (
           <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm font-medium text-text">
+            <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm font-medium text-text">
               <input
                 type="checkbox"
+                className="h-6 w-6 shrink-0"
                 checked={settings.leaderboard_visible}
                 onChange={(e) => void onToggleSettings({ leaderboard_visible: e.target.checked })}
               />
               {t.showLeaderboard}
             </label>
-            <label className="flex items-center gap-2 text-sm font-medium text-text">
+            <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm font-medium text-text">
               <input
                 type="checkbox"
+                className="h-6 w-6 shrink-0"
                 checked={settings.leaderboard_top_only}
                 onChange={(e) => void onToggleSettings({ leaderboard_top_only: e.target.checked })}
               />
@@ -641,10 +653,6 @@ export default function Revision() {
             <EmptyState message={t.noLeaderboardYet} />
           )}
         </div>
-        <p className="mt-4 flex items-center gap-2 text-xs text-muted">
-          <BookOpen className="h-4 w-4" />
-          {t.leaderboardHint}
-        </p>
       </Card>
     </div>
   )
