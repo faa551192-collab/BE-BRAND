@@ -151,7 +151,7 @@ export default function ReceiptDialog({
                         <span>
                           {formatDate(p.received_at, lang)} · {methodLabel(p.method)}
                         </span>
-                        <span className={p.amount < 0 ? 'text-danger' : 'text-text'}>
+                        <span className={(p.amount ?? 0) < 0 ? 'text-danger' : 'text-text'}>
                           {formatEgp(p.amount, lang)}
                         </span>
                       </li>
