@@ -123,9 +123,9 @@ async function openNotifications(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('menuitem', { name: 'عرض الكل' }))
   // Wait for the PAGE itself (not the bell menu, which also shows
   // notification titles and has its own mark-all button): the page
-  // header subtitle '2 · غير مقروءة' exists only on the page, and the
+  // header subtitle '2 · الإشعارات' exists only on the page, and the
   // page is lazy-loaded so it arrives after mount.
-  await screen.findByText('2 · غير مقروءة')
+  await screen.findByText('2 · الإشعارات')
   expect(await screen.findByText('درجة جديدة')).toBeInTheDocument()
 }
 
