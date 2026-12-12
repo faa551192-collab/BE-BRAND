@@ -29,6 +29,7 @@ from app import core as core_service
 from app.audit import log_audit
 from app.branches import resolve_branch_id
 from app.errors import ApiError
+from app.finance_privacy import redact_money
 from app.models import (
     AttendanceRecord,
     Exam,
@@ -130,6 +131,7 @@ async def _business_overview(
     organization_id: uuid.UUID,
     group_ids: set[uuid.UUID] | None,
     student_ids: set[uuid.UUID] | None,
+    show_amounts: bool = True,
 ) -> dict:
     """Expected / collected / remaining money + who paid and who did
     not. Per-group money attributes a student's fees to every group
@@ -231,7 +233,7 @@ async def _business_overview(
                 "unpaid_students": g_unpaid,
             }
         )
-    return {
+    overview = {
         "expected_piasters": expected,
         "collected_piasters": collected,
         "remaining_piasters": remaining,
@@ -240,6 +242,16 @@ async def _business_overview(
         "per_group": per_group,
         "top_unpaid": top_unpaid,
     }
+    if not show_amounts:
+        # Dec 12: supervision keeps paid/unpaid counts + who is
+        # unpaid (by due date); every amount becomes None. Re-sort
+        # top_unpaid by due date so ordering leaks no balance size.
+        overview["top_unpaid"] = sorted(
+            top_unpaid,
+            key=lambda r: (r["due_date"] is None, r["due_date"]),
+        )
+        overview = redact_money(overview)
+    return overview
 
 
 async def _student_codes(
@@ -347,6 +359,7 @@ async def _late_payers(
     student_ids: set[uuid.UUID] | None,
     today: date,
     limit: int = 5,
+    show_amounts: bool = True,
 ) -> list[dict]:
     """Fees past due with a balance left, most overdue first."""
     balances = await _fee_balances(session, organization_id, student_ids)
@@ -375,7 +388,7 @@ async def _late_payers(
     codes = await _student_codes(
         session, organization_id, {r["student_id"] for r in rows}
     )
-    return [
+    out = [
         {
             "student_id": r["student_id"],
             "full_name": names.get(r["student_id"]),
@@ -386,6 +399,7 @@ async def _late_payers(
         }
         for r in rows
     ]
+    return out if show_amounts else redact_money(out)
 
 
 async def _many_absences(
@@ -441,6 +455,7 @@ async def _needs_follow_up(
     student_ids: set[uuid.UUID] | None,
     today: date,
     limit: int = 20,
+    show_amounts: bool = True,
 ) -> list[dict]:
     """3+ absences in a row (the student's last records, any group)
     OR a late payment. Absences first, then late payers by days overdue."""
@@ -498,7 +513,8 @@ async def _needs_follow_up(
             if streak >= _CONSECUTIVE_ABSENCES:
                 consecutive[sid] = streak
     late = await _late_payers(
-        session, organization_id, student_ids, today, limit=limit
+        session, organization_id, student_ids, today, limit=limit,
+        show_amounts=show_amounts,
     )
     late_ids = {r["student_id"] for r in late}
     # Group name for display: the student's first current group.
@@ -538,6 +554,8 @@ async def _needs_follow_up(
                 "detail": (
                     f"متأخر {row['days_overdue']} يوم — "
                     f"متبقي {row['balance_piasters']} قرش"
+                    if show_amounts
+                    else f"متأخر {row['days_overdue']} يوم في الدفع"
                 ),
             }
         )
@@ -721,27 +739,27 @@ async def get_hub(
     )
     today = date.today()
     is_assistant = role == "ASSISTANT"
-    # Business overview: owners/admins see the org; teachers see
-    # their own groups; assistants never see money.
-    if is_assistant:
-        business = None
-    else:
-        business = await _business_overview(
-            session, organization_id, group_ids, student_ids
-        )
+    # Dec 12 payment privacy: only the OWNER sees amounts. Admin /
+    # teacher / assistant supervision sees who paid (counts +
+    # unpaid names + due dates) with every amount None.
+    show_amounts = role == "ORGANIZATION_OWNER"
+    business = await _business_overview(
+        session, organization_id, group_ids, student_ids,
+        show_amounts=show_amounts,
+    )
     scheduled, unscheduled = await _today_sessions(
         session, organization_id, group_ids, today
     )
-    late_payers = (
-        []
-        if is_assistant
-        else await _late_payers(session, organization_id, student_ids, today)
+    late_payers = await _late_payers(
+        session, organization_id, student_ids, today,
+        show_amounts=show_amounts,
     )
     many_absences = await _many_absences(
         session, organization_id, student_ids, today
     )
     follow_up = await _needs_follow_up(
-        session, organization_id, group_ids, student_ids, today
+        session, organization_id, group_ids, student_ids, today,
+        show_amounts=show_amounts,
     )
     pending = await _pending_homework(
         session, organization_id, group_ids, is_assistant
@@ -749,7 +767,7 @@ async def get_hub(
     week = await _week_summary(
         session, organization_id, group_ids, student_ids, today
     )
-    if not is_assistant:
+    if show_amounts:
         week["collected_piasters"] = await _week_collected(
             session,
             organization_id,
@@ -889,6 +907,12 @@ async def get_student_file(
     notes = await list_notes(
         session, user=user, organization_id=organization_id, student_id=student.id
     )
+    # Gap wave: submission files live in homework_submission_files;
+    # the student file flags availability + the latest file's type,
+    # plus the two-state mark.
+    hw_files = await core_service._submission_files(
+        session, organization_id, [sub.id for sub, _hw in subs_rows]
+    )
     return {
         "student": core_service._student_out(student),
         "groups": [
@@ -930,12 +954,25 @@ async def get_student_file(
                 "grade": sub.grade,
                 "total_marks": hw.total_marks,
                 "feedback": sub.feedback,
-                # Phase 20C: a file submission is still the same row,
-                # so its grade still lands in the student file — the
-                # file itself is flagged here (opened from Homework).
-                "file_available": sub.file_storage_key is not None,
-                "file_mime_type": sub.file_mime_type,
-                "file_original_name": sub.file_original_name,
+                # Phase 20C + gap wave: files are flagged here
+                # (opened from Homework); latest file wins the type.
+                "mark": sub.mark,
+                "state": core_service._homework_state(
+                    sub, bool(hw_files.get(sub.id))
+                ),
+                "file_count": len(hw_files.get(sub.id, [])),
+                "file_available": bool(hw_files.get(sub.id))
+                or sub.file_storage_key is not None,
+                "file_mime_type": (
+                    hw_files[sub.id][-1].mime_type
+                    if hw_files.get(sub.id)
+                    else sub.file_mime_type
+                ),
+                "file_original_name": (
+                    hw_files[sub.id][-1].original_name
+                    if hw_files.get(sub.id)
+                    else sub.file_original_name
+                ),
             }
             for sub, hw in subs_rows
         ],
@@ -950,42 +987,13 @@ async def _student_file_fees(
     organization_id: uuid.UUID,
     student: Student,
 ) -> list[dict]:
-    """Fees section of the student file.
+    """Fees section of the student file (Dec 12 payment privacy).
 
-    The file holds everything about the student (POST_PUSH_PLAN §5),
-    so its fee section follows the caller's student scope, not the
-    org-wide Finance-page rule: OWNER/ADMIN and a fees/all assistant
-    read through list_fees (which already scopes STUDENT/PARENT to
-    their linked records); a TEACHER reads their own student's fees
-    — the student is already verified as theirs by _student_access
-    above — through the same paid-sum query list_fees uses; other
-    assistants see no money. Without this, list_fees'
-    _finance_read_scope 403s TEACHERS and the whole file fails
-    (found by the Phase 18 frontend build)."""
-    role = await core_service._resolve_role(session, user, organization_id)
-    if role == "ASSISTANT":
-        job = await core_service._assistant_job(
-            session, organization_id, user.id
-        )
-        if job not in ("fees", "all"):
-            return []
-    if role == "TEACHER":
-        base, _paid_col, _waived_col = core_service._fees_paid_query(
-            organization_id
-        )
-        rows = (
-            await session.execute(
-                base.where(Fee.student_id == student.id)
-                .order_by(Fee.created_at.desc())
-                .limit(100)
-            )
-        ).all()
-        return [
-            core_service._fee_out(
-                fee, int(paid), student.full_name, int(waived)
-            )
-            for fee, paid, waived in rows
-        ]
+    One path through core.list_fees, whose read scope now covers
+    every role: OWNER full amounts; ADMIN/ASSISTANT org-wide
+    status-only; TEACHER status-only for their own students (the
+    file's _student_access already verified this student is
+    theirs); STUDENT/PARENT their own amounts."""
     fees_rows, _ = await core_service.list_fees(
         session,
         user=user,
