@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Bell, CheckCheck } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { useMarkAllRead, useNotifications } from '../lib/queries'
+import { useMarkNotificationRead } from '../lib/queries-student'
 import type { NotificationItem } from '../lib/types'
 import {
   Button,
@@ -43,17 +43,13 @@ export default function Notifications() {
   const total = data?.total ?? 0
   const markAllRead = useMarkAllRead(orgId)
 
-  const markRead = async (id: string) => {
+  const markOneRead = useMarkNotificationRead(orgId)
+  const markRead = (id: string) => {
     if (!orgId) return
-    try {
-      await api(`/notifications/${id}/read${qs({ organization_id: orgId })}`, {
-        method: 'PATCH',
-      })
-      // Keep the single-item flow simple: refresh the cached page.
-      await refetch()
-    } catch (err) {
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    }
+    markOneRead.mutate(id, {
+      onError: (err) =>
+        toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError),
+    })
   }
 
   const markAll = () => {
@@ -101,8 +97,8 @@ export default function Notifications() {
           }}
         >
           <TabsList>
-            <TabsTrigger value="all">{t.viewAll}</TabsTrigger>
-            <TabsTrigger value="unread">{t.unread}</TabsTrigger>
+            <TabsTrigger value="all" className="min-h-12">{t.viewAll}</TabsTrigger>
+            <TabsTrigger value="unread" className="min-h-12">{t.unread}</TabsTrigger>
           </TabsList>
         </Tabs>
         <Button variant="secondary" disabled={markAllRead.isPending || total === 0} onClick={() => void markAll()} className="ms-auto">
@@ -120,8 +116,8 @@ export default function Notifications() {
             <li key={n.id}>
               <button
                 type="button"
-                onClick={() => void markRead(n.id)}
-                className={`block w-full rounded-2xl border p-4 text-start transition hover:bg-surface-muted ${
+                onClick={() => markRead(n.id)}
+                className={`block min-h-12 w-full rounded-2xl border p-4 text-start transition hover:bg-surface-muted ${
                   n.is_read
                     ? 'border-border bg-surface opacity-70'
                     : 'border-accent/30 bg-accent-soft/60'
