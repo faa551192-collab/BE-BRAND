@@ -349,19 +349,50 @@ describe('phase 20C homework page (student)', () => {
     )
     await waitFor(() => expect(screen.getByText('اكتب 10 جمل')).toBeInTheDocument())
 
-    // File picker (photo/PDF) + upload posts multipart to /submissions/file.
+    // Gap wave: gallery UploadField auto-uploads on pick (XHR with
+    // progress), posting multipart to /submissions/file — no separate
+    // upload button. Stub XHR (fetch mock cannot see XHR requests).
+    const xhrCalls: string[] = []
+    class FakeXHR {
+      upload: { onprogress: ((e: unknown) => void) | null } = { onprogress: null }
+      status = 201
+      responseText = JSON.stringify({ id: 'sub1', homework_id: 'hw1' })
+      withCredentials = false
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private method = ''
+      private url = ''
+      open(method: string, url: string) {
+        this.method = method
+        this.url = url
+      }
+      setRequestHeader() {}
+      send() {
+        xhrCalls.push(`${this.method} ${this.url}`)
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 10, total: 10 })
+        this.onload?.()
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const file = new File(['fake-png-bytes'], 'hw.png', { type: 'image/png' })
-    const input = screen.getByLabelText(/أرفق صورة أو PDF/) as HTMLInputElement
+    // The zone is the accessible control; its hidden input is the
+    // gallery one (accepts PDF, unlike the camera input).
+    expect(
+      screen.getByRole('button', { name: 'اختار صور أو PDF من التليفون' }),
+    ).toBeInTheDocument()
+    const input = document.querySelector(
+      'input[type="file"][accept*="application/pdf"]',
+    ) as HTMLInputElement
     await user.upload(input, file)
-    await user.click(screen.getByRole('button', { name: 'رفع الملف' }))
     await waitFor(() =>
       expect(
-        calls.some(
+        xhrCalls.some(
           (c) => c.startsWith('POST') && c.includes('/homework/hw1/submissions/file'),
         ),
       ).toBe(true),
     )
-    await waitFor(() => expect(screen.getByText('تم رفع الملف وتسليمه')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('تم الرفع')).toBeInTheDocument())
+    void calls
   })
 })
 
