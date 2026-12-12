@@ -35,8 +35,7 @@ import { formatDate, formatMoney } from '../lib/format'
 import { resolvePhotoUrl } from '../lib/phase20a'
 import PhoneLink from './PhoneLink'
 import { whatsappShareUrl, whatsappUrl } from '../lib/whatsapp'
-import { api, qs } from '../lib/api'
-import type { Group, Page } from '../lib/types'
+import { useTransferGroups } from '../lib/queries-components'
 import { transferStudent } from '../lib/phase19'
 import {
   createInvite,
@@ -83,7 +82,12 @@ export default function StudentFileDialog({
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null)
   // Phase 19: transfer to another group — one tap, code stays the same.
   const [showTransfer, setShowTransfer] = useState(false)
-  const [allGroups, setAllGroups] = useState<Group[]>([])
+  // Fetched when the transfer card opens; a failed load degrades
+  // to an empty picker, as the old on-open fetch did.
+  const transferGroupsQ = useTransferGroups(orgId, showTransfer)
+  const allGroups = transferGroupsQ.isError
+    ? []
+    : (transferGroupsQ.data ?? [])
   const [targetGroupId, setTargetGroupId] = useState('')
   const [fromGroupId, setFromGroupId] = useState('')
   const [transferBusy, setTransferBusy] = useState(false)
@@ -179,20 +183,12 @@ export default function StudentFileDialog({
     }
   }
 
-  const openTransfer = async () => {
+  const openTransfer = () => {
     setShowTransfer(true)
     setTargetGroupId('')
-    try {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
-      )
-      setAllGroups(data.items)
-      // Default the source when there is exactly one enrollment
-      // (the backend accepts an omitted from_group_id then).
-      if (file && file.groups.length === 1) setFromGroupId(file.groups[0].id)
-    } catch {
-      setAllGroups([])
-    }
+    // Default the source when there is exactly one enrollment
+    // (the backend accepts an omitted from_group_id then).
+    if (file && file.groups.length === 1) setFromGroupId(file.groups[0].id)
   }
 
   const doTransfer = async () => {
@@ -307,7 +303,7 @@ export default function StudentFileDialog({
                       </span>
                     ))}
               </span>
-              <Button variant="secondary" onClick={() => void openTransfer()}>
+              <Button variant="secondary" onClick={openTransfer}>
                 <ArrowLeftRight className="h-4 w-4" /> {t.transferStudentBtn}
               </Button>
             </div>
