@@ -1,10 +1,21 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
-import { api, qs } from '../lib/api'
 import { apiErrorLabel, roleLabel, subscriptionStatusLabel, useLang } from '../lib/i18n'
-import { useBranches, useInvalidateBranches } from '../lib/queries'
-import type { Branch, Member, Organization, Page } from '../lib/types'
+import { useBranches } from '../lib/queries'
+import {
+  useAddMember,
+  useChangeMemberRole,
+  useCreateBranch,
+  useCreateOrganization,
+  useOrgMembersPage,
+  useOrganization,
+  useRemoveMember,
+  useUpdateBranch,
+} from '../lib/queries-admin'
 import OrgIdentityForm from '../components/OrgIdentityForm'
 import {
   Button,
@@ -16,141 +27,127 @@ import {
   PageHeader,
   Pagination,
   Select,
-  Spinner,
+  Skeleton,
+  SkeletonRows,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
 const ROLES = ['ORGANIZATION_OWNER', 'ADMIN', 'TEACHER', 'ASSISTANT', 'STUDENT', 'PARENT'] as const
 
+/**
+ * Organizations (internals wave, group C): org identity, branches
+ * and members. Data is per-section React Query hooks
+ * (lib/queries-admin.ts) — members failing never blanks the org
+ * card, branches failing never blanks members — and the three
+ * forms are react-hook-form + Zod with in-place field errors.
+ * Permission gates are unchanged: create-org SUPER_ADMIN only,
+ * branch/member writes canManageOrg only, identity form
+ * canManageOrg-or-super-admin (backend enforces all of it too).
+ */
 export default function Organizations() {
   const { user, org, canManageOrg } = useAuth()
   const { t } = useLang()
-  const [orgData, setOrgData] = useState<Organization | null>(null)
-  const [members, setMembers] = useState<Page<Member> | null>(null)
   const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'member' | 'branch'; id: string } | null>(null)
-
-  // Create-org form (SUPER_ADMIN only).
-  const [newName, setNewName] = useState('')
-  const [newSlug, setNewSlug] = useState('')
-  const [ownerEmail, setOwnerEmail] = useState('')
-  const [ownerPassword, setOwnerPassword] = useState('')
-  const [ownerName, setOwnerName] = useState('')
-
-  // Add-member form.
-  const [memberEmail, setMemberEmail] = useState('')
-  const [memberPassword, setMemberPassword] = useState('')
-  const [memberName, setMemberName] = useState('')
-  const [memberRole, setMemberRole] = useState<string>('TEACHER')
 
   const orgId = org?.organizationId
   const isSuperAdmin = user?.is_super_admin ?? false
 
-  // Phase 17 Step 2: branches (list + create + deactivate + default).
-  const { data: branches } = useBranches(orgId)
-  const invalidateBranches = useInvalidateBranches()
-  const [branchName, setBranchName] = useState('')
-  const [branchAddress, setBranchAddress] = useState('')
-  const [branchPhone, setBranchPhone] = useState('')
+  const orgQ = useOrganization(orgId)
+  const membersQ = useOrgMembersPage(orgId, page)
+  const branchesQ = useBranches(orgId)
+  const orgData = orgQ.data ?? null
+  const members = membersQ.data ?? null
+  const branches = branchesQ.data
 
-  const load = useCallback(async () => {
-    if (!orgId) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setError(null)
-    try {
-      const [o, m] = await Promise.all([
-        api<Organization>(`/organizations/${orgId}`),
-        api<Page<Member>>(
-          `/organizations/${orgId}/members${qs({ page, per_page: 20 })}`,
-        ).catch(() => null),
-      ])
-      setOrgData(o)
-      setMembers(m)
-    } catch (err) {
-      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setLoading(false)
-    }
-  }, [orgId, page])
+  const createOrgM = useCreateOrganization()
+  const addMemberM = useAddMember(orgId)
+  const changeRoleM = useChangeMemberRole(orgId)
+  const removeMemberM = useRemoveMember(orgId)
+  const createBranchM = useCreateBranch(orgId)
+  const updateBranchM = useUpdateBranch(orgId)
+  const busy =
+    createOrgM.isPending ||
+    addMemberM.isPending ||
+    createBranchM.isPending ||
+    removeMemberM.isPending ||
+    updateBranchM.isPending
 
-  useEffect(() => {
-    void load()
-  }, [load])
+  const onError = (err: unknown) =>
+    setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
 
-  const createOrg = async (e: FormEvent) => {
-    e.preventDefault()
-    if (busy) return
-    setBusy(true)
+  // Zod schemas (messages from i18n).
+  const required = z.string().trim().min(1, t.fieldRequired)
+  const email = required.email(t.invalidEmail)
+  const password = z.string().min(8, t.passwordTooShort)
+
+  const createOrgForm = useForm({
+    resolver: zodResolver(
+      z.object({
+        name: required,
+        slug: required,
+        owner_email: email,
+        owner_password: password,
+        owner_full_name: required,
+      }),
+    ),
+    defaultValues: { name: '', slug: '', owner_email: '', owner_password: '', owner_full_name: '' },
+  })
+  const addMemberForm = useForm({
+    resolver: zodResolver(
+      z.object({
+        email,
+        password,
+        full_name: z.string(),
+        role: z.enum(ROLES),
+      }),
+    ),
+    defaultValues: { email: '', password: '', full_name: '', role: 'TEACHER' as const },
+  })
+  const createBranchForm = useForm({
+    resolver: zodResolver(
+      z.object({ name: required, address: z.string(), phone: z.string() }),
+    ),
+    defaultValues: { name: '', address: '', phone: '' },
+  })
+
+  const createOrg = createOrgForm.handleSubmit(async (values) => {
     setFormError(null)
     try {
-      await api<Organization>('/organizations', {
-        method: 'POST',
-        body: {
-          name: newName,
-          slug: newSlug,
-          owner_email: ownerEmail,
-          owner_password: ownerPassword,
-          owner_full_name: ownerName,
-        },
-      })
-      setNewName('')
-      setNewSlug('')
-      setOwnerEmail('')
-      setOwnerPassword('')
-      setOwnerName('')
-      // Phase H4: a Sonner toast replaces the blocking window.alert().
+      await createOrgM.mutateAsync(values)
+      createOrgForm.reset()
       toast.success(t.orgCreated)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      onError(err)
     }
-  }
+  })
 
-  const addMember = async (e: FormEvent) => {
-    e.preventDefault()
-    if (busy || !orgId) return
-    setBusy(true)
+  const addMember = addMemberForm.handleSubmit(async (values) => {
+    if (!orgId) return
     setFormError(null)
     try {
-      await api(`/organizations/${orgId}/members`, {
-        method: 'POST',
-        body: {
-          email: memberEmail,
-          password: memberPassword,
-          full_name: memberName || undefined,
-          role: memberRole,
-        },
+      await addMemberM.mutateAsync({
+        email: values.email,
+        password: values.password,
+        full_name: values.full_name || undefined,
+        role: values.role,
       })
-      setMemberEmail('')
-      setMemberPassword('')
-      setMemberName('')
-      await load()
+      addMemberForm.reset()
+      toast.success(t.memberAdded)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      onError(err)
     }
-  }
+  })
 
   const changeRole = async (userId: string, role: string) => {
     if (!orgId) return
     setFormError(null)
     try {
-      await api(`/organizations/${orgId}/members/${userId}`, {
-        method: 'PATCH',
-        body: { role },
-      })
-      await load()
+      await changeRoleM.mutateAsync({ userId, role })
+      toast.success(t.roleUpdated)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      onError(err)
     }
   }
 
@@ -158,51 +155,41 @@ export default function Organizations() {
     if (!orgId) return
     setFormError(null)
     try {
-      await api(`/organizations/${orgId}/members/${userId}`, { method: 'DELETE' })
-      await load()
+      await removeMemberM.mutateAsync(userId)
+      toast.success(t.memberRemoved)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      onError(err)
     }
   }
 
-  // Phase 17 Step 2: branches.
-  const createBranch = async (e: FormEvent) => {
-    e.preventDefault()
-    if (busy || !orgId) return
-    setBusy(true)
+  const createBranch = createBranchForm.handleSubmit(async (values) => {
+    if (!orgId) return
     setFormError(null)
     try {
-      await api<Branch>(`/organizations/${orgId}/branches`, {
-        method: 'POST',
-        body: {
-          name: branchName,
-          address: branchAddress || null,
-          phone: branchPhone || null,
-        },
+      await createBranchM.mutateAsync({
+        name: values.name,
+        address: values.address || null,
+        phone: values.phone || null,
       })
-      setBranchName('')
-      setBranchAddress('')
-      setBranchPhone('')
-      void invalidateBranches(orgId)
+      createBranchForm.reset()
       toast.success(t.branchCreated)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-    } finally {
-      setBusy(false)
+      onError(err)
     }
-  }
+  })
 
   const setDefaultBranch = async (branchId: string) => {
     if (!orgId) return
     setFormError(null)
     try {
-      await api(`/organizations/${orgId}/branches/${branchId}`, {
+      await updateBranchM.mutateAsync({
+        branchId,
         method: 'PATCH',
         body: { is_default: true },
       })
-      void invalidateBranches(orgId)
+      toast.success(t.branchUpdated)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      onError(err)
     }
   }
 
@@ -210,15 +197,15 @@ export default function Organizations() {
     if (!orgId) return
     setFormError(null)
     try {
-      await api(`/organizations/${orgId}/branches/${branchId}`, { method: 'DELETE' })
-      void invalidateBranches(orgId)
+      await updateBranchM.mutateAsync({ branchId, method: 'DELETE' })
+      toast.success(t.branchUpdated)
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      onError(err)
     }
   }
 
-  if (loading) return <Spinner />
-  if (error) return <ErrorBox message={error} onRetry={() => void load()} />
+  if (orgId && orgQ.isPending) return (<div><PageHeader title={t.organizations} /><Skeleton className="h-24 w-full" /><div className="mt-6"><SkeletonRows rows={3} /></div></div>)
+  if (orgQ.isError) return <ErrorBox message={orgQ.error instanceof Error ? apiErrorLabel(t, orgQ.error.message) : t.unknownError} onRetry={() => void orgQ.refetch()} />
 
   return (
     <div>
@@ -228,41 +215,21 @@ export default function Organizations() {
       {isSuperAdmin && (
         <Card className="mb-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.createOrgHeading}</h2>
-          <form onSubmit={createOrg} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={t.orgName}>
-              <Input value={newName} onChange={(e) => setNewName(e.target.value)} required />
+          <form onSubmit={createOrg} noValidate className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={t.orgName} error={createOrgForm.formState.errors.name?.message}>
+              <Input {...createOrgForm.register('name')} />
             </Field>
-            <Field label={t.slugEnglish}>
-              <Input
-                value={newSlug}
-                onChange={(e) => setNewSlug(e.target.value)}
-                required
-                dir="ltr"
-                className="ltr text-left"
-              />
+            <Field label={t.slugEnglish} error={createOrgForm.formState.errors.slug?.message}>
+              <Input {...createOrgForm.register('slug')} dir="ltr" className="ltr text-left" />
             </Field>
-            <Field label={t.orgOwnerEmail}>
-              <Input
-                type="email"
-                value={ownerEmail}
-                onChange={(e) => setOwnerEmail(e.target.value)}
-                required
-                dir="ltr"
-                className="ltr text-left"
-              />
+            <Field label={t.orgOwnerEmail} error={createOrgForm.formState.errors.owner_email?.message}>
+              <Input type="email" {...createOrgForm.register('owner_email')} dir="ltr" className="ltr text-left" />
             </Field>
-            <Field label={t.orgOwnerName}>
-              <Input value={ownerName} onChange={(e) => setOwnerName(e.target.value)} required />
+            <Field label={t.orgOwnerName} error={createOrgForm.formState.errors.owner_full_name?.message}>
+              <Input {...createOrgForm.register('owner_full_name')} />
             </Field>
-            <Field label={t.ownerPassword}>
-              <Input
-                type="password"
-                value={ownerPassword}
-                onChange={(e) => setOwnerPassword(e.target.value)}
-                required
-                dir="ltr"
-                className="ltr text-left"
-              />
+            <Field label={t.ownerPassword} error={createOrgForm.formState.errors.owner_password?.message}>
+              <Input type="password" {...createOrgForm.register('owner_password')} dir="ltr" className="ltr text-left" />
             </Field>
             <div className="flex items-end">
               <Button type="submit" disabled={busy}>{t.createOrgBtn}</Button>
@@ -299,7 +266,7 @@ export default function Organizations() {
             <OrgIdentityForm
               org={orgData}
               isSuperAdmin={isSuperAdmin}
-              onSaved={() => void load()}
+              onSaved={() => void orgQ.refetch()}
             />
           )}
 
@@ -307,7 +274,11 @@ export default function Organizations() {
               branch; new students/groups without a branch land there. */}
           <Card className="mb-6 p-5">
             <h2 className="mb-4 font-bold text-text">{t.branchesHeading}</h2>
-            {branches && branches.items.length > 0 ? (
+            {branchesQ.isPending ? (
+              <SkeletonRows rows={2} />
+            ) : branchesQ.isError ? (
+              <ErrorBox message={branchesQ.error instanceof Error ? apiErrorLabel(t, branchesQ.error.message) : t.unknownError} onRetry={() => void branchesQ.refetch()} />
+            ) : branches && branches.items.length > 0 ? (
               <ul className="space-y-2">
                 {branches.items.map((b) => (
                   <li
@@ -353,26 +324,17 @@ export default function Organizations() {
             )}
 
             {canManageOrg && (
-              <form onSubmit={createBranch} className="mt-6 border-t border-border pt-4">
+              <form onSubmit={createBranch} noValidate className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-3 font-semibold text-text">{t.addBranchHeading}</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <Field label={t.branchName}>
-                    <Input
-                      value={branchName}
-                      onChange={(e) => setBranchName(e.target.value)}
-                      required
-                    />
+                  <Field label={t.branchName} error={createBranchForm.formState.errors.name?.message}>
+                    <Input {...createBranchForm.register('name')} />
                   </Field>
                   <Field label={t.address}>
-                    <Input value={branchAddress} onChange={(e) => setBranchAddress(e.target.value)} />
+                    <Input {...createBranchForm.register('address')} />
                   </Field>
                   <Field label={t.phone}>
-                    <Input
-                      value={branchPhone}
-                      onChange={(e) => setBranchPhone(e.target.value)}
-                      dir="ltr"
-                      className="ltr text-left"
-                    />
+                    <Input {...createBranchForm.register('phone')} dir="ltr" className="ltr text-left" />
                   </Field>
                 </div>
                 <Button type="submit" className="mt-3" disabled={busy}>
@@ -385,7 +347,9 @@ export default function Organizations() {
 
           <Card className="p-5">
             <h2 className="mb-4 font-bold text-text">{t.membersHeading}</h2>
-            {members && members.items.length > 0 ? (
+            {membersQ.isPending ? (
+              <SkeletonRows rows={3} />
+            ) : members && members.items.length > 0 ? (
               <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -407,6 +371,7 @@ export default function Organizations() {
                           <td className="py-2">
                             {canManageOrg ? (
                               <Select
+                                aria-label={t.roleHeader}
                                 value={m.role}
                                 onChange={(e) => void changeRole(m.user_id, e.target.value)}
                                 className="w-44"
@@ -440,34 +405,20 @@ export default function Organizations() {
             )}
 
             {canManageOrg && (
-              <form onSubmit={addMember} className="mt-6 border-t border-border pt-4">
+              <form onSubmit={addMember} noValidate className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-3 font-semibold text-text">{t.addMemberHeading}</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label={t.email}>
-                    <Input
-                      type="email"
-                      value={memberEmail}
-                      onChange={(e) => setMemberEmail(e.target.value)}
-                      required
-                      dir="ltr"
-                      className="ltr text-left"
-                    />
+                  <Field label={t.email} error={addMemberForm.formState.errors.email?.message}>
+                    <Input type="email" {...addMemberForm.register('email')} dir="ltr" className="ltr text-left" />
                   </Field>
-                  <Field label={t.passwordLabel}>
-                    <Input
-                      type="password"
-                      value={memberPassword}
-                      onChange={(e) => setMemberPassword(e.target.value)}
-                      required
-                      dir="ltr"
-                      className="ltr text-left"
-                    />
+                  <Field label={t.passwordLabel} error={addMemberForm.formState.errors.password?.message}>
+                    <Input type="password" {...addMemberForm.register('password')} dir="ltr" className="ltr text-left" />
                   </Field>
                   <Field label={t.fullNameLabel}>
-                    <Input value={memberName} onChange={(e) => setMemberName(e.target.value)} />
+                    <Input {...addMemberForm.register('full_name')} />
                   </Field>
                   <Field label={t.roleHeader}>
-                    <Select value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
+                    <Select {...addMemberForm.register('role')}>
                       {ROLES.map((r) => (
                         <option key={r} value={r}>
                           {roleLabel(t, r)}
