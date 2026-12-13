@@ -27,7 +27,7 @@ from app.cookies import (
 )
 from app.db import get_session
 from app.errors import ApiError
-from app.models import OrganizationMembership, User
+from app.models import Organization, OrganizationMembership, User
 from app.security import (
     clear_failed_logins,
     client_ip,
@@ -111,6 +111,12 @@ class MembershipOut(BaseModel):
     # Phase 18: the ONE job an assistant account may do
     # ('attendance' / 'grades' / 'fees' / 'all'); None otherwise.
     assistant_job: str | None = None
+    # First-run journey: a brand-new teacher's first login must be
+    # able to show their own center without a second round-trip —
+    # a bare org UUID is not an identity. Additive; older clients
+    # ignore the extra fields.
+    organization_name: str | None = None
+    organization_slug: str | None = None
 
 
 class MeOut(BaseModel):
@@ -128,6 +134,10 @@ class ChangePasswordRequest(BaseModel):
     # survives while every other device is revoked. The refresh
     # cookie is used when the body omits it.
     refresh_token: str | None = None
+
+
+class TotpEnrollRequest(BaseModel):
+    password: str
 
 
 class TotpCodeRequest(BaseModel):
@@ -439,19 +449,32 @@ async def me(
             )
         )
     ).scalars().all()
+    # First-run journey: name each membership's organization. The
+    # memberships above are the caller's OWN rows (user context), so
+    # scoping the session to each of those orgs in turn to read its
+    # name/slug is authorized; RLS hides organizations rows until an
+    # org context is set. Read-only; get_session clears the context.
+    from app.rls import set_org_context
+
+    membership_out: list[MembershipOut] = []
+    for m in memberships:
+        await set_org_context(session, m.organization_id)
+        org = await session.get(Organization, m.organization_id)
+        membership_out.append(
+            MembershipOut(
+                organization_id=m.organization_id,
+                role=m.role,
+                assistant_job=m.assistant_job,
+                organization_name=org.name if org else None,
+                organization_slug=org.slug if org else None,
+            )
+        )
     return MeOut(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
         is_super_admin=user.is_super_admin,
-        memberships=[
-            MembershipOut(
-                organization_id=m.organization_id,
-                role=m.role,
-                assistant_job=m.assistant_job,
-            )
-            for m in memberships
-        ],
+        memberships=membership_out,
     )
 
 
@@ -561,42 +584,89 @@ async def totp_status(
     return await totp_service.totp_status(session, user=user)
 
 
+def _totp_attempt_keys(action: str, user: User, request: Request):
+    return f"totp-{action}:{user.id}", f"totp-{action}-ip:{client_ip(request)}"
+
+
+def _check_totp_attempts(action: str, user: User, request: Request) -> None:
+    account_key, ip_key = _totp_attempt_keys(action, user, request)
+    if is_login_locked(
+        account_key, max_failures=settings.login_max_failures_per_account
+    ) or is_login_locked(
+        ip_key, max_failures=settings.login_max_failures_per_ip
+    ):
+        raise ApiError(
+            429, "rate_limited", "Too many failed attempts. Try again later."
+        )
+
+
+async def _totp_call(action, user, request, coro):
+    """Run a 2FA mutation with login-style failure lockout, so a
+    stolen session cannot use confirm/disable/enroll as an
+    unbounded password/code guessing oracle."""
+    # Capture keys BEFORE the call: a failed confirm/disable rolls
+    # the session back, expiring `user` — reading user.id after
+    # that would lazy-load outside the greenlet and 500.
+    keys = _totp_attempt_keys(action, user, request)
+    _check_totp_attempts(action, user, request)
+    try:
+        result = await coro
+    except ApiError as exc:
+        if exc.status_code == 401:
+            for key in keys:
+                record_failed_login(key)
+        raise
+    clear_failed_logins(keys[0])
+    return result
+
+
 @router.post("/2fa/enroll")
 async def totp_enroll(
+    payload: TotpEnrollRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Start 2FA enrollment (owner/admin/super-admin). The secret
-    and recovery codes are returned ONCE — show them, then confirm
-    with a code from the authenticator app."""
+    """Start 2FA enrollment (owner/admin/super-admin). Requires the
+    current password. The secret and recovery codes are returned
+    ONCE."""
     from app import totp as totp_service
 
-    return await totp_service.enroll(session, user=user)
+    return await _totp_call(
+        "enroll", user, request,
+        totp_service.enroll(session, user=user, password=payload.password),
+    )
 
 
 @router.post("/2fa/confirm")
 async def totp_confirm(
     payload: TotpCodeRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     from app import totp as totp_service
 
-    return await totp_service.confirm(
-        session, user=user, code=payload.code
+    return await _totp_call(
+        "confirm", user, request,
+        totp_service.confirm(session, user=user, code=payload.code),
     )
 
 
 @router.post("/2fa/disable")
 async def totp_disable(
     payload: TotpDisableRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     from app import totp as totp_service
 
-    return await totp_service.disable(
-        session, user=user, password=payload.password, code=payload.code
+    return await _totp_call(
+        "disable", user, request,
+        totp_service.disable(
+            session, user=user, password=payload.password, code=payload.code
+        ),
     )
 
 
