@@ -218,6 +218,26 @@ async def create_fee(
     return FeeOut(**fee)
 
 
+class BulkFeeRequest(BaseModel):
+    group_id: uuid.UUID | None = None
+    due_date: date | None = None
+    description: str
+
+
+@router.post("/bulk", status_code=201)
+async def bulk_create_fees(
+    payload: BulkFeeRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await core_service.bulk_create_fees(
+        session, user=user, organization_id=organization_id,
+        group_id=payload.group_id, due_date=payload.due_date,
+        description=payload.description,
+    )
+
+
 @router.get("", response_model=FeePage)
 async def list_fees(
     organization_id: uuid.UUID = Query(...),
