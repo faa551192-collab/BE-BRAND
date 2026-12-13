@@ -161,6 +161,10 @@ def new_refresh_token() -> tuple[str, str]:
 # generic 401/429 either way).
 
 _login_failures: dict[str, list[datetime]] = {}
+# Hard cap on tracked identifiers: probing many unique emails/IPs
+# must not grow process memory without bound. When full, expired
+# buckets are pruned first, then the oldest-inserted buckets go.
+_MAX_TRACKED_IDENTIFIERS = 4096
 
 
 def client_ip(request) -> str:
@@ -191,10 +195,19 @@ def _prune(identifier: str, now: datetime) -> list[datetime]:
     return kept
 
 
+def _prune_all_login_failures(now: datetime) -> None:
+    for identifier in list(_login_failures):
+        _prune(identifier, now)
+
+
 def record_failed_login(identifier: str) -> None:
-    _login_failures.setdefault(identifier, []).append(
-        datetime.now(timezone.utc)
-    )
+    now = datetime.now(timezone.utc)
+    if identifier not in _login_failures:
+        if len(_login_failures) >= _MAX_TRACKED_IDENTIFIERS:
+            _prune_all_login_failures(now)
+        while len(_login_failures) >= _MAX_TRACKED_IDENTIFIERS:
+            _login_failures.pop(next(iter(_login_failures)))
+    _login_failures.setdefault(identifier, []).append(now)
 
 
 def is_login_locked(identifier: str, *, max_failures: int) -> bool:
@@ -248,6 +261,9 @@ def check_operation_rate_limit(operation: str, user_id: str) -> None:
                 "rate_limited",
                 "Too many requests. Please try again shortly.",
             )
+        if key not in _operation_buckets:
+            while len(_operation_buckets) >= _MAX_TRACKED_IDENTIFIERS:
+                _operation_buckets.pop(next(iter(_operation_buckets)))
         bucket.append(now)
         _operation_buckets[key] = bucket
 
@@ -284,6 +300,14 @@ def check_api_rate_limit(ip: str) -> int | None:
             oldest = min(bucket)
             retry_after = max(1, int(window - (now - oldest)) + 1)
             return retry_after
+        if ip not in _api_buckets:
+            # Prune expired buckets, then oldest-inserted, so IP
+            # rotation cannot grow this dict without bound.
+            for other in list(_api_buckets):
+                if all(now - t >= window for t in _api_buckets[other]):
+                    del _api_buckets[other]
+            while len(_api_buckets) >= _MAX_TRACKED_IDENTIFIERS:
+                _api_buckets.pop(next(iter(_api_buckets)))
         bucket.append(now)
         _api_buckets[ip] = bucket
     return None
