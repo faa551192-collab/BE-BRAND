@@ -83,7 +83,7 @@ describe('ErrorBoundary', () => {
         </ErrorBoundary>
       </MemoryRouter>,
     )
-    expect(screen.getByText('حدث خطأ غير متوقع')).toBeInTheDocument()
+    expect(screen.getByText('حدث خطأ غير متوقع. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.')).toBeInTheDocument()
     expect(screen.getByText('boom-test')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeInTheDocument()
     spy.mockRestore()
@@ -106,7 +106,7 @@ describe('ErrorBoundary', () => {
         </ErrorBoundary>
       </MemoryRouter>,
     )
-    expect(screen.getByText('حدث خطأ غير متوقع')).toBeInTheDocument()
+    expect(screen.getByText('حدث خطأ غير متوقع. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.')).toBeInTheDocument()
     shouldThrow = false
     await user.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))
     expect(await screen.findByText('تعافى العرض')).toBeInTheDocument()
