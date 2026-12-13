@@ -51,6 +51,21 @@ SENSITIVE_KEYS = frozenset(
 )
 
 
+_TOKEN_PATH_PREFIXES = ("/api/v1/stream/", "/api/v1/invites/")
+
+
+def redact_path(path: str) -> str:
+    """Bearer tokens travel in these URL paths (signed stream URLs,
+    student invite links); the raw path must never reach the logs,
+    where anyone with log access could replay the token."""
+    for prefix in _TOKEN_PATH_PREFIXES:
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            suffix = "/redeem" if rest.endswith("/redeem") else ""
+            return f"{prefix}[REDACTED]{suffix}"
+    return path
+
+
 def _is_sensitive(key: str) -> bool:
     lowered = key.lower()
     return any(part in lowered for part in SENSITIVE_KEYS)
@@ -175,7 +190,7 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
                 "request completed",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": redact_path(request.url.path),
                     "status_code": response.status_code,
                     "duration_ms": duration_ms,
                 },
@@ -189,7 +204,7 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
                 "request failed",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": redact_path(request.url.path),
                     "status_code": 500,
                 },
             )
