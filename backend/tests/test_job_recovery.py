@@ -119,7 +119,7 @@ def test_worker_settings_poll_delay_and_timeouts():
         assert by_name[name].timeout_s == timeout
     # WhatsApp delivery + reaper + Phase 23B scheduled-message sweep
     # + pre-session alerts (the last three every 5 minutes).
-    assert len(WorkerSettings.cron_jobs) == 4
+    assert len(WorkerSettings.cron_jobs) == 5  # +close_homework_months (gap wave)
 
 
 async def test_run_job_sets_lease_and_heartbeat_renews_it(
