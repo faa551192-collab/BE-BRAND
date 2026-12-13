@@ -205,6 +205,19 @@ class Organization(Base, BaseMixin):
     vodafone_cash_number: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
+    # InstaPay (owner decision Dec 13, 2026): the OWNER's own
+    # InstaPay handle (username / username@instapay / mobile) and
+    # optional ipn.eg payment link students/parents transfer fees
+    # to. Same privacy as vodafone_cash_number above: owner-set,
+    # NULL = rail not configured, served only to the owner and to
+    # a student/parent paying their own fee — never to supervision
+    # or the public (see app/vodafone_cash.py).
+    instapay_handle: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    instapay_link: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
 
 
 class Branch(Base, BaseMixin):
@@ -427,6 +440,18 @@ class SubscriptionInvoice(Base, BaseMixin):
             "status IN ('open', 'paid', 'void')",
             name="ck_subscription_invoices_status",
         ),
+        # Manual payment claim (Vodafone Cash / InstaPay to the
+        # platform, Dec 13): NULL = no claim ever submitted.
+        CheckConstraint(
+            "claim_method IS NULL OR claim_method IN "
+            "('vodafone_cash', 'instapay')",
+            name="ck_subscription_invoices_claim_method",
+        ),
+        CheckConstraint(
+            "claim_status IS NULL OR claim_status IN "
+            "('pending_confirmation', 'confirmed', 'rejected')",
+            name="ck_subscription_invoices_claim_status",
+        ),
         ForeignKeyConstraint(
             ["subscription_id", "organization_id"],
             ["subscriptions.id", "subscriptions.organization_id"],
@@ -448,6 +473,17 @@ class SubscriptionInvoice(Base, BaseMixin):
             unique=True,
             postgresql_where=text(
                 "gateway_transaction_id IS NOT NULL"
+            ),
+        ),
+        # One live claim reference = at most one invoice (a
+        # rejected claim frees its reference).
+        Index(
+            "uq_subscription_invoices_claim_reference_live",
+            "claim_reference",
+            unique=True,
+            postgresql_where=text(
+                "claim_reference IS NOT NULL "
+                "AND claim_status <> 'rejected'"
             ),
         ),
     )
@@ -504,6 +540,46 @@ class SubscriptionInvoice(Base, BaseMixin):
         ForeignKey("users.id"), nullable=True
     )
     description: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    # Manual rail claim (owner decision Dec 13, 2026): the org
+    # OWNER/ADMIN transfers the invoice amount to the PLATFORM's
+    # Vodafone Cash number / InstaPay handle (env-configured,
+    # app/config.py) and submits the reference here. A claim is
+    # NOT money: the invoice stays open until a SUPER_ADMIN
+    # confirms (settle_invoice_paid, provider = claim_method) or
+    # rejects with a reason (reference freed). One pending claim
+    # per invoice; a live reference cannot back two invoices.
+    claim_method: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    claim_reference: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    claim_status: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    # Optional screenshot: stored_files key (kind
+    # payment_screenshot, org-scoped like fee claims).
+    claim_screenshot_storage_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    claim_screenshot_mime_type: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    claim_submitted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    claim_submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    claim_reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    claim_reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    claim_rejection_reason: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
 
@@ -1706,6 +1782,10 @@ class PaymentClaim(Base, BaseMixin):
             "status IN ('pending_confirmation', 'confirmed', 'rejected')",
             name="ck_payment_claims_status_valid",
         ),
+        CheckConstraint(
+            "method IN ('vodafone_cash', 'instapay')",
+            name="ck_payment_claims_method_valid",
+        ),
         ForeignKeyConstraint(
             ["fee_id", "organization_id"],
             ["fees.id", "fees.organization_id"],
@@ -1740,9 +1820,16 @@ class PaymentClaim(Base, BaseMixin):
     submitted_by_user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False
     )
+    # Which manual rail the money moved on (Dec 13: Vodafone Cash
+    # or InstaPay only — no card/Paymob). Legacy rows are
+    # 'vodafone_cash' (server default + migration backfill).
+    method: Mapped[str] = mapped_column(
+        Text, nullable=False, default="vodafone_cash",
+        server_default="vodafone_cash",
+    )
     # INTEGER piasters the student says they transferred.
     amount_piasters: Mapped[int] = mapped_column(Integer, nullable=False)
-    # Normalized (digits/letters, upper-case) Vodafone reference.
+    # Normalized (digits/letters, upper-case) transfer reference.
     transaction_reference: Mapped[str] = mapped_column(
         Text, nullable=False
     )
@@ -2483,8 +2570,10 @@ class ExamAttempt(Base, BaseMixin):
 class ScheduledMessage(Base, BaseMixin):
     """A message written now, surfaced at ``send_at`` (Phase 23B §23.6).
 
-    HONEST CONSTRAINT: there is no WhatsApp Business API yet (step 7),
-    so nothing is auto-sent on WhatsApp. At due time the arq worker
+    HONEST CONSTRAINT: free-form text has no approved Meta
+    template, so scheduled messages are not auto-sent on WhatsApp
+    (template notifications route via the org's own connected
+    number). At due time the arq worker
     flips status scheduled -> due, creates in-app notifications
     (creator + student/group recipients), and the teacher gets a
     ready wa.me link to tap and send manually. ``sent_at`` records
@@ -2793,8 +2882,9 @@ class GuardianConsent(Base, BaseMixin):
 
 
 # --- WhatsApp OTP (forgot password + account activation) -------------------
-# Platform-level tables like password_resets (no organization_id, no
-# RLS): a code belongs to a user account + phone, not to a tenant.
+# Platform-level tables like password_resets (no RLS): a code
+# belongs to a user account + phone; organization_id on the code
+# row only records WHICH org's WhatsApp number sends it.
 # The 6-digit code itself is NEVER stored — only an HMAC-SHA256 of
 # it keyed with a server secret (app/otp.py), so a database leak
 # does not reveal live codes and cannot brute-force them offline.
@@ -2832,6 +2922,13 @@ class WhatsappOtpCode(Base, CreatedOnlyMixin):
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False, index=True
+    )
+    # Per-org WhatsApp (owner decision): the organization whose OWN
+    # WhatsApp number sends this code, resolved from the user's
+    # memberships at mint time (app/otp.py). NULL only for codes
+    # minted before per-org routing / dev log-only with no org.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
     )
     # E.164 destination the code was issued for (normalized).
     phone_e164: Mapped[str] = mapped_column(Text, nullable=False)
@@ -2893,3 +2990,187 @@ class WhatsappOtpRequest(Base, CreatedOnlyMixin):
     ip_hash: Mapped[str] = mapped_column(Text, nullable=False)
     purpose: Mapped[str] = mapped_column(Text, nullable=False)
     kind: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+# --- Per-organization WhatsApp config (owner decision) ---------------------
+# WhatsApp sends from EACH TEACHER/org's OWN number, never from a
+# platform number. One row per organization (tenant table + RLS,
+# migration waorg0000001). The Meta access token is stored ONLY
+# Fernet-encrypted (app/whatsapp_config.py, same pattern as TOTP
+# secrets) and is never returned by any endpoint.
+
+
+class OrganizationWhatsAppConfig(Base, BaseMixin):
+    """One organization's WhatsApp Business connection.
+
+    - ``phone_number_id`` / ``waba_id``: Meta's ids for the org's own
+      WhatsApp phone number and WhatsApp Business Account (WABA).
+    - ``display_number``: the human number parents see as the sender
+      (E.164), shown to the owner/admin only.
+    - ``access_token_encrypted``: the org's Meta access token,
+      Fernet-encrypted at rest; NULL when disconnected. Never
+      serialized — endpoints expose only ``has_access_token``.
+    - ``status``: disconnected (no usable connection) / pending
+      (credentials stored, not yet verified with Meta) / connected
+      (test-status verified the number with Meta) / error (last
+      verification or exchange failed; ``last_error`` says why,
+      sanitized — never the token). Sending requires ``connected``.
+    - ``connection_method``: 'manual' (owner pasted ids + token) or
+      'embedded_signup' (Meta Embedded Signup code exchange).
+    - ``templates_status``: per-WABA template approval as last read
+      from Meta: {template_name: {"status": approved|pending|
+      rejected|not_found|..., "category": ..., "language": ...}}.
+      Empty = never checked; approval is NEVER assumed.
+    """
+
+    __tablename__ = "organization_whatsapp_configs"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_org_whatsapp_configs_id_org",
+        ),
+        UniqueConstraint(
+            "organization_id", name="uq_org_whatsapp_configs_org"
+        ),
+        CheckConstraint(
+            "status IN ('disconnected', 'pending', 'connected', "
+            "'error')",
+            name="ck_org_whatsapp_configs_status",
+        ),
+        CheckConstraint(
+            "connection_method IS NULL OR connection_method IN "
+            "('manual', 'embedded_signup')",
+            name="ck_org_whatsapp_configs_method",
+        ),
+        # A connected row must actually hold credentials — the DB
+        # refuses a fake "connected" with nothing behind it.
+        CheckConstraint(
+            "status <> 'connected' OR (phone_number_id IS NOT NULL "
+            "AND access_token_encrypted IS NOT NULL)",
+            name="ck_org_whatsapp_configs_connected_has_creds",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    phone_number_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    waba_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    display_number: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    access_token_encrypted: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="disconnected",
+        server_default="disconnected",
+    )
+    connection_method: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    # Meta token expiry when the exchange reported one (Embedded
+    # Signup tokens can expire); NULL = unknown / long-lived.
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    templates_status: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    templates_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    connected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    connected_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+
+
+class TrialApplication(Base, BaseMixin):
+    """One teacher's application for the free trial month (owner
+    decision Dec 13, 22:47 EET): the trial is by APPLICATION only —
+    the platform owner approves or rejects based on the applicant's
+    identity, so a student cannot self-create a teacher account.
+
+    Platform-level row (no tenant): submitted publicly, read only by
+    SUPER_ADMIN (queue) or by the applicant holding the one-time
+    status token (only its hash is stored). ``password_hash`` is the
+    Argon2id hash of the password the applicant chose; on approval
+    it becomes the new owner user's hash, so the teacher logs in
+    with the email + password they already picked. It is never
+    returned by any endpoint. ``organization_id`` / ``owner_user_id``
+    are set only when approved."""
+
+    __tablename__ = "trial_applications"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')",
+            name="ck_trial_applications_status",
+        ),
+        CheckConstraint(
+            "student_count >= 0 AND student_count <= 100000",
+            name="ck_trial_applications_student_count",
+        ),
+        Index(
+            "ix_trial_applications_status_created",
+            "status",
+            "created_at",
+        ),
+        Index("ix_trial_applications_phone", "phone"),
+        Index("ix_trial_applications_email", "email"),
+    )
+
+    full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    # E.164 normalized WhatsApp/mobile number (app.contacts).
+    phone: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(CITEXT, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    # Free-text grade labels the teacher teaches, e.g. ["prep1"] or
+    # ["الصف الأول الإعدادي"] — display data, never an entitlement.
+    grades: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    area: Mapped[str] = mapped_column(Text, nullable=False)
+    student_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # Proof/identity note: where they teach, center name, page link…
+    # whatever lets the owner judge who is applying.
+    identity_note: Mapped[str] = mapped_column(Text, nullable=False)
+    # Proposed organization (platform) name; owner may override at
+    # approval. NULL = derive from the applicant's name.
+    org_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="pending", server_default="pending"
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True
+    )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    # SHA-256 hash of the applicant's status-check token (shown once
+    # at submission); the raw token is never stored.
+    status_token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    # SHA-256 hash of the submitter IP, for anti-spam counting only.
+    submitter_ip_hash: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
