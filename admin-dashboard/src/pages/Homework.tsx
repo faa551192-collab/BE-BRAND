@@ -47,6 +47,7 @@ import {
   PageHeader,
   Pagination,
   Select,
+  Skeleton,
   SkeletonRows,
   Spinner,
   Textarea,
@@ -372,6 +373,22 @@ export default function HomeworkPage() {
         }
       />
 
+      {homeworkQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {homework && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.homework}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{homework.total}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groups}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.length}</bdi></p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card className="mb-4 p-4">
         <Field label={t.filterByGroup}>
           <Select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value); setMonthFilter(''); setPage(1) }} className="w-full sm:w-64">
@@ -402,7 +419,7 @@ export default function HomeworkPage() {
         </div>
       )}
       {success && (
-        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-text">
           {success}
         </div>
       )}
