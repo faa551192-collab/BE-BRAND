@@ -1,0 +1,15 @@
+# QA Dec 13: Dockerfile does `COPY . ./` — without this file a local
+# build copies backend/.env (real secrets), the 224MB venv, uploaded
+# storage and test caches into the image layers.
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+storage/
+backups/
+*.dump
+tests/
