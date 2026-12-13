@@ -1313,7 +1313,7 @@ export default function Platform() {
             </Button>
           </div>
           {pendingControl && (
-            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <div className="mt-3 rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-warning">
               <p className="mb-2">
                 {fmt(
                   pendingControl === 'warn' ? t.confirmWarnOrg : t.confirmSuspendOrg,
@@ -1354,7 +1354,7 @@ export default function Platform() {
                 <Input {...announcementForm.register('body')} />
               </Field>
               {confirmAnnouncement ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <div className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-warning">
                   <p className="mb-2">
                     {t.confirmPublishAnnouncement}
                   </p>
