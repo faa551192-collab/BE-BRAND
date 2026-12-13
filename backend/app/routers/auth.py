@@ -455,16 +455,18 @@ async def password_reset_confirm(
 
 # --- WhatsApp OTP: forgot password + account activation -------------------
 # Request endpoints ALWAYS return the same uniform body (account
-# exists / unknown number / rate-limited / WhatsApp keys still
-# pending are indistinguishable) and dispatch happens in a
+# exists / unknown number / rate-limited / the user's org has not
+# connected its own WhatsApp are indistinguishable) and dispatch happens in a
 # background task after the response, so provider latency cannot
 # enumerate accounts. See app/otp.py for the full security rules.
 
 @router.get("/whatsapp-otp/status")
 async def whatsapp_otp_status():
-    """Honest WhatsApp state for the UI (no keys, no approval
-    claims): available only with real Meta credentials; otherwise
-    the manual wa.me fallback is what staff have."""
+    """Honest platform-level WhatsApp state for the UI: there is
+    no platform sender — each organization sends from its own
+    connected number (owner/admin state at
+    GET /organizations/{id}/whatsapp), otherwise the manual wa.me
+    fallback is what staff have. No keys, no approval claims."""
     from app.messaging import whatsapp_delivery_status
 
     return whatsapp_delivery_status()
