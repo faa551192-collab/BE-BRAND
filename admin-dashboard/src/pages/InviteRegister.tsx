@@ -328,7 +328,7 @@ export default function InviteRegister() {
           {submitError && (
             <p
               role="alert"
-              className="rounded-[1.5rem] border border-danger/40 bg-danger-soft px-4 py-3 text-sm font-medium leading-6 text-danger"
+              className="rounded-[1.5rem] border border-danger/40 bg-danger-soft px-4 py-3 text-sm font-medium leading-6 text-danger-soft-text"
             >
               {submitError}
             </p>
