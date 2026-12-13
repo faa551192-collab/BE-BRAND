@@ -25,6 +25,7 @@ from app.auth import get_current_user
 from app.db import get_session
 from app.errors import ApiError
 from app.jobs import reap_stuck_jobs
+from app.finance_privacy import redact_money
 from app.models import BackgroundJob, User
 from app.tenancy import load_org_row, require_org_member, require_org_role
 
@@ -58,7 +59,8 @@ async def list_jobs(
         default=None,
         description="Filter by status: queued, running, succeeded, failed.",
     ),
-    limit: int = Query(default=100, ge=1, le=500),
+    page: int = Query(default=1, ge=1, le=10000),
+    limit: int = Query(default=20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -74,6 +76,7 @@ async def list_jobs(
         select(BackgroundJob)
         .where(BackgroundJob.organization_id == organization_id)
         .order_by(BackgroundJob.updated_at.desc())
+        .offset((page - 1) * limit)
         .limit(limit)
     )
     if membership.role not in ("ORGANIZATION_OWNER", "ADMIN"):
@@ -85,7 +88,9 @@ async def list_jobs(
             )
         stmt = stmt.where(BackgroundJob.status == status)
     rows = (await session.execute(stmt)).scalars().all()
-    return [JobOut(**_job_fields(row)) for row in rows]
+    return [
+        JobOut(**_job_fields(row, role=membership.role)) for row in rows
+    ]
 
 
 @router.post("/reap", response_model=ReapOut)
@@ -111,14 +116,24 @@ async def reap_jobs(
     return ReapOut(recovered=recovered)
 
 
-def _job_fields(job: BackgroundJob) -> dict:
+def _job_fields(job: BackgroundJob, *, role: str) -> dict:
+    # Dec 12 payment privacy: a job result can carry an owner-
+    # generated group report with finance totals. Supervision
+    # (ADMIN/TEACHER/ASSISTANT) reads status/counts only, and the
+    # raw worker error (paths, provider/Redis details) is never
+    # returned to non-owners.
+    is_owner = role == "ORGANIZATION_OWNER"
     return {
         "id": job.id,
         "job_name": job.job_name,
         "status": job.status,
         "organization_id": job.organization_id,
-        "result": job.result,
-        "error": job.error,
+        "result": job.result if is_owner else redact_money(job.result),
+        "error": (
+            job.error
+            if is_owner or not job.error
+            else "The job failed. Ask the organization owner for details."
+        ),
         "attempts": job.attempts,
         "lease_expires_at": job.lease_expires_at,
         "last_heartbeat_at": job.last_heartbeat_at,
@@ -147,4 +162,4 @@ async def get_job(
         raise ApiError(
             403, "forbidden", "You do not have permission for this resource."
         )
-    return JobOut(**_job_fields(job))
+    return JobOut(**_job_fields(job, role=membership.role))
