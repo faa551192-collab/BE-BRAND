@@ -34,7 +34,7 @@ export default function OrgLanding() {
 
   if (isPending) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#faf9f7]">
+      <div className="flex min-h-screen items-center justify-center bg-background">
         <Spinner />
       </div>
     )
@@ -43,7 +43,7 @@ export default function OrgLanding() {
   if (isError) {
     // Never leak the raw (English) fetch error to a parent/student.
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#faf9f7] px-4">
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
         <ErrorBox message={t.unknownError} onRetry={() => void refetch()} />
       </div>
     )
@@ -51,7 +51,7 @@ export default function OrgLanding() {
 
   if (!data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf9f7] px-4 text-center">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center">
         <h1 className="text-xl font-bold text-text">{t.orgLandingNotFound}</h1>
         <Link to="/login" className="mt-4 inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
           {t.loginTitle}
@@ -82,7 +82,7 @@ export default function OrgLanding() {
       key={label}
       href={href}
       {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-      className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm font-medium text-text shadow-sm transition hover:border-accent"
+      className="bb-chip flex min-h-12 items-center gap-3 rounded-full border border-border bg-surface px-5 py-3 text-sm font-medium text-text shadow-sm transition hover:border-accent"
     >
       <span style={{ color: colors.primary }}>{icon}</span>
       {label}
@@ -90,16 +90,19 @@ export default function OrgLanding() {
   )
 
   return (
-    <div className="min-h-screen bg-[#faf9f7] px-4 py-10">
+    <div className="min-h-screen bg-background px-4 py-10">
       <div className="mx-auto w-full max-w-xl">
-        {/* Header: logo + name in the org's own colors. */}
-        <div className="text-center">
+        {/* Header: peach hero, logo on a light disc, name in the
+            org's own color (white label). */}
+        <div className="bb-hero p-8 text-center">
           {src ? (
-            <img
-              src={src}
-              alt={org.name}
-              className="mx-auto h-24 w-24 rounded-full object-cover shadow"
-            />
+            <span className="bb-logo-disc mx-auto h-28 w-28 p-1">
+              <img
+                src={src}
+                alt={org.name}
+                className="h-full w-full rounded-full object-cover"
+              />
+            </span>
           ) : (
             <span
               className="mx-auto flex h-24 w-24 items-center justify-center rounded-full text-4xl font-black text-white shadow"
@@ -116,7 +119,7 @@ export default function OrgLanding() {
             {org.name}
           </h1>
           {org.welcome_line && (
-            <p className="mt-2 text-base text-zinc-600">{org.welcome_line}</p>
+            <p className="mt-2 text-base text-muted">{org.welcome_line}</p>
           )}
           <div
             className="mx-auto mt-4 h-1 w-24 rounded"
@@ -146,7 +149,7 @@ export default function OrgLanding() {
             (links.location.startsWith('http')
               ? linkButton(links.location, t.orgLinkLocation, <MapPin className="h-5 w-5" />)
               : (
-                <div className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
+                <div className="flex min-h-12 items-center gap-3 rounded-[1.5rem] border border-border bg-surface px-5 py-3 text-sm text-text shadow-sm">
                   <span style={{ color: colors.primary }}>
                     <MapPin className="h-5 w-5" />
                   </span>
@@ -154,7 +157,7 @@ export default function OrgLanding() {
                 </div>
               ))}
           {org.address && !links.location && (
-            <div className="flex min-h-12 items-center gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text shadow-sm">
+            <div className="flex min-h-12 items-center gap-3 rounded-[1.5rem] border border-border bg-surface px-5 py-3 text-sm text-text shadow-sm">
               <span style={{ color: colors.primary }}>
                 <MapPin className="h-5 w-5" />
               </span>
@@ -173,7 +176,7 @@ export default function OrgLanding() {
               {data.groups.map((g) => (
                 <li
                   key={g.id}
-                  className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border px-3 py-2 text-sm"
+                  className="flex min-h-12 items-center justify-between gap-3 rounded-[1.5rem] border border-border bg-background/60 px-4 py-3 text-sm"
                 >
                   <span className="font-medium text-text">
                     {g.name}
@@ -201,7 +204,7 @@ export default function OrgLanding() {
               href={bookUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-extrabold text-white shadow-lg"
+              className="bb-capsule bb-glow flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-base font-extrabold text-white shadow-lg"
               style={{ backgroundColor: colors.primary }}
             >
               <MessageCircle className="h-5 w-5" /> {t.orgLandingBook}
@@ -215,7 +218,7 @@ export default function OrgLanding() {
               <LogIn className="h-4 w-4" /> {t.loginTitle}
             </Link>
           </div>
-          <p className="flex items-center justify-center gap-1 text-xs text-zinc-400">
+          <p className="flex items-center justify-center gap-1 text-xs text-faint">
             <Globe className="h-3.5 w-3.5" /> {t.orgPoweredBy}
           </p>
         </div>
