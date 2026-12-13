@@ -1164,7 +1164,7 @@ async def list_students(
     ).scalar_one()
     rows = (
         await session.execute(
-            stmt.order_by(Student.created_at.desc())
+            stmt.order_by(Student.created_at.desc(), Student.id.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -2117,7 +2117,7 @@ async def list_groups(
     ).scalar_one()
     rows = (
         await session.execute(
-            stmt.order_by(Group.created_at.desc())
+            stmt.order_by(Group.created_at.desc(), Group.id.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -2589,8 +2589,32 @@ async def bulk_add_enrollments(
     enrolled_now = counts.get(group.id, 0)
     added: list[str] = []
     skipped: list[dict] = []
+    # Dec 13 scale fix: 2 queries for the whole batch (was 2 PER
+    # student — enrolling 3,000 students was ~6,000 queries).
+    student_rows = (
+        await session.execute(
+            select(
+                Student.id,
+                Student.organization_id,
+                Student.deleted_at,
+                Student.archived_at,
+            ).where(Student.id.in_(student_ids))
+        )
+    ).all()
+    students_by_id = {row.id: row for row in student_rows}
+    already_enrolled = set(
+        (
+            await session.execute(
+                select(GroupEnrollment.student_id).where(
+                    GroupEnrollment.group_id == group.id,
+                    GroupEnrollment.student_id.in_(student_ids),
+                    GroupEnrollment.ended_at.is_(None),
+                )
+            )
+        ).scalars()
+    )
     for student_id in student_ids:
-        student = await session.get(Student, student_id)
+        student = students_by_id.get(student_id)
         if student is None or student.organization_id != organization_id:
             skipped.append(
                 {"student_id": str(student_id), "reason": "not_found"}
@@ -2606,16 +2630,7 @@ async def bulk_add_enrollments(
                 {"student_id": str(student_id), "reason": "archived"}
             )
             continue
-        existing = (
-            await session.execute(
-                select(GroupEnrollment).where(
-                    GroupEnrollment.group_id == group.id,
-                    GroupEnrollment.student_id == student_id,
-                    GroupEnrollment.ended_at.is_(None),
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
+        if student_id in already_enrolled:
             skipped.append(
                 {
                     "student_id": str(student_id),
@@ -3204,25 +3219,23 @@ async def export_students_csv(
     if role == "TEACHER":
         allowed = await _teacher_student_ids(session, organization_id, user.id)
         if not allowed:
-            rows: list[Student] = []
-        else:
-            stmt = stmt.where(Student.id.in_(allowed))
-            rows = (
-                await session.execute(stmt.order_by(Student.created_at.desc()))
-            ).scalars().all()
+            return "full_name,phone,parent_phone,grade_level,notes\r\n"
+        stmt = stmt.where(Student.id.in_(allowed))
     elif role == "PARENT":
         allowed = await _parent_student_ids(session, organization_id, user.id)
         if not allowed:
-            rows = []
-        else:
-            stmt = stmt.where(Student.id.in_(allowed))
-            rows = (
-                await session.execute(stmt.order_by(Student.created_at.desc()))
-            ).scalars().all()
-    else:
-        rows = (
-            await session.execute(stmt.order_by(Student.created_at.desc()))
-        ).scalars().all()
+            return "full_name,phone,parent_phone,grade_level,notes\r\n"
+        stmt = stmt.where(Student.id.in_(allowed))
+    # Dec 13 scale fix: column-only + streamed (yield_per) instead of
+    # loading every Student ORM row into the identity map.
+    stmt = stmt.with_only_columns(
+        Student.full_name, Student.phone, Student.parent_phone,
+        Student.grade_level, Student.notes,
+    ).order_by(Student.created_at.desc(), Student.id.desc())
+    rows = []
+    result = await session.stream(stmt.execution_options(yield_per=500))
+    async for row in result:
+        rows.append(row)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["full_name", "phone", "parent_phone", "grade_level", "notes"])
@@ -3569,24 +3582,39 @@ async def record_attendance(
         absent_names = await _student_names(
             session, organization_id, set(newly_absent)
         )
-        for sid in newly_absent:
-            await _notify_student_and_parents(
-                session,
-                organization_id=organization_id,
-                student_id=sid,
-                type="absence",
-                title=f"غياب — {session_date.isoformat()}",
-                body=(
+        # Batch recipients (2 queries total, not 2 per absent student).
+        await _notify_students_and_parents_batch(
+            session,
+            organization_id=organization_id,
+            type="absence",
+            entity_type="group",
+            items=[
+                (
+                    sid,
+                    f"غياب — {session_date.isoformat()}",
                     f"تم تسجيل غياب {absent_names.get(sid, 'الطالب')} "
                     f"في مجموعة {group.name} بتاريخ "
-                    f"{session_date.isoformat()}."
-                ),
-                entity_type="group",
-                entity_id=group.id,
-            )
+                    f"{session_date.isoformat()}.",
+                    group.id,
+                )
+                for sid in newly_absent
+            ],
+        )
+    out_ids = [row.id for row in out_records]
     await session.commit()
-    for row in out_records:
-        await session.refresh(row)
+    # Reload in ONE query (was session.refresh per row: 50 queries
+    # per group, 3,000 on a full-centre day). Re-marked rows have
+    # expired updated_at, so the reload is not optional.
+    fresh = (
+        await session.execute(
+            select(AttendanceRecord).where(
+                AttendanceRecord.id.in_(out_ids),
+                AttendanceRecord.organization_id == organization_id,
+            )
+        )
+    ).scalars().all()
+    by_id = {row.id: row for row in fresh}
+    out_records = [by_id[row_id] for row_id in out_ids]
     student_names, group_names = await _attendance_names(
         session, organization_id, out_records
     )
@@ -8318,6 +8346,49 @@ async def create_fee(
     )
 
 
+async def bulk_create_fees(session, *, user, organization_id, group_id=None, due_date=None, description=None) -> dict:
+    """Monthly fee generation for a whole org/group in ONE call
+    (simulation-200 finding: 200 one-by-one fee creations is not a
+    real teacher workflow). Idempotent per (student, description,
+    due_date): re-running the same month skips existing fees."""
+    role = await _finance_scope(session, user=user, organization_id=organization_id)
+    if role != "ORGANIZATION_OWNER":
+        raise ApiError(403, "forbidden", "Only the organization owner can generate fees.")
+    await require_writes_allowed(session, organization_id)
+    description = description.strip() if description else None
+    if not description:
+        raise ApiError(422, "validation_error", "description is required for bulk fees.")
+    stmt = select(Student).where(Student.organization_id == organization_id, Student.deleted_at.is_(None), Student.archived_at.is_(None))
+    if group_id is not None:
+        stmt = stmt.join(GroupEnrollment, GroupEnrollment.student_id == Student.id).where(GroupEnrollment.group_id == group_id, GroupEnrollment.organization_id == organization_id)
+    # Column-only select: 3,000 full ORM rows are not needed here.
+    students = (await session.execute(stmt.with_only_columns(Student.id, Student.full_name, Student.grade_level))).unique().all()
+    existing = set((await session.execute(select(Fee.student_id).where(Fee.organization_id == organization_id, Fee.description == description, Fee.due_date == due_date))).scalars())
+    # Dec 13 scale fix: resolve each grade's price ONCE (was one
+    # org+plan lookup per student), insert all fees with ONE flush
+    # (was a flush per fee), notify in ONE batch (was 2 recipient
+    # queries per student). 3,000 students: ~9,000 queries -> ~10.
+    prices: dict[str, int] = {}
+    for grade in {row.grade_level for row in students}:
+        prices[grade], _src = await org_grade_price_piasters(session, organization_id, grade)
+    created = skipped = 0
+    notify_items = []
+    for student in students:
+        if student.id in existing:
+            skipped += 1
+            continue
+        amount = prices[student.grade_level]
+        fee = Fee(organization_id=organization_id, student_id=student.id, amount=amount, currency="EGP", due_date=due_date, description=description)
+        session.add(fee)
+        notify_items.append((student.id, f"رسوم جديدة — {_format_egp(amount)}", f"تم تسجيل رسوم {_format_egp(amount)} على {student.full_name}", fee.id))
+        created += 1
+    await session.flush()
+    await _notify_students_and_parents_batch(session, organization_id=organization_id, type="fee_due", entity_type="fee", items=notify_items)
+    await log_audit(session, action="fees.bulk_created", actor_user_id=user.id, organization_id=organization_id, target_type="fee", target_id=None, details={"created": created, "skipped": skipped, "description": description})
+    await session.commit()
+    return {"created": created, "skipped": skipped, "total_students": len(students)}
+
+
 async def list_fees(
     session: AsyncSession,
     *,
@@ -8381,7 +8452,7 @@ async def list_fees(
     ).scalar_one()
     rows = (
         await session.execute(
-            base.order_by(Fee.created_at.desc())
+            base.order_by(Fee.created_at.desc(), Fee.id.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -9331,7 +9402,9 @@ async def list_payments(
     rows = (
         await session.execute(
             base.order_by(
-                Payment.received_at.desc(), Payment.created_at.desc()
+                Payment.received_at.desc(),
+                Payment.created_at.desc(),
+                Payment.id.desc(),
             )
             .offset((page - 1) * per_page)
             .limit(per_page)
@@ -9376,25 +9449,25 @@ async def arrears(
         base = base.where(Fee.student_id.in_(allowed))
     balance_col = Fee.amount - paid_col - waived_col
     base = base.where(balance_col > 0)
-    total = (
-        await session.execute(
-            select(func.count()).select_from(base.subquery())
-        )
-    ).scalar_one()
+    # One aggregate pass for count + outstanding (was two full
+    # scans of the fees/payments join).
     sub = base.subquery()
-    total_outstanding = (
+    total, total_outstanding = (
         await session.execute(
             select(
+                func.count(),
                 func.coalesce(
                     func.sum(sub.c.amount - sub.c.paid - sub.c.waived), 0
-                )
-            )
+                ),
+            ).select_from(sub)
         )
-    ).scalar_one()
+    ).one()
     rows = (
         await session.execute(
             base.order_by(
-                Fee.due_date.asc().nulls_last(), Fee.created_at.desc()
+                Fee.due_date.asc().nulls_last(),
+                Fee.created_at.desc(),
+                Fee.id.desc(),
             )
             .offset((page - 1) * per_page)
             .limit(per_page)
@@ -9795,58 +9868,85 @@ async def monthly_summary(
             )
         )
     ).scalars().all()
-    base, _paid_col, _waived_col = _fees_paid_query(organization_id)
-    fee_rows = (await session.execute(base)).all()
+    base, paid_col, waived_col = _fees_paid_query(organization_id)
+    # Column-only: monthly summary needs student_id/amount per fee.
+    from types import SimpleNamespace
+
+    fee_rows = (
+        await session.execute(
+            base.with_only_columns(
+                Fee.student_id,
+                Fee.amount,
+                paid_col.label("paid"),
+                waived_col.label("waived"),
+            )
+        )
+    ).all()
     balances = [
-        (row[0], int(row[1]), int(row[2])) for row in fee_rows
+        (
+            SimpleNamespace(student_id=row.student_id, amount=row.amount),
+            int(row.paid),
+            int(row.waived),
+        )
+        for row in fee_rows
     ]
+    # Dec 13 scale fix: aggregate per student ONCE and load the
+    # group->students map in ONE query. Was: 2 queries per group
+    # (enrolled + collected-this-month) plus a full fees scan per
+    # group in Python — 60 groups x 3,000 fees.
+    per_student: dict[uuid.UUID, list[int]] = {}
+    for fee, paid, waived in balances:
+        agg = per_student.setdefault(fee.student_id, [0, 0, 0])
+        agg[0] += fee.amount
+        agg[1] += paid
+        agg[2] += max(fee.amount - paid - waived, 0)
+    collected_rows = (
+        await session.execute(
+            select(Payment.student_id, func.coalesce(func.sum(Payment.amount), 0))
+            .where(
+                Payment.organization_id == organization_id,
+                Payment.method != "waiver",
+                Payment.received_at >= start,
+                Payment.received_at < end,
+            )
+            .group_by(Payment.student_id)
+        )
+    ).all()
+    collected_by_student = {row[0]: int(row[1]) for row in collected_rows}
+    enrollment_rows = (
+        await session.execute(
+            select(GroupEnrollment.group_id, GroupEnrollment.student_id)
+            .join(Student, Student.id == GroupEnrollment.student_id)
+            .where(
+                GroupEnrollment.organization_id == organization_id,
+                GroupEnrollment.ended_at.is_(None),
+                Student.deleted_at.is_(None),
+                Student.archived_at.is_(None),
+            )
+        )
+    ).all()
+    enrolled_by_group: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for gid, sid in enrollment_rows:
+        enrolled_by_group.setdefault(gid, set()).add(sid)
     per_group: list[dict] = []
     for group in groups:
-        enrolled = await _enrolled_student_ids(
-            session, organization_id, group.id
-        )
-        if not enrolled:
-            per_group.append(
-                {
-                    "group_id": group.id,
-                    "group_name": group.name,
-                    "collected_this_month_piasters": 0,
-                    "expected_piasters": 0,
-                    "collected_piasters": 0,
-                    "remaining_piasters": 0,
-                }
-            )
-            continue
-        g_expected = sum(
-            f.amount for f, _, _ in balances if f.student_id in enrolled
-        )
-        g_collected = sum(
-            p for f, p, _ in balances if f.student_id in enrolled
-        )
-        g_remaining = sum(
-            max(f.amount - p - w, 0)
-            for f, p, w in balances
-            if f.student_id in enrolled
-        )
-        collected_month = (
-            await session.execute(
-                select(func.coalesce(func.sum(Payment.amount), 0)).where(
-                    Payment.organization_id == organization_id,
-                    Payment.method != "waiver",
-                    Payment.student_id.in_(enrolled),
-                    Payment.received_at >= start,
-                    Payment.received_at < end,
-                )
-            )
-        ).scalar_one()
+        enrolled = enrolled_by_group.get(group.id, set())
         per_group.append(
             {
                 "group_id": group.id,
                 "group_name": group.name,
-                "collected_this_month_piasters": int(collected_month),
-                "expected_piasters": g_expected,
-                "collected_piasters": g_collected,
-                "remaining_piasters": g_remaining,
+                "collected_this_month_piasters": sum(
+                    collected_by_student.get(sid, 0) for sid in enrolled
+                ),
+                "expected_piasters": sum(
+                    per_student.get(sid, [0, 0, 0])[0] for sid in enrolled
+                ),
+                "collected_piasters": sum(
+                    per_student.get(sid, [0, 0, 0])[1] for sid in enrolled
+                ),
+                "remaining_piasters": sum(
+                    per_student.get(sid, [0, 0, 0])[2] for sid in enrolled
+                ),
             }
         )
     total_expected = sum(g["expected_piasters"] for g in per_group)
@@ -11072,6 +11172,82 @@ async def _student_user_id(
             )
         )
     ).scalar_one_or_none()
+
+
+
+async def _notify_students_and_parents_batch(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    type: str,
+    entity_type: str | None,
+    items: list[tuple[uuid.UUID, str, str, uuid.UUID | None]],
+) -> None:
+    """Batch version of _notify_student_and_parents for bulk paths
+    (3,000-student simulation Dec 13): items are
+    (student_id, title, body, entity_id). Recipients for ALL students
+    resolve in 2 queries total (student_links + guardian_links)
+    instead of 2 queries PER student — bulk fee generation for a
+    3,000-student centre was 6,000 recipient queries + 3,000 flushes.
+    Same semantics: one Notification row per (student, recipient),
+    deduplicated; push mirrored best-effort per student with
+    recipients. Called inside the domain transaction."""
+    if type not in _NOTIFICATION_TYPES:
+        raise ValueError(f"unknown notification type: {type}")
+    if not items:
+        return
+    student_ids = [item[0] for item in items]
+    recipients: dict[uuid.UUID, set[uuid.UUID]] = {
+        sid: set() for sid in student_ids
+    }
+    link_rows = (
+        await session.execute(
+            select(StudentLink.student_id, StudentLink.user_id).where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.student_id.in_(student_ids),
+            )
+        )
+    ).all()
+    for sid, uid in link_rows:
+        recipients[sid].add(uid)
+    parent_rows = (
+        await session.execute(
+            select(GuardianLink.student_id, GuardianLink.parent_user_id).where(
+                GuardianLink.organization_id == organization_id,
+                GuardianLink.student_id.in_(student_ids),
+            )
+        )
+    ).all()
+    for sid, uid in parent_rows:
+        recipients[sid].add(uid)
+    for sid, title, body, entity_id in items:
+        for uid in recipients[sid]:
+            session.add(
+                Notification(
+                    organization_id=organization_id,
+                    user_id=uid,
+                    type=type,
+                    title=title,
+                    body=body,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    student_id=sid,
+                )
+            )
+    try:
+        from app.smart import send_push_to_users
+
+        for sid, title, body, _entity_id in items:
+            if recipients[sid]:
+                await send_push_to_users(
+                    session,
+                    organization_id=organization_id,
+                    user_ids=recipients[sid],
+                    title=title,
+                    body=body,
+                )
+    except Exception:  # noqa: BLE001 - push never breaks domain writes
+        pass
 
 
 async def _notify_student_and_parents(
