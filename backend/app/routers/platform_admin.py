@@ -247,20 +247,24 @@ async def money_overview(
 
 @router.get("/org-health", response_model=list[OrgHealthRow])
 async def org_health(
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
-    return await service.org_health(session)
+    return await service.org_health(session, page=page, per_page=per_page)
 
 
 @router.get("/churn", response_model=list[ChurnRow])
 async def churn_prediction(
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
-    return await service.churn_prediction(session)
+    return await service.churn_prediction(session, page=page, per_page=per_page)
 
 
 @router.get("/onboarding", response_model=FunnelOut)
@@ -274,7 +278,7 @@ async def onboarding_funnel(
 
 @router.get("/star-teachers", response_model=list[StarTeacherRow])
 async def star_teachers(
-    limit: int = Query(10, ge=1, le=50),
+    limit: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
@@ -288,8 +292,8 @@ async def star_teachers(
 async def list_support_tickets(
     status: str | None = Query(None),
     organization_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
@@ -341,11 +345,13 @@ async def update_support_ticket(
 
 @router.get("/support/grants", response_model=list[SupportGrantOut])
 async def list_support_grants(
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
-    return await service.active_support_grants(session)
+    return await service.active_support_grants(session, page=page, per_page=per_page)
 
 
 # --- 4. quality / control -----------------------------------------------------
@@ -394,12 +400,15 @@ async def suspend_organization(
 @router.get("/announcements", response_model=list[AnnouncementOut])
 async def list_announcements(
     include_inactive: bool = Query(True),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
 ):
     return await service.list_announcements(
-        session, include_inactive=include_inactive
+        session, include_inactive=include_inactive,
+        page=page, per_page=per_page,
     )
 
 
@@ -477,11 +486,13 @@ async def set_org_pricing(
 
 @org_router.get("/active", response_model=list[AnnouncementOut])
 async def active_announcements(
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     return await service.list_announcements(
-        session, include_inactive=False
+        session, include_inactive=False, page=page, per_page=per_page
     )
 
 
@@ -501,8 +512,8 @@ async def platform_audit_logs(
     organization_id: uuid.UUID | None = Query(None),
     action: str | None = Query(None),
     actor_user_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
