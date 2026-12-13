@@ -42,6 +42,15 @@ class RedeemRequest(BaseModel):
     full_name: str
     phone: str | None = None
     parent_phone: str | None = None
+    # Launch blocker: guardian consent is REQUIRED to redeem
+    # (validated in the service after the token check, so a bad
+    # token stays a generic 404 instead of a validation leak).
+    guardian_name: str | None = None
+    guardian_phone: str | None = None
+    relationship: str | None = None
+    consent_version: str | None = None
+    consent_accepted: bool = False
+    whatsapp_opt_in: bool = False
 
 
 class DuplicateGroupRequest(BaseModel):
@@ -286,4 +295,10 @@ async def redeem_invite(
         full_name=payload.full_name,
         phone=payload.phone,
         parent_phone=payload.parent_phone,
+        guardian_name=payload.guardian_name,
+        guardian_phone=payload.guardian_phone,
+        relationship=payload.relationship,
+        consent_version=payload.consent_version,
+        consent_accepted=payload.consent_accepted,
+        whatsapp_opt_in=payload.whatsapp_opt_in,
     )
