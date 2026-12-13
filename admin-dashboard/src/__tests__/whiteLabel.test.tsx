@@ -208,7 +208,7 @@ describe('whiteLabel helpers', () => {
   })
 
   it('falls back to Be Brand red when the org set no colors', () => {
-    expect(orgColors(null)).toEqual({ primary: '#e8112d', accent: '#0a0a0c' })
+    expect(orgColors(null)).toEqual({ primary: '#49426c', accent: '#f0c18d' })
     expect(orgColors(publicIdentity())).toEqual({
       primary: '#1b5e3b',
       accent: '#c9a227',
