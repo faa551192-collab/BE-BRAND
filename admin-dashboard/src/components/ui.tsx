@@ -618,16 +618,19 @@ export function Pagination({
 }) {
   const { t } = useLang()
   const pages = Math.max(1, Math.ceil(total / perPage))
+  // After a delete/filter the current page can pass the last page:
+  // never display "page 10 of 9" or strand the user past the end.
+  const safePage = Math.min(page, pages)
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-muted sm:px-5">
       <span>
-        {t.page} {page} {t.of} {pages} · {t.total}: {total}
+        {t.page} {safePage} {t.of} {pages} · {t.total}: {total}
       </span>
       <div className="flex gap-2">
-        <Button variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+        <Button variant="secondary" disabled={safePage <= 1} onClick={() => onPage(safePage - 1)}>
           {t.previous}
         </Button>
-        <Button variant="secondary" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+        <Button variant="secondary" disabled={safePage >= pages} onClick={() => onPage(safePage + 1)}>
           {t.next}
         </Button>
       </div>
