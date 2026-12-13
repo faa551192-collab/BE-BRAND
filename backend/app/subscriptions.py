@@ -48,10 +48,14 @@ Design decisions (see DECISION_LOG D-010, D-011):
     effective status is 'trial'; the seeded Starter caps only
     apply once the org is on a paid/active plan).
   - active: full writes, within the plan's limits.
-  - past_due: growth is frozen (no new students, groups, teachers,
-    lessons, members) but the org can still operate and pay, so it can
-    get current again.
-  - suspended / cancelled: no writes at all (403); reads still work.
+  - past_due (trial/paid period ended, inside BILLING_GRACE_DAYS):
+    growth is frozen (no new students, groups, teachers, lessons,
+    members) but the org can still operate and pay, so it can get
+    current again.
+  - suspended (grace also passed) / cancelled (immediate, or
+    cancel_at_period_end once the period ends): no writes at all
+    (403); reads still work. Renewal = pay a subscription invoice
+    (app/billing.py, Paymob or manual) — periods stack.
   - Plan limits are checked on creation (students, groups, teachers,
     video lessons). NULL limit = unlimited.
 - Billing provider: 'manual' by default. Stripe customer/subscription
@@ -66,6 +70,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
+from app.config import settings
 from app.errors import ApiError
 from app.models import (
     Group,
@@ -96,19 +101,61 @@ _WRITE_BLOCKED_STATUSES = {"suspended", "cancelled"}
 _LIMIT_DIMENSIONS = ("students", "groups", "teachers", "video_lessons", "storage_mb")
 
 
+def period_anchor(subscription: Subscription) -> datetime | None:
+    """The instant the current entitlement runs out: trial end in
+    trial, paid period end otherwise (trial end as fallback for a
+    past_due row that never had a paid period)."""
+    if subscription.status == "trial":
+        return subscription.trial_ends_at
+    return (
+        subscription.current_period_end or subscription.trial_ends_at
+    )
+
+
+def grace_ends_at(subscription: Subscription) -> datetime | None:
+    """End of the past_due grace window (anchor + BILLING_GRACE_DAYS),
+    or None when there is no anchor to count from."""
+    anchor = period_anchor(subscription)
+    if anchor is None:
+        return None
+    return anchor + timedelta(days=settings.billing_grace_days)
+
+
 def effective_status(subscription: Subscription, now: datetime | None = None) -> str:
-    """The status that actually applies right now. A trial whose
-    trial_ends_at has passed is effectively past_due — computed live,
-    so no background job is needed to expire trials."""
+    """The status that actually applies right now, computed live (no
+    background job needed; the sweep only syncs the stored copy).
+
+    Lifecycle (Dec 13 money audit):
+    - trial (unlimited, Dec 13) -> past_due when the trial ends ->
+      suspended once the grace window (BILLING_GRACE_DAYS, default
+      7) also passes. Before this fix an expired trial was past_due
+      FOREVER and an expired paid period stayed 'active' forever.
+    - active -> past_due at current_period_end -> suspended after
+      grace. Renewal (invoice payment) stacks a new period.
+    - cancel_at_period_end -> full access until the anchor, then
+      cancelled (cancel wins over grace).
+    - stored past_due follows the same anchor+grace -> suspended.
+    - suspended / cancelled are terminal here; only a renewal
+      payment or a SUPER_ADMIN change revives them.
+    - No anchor (legacy row with no dates) = stored status stands;
+      we never invent an expiry we cannot prove.
+    """
     if now is None:
         now = datetime.now(timezone.utc)
-    if (
-        subscription.status == "trial"
-        and subscription.trial_ends_at is not None
-        and now > subscription.trial_ends_at
-    ):
+    status = subscription.status
+    if status in ("suspended", "cancelled"):
+        return status
+    anchor = period_anchor(subscription)
+    if getattr(subscription, "cancel_at_period_end", False):
+        if anchor is None or now > anchor:
+            return "cancelled"
+        return status
+    if anchor is None or now <= anchor:
+        return status
+    # Anchor passed: grace window, then suspension.
+    if now <= anchor + timedelta(days=settings.billing_grace_days):
         return "past_due"
-    return subscription.status
+    return "suspended"
 
 
 def _org_status_for(subscription_status: str) -> str:
@@ -822,6 +869,14 @@ def subscription_out(
         "current_period_start": subscription.current_period_start,
         "current_period_end": subscription.current_period_end,
         "cancelled_at": subscription.cancelled_at,
+        "cancel_at_period_end": bool(
+            getattr(subscription, "cancel_at_period_end", False)
+        ),
+        "grace_ends_at": (
+            grace_ends_at(subscription)
+            if eff == "past_due"
+            else None
+        ),
         "trial_days_left": trial_days_left,
         "usage": usage,
         "created_at": subscription.created_at,
@@ -918,18 +973,23 @@ async def change_subscription(
         now = datetime.now(timezone.utc)
         if status == "cancelled":
             sub.cancelled_at = now
+            sub.cancel_at_period_end = False
         elif old_status == "cancelled":
             sub.cancelled_at = None
         if status == "active":
             sub.current_period_start = now
-            sub.current_period_end = now + timedelta(days=30)
+            sub.current_period_end = now + timedelta(
+                days=settings.billing_period_days
+            )
             sub.trial_ends_at = None
+            sub.cancel_at_period_end = False
+            sub.cancelled_at = None
     if provider is not None:
-        if provider not in ("manual", "stripe"):
+        if provider not in ("manual", "stripe", "paymob"):
             raise ApiError(
                 422,
                 "validation_error",
-                "Provider must be 'manual' or 'stripe'.",
+                "Provider must be 'manual', 'stripe' or 'paymob'.",
             )
         sub.provider = provider
     if provider_customer_id is not None:
