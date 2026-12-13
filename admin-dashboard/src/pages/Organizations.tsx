@@ -80,7 +80,7 @@ export default function Organizations() {
   // Zod schemas (messages from i18n).
   const required = z.string().trim().min(1, t.fieldRequired)
   const email = required.email(t.invalidEmail)
-  const password = z.string().min(8, t.passwordTooShort)
+  const password = z.string().min(10, t.passwordTooShort)
 
   const createOrgForm = useForm({
     resolver: zodResolver(
