@@ -138,8 +138,9 @@ function loadYouTubeApi(): Promise<void> {
 
 /**
  * WatchLesson (Phase 12, redesigned; Phase 20C: three sources +
- * real watch tracking): the protected video player as a small
- * theater — dark stage, big title, real duration/size meta, and a
+ * real watch tracking): the protected video player — warm-light
+ * chrome around the (dark) video area, big title, real duration/
+ * size meta, and a
  * "next lesson" step built from the real materials list (same group
  * first, otherwise the next item in the list).
  *
@@ -340,16 +341,15 @@ export default function WatchLesson() {
 
   return (
     <div className="animate-fade-up space-y-5">
-      {/* Theater header */}
-      <div className="relative overflow-hidden rounded-3xl border border-border bg-[#101012] p-6 text-white shadow-2xl sm:p-8">
+      {/* Warm header: peach hero card, dark text */}
+      <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
         <span className="cinema-word absolute -bottom-5 start-0 whitespace-nowrap text-[72px] leading-none sm:text-[110px]" aria-hidden="true">
           LESSON
         </span>
-        <div className="cinema-glow pointer-events-none absolute -top-20 end-0 h-64 w-64 rounded-full" aria-hidden="true" />
         <div className="relative">
           <Link
             to="/"
-            className="inline-flex min-h-12 items-center gap-1.5 text-sm font-semibold text-slate-200 underline-offset-4 transition hover:text-white hover:underline"
+            className="inline-flex min-h-12 items-center gap-1.5 text-sm font-semibold text-text underline-offset-4 transition hover:underline"
           >
             <ArrowRight className="h-4 w-4" />
             {t.backToMyPage}
@@ -358,11 +358,11 @@ export default function WatchLesson() {
             {material.title}
             <span className="text-accent" aria-hidden="true">.</span>
           </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300">
-            <span className="rounded-full bg-white/10 px-3 py-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-text">
+            <span className="bb-chip rounded-full bg-surface/70 px-3 py-1.5">
               {material.group_name ?? t.generalLesson}
             </span>
-            <span className="rounded-full bg-white/10 px-3 py-1.5">
+            <span className="bb-chip rounded-full bg-surface/70 px-3 py-1.5">
               {material.source_type === 'drive'
                 ? t.sourceDrive
                 : isYoutube
@@ -370,13 +370,13 @@ export default function WatchLesson() {
                   : t.sourceUpload}
             </span>
             {duration && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 ltr" dir="ltr">
+              <span className="bb-chip inline-flex items-center gap-1 rounded-full bg-surface/70 px-3 py-1.5 ltr" dir="ltr">
                 <Clock className="h-3.5 w-3.5" />
                 {duration}
               </span>
             )}
             {material.file_size_bytes !== null && material.file_size_bytes > 0 && (
-              <span className="rounded-full bg-white/10 px-3 py-1.5 ltr" dir="ltr">
+              <span className="bb-chip rounded-full bg-surface/70 px-3 py-1.5 ltr" dir="ltr">
                 {formatFileSize(material.file_size_bytes, lang)}
               </span>
             )}
@@ -385,7 +385,7 @@ export default function WatchLesson() {
       </div>
 
       {/* Player */}
-      <div className="overflow-hidden rounded-3xl border border-border bg-black shadow-lg">
+      <div className="overflow-hidden rounded-[2rem] border border-border bg-black shadow-lg">
         <div
           className="relative aspect-video w-full"
           data-testid="lesson-player"
@@ -468,11 +468,8 @@ export default function WatchLesson() {
             </span>
           </div>
           {progress.watch_pct !== null && (
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-muted">
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${Math.min(100, progress.watch_pct)}%` }}
-              />
+            <div className="bb-progress mt-3" aria-hidden="true">
+              <i style={{ width: `${Math.min(100, progress.watch_pct)}%` }} />
             </div>
           )}
         </Card>
@@ -482,7 +479,7 @@ export default function WatchLesson() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <p className="flex items-center gap-2 text-xs text-muted">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+            <ShieldCheck className="h-4 w-4 shrink-0 text-success" />
             {isUpload ? t.watchProtectionNote : t.lessonLinkWatchNote}
           </p>
           {isYoutube && (
