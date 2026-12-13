@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from './ui/dialog'
 import { Button, EmptyState, ErrorBox, Spinner } from './ui'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { safeQrSvg } from '../lib/qrSvg'
 import { useQrCards } from '../lib/queries-components'
 
@@ -33,7 +33,7 @@ export default function QrCardsPrintDialog({
   const loading = cardsQ.isPending
   const error = cardsQ.isError
     ? cardsQ.error instanceof Error
-      ? cardsQ.error.message
+      ? apiErrorLabel(t, cardsQ.error.message)
       : t.unknownError
     : null
 
