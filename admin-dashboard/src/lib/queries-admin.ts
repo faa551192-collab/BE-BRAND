@@ -634,6 +634,7 @@ export interface CreatePlanInput {
   max_groups: number | null
   max_teachers: number | null
   max_video_lessons: number | null
+  max_storage_mb?: number | null
   is_default: boolean
 }
 
