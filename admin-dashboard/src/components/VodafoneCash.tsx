@@ -69,6 +69,32 @@ export function VodafoneCashPayDialog({
   const [error, setError] = useState<string | null>(null)
   const [reference, setReference] = useState('')
   const [screenshot, setScreenshot] = useState<File | null>(null)
+  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null)
+
+  // Thumbnail preview for the chosen screenshot (upload UX
+  // standard: see what you picked, remove it in place).
+  useEffect(() => {
+    if (!screenshot) {
+      setScreenshotPreview(null)
+      return
+    }
+    const url = URL.createObjectURL(screenshot)
+    setScreenshotPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [screenshot])
+
+  const pickScreenshot = (file: File | null) => {
+    // Backend cap is 2 MB (vodafone_cash._SCREENSHOT_MAX_BYTES);
+    // refuse here with a clear message instead of a server error
+    // after the whole claim upload.
+    if (file && file.size > 2 * 1024 * 1024) {
+      setScreenshot(null)
+      setError(t.vcScreenshotTooLarge)
+      return
+    }
+    setError(null)
+    setScreenshot(file)
+  }
   const [busy, setBusy] = useState(false)
   const [submitted, setSubmitted] = useState<PaymentClaim | null>(null)
 
@@ -184,9 +210,33 @@ export function VodafoneCashPayDialog({
               <Input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setScreenshot(e.target.files?.[0] ?? null)}
+                onChange={(e) => pickScreenshot(e.target.files?.[0] ?? null)}
               />
             </Field>
+            {screenshot && screenshotPreview && (
+              <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3">
+                <img
+                  src={screenshotPreview}
+                  alt=""
+                  className="h-14 w-14 rounded-xl object-cover"
+                />
+                <p className="min-w-0 flex-1 truncate text-sm text-muted">
+                  <bdi dir="ltr">{screenshot.name}</bdi>
+                  {' · '}
+                  <bdi dir="ltr">
+                    {(screenshot.size / 1024).toFixed(0)} KB
+                  </bdi>
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-12"
+                  onClick={() => setScreenshot(null)}
+                >
+                  <X className="h-4 w-4" /> {t.vcScreenshotRemove}
+                </Button>
+              </div>
+            )}
             <Button type="submit" className="min-h-12 w-full" disabled={busy || !reference.trim()}>
               {busy ? t.vcSending : t.vcSubmitClaim}
             </Button>
