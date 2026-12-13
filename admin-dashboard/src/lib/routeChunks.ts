@@ -30,6 +30,7 @@ export const routeImporters = {
   smart: () => import('../pages/SmartTools'),
   profile: () => import('../pages/Profile'),
   inviteRegister: () => import('../pages/InviteRegister'),
+  resetPassword: () => import('../pages/ResetPassword'),
 } as const
 
 export type RouteChunkKey = keyof typeof routeImporters
