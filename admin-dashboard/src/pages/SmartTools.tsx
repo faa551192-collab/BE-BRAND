@@ -43,9 +43,11 @@ import {
   Field,
   Input,
   PageHeader,
+  Pagination,
   Select,
   Spinner,
   Textarea,
+  useClientPage,
 } from '../components/ui'
 
 export default function SmartTools() {
@@ -57,6 +59,7 @@ export default function SmartTools() {
   const groups = groupsQ.data ?? []
   const messagesQ = useScheduledMessages(orgId)
   const messages = messagesQ.data ?? []
+  const messagesPager = useClientPage(messages)
   const previewM = usePreviewContacts(orgId)
   const importM = useImportContacts(orgId)
   const scheduleM = useCreateScheduledMessage(orgId)
@@ -339,7 +342,7 @@ export default function SmartTools() {
           ) : messages.length === 0 ? (
             <EmptyState message={t.smartNoMessages} />
           ) : (
-            messages.map((m) => (
+            messagesPager.pageItems.map((m) => (
               <div
                 key={m.id}
                 className="rounded-xl border border-border p-4"
@@ -383,6 +386,9 @@ export default function SmartTools() {
                 </div>
               </div>
             ))
+          )}
+          {messagesPager.total > messagesPager.perPage && (
+            <Pagination page={messagesPager.page} perPage={messagesPager.perPage} total={messagesPager.total} onPage={messagesPager.setPage} />
           )}
         </div>
       </Card>
