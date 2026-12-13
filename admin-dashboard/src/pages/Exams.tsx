@@ -15,7 +15,8 @@ import { useAuth } from '../lib/auth'
 import { ApiError } from '../lib/api'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatDate } from '../lib/format'
-import { useExamResults, useExams, useGroups } from '../lib/queries'
+import { useExamResults, useExams } from '../lib/queries'
+import { useGroupsPicker } from '../lib/queries-students'
 import {
   useCorrectExamResult,
   useCreateExam,
@@ -27,6 +28,7 @@ import {
   useSubmitExamResults,
 } from '../lib/queries-finance'
 import McqEditor from '../components/McqEditor'
+import { StudentPicker } from '../components/StudentPicker'
 import CheatingFlagsPanel from '../components/CheatingFlagsPanel' // Phase 23B
 import {
   blankQuestion,
@@ -50,6 +52,7 @@ import {
   Skeleton,
   SkeletonRows,
   Spinner,
+  useClientPage,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
@@ -72,6 +75,11 @@ export default function Exams() {
   const [mcqQuestions, setMcqQuestions] = useState<McqQuestionInput[]>([blankQuestion()])
   const [selected, setSelected] = useState<Exam | null>(null)
   const [marks, setMarks] = useState<Record<string, string>>({})
+  // General-exam marks: students added via search picker, one row
+  // each — never a 3,000-input roster (see useExamEnrollments).
+  const [pickedStudents, setPickedStudents] = useState<
+    { student_id: string; full_name: string }[]
+  >([])
   const [editingQuestions, setEditingQuestions] = useState(false)
   const [editQuestions, setEditQuestions] = useState<McqQuestionInput[]>([])
   const [questionsLocked, setQuestionsLocked] = useState(false)
@@ -79,8 +87,8 @@ export default function Exams() {
 
   // Per-section queries: list / summary / dialog sections each
   // load and fail on their own; summary only when its tab opens.
-  const groupsQ = useGroups(orgId, { per_page: 50 })
-  const groups = groupsQ.data?.items ?? []
+  const groupsQ = useGroupsPicker(orgId)
+  const groups = groupsQ.data ?? []
   const examsQ = useExams(orgId, {
     group_id: groupFilter || undefined,
     page,
@@ -97,6 +105,10 @@ export default function Exams() {
   const results = resultsQ.data ?? null
   const enrollmentsQ = useExamEnrollments(orgId, selected)
   const enrollments = enrollmentsQ.data ?? []
+  const marksRoster = selected?.group_id ? enrollments : pickedStudents
+  // Render 50 mark inputs/page (group of 100 = 2 pages); marks
+  // state survives paging, so Save still sends every entered mark.
+  const marksPager = useClientPage(marksRoster, 50)
   const questionsQ = useExamQuestions(orgId, selected)
   const questions = questionsQ.data ?? null
   const errorOf = (q: { isError: boolean; error: unknown }) =>
@@ -211,7 +223,7 @@ export default function Exams() {
 
   const openExam = (exam: Exam) => {
     setSelected(exam); setResultsPage(1)
-    setMarks({})
+    setMarks({}); setPickedStudents([])
     setEditingQuestions(false)
     setEditQuestions([])
     setQuestionsLocked(false)
@@ -340,7 +352,7 @@ export default function Exams() {
     if (!orgId || !selected || dialogBusy) return
     setFormError(null)
     setSuccess(null)
-    const resultsBody = enrollments
+    const resultsBody = marksRoster
       .filter((en) => marks[en.student_id] !== undefined && marks[en.student_id] !== '')
       .map((en) => ({ student_id: en.student_id, marks: Number(marks[en.student_id]) }))
     if (resultsBody.length === 0) {
@@ -352,7 +364,7 @@ export default function Exams() {
       const doneMsg = fmt(t[resultsBody.length === 1 ? 'resultsRecordedOne' : 'resultsRecordedOther'], { count: resultsBody.length })
       setSuccess(doneMsg)
       toast.success(doneMsg)
-      setMarks({})
+      setMarks({}); setPickedStudents([])
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
@@ -868,11 +880,29 @@ export default function Exams() {
               <p className="mb-6 text-sm text-faint">{t.noResultsYet}</p>
             )}
 
-            {canManageStudents && enrollments.length > 0 && (
+            {canManageStudents && (selected.group_id ? enrollments.length > 0 : true) && (
               <form onSubmit={submitResults}>
                 <h3 className="mb-2 font-semibold text-text">{t.bulkEntry}</h3>
+                {!selected.group_id && (
+                  <StudentPicker
+                    orgId={orgId}
+                    value=""
+                    onChange={(id, student) => {
+                      if (!id || !student) return
+                      setPickedStudents((prev) =>
+                        prev.some((x) => x.student_id === id)
+                          ? prev
+                          : [...prev, { student_id: id, full_name: student.full_name }],
+                      )
+                    }}
+                    placeholder={t.pickStudent}
+                    ariaLabel={t.pickStudent}
+                    excludeIds={new Set(pickedStudents.map((x) => x.student_id))}
+                    className="mb-3 max-w-md"
+                  />
+                )}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {enrollments.map((en) => (
+                  {marksPager.pageItems.map((en) => (
                     <label key={en.student_id} className="flex items-center gap-2 text-sm">
                       <span className="w-40 truncate font-medium text-text">
                         {en.full_name}
@@ -893,6 +923,9 @@ export default function Exams() {
                     </label>
                   ))}
                 </div>
+                {marksPager.total > marksPager.perPage && (
+                  <Pagination page={marksPager.page} perPage={marksPager.perPage} total={marksPager.total} onPage={marksPager.setPage} />
+                )}
                 <Button type="submit" className="mt-4" disabled={dialogBusy}>
                   {t.saveGrades}
                 </Button>
