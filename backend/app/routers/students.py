@@ -62,6 +62,11 @@ class StudentCreateRequest(BaseModel):
     parent_whatsapp_opted_in: bool = False
     # Phase 18: teacher-assigned student code (unique per org).
     code: str | None = None
+    # First-run journey: enroll into this group in the SAME call
+    # (atomic). Without it a new teacher added a student, then hit
+    # "must be enrolled" on attendance / an empty homework roster
+    # because enrollment was a separate, easy-to-skip step.
+    group_id: uuid.UUID | None = None
 
 
 class StudentUpdateRequest(BaseModel):
@@ -215,6 +220,7 @@ async def create_student(
         branch_id=payload.branch_id,
         parent_whatsapp_opted_in=payload.parent_whatsapp_opted_in,
         code=payload.code,
+        group_id=payload.group_id,
     )
     return _to_out(student)
 
@@ -229,8 +235,8 @@ async def list_students(
     # Phase 20A: archived students are hidden unless asked for.
     include_archived: bool = Query(False),
     archived_only: bool = Query(False),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -345,7 +351,7 @@ async def import_students_async(
         await session.delete(row)
         await session.commit()
         (directory / filename).unlink(missing_ok=True)
-        raise ApiError(503, "queue_unavailable", str(exc))
+        raise ApiError(503, "queue_unavailable", "The background queue is unavailable. Try again later.")
     return ImportJobOut(job_id=row.id, status="queued")
 
 
@@ -606,13 +612,16 @@ async def link_guardian(
 async def list_guardians(
     student_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     links = await core_service.list_guardians(
         session, user=user, organization_id=organization_id, student_id=student_id
     )
-    return [GuardianOut(**link) for link in links]
+    start = (page - 1) * per_page
+    return [GuardianOut(**link) for link in links[start:start + per_page]]
 
 
 @router.delete("/{student_id}/guardians/{parent_user_id}")
