@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AnimatedValue, Skeleton, SuccessCheck } from '../components/ui'
+// @ts-expect-error no @types/node in this project; fs is node-only
 import { readFileSync } from 'node:fs'
 const css = readFileSync('src/index.css', 'utf8')
 
