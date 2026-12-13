@@ -41,6 +41,14 @@ _load_env_file()
 # imported. Flag-off behavior is covered by
 # tests/test_video_upload_flag.py, which monkeypatches the setting.
 os.environ["VIDEO_UPLOAD_ENABLED"] = "true"
+# Owner decision Dec 13, 2026: payments are ONLY Vodafone Cash +
+# InstaPay; card/Paymob checkout is flag-disabled by default in
+# production (CARD_PAYMENTS_ENABLED=false). The legacy Paymob
+# suites exercise the dormant checkout/webhook path, so the TEST
+# environment explicitly enables it here. Flag-off behavior
+# (503 card_payments_disabled) is covered by
+# tests/test_vodafone_instapay.py, which monkeypatches it off.
+os.environ["CARD_PAYMENTS_ENABLED"] = "true"
 _test_url = os.environ.get("TEST_DATABASE_URL")
 if _test_url:
     os.environ["DATABASE_URL"] = _test_url
