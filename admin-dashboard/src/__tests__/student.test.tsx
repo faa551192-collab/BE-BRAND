@@ -341,10 +341,15 @@ describe('student home', () => {
     render(<App />)
     await loginAs(user, 'student@example.com')
 
-    // Hero greeting uses the student's first name.
-    expect(await screen.findByText(/أهلاً يا أحمد/)).toBeInTheDocument()
+    // Hero greeting uses the student's first name. First test in the
+    // file pays the lazy-route cold load, so allow more than the
+    // default find timeout (same exact text).
+    expect(
+      await screen.findByText(/أهلاً يا أحمد/, {}, { timeout: 8000 }),
+    ).toBeInTheDocument()
     // Streak: 2026-12-08 + 2026-12-07 present, 2026-12-06 absent → 2 days.
-    expect(screen.getByText('2')).toBeInTheDocument()
+    // Stat count-up animation: wait for the exact final value.
+    expect(await screen.findByText('2')).toBeInTheDocument()
     expect(screen.getByText('أيام متتالية')).toBeInTheDocument()
     // Attendance rate 67% (ring) and grade average 85% (ring + badge).
     // formatPercent (Intl) wraps the % in bidi marks — match loosely.
@@ -373,7 +378,9 @@ describe('student home', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    expect(await screen.findByText(/لسه مش مرتبط بسجل طالب/)).toBeInTheDocument()
+    expect(await screen.findByText(
+        'حسابك غير مرتبط بملف طالب بعد. اطلب من المدرس ربط حسابك بملفك، وستظهر هنا مجموعاتك وحضورك ودرجاتك ودروسك.',
+      )).toBeInTheDocument()
   })
 
   it('plays a lesson through the signed watch URL with the name watermark', async () => {
@@ -440,7 +447,9 @@ describe('parent home', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'parent@example.com')
-    expect(await screen.findByText(/لسه مفيش أولاد مرتبطين بحسابك/)).toBeInTheDocument()
+    expect(await screen.findByText(
+        'لا يوجد أولاد مرتبطون بحسابك بعد. اطلب من المدرس ربط حسابك بملف ابنك أو ابنتك، وستظهر متابعته هنا.',
+      )).toBeInTheDocument()
   })
 })
 
