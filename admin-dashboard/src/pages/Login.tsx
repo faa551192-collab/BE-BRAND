@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff, Lightbulb, LogIn } from 'lucide-react'
 import { landingPathFor, useAuth } from '../lib/auth'
 import { apiErrorLabel, useLang } from '../lib/i18n'
@@ -197,6 +197,14 @@ export default function Login() {
             {t.language}
           </button>
         </div>
+        {/* Teacher free month is by application + owner approval
+            (Dec 13) — never a self-service teacher account. */}
+        <Link
+          to="/apply"
+          className="inline-flex min-h-12 items-center px-1 text-sm font-black text-accent underline-offset-4 hover:underline"
+        >
+          {t.trialApplyLink}
+        </Link>
         {forgotOpen && (
           <div
             className={`rounded-[1.5rem] border px-4 py-3 text-sm ${
