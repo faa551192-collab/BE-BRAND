@@ -19,6 +19,7 @@ import {
   useStudentReport,
 } from '../lib/queries-admin'
 import StudentReportPrintDialog from '../components/StudentReportPrintDialog'
+import { StudentPicker } from '../components/StudentPicker'
 
 /**
  * Reports page (Phase 13): student reports, group reports, and the
@@ -167,7 +168,7 @@ export default function Reports() {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-[13px] font-medium text-muted">{t.students}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{students.length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{pickers.studentCount}</bdi></p>
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.groups}</p>
@@ -179,19 +180,30 @@ export default function Reports() {
 
       {tab === 'student' && (pickers.isPending ? <SkeletonRows rows={3} /> : (
         <div>
-          <Select
-            value={selectedStudent}
-            onChange={(e) => setSelectedStudent(e.target.value)}
-            className="mb-4 w-full max-w-md"
-            aria-label={t.pickStudent}
-          >
-            <option value="">{t.pickStudent}</option>
-            {students.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.full_name} · {gradeLabel(t, s.grade_level)}
-              </option>
-            ))}
-          </Select>
+          {!isStudent && !isParent ? (
+            <StudentPicker
+              orgId={orgId}
+              value={selectedStudent}
+              onChange={(id) => setSelectedStudent(id)}
+              placeholder={t.pickStudent}
+              ariaLabel={t.pickStudent}
+              className="mb-4 w-full max-w-md"
+            />
+          ) : (
+            <Select
+              value={selectedStudent}
+              onChange={(e) => setSelectedStudent(e.target.value)}
+              className="mb-4 w-full max-w-md"
+              aria-label={t.pickStudent}
+            >
+              <option value="">{t.pickStudent}</option>
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.full_name} · {gradeLabel(t, s.grade_level)}
+                </option>
+              ))}
+            </Select>
+          )}
           {sectionError(studentReportQ) ??
             (selectedStudent && studentReportQ.isPending ? (
               <SkeletonRows rows={3} />
