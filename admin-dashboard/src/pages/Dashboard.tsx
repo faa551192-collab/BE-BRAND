@@ -17,7 +17,6 @@ import {
   ErrorBox,
   PageHeader,
   PercentText,
-  Skeleton,
   SkeletonRows,
   Stat,
 } from '../components/ui'
@@ -31,6 +30,23 @@ import {
  * see no money; students/parents never land here). Nothing here is
  * mock data: every number comes from the API.
  */
+
+/** Per-section pending placeholder: a section that is still loading
+ *  shows its own skeleton under its own title — it never renders as
+ *  a false zero / false empty, and it never blanks the sections
+ *  that already loaded. */
+function PendingCard({ title, className = '' }: { title: string; className?: string }) {
+  const { t } = useLang()
+  return (
+    <Card className={`p-5 ${className}`}>
+      <div role="status" aria-busy="true" aria-label={`${title}: ${t.loading}`}>
+        <h2 className="mb-3 font-bold text-text">{title}</h2>
+        <SkeletonRows rows={2} />
+        <span className="sr-only">{t.loading}</span>
+      </div>
+    </Card>
+  )
+}
 
 export default function Dashboard() {
   const { org, canManageStudents } = useAuth()
@@ -55,7 +71,6 @@ export default function Dashboard() {
   const weeklyTrend = trendQ.data ?? null
   const attention = attentionQ.data ?? null
   const business = hub?.business ?? null
-  const isPending = studentsQ.isPending
 
   if (!orgId) {
     return (
@@ -66,21 +81,12 @@ export default function Dashboard() {
     )
   }
 
-  // Skeleton instead of a bare spinner: the layout stays put while data loads.
-  if (isPending)
-    return (
-      <div>
-        <PageHeader title={t.dashboard} subtitle={t.dashboardSubtitle} />
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-24 w-full" />
-          ))}
-        </div>
-        <div className="mt-6">
-          <SkeletonRows rows={4} />
-        </div>
-      </div>
-    )
+  // No whole-page gate: each section below renders its own
+  // pending / error / unavailable state, so a slow or broken
+  // endpoint never blanks the rest — and a not-yet-loaded number
+  // shows '—', never a false 0. (Optional sections whose query
+  // degrades to null on 403 — hub / trend / attention — stay
+  // hidden once settled, per the role rules in lib/queries.ts.)
 
   const maxIncome = Math.max(
     0,
@@ -119,23 +125,45 @@ export default function Dashboard() {
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Stat label={t.students} value={String(students?.total ?? 0)} />
+        <Stat
+          label={t.students}
+          value={students ? String(students.total) : '—'}
+          sub={studentsQ.isPending ? t.loading : studentsQ.isError ? t.error : undefined}
+        />
         <Stat
           label={t.fees}
-          value={String(fees?.total ?? 0)}
-          sub={fees ? fmt(t.feesShown, { count: fees.items.length }) : undefined}
+          value={fees ? String(fees.total) : '—'}
+          sub={
+            fees
+              ? fmt(t.feesShown, { count: fees.items.length })
+              : feesQ.isPending
+                ? t.loading
+                : feesQ.isError
+                  ? t.error
+                  : t.financeOwnerOnly
+          }
         />
         <Stat
           label={t.arrearsTab}
           value={arrears ? (arrears.total_outstanding != null ? formatMoney(arrears.total_outstanding, lang) : String(arrears.total)) : '—'}
-          sub={arrears ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total }) : t.notAvailableForRole}
+          sub={
+            arrears
+              ? fmt(t[arrears.total === 1 ? 'arrearsCountOne' : 'arrearsCountOther'], { count: arrears.total })
+              : arrearsQ.isPending
+                ? t.loading
+                : arrearsQ.isError
+                  ? t.error
+                  : t.notAvailableForRole
+          }
         />
         <Stat label={t.yourRoleInOrg} value={org ? roleLabel(t, org.role) : '—'} />
       </div>
 
       {/* Phase 21B (1): money at a glance — the hub's business
           overview; the full per-group breakdown lives on /teacher. */}
-      {business && (
+      {hubQ.isPending ? (
+        <PendingCard title={t.moneyAtGlance} className="mt-6" />
+      ) : business && (
         <Card variant="hero" className="mt-6 p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-bold text-text">{t.moneyAtGlance}</h2>
@@ -194,7 +222,12 @@ export default function Dashboard() {
       )}
 
       {/* Phase 21B (2)+(3): today's sessions + quick alerts. */}
-      {hub && (
+      {hubQ.isPending ? (
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <PendingCard title={t.todaySessionsTitle} />
+          <PendingCard title={t.quickAlertsTitle} />
+        </div>
+      ) : hub && (
         <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
@@ -271,7 +304,9 @@ export default function Dashboard() {
 
       {/* Phase 21B (4): pending homework + the 4-week chart. */}
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {hub && (
+        {hubQ.isPending ? (
+          <PendingCard title={t.pendingHomeworkTitle} />
+        ) : hub && (
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-text">{t.pendingHomeworkTitle}</h2>
@@ -298,7 +333,9 @@ export default function Dashboard() {
 
         {/* Phase 21B (5): attendance rate + income over the last 4
             weeks — plain CSS bars, no chart library. */}
-        {weeklyTrend && (
+        {trendQ.isPending ? (
+          <PendingCard title={t.weeklyTrendTitle} />
+        ) : weeklyTrend && (
           <Card className="p-5">
             <h2 className="mb-3 font-bold text-text">{t.weeklyTrendTitle}</h2>
             <div className="space-y-3">
@@ -355,7 +392,9 @@ export default function Dashboard() {
 
       {/* Phase 21B (8): needs your attention — groups with no video,
           students with no fee recorded, ungraded exams. */}
-      {attention && (
+      {attentionQ.isPending ? (
+        <PendingCard title={t.attentionTitle} className="mt-6" />
+      ) : attention && (
         <Card className="mt-6 p-5">
           <h2 className="mb-3 font-bold text-text">{t.attentionTitle}</h2>
           {attention.groups_without_video.length === 0 &&
@@ -431,7 +470,12 @@ export default function Dashboard() {
               {t.viewAll}
             </Link>
           </div>
-          {studentsQ.isError ? (
+          {studentsQ.isPending ? (
+            <div role="status" aria-busy="true" aria-label={`${t.latestStudents}: ${t.loading}`}>
+              <SkeletonRows rows={2} />
+              <span className="sr-only">{t.loading}</span>
+            </div>
+          ) : studentsQ.isError ? (
             <ErrorBox
               message={studentsQ.error instanceof Error ? apiErrorLabel(t, studentsQ.error.message) : t.unknownError}
               onRetry={() => void studentsQ.refetch()}
@@ -464,7 +508,17 @@ export default function Dashboard() {
               {t.viewAll}
             </Link>
           </div>
-          {fees && fees.items.length > 0 ? (
+          {feesQ.isPending ? (
+            <div role="status" aria-busy="true" aria-label={`${t.latestFees}: ${t.loading}`}>
+              <SkeletonRows rows={2} />
+              <span className="sr-only">{t.loading}</span>
+            </div>
+          ) : feesQ.isError ? (
+            <ErrorBox
+              message={feesQ.error instanceof Error ? apiErrorLabel(t, feesQ.error.message) : t.unknownError}
+              onRetry={() => void feesQ.refetch()}
+            />
+          ) : fees && fees.items.length > 0 ? (
             <ul className="divide-y divide-border">
               {fees.items.map((f) => (
                 <li key={f.id} className="flex items-center justify-between py-2 text-sm">
