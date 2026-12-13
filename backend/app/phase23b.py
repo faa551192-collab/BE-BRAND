@@ -6,8 +6,10 @@
   re-validates everything server-side, dedupes by phone/code, and
   only creates on the explicit import call, never on preview).
 - §23.6 Scheduled messages: write now, surface at send_at. HONEST
-  LIMIT: no WhatsApp Business API yet (step 7), so nothing is
-  auto-sent on WhatsApp. The arq worker flips due messages, creates
+  LIMIT: these are free-form texts with no approved Meta template,
+  so they are not auto-sent on WhatsApp even when the org has
+  connected its own number (template notifications + OTP do route
+  via the org config). The arq worker flips due messages, creates
   in-app notifications, and the teacher taps a ready wa.me link.
 - §23.7 Exam cheating signals: fast answers / identical patterns /
   same device, FLAGGED to the teacher only. Never auto-punish,
