@@ -436,7 +436,7 @@ describe('notifications page', () => {
     // Three "غير مقروءة" texts: the unread filter button + one chip
     // per unread item. After mark-all, only the filter button remains.
     expect(screen.getAllByText('غير مقروءة')).toHaveLength(3)
-    await user.click(screen.getByRole('button', { name: /تعليم الكل كمقروء/ }))
+    await user.click(screen.getByRole('button', { name: /تحديد الكل كمقروء/ }))
     await waitFor(() => {
       expect(calls.some((c) => c.startsWith('POST') && c.includes('/notifications/read-all'))).toBe(true)
     })
@@ -473,7 +473,7 @@ describe('reports page', () => {
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await within(sidebarNav).findByRole('link', { name: 'التقارير' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
-    await user.selectOptions(await screen.findByLabelText('اختر طالبًا'), 's1')
+    await user.selectOptions(await screen.findByLabelText('اختر طالب'), 's1')
     expect(await screen.findByText('الرسوم')).toBeInTheDocument()
     // Outstanding 50 shows in the summary grid + fee row (bdi-wrapped).
     expect(screen.getAllByText('50 ج.م').length).toBeGreaterThanOrEqual(2)
@@ -511,7 +511,10 @@ describe('reports page', () => {
     await within(sidebarNav).findByRole('link', { name: 'التقارير' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
     await user.click(screen.getByRole('button', { name: /سجل التدقيق/ }))
-    expect(await screen.findByText('fees.created')).toBeInTheDocument()
+    // Audit codes render as Arabic labels, never raw: fees.created ->
+    // «إضافة رسوم» (AUDIT_ACTION_LABEL in Reports.tsx).
+    expect(await screen.findByText('إضافة رسوم')).toBeInTheDocument()
+    expect(screen.queryByText('fees.created')).toBeNull()
   })
 })
 
@@ -523,7 +526,7 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     await loginAs(user, 'student@example.com')
     expect(await screen.findByText(/أهلاً يا أحمد/)).toBeInTheDocument()
     expect(screen.getByText('رسومي')).toBeInTheDocument()
-    expect(screen.getByText(/المتبقي عليّ: 50 ج\.م/)).toBeInTheDocument()
+    expect(screen.getByText(/المبلغ المتبقي: 50 ج\.م/)).toBeInTheDocument()
     expect(screen.getByText(/مدفوع 100 ج\.م · متبقي 50 ج\.م/)).toBeInTheDocument()
     expect(screen.getByText('سجل مدفوعاتي')).toBeInTheDocument()
     // Students see Reports in the nav now, but still never Finance.
@@ -572,7 +575,7 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
       screen.getByText(
         (_, el) =>
           el?.tagName === 'SPAN' &&
-          el.textContent?.trim() === 'المتبقي عليّ: 50 ج.م',
+          el.textContent?.trim() === 'المبلغ المتبقي: 50 ج.م',
       ),
     ).toBeInTheDocument()
   })
