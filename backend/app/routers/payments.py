@@ -221,11 +221,14 @@ async def submit_vodafone_cash_claim(
 async def list_payment_claims(
     organization_id: uuid.UUID = Query(...),
     status: str | None = Query(None),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     return await vc_service.list_claims(
-        session, user=user, organization_id=organization_id, status=status
+        session, user=user, organization_id=organization_id, status=status,
+        page=page, per_page=per_page,
     )
 
 
