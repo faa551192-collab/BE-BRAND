@@ -263,8 +263,16 @@ export function canAccessPath(me: Me | null, path: string): boolean {
     )
   }
   // Staff (owner/admin/teacher/assistant).
-  if (path === '/subscription' || path === '/organizations' || path === '/finance') {
+  if (path === '/subscription' || path === '/organizations') {
     return role === 'ORGANIZATION_OWNER' || role === 'ADMIN'
+  }
+  // Finance: supervision (ASSISTANT) sees paid/unpaid status only —
+  // same rule as App Guard (canSeeFinance) and the sidebar, so a
+  // restored /finance route is not dropped for assistants.
+  if (path === '/finance') {
+    return (
+      role === 'ORGANIZATION_OWNER' || role === 'ADMIN' || role === 'ASSISTANT'
+    )
   }
   return true
 }
