@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -159,6 +159,18 @@ export default function Students() {
   const [page, setPage] = useState(1)
   const [q, setQ] = useState('')
   const [qInput, setQInput] = useState('')
+  // Live search (debounced): with 200 students, typing must filter
+  // without hunting for the Search button; submit still works too.
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      const next = normalizeArabicSearch(qInput)
+      if (next !== q) {
+        setQ(next)
+        setPage(1)
+      }
+    }, 400)
+    return () => clearTimeout(handle)
+  }, [qInput, q])
   const [grade, setGrade] = useState('')
   // Phase 17 Step 2: '' = all branches.
   const [branch, setBranch] = useState('')
