@@ -113,17 +113,36 @@ async def _fee_balances(
     """(fee, paid, waived) for the scope's fees, newest due first.
     Phase 20A: a waiver reduces what is owed (it is not money
     collected), so it travels as its own column."""
-    base, _paid_col, _waived_col = core_service._fees_paid_query(
+    base, paid_col, waived_col = core_service._fees_paid_query(
         organization_id
     )
     if student_ids is not None:
         base = base.where(Fee.student_id.in_(student_ids))
-    rows = (
-        await session.execute(
-            base.order_by(Fee.due_date.asc().nulls_last(), Fee.created_at.desc())
+    # Dec 13 scale fix: column-only rows (callers read only
+    # student_id/amount/due_date). The hub calls this 3x per load;
+    # full Fee ORM rows for 3,000 fees x3 was the hub's main cost.
+    from types import SimpleNamespace
+
+    stmt = base.with_only_columns(
+        Fee.student_id,
+        Fee.amount,
+        Fee.due_date,
+        paid_col.label("paid"),
+        waived_col.label("waived"),
+    ).order_by(Fee.due_date.asc().nulls_last(), Fee.created_at.desc(), Fee.id.desc())
+    rows = (await session.execute(stmt)).all()
+    return [
+        (
+            SimpleNamespace(
+                student_id=row.student_id,
+                amount=row.amount,
+                due_date=row.due_date,
+            ),
+            int(row.paid),
+            int(row.waived),
         )
-    ).all()
-    return [(row[0], int(row[1]), int(row[2])) for row in rows]
+        for row in rows
+    ]
 
 
 async def _business_overview(
@@ -191,46 +210,65 @@ async def _business_overview(
         }
         for sid, bal in top_unpaid_rows
     ]
-    # Per-group rollup.
-    per_group: list[dict] = []
+    # Per-group rollup. Dec 13 scale fix: per-student aggregates +
+    # ONE enrollment-map query (was 1 query per group plus a full
+    # balances scan per group — 60 groups x 3,000 fees).
+    per_student_money: dict[uuid.UUID, list[int]] = {}
+    for fee, paid, waived in balances:
+        agg = per_student_money.setdefault(fee.student_id, [0, 0, 0])
+        agg[0] += fee.amount
+        agg[1] += paid
+        agg[2] += max(fee.amount - paid - waived, 0)
     groups = await _scoped_groups(session, organization_id, group_ids)
+    enrolled_by_group: dict[uuid.UUID, set[uuid.UUID]] = {}
+    if groups:
+        enrollment_rows = (
+            await session.execute(
+                select(GroupEnrollment.group_id, GroupEnrollment.student_id)
+                .join(Student, Student.id == GroupEnrollment.student_id)
+                .where(
+                    GroupEnrollment.organization_id == organization_id,
+                    GroupEnrollment.group_id.in_([g.id for g in groups]),
+                    GroupEnrollment.ended_at.is_(None),
+                    Student.deleted_at.is_(None),
+                    Student.archived_at.is_(None),
+                )
+            )
+        ).all()
+        for gid, sid in enrollment_rows:
+            enrolled_by_group.setdefault(gid, set()).add(sid)
+    per_group: list[dict] = []
     for group in groups:
-        enrolled = await core_service._enrolled_student_ids(
-            session, organization_id, group.id
-        )
+        enrolled = enrolled_by_group.get(group.id, set())
         if student_ids is not None:
-            enrolled &= student_ids
-        g_expected = sum(
-            f.amount for f, _, _ in balances if f.student_id in enrolled
-        )
-        g_collected = sum(
-            p for f, p, _ in balances if f.student_id in enrolled
-        )
-        g_remaining = sum(
-            max(f.amount - p - w, 0)
-            for f, p, w in balances
-            if f.student_id in enrolled
-        )
-        g_paid = sum(
-            1
-            for sid in enrolled
-            if per_student_balance.get(sid, 0) <= 0
-            and sid in per_student_balance
-        )
-        g_unpaid = sum(
-            1
-            for sid in enrolled
-            if per_student_balance.get(sid, 0) > 0
-        )
+            enrolled = enrolled & student_ids
         per_group.append(
             {
                 "group_id": group.id,
                 "name": group.name,
-                "expected_piasters": g_expected,
-                "collected_piasters": g_collected,
-                "remaining_piasters": g_remaining,
-                "paid_students": g_paid,
-                "unpaid_students": g_unpaid,
+                "expected_piasters": sum(
+                    per_student_money.get(sid, [0, 0, 0])[0]
+                    for sid in enrolled
+                ),
+                "collected_piasters": sum(
+                    per_student_money.get(sid, [0, 0, 0])[1]
+                    for sid in enrolled
+                ),
+                "remaining_piasters": sum(
+                    per_student_money.get(sid, [0, 0, 0])[2]
+                    for sid in enrolled
+                ),
+                "paid_students": sum(
+                    1
+                    for sid in enrolled
+                    if per_student_balance.get(sid, 0) <= 0
+                    and sid in per_student_balance
+                ),
+                "unpaid_students": sum(
+                    1
+                    for sid in enrolled
+                    if per_student_balance.get(sid, 0) > 0
+                ),
             }
         )
     overview = {
