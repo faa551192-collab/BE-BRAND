@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
@@ -10,6 +10,7 @@ import { ThemeProvider } from './lib/theme'
 import Layout from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
+import { initUiSounds } from './lib/sounds'
 import { routeImporters } from './lib/routeChunks'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -100,6 +101,7 @@ function Guard({ path, children }: { path: string; children: ReactNode }) {
  */
 function AppToaster() {
   const { dir } = useLang()
+  useEffect(() => initUiSounds(), [])
   return <Toaster position="top-center" dir={dir} richColors closeButton />
 }
 
