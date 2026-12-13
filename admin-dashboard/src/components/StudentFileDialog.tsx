@@ -31,7 +31,7 @@ import { Button, buttonVariants, Card, EmptyState, EnumLabel, ErrorBox, Field, I
 import { ConfirmDialog } from './ConfirmDialog'
 import { StudentLinksPanel } from './GapQuickWins'
 import { StudentConsentSection } from './Consent'
-import { fmt, gradeLabel, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { resolvePhotoUrl } from '../lib/phase20a'
 import PhoneLink from './PhoneLink'
@@ -106,7 +106,7 @@ export default function StudentFileDialog({
       setFile(data)
       if (data.groups.length > 0) setInviteGroupId(data.groups[0].id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -126,7 +126,7 @@ export default function StudentFileDialog({
       toast.success(t.noteAdded)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -141,7 +141,7 @@ export default function StudentFileDialog({
       toast.success(t.noteUpdated)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -155,7 +155,7 @@ export default function StudentFileDialog({
       setNoteToDelete(null)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -169,7 +169,7 @@ export default function StudentFileDialog({
       setInvite(created)
       toast.success(t.inviteCreated)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -183,7 +183,7 @@ export default function StudentFileDialog({
       setInvite(null)
       toast.success(t.inviteRevoked)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
@@ -213,7 +213,7 @@ export default function StudentFileDialog({
       setShowTransfer(false)
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setTransferBusy(false)
     }
