@@ -302,6 +302,12 @@ class SubscriptionPlan(Base, BaseMixin):
     max_video_lessons: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
+    # Upload cost control (Dec 13): total stored-file bytes budget
+    # per organization, in MB. NULL = unlimited (existing plans);
+    # trial is unlimited regardless (see subscriptions.check_limit).
+    max_storage_mb: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
     )
