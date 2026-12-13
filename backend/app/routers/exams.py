@@ -148,6 +148,8 @@ class TakeOut(BaseModel):
     percentage: float | None
     time_limit_minutes: int | None = None
     deadline_at: datetime | None = None
+    attempt_status: str = "not_started"
+    submitted_at: datetime | None = None
 
 
 class AnswerSubmitRequest(BaseModel):
