@@ -47,6 +47,7 @@ import {
   Pagination,
   PercentText,
   Select,
+  Skeleton,
   SkeletonRows,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -527,6 +528,26 @@ export default function Groups() {
         </Card>
       )}
 
+      {groupsQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {groups && groups.items.length > 0 && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groups}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.total}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.tableStudentCount}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.items.reduce((s, g) => s + g.student_count, 0)}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groupFull}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{groups.items.filter((g) => isGroupFull(g)).length}</bdi></p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <label className="text-sm text-muted" htmlFor="group-branch-filter">
@@ -704,6 +725,17 @@ export default function Groups() {
                   onRetry={() => void enrollmentsQ.refetch()}
                 />
               ) : enrollments.length > 0 ? (
+                <>
+                <div className="bb-avatars mb-2" aria-hidden="true">
+                  {enrollments.slice(0, 5).map((en) => (
+                    <span
+                      key={en.student_id}
+                      className="flex h-9 w-9 items-center justify-center bg-accent-soft text-sm font-bold text-accent-strong"
+                    >
+                      {en.full_name.trim().charAt(0) || '?'}
+                    </span>
+                  ))}
+                </div>
                 <ul className="space-y-1 text-sm">
                   {enrollments.map((en) => (
                     <li key={en.student_id} className="flex items-center justify-between py-1">
@@ -723,6 +755,7 @@ export default function Groups() {
                     </li>
                   ))}
                 </ul>
+                </>
               ) : (
                 <p className="text-sm text-faint">{t.noEnrolledStudents}</p>
               )}
