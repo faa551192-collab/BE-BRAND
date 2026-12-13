@@ -163,11 +163,11 @@ describe('platform new-plan price in EGP', () => {
     // The word "بياستر" must not appear anywhere on the page.
     expect(document.body.textContent).not.toContain('بياستر')
 
-    await user.click(screen.getByRole('button', { name: 'باقة جديدة' }))
-    const priceInput = screen.getByLabelText('السعر الشهري (جنيه)')
+    await user.click(screen.getByRole('button', { name: 'إنشاء باقة' }))
+    const priceInput = screen.getByLabelText('الرسوم الشهرية (جنيه)')
     expect(priceInput).toBeInTheDocument()
     await user.type(screen.getByLabelText('اسم الباقة'), 'Pro')
-    await user.type(screen.getByLabelText('المعرّف (slug)'), 'pro')
+    await user.type(screen.getByLabelText('المعرّف المختصر'), 'pro')
     await user.clear(priceInput)
     await user.type(priceInput, '250')
     await user.click(screen.getByRole('button', { name: 'حفظ الباقة' }))
@@ -208,8 +208,8 @@ describe('platform new-plan price in EGP', () => {
       expect(document.documentElement.dir).toBe('ltr')
     })
     expect(document.documentElement.lang).toBe('en')
-    await user.click(screen.getByRole('button', { name: 'New plan' }))
-    expect(screen.getByLabelText('Monthly price (EGP)')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create plan' }))
+    expect(screen.getByLabelText('Monthly fee (EGP)')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('piasters')
     // formatMoney renders the English currency as "EGP 250" (code first).
     expect(screen.getByText('EGP 250')).toBeInTheDocument()
