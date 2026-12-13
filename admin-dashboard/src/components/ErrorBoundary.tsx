@@ -58,9 +58,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <p className="mt-2 text-sm text-muted">
             {translateOutsideReact('errorPageBody')}
           </p>
-          <p className="mt-3 break-words rounded-lg bg-surface-muted px-3 py-2 text-start font-mono text-xs text-danger" dir="ltr">
-            {error.message}
-          </p>
+          {/* Raw error.message stays in the console (componentDidCatch)
+              — never rendered: it is English/machine text for users. */}
           <div className="mt-5 flex justify-center gap-2">
             <Button onClick={this.reset}>{translateOutsideReact('retry')}</Button>
             <Link to="/">
