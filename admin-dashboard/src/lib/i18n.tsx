@@ -246,6 +246,15 @@ const STRINGS = {
     // was hardcoded Arabic now lives here (ar + en twins). Templates
     // use {name} placeholders, filled by the fmt() helper below.
     unknownError: 'حصل خطأ غير متوقع. حاول مرة أخرى.',
+    errNotFound: 'العنصر المطلوب مش موجود. حدّث الصفحة وحاول مرة أخرى.',
+    errInvalidCode: 'الكود غير صحيح. تأكد منه وحاول مرة أخرى.',
+    errFileEmpty: 'الملف فاضي أو مفيهوش بيانات. اختر ملفًا آخر.',
+    errInviteInvalid: 'رابط الدعوة ده لم يعد صالحًا. اطلب رابطًا جديدًا من مدرّسك.',
+    errNameRequired: 'الاسم مطلوب ومينفعش يكون فاضي.',
+    errCurrentPasswordWrong: 'كلمة المرور الحالية غير صحيحة.',
+    errQrNotRecognized: 'لم يتم التعرف على كود QR. جرّب مرة أخرى.',
+    errTryAgainLater: 'الخدمة مش متاحة دلوقتي. حاول مرة أخرى بعد شوية.',
+    errSessionInvalid: 'انتهت الجلسة أو الرابط غير صالح. سجّل الدخول من جديد.',
     unexpectedError: 'حدث خطأ غير متوقع. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.',
     serverError: 'حصلت مشكلة عندنا ({status}) — جرّب تاني بعد شوية',
     sessionExpired: 'انتهت الجلسة — سجّل الدخول من جديد',
@@ -562,18 +571,26 @@ const STRINGS = {
     sourceDrive: 'رابط Google Drive',
     sourceYoutube: 'رابط YouTube',
     lessonLinkUrl: 'رابط فيديو الدرس',
-    lessonLinkHintDrive: 'الصق رابط ملف Google Drive ليشاهده الطالب داخل التطبيق.',
-    lessonLinkHintYoutube: 'الصق رابط فيديو YouTube (عامًا كان أو خاصًا)، وسيعمل داخل التطبيق.',
+    lessonLinkHintDrive: 'الصق رابط ملف Google Drive، واتأكد إن مشاركته «أي حد معاه الرابط يقدر يشوف» عشان يشتغل عند الطالب داخل التطبيق.',
+    lessonLinkHintYoutube: 'الصق رابط فيديو YouTube عام أو غير مدرج (unlisted) وسيعمل داخل التطبيق. الفيديو الخاص (private) مش هيشتغل عند الطلاب.',
     addLessonLink: 'إضافة درس من رابط',
     lessonLinkAdded: 'تمت إضافة الدرس برابط',
-    lessonSourceNote: 'الدروس المرفوعة محمية بعلامة مائية ورابط مؤقت. أما روابط YouTube وDrive فتعمل داخل التطبيق، لكن لا يمكن منع الطالب تمامًا من فتحها خارجه. إذا كان الدرس يجب أن يبقى محميًا، فارفعه كملف فيديو.',
+    lessonSourceNote: 'الدروس المرفوعة محمية بعلامة مائية ورابط مؤقت. أما روابط YouTube وDrive فتعمل داخل التطبيق، لكن لا يمكن منع الطالب تمامًا من فتحها خارجه أو أخذ لقطة شاشة أو تسجيل الشاشة. إذا كان الدرس يجب أن يبقى محميًا، فارفعه كملف فيديو.',
+    lessonSourceNoteLinkOnly: 'روابط YouTube وDrive تعمل داخل التطبيق مع علامة مائية باسم الطالب، لكن لا يمكن منع الطالب تمامًا من فتح الفيديو خارج التطبيق أو أخذ لقطة شاشة أو تسجيل الشاشة — العلامة المائية بتساعد تعرف مصدر التسريب وبتردع، لكنها مش منع كامل.',
+    addLesson: 'إضافة درس',
+    addLessonLinkTitle: 'إضافة درس جديد من رابط',
+    addingLesson: 'جارٍ إضافة الدرس…',
+    lessonsSubtitleLinkOnly: 'فيديوهات دروس مجموعاتك من روابط YouTube أو Google Drive — تعمل داخل التطبيق مع علامة باسم الطالب.',
+    noLessonsYetLinkOnly: 'لسه مفيش دروس — ضيف أول درس برابط YouTube أو Google Drive لمجموعاتك.',
+    lessonsCardDescLinkOnly: 'ضيف درسًا برابط YouTube أو Google Drive لمجموعة، وسيعمل داخل التطبيق مع علامة باسم الطالب.',
+    addOrViewLessons: 'ضيف درسًا أو اعرض الدروس',
     watchProgress: 'نسبة المشاهدة',
     watchedSeconds: 'شاهدت {seconds} ثانية',
     watchPct: '{pct}% من الدرس',
     highSpeedFlag: 'تمت المشاهدة بسرعة عالية',
     driveWatchNote: 'تتبّع المشاهدة غير متاح لروابط Drive. تظهر نسبة المشاهدة فقط للدروس المرفوعة وفيديوهات YouTube.',
     youtubeWatchNote: 'لو فتحت الفيديو على YouTube من المشغّل، المشاهدة دي مش هتتسجّل هنا.',
-    lessonLinkWatchNote: 'الدرس ده من رابط خارجي، والمشغّل ممكن يفتحه على YouTube. لو عايز الدرس يفضل محمي، اطلب من المدرس يرفعه كملف فيديو.',
+    lessonLinkWatchNote: 'الدرس ده من رابط خارجي، والمشغّل ممكن يفتحه بره التطبيق، ولقطات الشاشة وتسجيل الشاشة لا يمكن منعها تمامًا — اسمك ظاهر على الفيديو كعلامة مائية.',
     // Lessons
     lessonsSubtitle: 'فيديوهات دروس مجموعاتك — ارفع فيديو وستضيف المنصة العلامة المائية تلقائيًا.',
     uploadLesson: 'رفع درس',
@@ -692,6 +709,11 @@ const STRINGS = {
     saveStudent: 'حفظ الطالب',
     searchByName: 'ابحث بالاسم…',
     searchBtn: 'بحث',
+    studentSearchPlaceholder: 'ابحث باسم الطالب أو الكود…',
+    studentSearchHint: 'اكتب الاسم أو الكود للبحث في كل الطلاب',
+    studentSearchNoResults: 'لا يوجد طالب بهذا الاسم أو الكود',
+    studentSearchMore: 'يوجد {count} طالب — اكتب أكثر لتضييق البحث',
+    studentSearchClear: 'مسح الاختيار',
     studentAdded: 'تمت إضافة الطالب',
     deleteStudentConfirm: 'حذف هذا الطالب؟ بياناته ستظل محفوظة ولن تظهر في القوائم.',
     studentDeleted: 'تم حذف الطالب',
@@ -1766,6 +1788,15 @@ const STRINGS = {
     // present in the Arabic table must exist here too: the provider
     // builds `t` from the current language's keys only.
     unknownError: 'Something went wrong. Please try again.',
+    errNotFound: 'The requested item was not found. Refresh and try again.',
+    errInvalidCode: 'That code is not correct. Check it and try again.',
+    errFileEmpty: 'The file is empty or has no data rows. Choose another file.',
+    errInviteInvalid: 'This invite link is no longer valid. Ask your teacher for a new one.',
+    errNameRequired: 'A name is required and must not be empty.',
+    errCurrentPasswordWrong: 'The current password is incorrect.',
+    errQrNotRecognized: 'QR code not recognized. Try again.',
+    errTryAgainLater: 'The service is unavailable right now. Try again later.',
+    errSessionInvalid: 'Your session or link has expired. Sign in again.',
     unexpectedError: 'An unexpected error occurred. Please try again, and contact support if it keeps happening.',
     serverError: 'Something went wrong on our side ({status}) — please try again in a moment',
     sessionExpired: 'Your session expired — please sign in again',
@@ -2082,18 +2113,26 @@ const STRINGS = {
     sourceDrive: 'Google Drive link',
     sourceYoutube: 'YouTube link',
     lessonLinkUrl: 'Lesson video link',
-    lessonLinkHintDrive: 'Paste a Google Drive file link for students to watch in the app.',
-    lessonLinkHintYoutube: 'Paste a YouTube video link (public or private) and it will play inside the app.',
+    lessonLinkHintDrive: 'Paste a Google Drive file link and make sure sharing is set to "Anyone with the link can view" so it plays for students inside the app.',
+    lessonLinkHintYoutube: 'Paste a public or unlisted YouTube video link and it will play inside the app. A private video will not play for students.',
     addLessonLink: 'Add a lesson from a link',
     lessonLinkAdded: 'Lesson added by link',
-    lessonSourceNote: 'Uploaded lessons are protected with a watermark and a temporary link. YouTube and Drive links play inside the app, but students cannot be fully prevented from opening them outside it. If a lesson must stay protected, upload it as a video file.',
+    lessonSourceNote: 'Uploaded lessons are protected with a watermark and a temporary link. YouTube and Drive links play inside the app, but students cannot be fully prevented from opening them outside it, taking screenshots, or screen-recording. If a lesson must stay protected, upload it as a video file.',
+    lessonSourceNoteLinkOnly: 'YouTube and Drive links play inside the app with a watermark in the student\'s name, but students cannot be fully prevented from opening the video outside the app, taking screenshots, or screen-recording — the watermark helps trace a leak and deters it, but it is not a complete block.',
+    addLesson: 'Add lesson',
+    addLessonLinkTitle: 'Add a new lesson from a link',
+    addingLesson: 'Adding the lesson…',
+    lessonsSubtitleLinkOnly: 'Lesson videos for your groups from YouTube or Google Drive links — they play inside the app with a watermark in the student\'s name.',
+    noLessonsYetLinkOnly: 'No lessons yet — add your first lesson with a YouTube or Google Drive link for your groups.',
+    lessonsCardDescLinkOnly: 'Add a lesson with a YouTube or Google Drive link for a group — it plays inside the app with a watermark in the student\'s name.',
+    addOrViewLessons: 'Add or view lessons',
     watchProgress: 'Watched',
     watchedSeconds: 'Watched {seconds} seconds',
     watchPct: '{pct}% of the lesson',
     highSpeedFlag: 'Watched at high speed',
     driveWatchNote: 'Watch tracking isn\'t available for Drive links. The watch percentage is shown only for uploaded lessons and YouTube videos.',
     youtubeWatchNote: 'If you open the video on YouTube from the player, that viewing is not recorded here.',
-    lessonLinkWatchNote: 'This lesson comes from an external link, and the player may open it on YouTube. If you want it to stay protected, ask your teacher to upload it as a video file.',
+    lessonLinkWatchNote: 'This lesson comes from an external link: the player may open it outside the app, and screenshots or screen recording cannot be fully blocked — your name is shown on the video as a watermark.',
     // Lessons
     lessonsSubtitle: 'Lesson videos for your groups. Upload a video and we\'ll add the watermark automatically.',
     uploadLesson: 'Upload lesson',
@@ -2209,6 +2248,11 @@ const STRINGS = {
     saveStudent: 'Save student',
     searchByName: 'Search by name…',
     searchBtn: 'Search',
+    studentSearchPlaceholder: 'Search by student name or code…',
+    studentSearchHint: 'Type a name or code to search all students',
+    studentSearchNoResults: 'No student matches this name or code',
+    studentSearchMore: '{count} students match — type more to narrow the search',
+    studentSearchClear: 'Clear selection',
     studentAdded: 'Student added',
     deleteStudentConfirm: 'Delete this student? Their data will be kept but won\'t appear in lists.',
     studentDeleted: 'Student deleted',
@@ -3371,9 +3415,11 @@ export function displayTextLabel(
 }
 
 /**
- * Translate known English backend error messages (the API envelope
- * message is English) into the current language. Unknown messages
- * pass through so real server detail is never hidden.
+ * Translate English backend error messages (the API envelope message
+ * is English) into the current language. In the Arabic UI an
+ * unmapped English message must NEVER reach the screen raw — it
+ * falls back to the generic Arabic error. Arabic backend messages
+ * (notifications etc.) and the English UI pass through unchanged.
  */
 export function apiErrorLabel(
   t: StringsSubset<
@@ -3383,6 +3429,15 @@ export function apiErrorLabel(
     | 'noPermissionOrg'
     | 'videoMissing'
     | 'videoUnavailable'
+    | 'errNotFound'
+    | 'errInvalidCode'
+    | 'errFileEmpty'
+    | 'errInviteInvalid'
+    | 'errNameRequired'
+    | 'errCurrentPasswordWrong'
+    | 'errQrNotRecognized'
+    | 'errTryAgainLater'
+    | 'errSessionInvalid'
   >, message: string | null | undefined): string {
   if (!message) return t.unknownError
   if (message.startsWith('Invalid email or password')) return t.invalidCredentials
@@ -3390,5 +3445,41 @@ export function apiErrorLabel(
   if (message.startsWith('You do not have permission')) return t.noPermissionOrg
   if (message.startsWith('Video file is missing')) return t.videoMissing
   if (message.startsWith('This video is not available')) return t.videoUnavailable
+  if (message.startsWith('Current password is incorrect')) return t.errCurrentPasswordWrong
+  if (message.startsWith('QR code not recognized')) return t.errQrNotRecognized
+  if (message.startsWith('This invite link is no longer valid')) return t.errInviteInvalid
+  if (
+    message.startsWith('The file is empty') ||
+    message.startsWith('The file has no data rows') ||
+    message.startsWith('The photo is empty') ||
+    message.startsWith('No file submitted')
+  )
+    return t.errFileEmpty
+  if (
+    message.startsWith('Name must not be empty') ||
+    message.startsWith('title must not be empty') ||
+    message.startsWith('Title is required') ||
+    message.startsWith('Subject is required')
+  )
+    return t.errNameRequired
+  if (
+    message.startsWith('Invalid code') ||
+    message.startsWith('Invalid password or code')
+  )
+    return t.errInvalidCode
+  if (
+    message.startsWith('Invalid or expired token') ||
+    message.startsWith('Invalid or expired refresh token') ||
+    message.startsWith('Invalid or expired reset token') ||
+    message.startsWith('Authentication required')
+  )
+    return t.errSessionInvalid
+  if (message.startsWith('The background queue is unavailable'))
+    return t.errTryAgainLater
+  if (message.endsWith('not found.') || message.startsWith('No such file'))
+    return t.errNotFound
+  // Arabic UI + non-Arabic message = raw English leak: generic error.
+  const arabicUi = /[\u0600-\u06FF]/.test(t.unknownError)
+  if (arabicUi && !/[\u0600-\u06FF]/.test(message)) return t.unknownError
   return message
 }
