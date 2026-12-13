@@ -19,26 +19,26 @@ from tests.helpers import (
 )
 
 
-async def test_list_students_per_page_capped_at_100(client, session):
-    """per_page above 100 is rejected (422) and per_page=100 returns at
-    most 100 rows — a client cannot ask for the whole table in one
+async def test_list_students_per_page_capped_at_50(client, session):
+    """per_page above 50 is rejected (422) and per_page=50 returns at
+    most 50 rows — a client cannot ask for the whole table in one
     request; the cap is enforced by validation on every list endpoint."""
     data = await org_with_roles(session, client)
     org_id = data["org"].id
     headers = auth_headers(data["tokens"]["ORGANIZATION_OWNER"])
     too_big = await client.get(
-        f"/api/v1/students?organization_id={org_id}&per_page=200",
+        f"/api/v1/students?organization_id={org_id}&per_page=51",
         headers=headers,
     )
     assert too_big.status_code == 422
     ok = await client.get(
-        f"/api/v1/students?organization_id={org_id}&per_page=100",
+        f"/api/v1/students?organization_id={org_id}&per_page=50",
         headers=headers,
     )
     assert ok.status_code == 200
     body = ok.json()
-    assert body["per_page"] == 100
-    assert len(body["items"]) <= 100
+    assert body["per_page"] == 50
+    assert len(body["items"]) <= 50
 
 
 async def test_attendance_summary_paginates_in_sql(client, session):
