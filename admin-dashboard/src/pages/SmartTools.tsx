@@ -358,7 +358,7 @@ export default function SmartTools() {
                         href={m.wa_link}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-12 items-center rounded-xl bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700"
+                        className="inline-flex min-h-12 items-center rounded-full bg-whatsapp px-3 py-2 text-sm font-semibold text-white hover:opacity-90 dark:text-[#1e1b33]"
                       >
                         {t.smartSendWhatsapp}
                       </a>
