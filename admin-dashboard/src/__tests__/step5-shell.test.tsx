@@ -71,10 +71,10 @@ describe('i18n mapping helpers (step 5)', () => {
     expect(roleLabel(t, 'PARENT')).toBe('ولي أمر')
     expect(roleLabel(t, null, true)).toBe('مدير المنصة')
     expect(gradeLabel(t, 'prep3')).toBe('تالتة إعدادي')
-    expect(feeStatusLabel(t, 'partial')).toBe('جزئي')
+    expect(feeStatusLabel(t, 'partial')).toBe('مدفوع جزئيًا')
     expect(subscriptionStatusLabel(t, 'trial')).toBe('تجريبي')
-    expect(planNameLabel(t, 'starter')).toBe('الباقة الأساسية')
-    expect(paymentMethodLabel(t, 'manual')).toBe('يدوي')
+    expect(planNameLabel(t, 'starter')).toBe('باقة البداية')
+    expect(paymentMethodLabel(t, 'manual')).toBe('دفع يدوي')
     expect(paymentMethodLabel(t, 'cash')).toBe('نقدي')
     expect(displayTextLabel(t, 'quiz1')).toBe('اختبار قصير 1')
     expect(displayTextLabel(t, 'Demo Lesson')).toBe('درس تجريبي')
@@ -83,11 +83,11 @@ describe('i18n mapping helpers (step 5)', () => {
 
   it('translates known English backend errors, passes unknown through', () => {
     expect(apiErrorLabel(t, 'Invalid email or password.')).toBe(
-      'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      'البريد الإلكتروني أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
     )
     expect(
       apiErrorLabel(t, 'This student has no code yet. Assign a code first.'),
-    ).toBe('الطالب ده لسه مالوش كود. عيّن له كود الأول.')
+    ).toBe('لا يوجد كود لهذا الطالب بعد. أضف له كودًا أولًا.')
     expect(apiErrorLabel(t, 'Some other server detail')).toBe(
       'Some other server detail',
     )
@@ -169,7 +169,9 @@ describe('parent landing regression (step 5)', () => {
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Parent home (empty-children state), never a permission error.
     expect(
-      await screen.findByText(/لسه مفيش أولاد مرتبطين بحسابك/),
+      await screen.findByText(
+        'لا يوجد أولاد مرتبطون بحسابك بعد. اطلب من المدرس ربط حسابك بملف ابنك أو ابنتك، وستظهر متابعته هنا.',
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/permission/i)).toBeNull()
     expect(window.location.pathname).toBe('/')
@@ -180,8 +182,8 @@ describe('parent landing regression (step 5)', () => {
     expect(within(nav).getByText('حسابي')).toBeInTheDocument()
     expect(screen.getByText('ولي أمر')).toBeInTheDocument()
     expect(screen.queryByText('PARENT')).toBeNull()
-    expect(screen.getByText('متابعة أولادك في Be Brand')).toBeInTheDocument()
-    expect(screen.queryByText('لوحة تحكم الأدمن')).toBeNull()
+    expect(screen.getByText('تابع تقدم أولادك في Be Brand')).toBeInTheDocument()
+    expect(screen.queryByText('لوحة تحكم الإدارة')).toBeNull()
   })
 
   it('login error is Arabic and password can be shown', async () => {
@@ -196,11 +198,15 @@ describe('parent landing regression (step 5)', () => {
     expect(password).toHaveAttribute('type', 'text')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     expect(
-      await screen.findByText('البريد الإلكتروني أو كلمة المرور غير صحيحة.'),
+      await screen.findByText(
+        'البريد الإلكتروني أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Invalid email or password/)).toBeNull()
     // Forgot-password: honest interim flow, no fake reset.
     await user.click(screen.getByRole('button', { name: 'نسيت كلمة المرور؟' }))
-    expect(await screen.findByText(/لسه مش مفعّلة/)).toBeInTheDocument()
+    expect(await screen.findByText(
+        'إعادة تعيين كلمة المرور عبر واتساب غير مفعّلة بعد. تواصل مع المدرّس أو إدارة المركز عبر واتساب لطلب كلمة مرور جديدة.',
+      )).toBeInTheDocument()
   })
 })
