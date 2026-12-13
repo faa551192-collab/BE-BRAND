@@ -62,7 +62,7 @@ export function useBranches(orgId: string | undefined) {
     queryKey: ['branches', orgId],
     queryFn: () =>
       api<Page<Branch>>(
-        `/organizations/${orgId}/branches${qs({ per_page: 100 })}`,
+        `/organizations/${orgId}/branches${qs({ per_page: 50 })}`,
       ),
     enabled: !!orgId,
   })
@@ -383,12 +383,13 @@ export function useGradeSummary(
 export function useExamResults(
   orgId: string | undefined,
   examId: string | undefined,
+  page = 1,
 ) {
   return useQuery({
-    queryKey: [...queryKeys.exams(orgId), 'results', examId],
+    queryKey: [...queryKeys.exams(orgId), 'results', examId, page],
     queryFn: () =>
       api<Page<ExamResult>>(
-        `/exams/${examId}/results${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/exams/${examId}/results${qs({ organization_id: orgId, page, per_page: 20 })}`,
       ),
     enabled: !!orgId && !!examId,
   })
@@ -477,7 +478,7 @@ export function useHomeworkSubmissions(
     queryKey: [...queryKeys.homework(orgId), 'submissions', homeworkId],
     queryFn: () =>
       api<Page<HomeworkSubmission>>(
-        `/homework/${homeworkId}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/homework/${homeworkId}/submissions${qs({ organization_id: orgId, per_page: 50 })}`,
       ),
     enabled: !!orgId && !!homeworkId,
   })
@@ -585,7 +586,7 @@ export function useOrgMembers(orgId: string | undefined) {
     queryKey: ['org-members', orgId],
     queryFn: async () => {
       const page = await api<Page<OrgMember>>(
-        `/organizations/${orgId}/members${qs({ per_page: 100 })}`,
+        `/organizations/${orgId}/members${qs({ per_page: 50 })}`,
       )
       return page.items ?? []
     },
