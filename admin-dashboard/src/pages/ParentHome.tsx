@@ -15,7 +15,6 @@ import {
 } from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
-import { PayOnlineButton } from '../components/OnlinePayment'
 import { ParentConsentCard } from '../components/Consent'
 
 interface ChildGrade {
@@ -428,9 +427,6 @@ export default function ParentHome() {
                                   >
                                     {t.vcPayTitle}
                                   </button>
-                                  {orgId && (
-                                    <PayOnlineButton orgId={orgId} feeId={f.id} />
-                                  )}
                                 </span>
                               )}
                             </li>
