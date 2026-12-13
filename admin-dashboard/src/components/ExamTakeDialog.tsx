@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from './ui/dialog'
 import { Button, ErrorBox, Spinner } from './ui'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import {
   allQuestionsAnswered,
   buildSubmitAnswers,
@@ -54,7 +54,7 @@ export default function ExamTakeDialog({
       setTake(data)
       setAnswers(data.previous_answers ?? {})
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
@@ -110,7 +110,7 @@ export default function ExamTakeDialog({
       toast.success(t.examSubmitted)
       onSubmitted?.()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t.unknownError)
+      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setBusy(false)
     }
