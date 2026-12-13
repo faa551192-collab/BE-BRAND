@@ -13,9 +13,11 @@ DECISION_LOG D-010):
 - Every new org starts on a trial subscription (default plan); orgs
   created before Phase 14 get one lazily on first read.
 - Plan limits are enforced on creation (students, groups, teachers,
-  video lessons, import) with 422 plan_limit_reached.
+  video lessons, import) with 422 plan_limit_reached — but ONLY on a
+  paid/active plan. Dec 13 owner decision (3,000-student teacher):
+  the free trial month is unlimited; limits never block in trial.
 - Subscription status gates (all backend-enforced):
-  - trial / active: full writes, within limits.
+  - trial: full writes, no limits. active: full writes, within limits.
   - past_due: growth frozen (422) but operate + pay still allowed.
   - suspended / cancelled: every write 403; reads still work.
   - An expired trial is effectively past_due (computed live).
@@ -166,6 +168,7 @@ async def test_seeded_plans_listed_for_super_admin(client, session):
     assert starter["is_default"] is True
     assert starter["price_monthly_piasters"] == 0
     assert starter["trial_days"] == 30
+    # Seed caps stay as data; they do not block during trial (Dec 13).
     assert starter["max_students"] == 50
     assert starter["max_groups"] == 5
     assert starter["max_teachers"] == 2
@@ -298,10 +301,12 @@ async def test_org_created_via_api_gets_trial_subscription(client, session):
     assert sub["plan_slug"] == "starter"
     assert sub["provider"] == "manual"
     assert sub["trial_days_left"] is not None and sub["trial_days_left"] > 0
-    assert sub["usage"]["students"] == {"used": 0, "limit": 50}
-    assert sub["usage"]["groups"] == {"used": 0, "limit": 5}
-    assert sub["usage"]["teachers"] == {"used": 0, "limit": 2}
-    assert sub["usage"]["video_lessons"] == {"used": 0, "limit": 10}
+    # Dec 13: trial is unlimited — usage reports no effective limit
+    # even though the Starter plan row carries 50/5/2/10 caps.
+    assert sub["usage"]["students"] == {"used": 0, "limit": None}
+    assert sub["usage"]["groups"] == {"used": 0, "limit": None}
+    assert sub["usage"]["teachers"] == {"used": 0, "limit": None}
+    assert sub["usage"]["video_lessons"] == {"used": 0, "limit": None}
 
 
 @pytest.mark.asyncio
@@ -390,7 +395,7 @@ async def test_student_limit_enforced(client, session):
     tiny = await _make_tiny_plan(
         client, sa_tokens, slug="tiny-students", max_students=1
     )
-    await _assign_plan(client, sa_tokens, org["id"], tiny["id"])
+    await _assign_plan(client, sa_tokens, org["id"], tiny["id"], status="active")
     ot = {"ORGANIZATION_OWNER": owner_tokens}
     await make_student_via_api(client, ot, org["id"], full_name="One")
     response = await client.post(
@@ -412,7 +417,7 @@ async def test_group_limit_enforced(client, session):
     tiny = await _make_tiny_plan(
         client, sa_tokens, slug="tiny-groups", max_groups=1
     )
-    await _assign_plan(client, sa_tokens, org["id"], tiny["id"])
+    await _assign_plan(client, sa_tokens, org["id"], tiny["id"], status="active")
     ot = {"ORGANIZATION_OWNER": owner_tokens}
     await make_group_via_api(client, ot, org["id"])
     response = await client.post(
@@ -433,7 +438,7 @@ async def test_teacher_limit_enforced_on_add_member(client, session):
     tiny = await _make_tiny_plan(
         client, sa_tokens, slug="tiny-teachers", max_teachers=1
     )
-    await _assign_plan(client, sa_tokens, org.id, tiny["id"])
+    await _assign_plan(client, sa_tokens, org.id, tiny["id"], status="active")
     new_teacher = await make_user(session, email=unique_email("teacher2"))
     response = await client.post(
         f"/api/v1/organizations/{org.id}/members",
@@ -467,7 +472,7 @@ async def test_video_lesson_limit_enforced(client, session):
     tiny = await _make_tiny_plan(
         client, sa_tokens, slug="tiny-lessons", max_video_lessons=1
     )
-    await _assign_plan(client, sa_tokens, org["id"], tiny["id"])
+    await _assign_plan(client, sa_tokens, org["id"], tiny["id"], status="active")
     ot = {"ORGANIZATION_OWNER": owner_tokens}
     response = await _upload(client, ot, org["id"], title="Lesson 1")
     assert response.status_code == 201, response.text
@@ -482,7 +487,7 @@ async def test_import_respects_student_limit(client, session):
     tiny = await _make_tiny_plan(
         client, sa_tokens, slug="tiny-import", max_students=1
     )
-    await _assign_plan(client, sa_tokens, org["id"], tiny["id"])
+    await _assign_plan(client, sa_tokens, org["id"], tiny["id"], status="active")
     csv_bytes = (
         "full_name,grade_level,phone,parent_phone,notes\n"
         "Ahmed Ali,prep1,01011111111,01022222222,\n"
@@ -501,6 +506,39 @@ async def test_import_respects_student_limit(client, session):
         headers=auth_headers(owner_tokens),
     )
     assert response.json()["total"] == 0
+
+
+
+@pytest.mark.asyncio
+async def test_trial_is_unlimited_then_active_enforces(client, session):
+    """Dec 13: a teacher in the free month can exceed every plan cap
+    (3,000-student centre); the same caps bite once active/paid."""
+    org, owner_tokens, sa_tokens = await _org_with_owner(client, session)
+    tiny = await _make_tiny_plan(
+        client, sa_tokens, slug="tiny-trial", max_students=1, max_groups=1
+    )
+    # Assign WITHOUT status: org stays in trial.
+    await _assign_plan(client, sa_tokens, org["id"], tiny["id"])
+    ot = {"ORGANIZATION_OWNER": owner_tokens}
+    for i in range(3):  # 3 > max_students=1, still fine in trial
+        await make_student_via_api(
+            client, ot, org["id"], full_name=f"Trial {i}"
+        )
+    for i in range(2):  # 2 > max_groups=1
+        await make_group_via_api(client, ot, org["id"], name=f"G{i}")
+    # Usage reports no effective limit during trial.
+    sub = await _subscription(client, ot, org["id"])
+    assert sub["effective_status"] == "trial"
+    assert sub["usage"]["students"] == {"used": 3, "limit": None}
+    # Flip to active (paid): caps now enforce.
+    await _set_status(client, sa_tokens, org["id"], "active")
+    response = await client.post(
+        f"/api/v1/students?organization_id={org['id']}",
+        json={"full_name": "One Too Many", "grade_level": "prep1"},
+        headers=auth_headers(owner_tokens),
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "plan_limit_reached"
 
 
 # --- status gates -----------------------------------------------------------
