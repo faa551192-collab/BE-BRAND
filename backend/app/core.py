@@ -117,6 +117,7 @@ from app.models import (
     Student,
     StudentLink,
     User,
+    SubscriptionInvoice,
     WebhookEvent,
 )
 from app.payment_gateways import (
@@ -7900,6 +7901,12 @@ async def notify_parent_homework(
     )
     await session.commit()
     phone = _normalize_egyptian_phone(student.parent_phone)
+    # Opt-in enforcement: the wa.me link is handed out ONLY when
+    # WhatsApp consent for parent_phone is recorded on the student
+    # row — a manual fallback must not bypass opt-in (the in-app
+    # notification above is unaffected). Without consent the
+    # teacher records it first, then taps again.
+    opted_in = bool(student.parent_whatsapp_opted_in)
     return {
         "student_id": student_id,
         "state": state,
@@ -7907,9 +7914,10 @@ async def notify_parent_homework(
         "in_app_recipients": len(set(parent_ids)),
         "whatsapp_url": (
             f"https://wa.me/{phone}?text={quote(message)}"
-            if phone
+            if phone and opted_in
             else None
         ),
+        "whatsapp_opted_in": opted_in,
         "parent_phone_present": bool(student.parent_phone),
     }
 
@@ -8517,6 +8525,7 @@ async def create_online_checkout(
     organization_id: uuid.UUID,
     fee_id: uuid.UUID,
     gateway=None,
+    idempotency_key: str | None = None,
 ) -> dict:
     """Start an online checkout for one fee's REMAINING balance (POST
     /fees/{id}/checkout-online). Scope is the same as reading the fee
@@ -8531,6 +8540,37 @@ async def create_online_checkout(
     fee_out = await get_fee(
         session, user=user, organization_id=organization_id, fee_id=fee_id
     )
+    if idempotency_key:
+        # Dec 13 audit: a retried checkout POST (double tap, network
+        # retry) replays the original intent/URL; the same key on a
+        # different fee/org is a 409, never a second payable checkout.
+        existing_intent = (
+            await session.execute(
+                select(PaymentIntent).where(
+                    PaymentIntent.idempotency_key == idempotency_key
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_intent is not None:
+            if (
+                existing_intent.organization_id != organization_id
+                or existing_intent.fee_id != fee_id
+            ):
+                raise ApiError(
+                    409,
+                    "conflict",
+                    "Idempotency-Key was already used for a "
+                    "different checkout.",
+                )
+            return {
+                "payment_intent_id": existing_intent.id,
+                "fee_id": existing_intent.fee_id,
+                "amount": existing_intent.amount,
+                "currency": existing_intent.currency,
+                "gateway": existing_intent.gateway,
+                "payment_url": existing_intent.payment_url,
+                "gateway_order_id": existing_intent.gateway_order_id,
+            }
     remaining = fee_out["balance"]
     if remaining is None:
         # Dec 12: supervision is status-only — checkout carries the
@@ -8586,6 +8626,7 @@ async def create_online_checkout(
         status="pending",
         payment_url=checkout.payment_url,
         requested_by_user_id=user.id,
+        idempotency_key=idempotency_key or None,
     )
     session.add(intent)
     await session.commit()
@@ -8743,6 +8784,156 @@ async def _find_webhook_event(
     ).scalar_one_or_none()
 
 
+async def _handle_invoice_webhook(
+    session: AsyncSession,
+    *,
+    chosen,
+    payload: dict,
+    event: dict,
+    invoice: SubscriptionInvoice,
+) -> dict:
+    """Settle a subscription invoice from a VERIFIED Paymob webhook
+    (Dec 13 money audit). Same trust chain as the fee path — HMAC
+    already verified by the caller, then server-to-server inquiry,
+    amount/currency must match the invoice snapshot — then
+    billing.settle_invoice_paid renews (stacking) in the SAME commit
+    as the webhook event + audit. Refund/void/failed/pending never
+    renew and never auto-reverse; a paid invoice replayed with the
+    same transaction is already_processed, with a NEW transaction it
+    is held needs_review (possible double charge, human decides)."""
+    from app import billing as billing_service
+
+    incoming_state = _webhook_state(event)
+    stored = await _find_webhook_event(
+        session,
+        gateway=chosen.name,
+        transaction_id=event["gateway_transaction_id"],
+    )
+    if stored is not None and stored.outcome in _WEBHOOK_TERMINAL_OUTCOMES:
+        stored_state = (
+            stored.last_success,
+            stored.last_pending,
+            stored.last_is_refunded,
+            stored.last_is_voided,
+        )
+        if stored_state == incoming_state:
+            await session.commit()
+            result: dict = {"status": "already_processed"}
+            if invoice.status == "paid":
+                result["invoice_id"] = invoice.id
+            return result
+    if stored is None:
+        stored = await _record_webhook_event(
+            session,
+            gateway=chosen.name,
+            organization_id=invoice.organization_id,
+            transaction_id=event["gateway_transaction_id"],
+            order_id=event["gateway_order_id"],
+            raw_payload=payload,
+            signature_valid=True,
+            outcome="received",
+        )
+        if stored is None:
+            stored = await _find_webhook_event(
+                session,
+                gateway=chosen.name,
+                transaction_id=event["gateway_transaction_id"],
+            )
+    if stored is not None:
+        stored.last_success, stored.last_pending = (
+            incoming_state[0],
+            incoming_state[1],
+        )
+        stored.last_is_refunded, stored.last_is_voided = (
+            incoming_state[2],
+            incoming_state[3],
+        )
+        stored.raw_payload = payload
+        stored.organization_id = invoice.organization_id
+    try:
+        verified = await chosen.verify_transaction(
+            event["gateway_transaction_id"]
+        )
+    except GatewayError as exc:
+        if stored is not None:
+            stored.outcome = "verification_failed"
+            stored.error = str(exc)[:500]
+        await session.commit()
+        raise ApiError(
+            502,
+            "gateway_error",
+            "Could not verify the transaction with Paymob; "
+            "the webhook will be retried.",
+        ) from exc
+    if verified is None or (
+        verified["success"] != event["success"]
+        or verified["pending"] != event["pending"]
+        or verified["amount_piasters"] != event["amount_piasters"]
+        or verified["currency"] != event["currency"]
+        or verified["gateway_order_id"] != event["gateway_order_id"]
+        or verified["is_refunded"] != event["is_refunded"]
+        or verified["is_voided"] != event["is_voided"]
+    ):
+        if stored is not None:
+            stored.outcome = (
+                "verification_not_found"
+                if verified is None
+                else "verification_mismatch"
+            )
+        await session.commit()
+        return {"status": "verification_mismatch"}
+    if event["is_refunded"] or event["is_voided"]:
+        outcome = "refunded" if event["is_refunded"] else "voided"
+        if stored is not None:
+            stored.outcome = outcome
+        await session.commit()
+        return {"status": outcome}
+    if event["pending"]:
+        if stored is not None:
+            stored.outcome = "pending"
+        await session.commit()
+        return {"status": "pending"}
+    if not event["success"]:
+        if stored is not None:
+            stored.outcome = "failed"
+        await session.commit()
+        return {"status": "failed"}
+    if (
+        event["amount_piasters"] != invoice.amount_piasters
+        or event["currency"] != invoice.currency
+    ):
+        if stored is not None:
+            stored.outcome = "amount_mismatch"
+        await session.commit()
+        return {"status": "amount_mismatch"}
+    if invoice.status == "paid":
+        # New transaction paying an already-paid invoice: possible
+        # double charge. Hold for a human; never extend twice.
+        if stored is not None:
+            stored.outcome = "needs_review"
+        await session.commit()
+        return {"status": "needs_review", "invoice_id": invoice.id}
+    if invoice.status == "void":
+        if stored is not None:
+            stored.outcome = "needs_review"
+        await session.commit()
+        return {"status": "needs_review", "invoice_id": invoice.id}
+    result = await billing_service.settle_invoice_paid(
+        session,
+        invoice=invoice,
+        provider=chosen.name,
+        gateway_transaction_id=event["gateway_transaction_id"],
+    )
+    if stored is not None:
+        stored.outcome = (
+            "succeeded"
+            if result["status"] == "succeeded"
+            else "already_processed"
+        )
+    await session.commit()
+    return result
+
+
 async def handle_paymob_webhook(
     session: AsyncSession,
     payload: dict,
@@ -8892,10 +9083,42 @@ async def handle_paymob_webhook(
                 PaymentIntent.gateway_order_id
                 == event["gateway_order_id"]
             )
+            # Exact gateway match wins if two gateways ever reuse an
+            # order id (Dec 13 audit); order-id-only fallback keeps
+            # legacy/fake-gateway intents routable.
+            .order_by(
+                (PaymentIntent.gateway == chosen.name).desc()
+            )
             .with_for_update()
         )
     ).scalars().first()
     if intent is None:
+        # Dec 13 audit: the same Paymob integration also settles
+        # subscription invoices (teacher->platform money). Route by
+        # gateway order id to exactly one of fee intent / invoice.
+        invoice = (
+            await session.execute(
+                select(SubscriptionInvoice)
+                .where(
+                    SubscriptionInvoice.gateway_order_id
+                    == event["gateway_order_id"]
+                )
+                .order_by(
+                    (
+                        SubscriptionInvoice.gateway == chosen.name
+                    ).desc()
+                )
+                .with_for_update()
+            )
+        ).scalars().first()
+        if invoice is not None:
+            return await _handle_invoice_webhook(
+                session,
+                chosen=chosen,
+                payload=payload,
+                event=event,
+                invoice=invoice,
+            )
         await _record_webhook_event(
             session,
             gateway=chosen.name,
@@ -9081,9 +9304,18 @@ async def handle_paymob_webhook(
             stored.outcome = "already_processed"
         await session.commit()
         return {"status": "already_processed", "payment_id": existing.id}
-    fee = await load_org_row(
-        session, Fee, intent.fee_id, intent.organization_id
-    )
+    try:
+        fee = await load_org_row(
+            session, Fee, intent.fee_id, intent.organization_id
+        )
+    except ApiError:
+        # Fee gone (deleted org data): hold, never 500-loop Paymob.
+        if stored is not None:
+            stored.outcome = "needs_review"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
+        await session.commit()
+        return {"status": "needs_review"}
     await session.execute(
         select(Fee)
         .where(
@@ -9092,6 +9324,26 @@ async def handle_paymob_webhook(
         )
         .with_for_update()
     )
+    # Dec 13 audit: two checkouts for one fee (double tap without an
+    # idempotency key, manual payment landing first) must not
+    # overpay it. Money was taken, so hold for a human refund/
+    # reversal decision instead of recording past the fee total.
+    already_paid = (
+        await session.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                Payment.organization_id == intent.organization_id,
+                Payment.fee_id == fee.id,
+            )
+        )
+    ).scalar_one()
+    if int(already_paid) + event["amount_piasters"] > fee.amount:
+        if stored is not None:
+            stored.outcome = "needs_review"
+            stored.error = "settlement would overpay the fee"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
+        await session.commit()
+        return {"status": "needs_review"}
     owner_id = (
         await session.execute(
             select(OrganizationMembership.user_id).where(
@@ -9102,6 +9354,16 @@ async def handle_paymob_webhook(
         )
     ).scalars().first()
     received_by = owner_id or intent.requested_by_user_id
+    if received_by is None:
+        # Payment.received_by is NOT NULL; crashing here would make
+        # Paymob retry forever. Hold for a human instead.
+        if stored is not None:
+            stored.outcome = "needs_review"
+            stored.error = "no owner/requester to attribute payment"
+        if _can_transition_intent(intent, "needs_review"):
+            _transition_intent(intent, "needs_review")
+        await session.commit()
+        return {"status": "needs_review"}
     payment = Payment(
         organization_id=intent.organization_id,
         fee_id=fee.id,
