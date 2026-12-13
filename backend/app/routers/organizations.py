@@ -234,8 +234,8 @@ async def update_org_pricing(
 @router.get("/{organization_id}/members", response_model=MembersPage)
 async def list_members(
     organization_id: uuid.UUID,
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
