@@ -83,9 +83,10 @@ export default function Profile() {
             aria-checked={sounds}
             aria-label={t.uiSounds}
             onClick={() => { const next = !sounds; setSounds(next); setSoundsEnabled(next); if (next) playSound('success', true) }}
-            className={`flex h-12 w-20 shrink-0 items-center rounded-full p-1.5 transition ${sounds ? 'justify-end bg-accent text-white' : 'justify-start bg-surface-muted text-muted'}`}
+            className={`flex h-12 min-w-28 shrink-0 items-center justify-center gap-2 rounded-full border border-border px-4 font-bold transition ${sounds ? 'bg-accent text-white' : 'bg-surface-muted text-muted'}`}
           >
             {sounds ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
+            <span>{sounds ? t.uiSoundsOn : t.uiSoundsOff}</span>
           </button>
         </div>
       </Card>
