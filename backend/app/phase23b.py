@@ -836,57 +836,85 @@ async def export_org_excel(
 
     import openpyxl
 
-    wb = openpyxl.Workbook()
+    # Dec 13 scale fix: write-only workbook + streamed, column-only
+    # queries. Was: every sheet loaded all ORM rows into memory AND
+    # openpyxl kept every cell object — a 3,000-student org with a
+    # year of attendance/fees is tens of thousands of rows per sheet.
+    wb = openpyxl.Workbook(write_only=True)
 
-    async def sheet(title, headers, stmt, row_fn):
+    async def sheet(title, headers, stmt, row_fn, keep=False):
         ws = wb.create_sheet(title)
         ws.append(headers)
-        rows = (await session.execute(stmt)).scalars().all()
-        for row in rows:
+        kept = []
+        result = await session.stream(
+            stmt.execution_options(yield_per=500)
+        )
+        async for row in result:
             ws.append([_excel_cell(v) for v in row_fn(row)])
-        return rows
+            if keep:
+                kept.append(row)
+        return kept
 
     students = await sheet(
         "Students",
         ["id", "code", "full_name", "grade_level", "phone", "parent_phone",
          "notes", "archived", "created_at"],
-        scoped_select(Student, organization_id).order_by(Student.full_name),
+        scoped_select(Student, organization_id)
+        .with_only_columns(Student.id, Student.code, Student.full_name,
+                           Student.grade_level, Student.phone,
+                           Student.parent_phone, Student.notes,
+                           Student.archived_at, Student.created_at)
+        .order_by(Student.full_name),
         lambda s: [str(s.id), s.code, s.full_name, s.grade_level, s.phone,
                    s.parent_phone, s.notes, bool(s.archived_at),
                    s.created_at.isoformat() if s.created_at else None],
+        keep=True,
     )
     student_names = {s.id: s.full_name for s in students}
     groups = await sheet(
         "Groups",
         ["id", "name", "grade_level", "schedule_note", "price_egp",
          "capacity", "created_at"],
-        scoped_select(Group, organization_id).order_by(Group.name),
+        scoped_select(Group, organization_id)
+        .with_only_columns(Group.id, Group.name, Group.grade_level,
+                           Group.schedule_note, Group.price_piasters,
+                           Group.capacity, Group.created_at)
+        .order_by(Group.name),
         lambda g: [str(g.id), g.name, g.grade_level, g.schedule_note,
                    (g.price_piasters / 100) if g.price_piasters else None,
                    g.capacity,
                    g.created_at.isoformat() if g.created_at else None],
+        keep=True,
     )
     group_names = {g.id: g.name for g in groups}
     await sheet(
         "Attendance",
         ["session_date", "group", "student", "status"],
-        scoped_select(AttendanceRecord, organization_id).order_by(
-            AttendanceRecord.session_date.desc()
-        ),
+        scoped_select(AttendanceRecord, organization_id)
+        .with_only_columns(AttendanceRecord.session_date,
+                           AttendanceRecord.group_id,
+                           AttendanceRecord.student_id,
+                           AttendanceRecord.status)
+        .order_by(AttendanceRecord.session_date.desc()),
         lambda a: [a.session_date.isoformat(), group_names.get(a.group_id),
                    student_names.get(a.student_id), a.status],
     )
     exams = (
-        await session.execute(scoped_select(Exam, organization_id))
-    ).scalars().all()
+        await session.execute(
+            scoped_select(Exam, organization_id).with_only_columns(
+                Exam.id, Exam.title, Exam.exam_date
+            )
+        )
+    ).all()
     exam_titles = {e.id: e.title for e in exams}
     exam_dates = {e.id: e.exam_date for e in exams}
     await sheet(
         "Grades",
         ["exam", "student", "marks", "exam_date"],
-        scoped_select(ExamResult, organization_id).order_by(
-            ExamResult.created_at.desc()
-        ),
+        scoped_select(ExamResult, organization_id)
+        .with_only_columns(ExamResult.exam_id, ExamResult.student_id,
+                           ExamResult.marks)
+        .order_by(ExamResult.created_at.desc()),
         lambda r: [exam_titles.get(r.exam_id), student_names.get(r.student_id),
                    float(r.marks),
                    exam_dates[r.exam_id].isoformat()
@@ -896,7 +924,10 @@ async def export_org_excel(
         "Fees",
         ["student", "amount_egp", "amount_piasters", "status", "due_date",
          "description"],
-        scoped_select(Fee, organization_id).order_by(Fee.created_at.desc()),
+        scoped_select(Fee, organization_id)
+        .with_only_columns(Fee.student_id, Fee.amount, Fee.status,
+                           Fee.due_date, Fee.description)
+        .order_by(Fee.created_at.desc()),
         lambda f: [student_names.get(f.student_id), f.amount / 100, f.amount,
                    f.status,
                    f.due_date.isoformat() if f.due_date else None,
@@ -905,14 +936,14 @@ async def export_org_excel(
     await sheet(
         "Payments",
         ["student", "amount_egp", "amount_piasters", "method", "received_at"],
-        scoped_select(Payment, organization_id).order_by(
-            Payment.received_at.desc()
-        ),
+        scoped_select(Payment, organization_id)
+        .with_only_columns(Payment.student_id, Payment.amount,
+                           Payment.method, Payment.received_at)
+        .order_by(Payment.received_at.desc()),
         lambda p: [student_names.get(p.student_id), p.amount / 100, p.amount,
                    p.method,
                    p.received_at.isoformat() if p.received_at else None],
     )
-    del wb[wb.sheetnames[0]]  # drop the default empty sheet
     buf = io.BytesIO()
     wb.save(buf)
     await log_audit(
