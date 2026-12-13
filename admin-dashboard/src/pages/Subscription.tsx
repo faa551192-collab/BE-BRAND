@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
-import { apiErrorLabel, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
+import { apiErrorLabel, fmt, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { egpToPiasters, formatDate, formatMoney, formatPercent, piastersToEgp } from '../lib/format'
 import {
   useOrgPricing,
@@ -156,6 +156,19 @@ export default function Subscription() {
 
   const statusLabel = subscriptionStatusLabel(t, sub.effective_status)
   const planGrade = sub.plan_grade_level ? gradeLabel(t, sub.plan_grade_level) : undefined
+  // Period countdown for paid subscriptions (trial uses the
+  // backend's own trial_days_left). Renewal has no self-serve
+  // checkout endpoint yet — platform admin renews — so the renew
+  // card below is honest guidance, never a fake pay button.
+  const periodDaysLeft = sub.current_period_end
+    ? Math.ceil(
+        (new Date(sub.current_period_end).getTime() - Date.now()) / 86_400_000,
+      )
+    : null
+  const renewUrgent =
+    ['past_due', 'suspended', 'cancelled'].includes(sub.effective_status) ||
+    (sub.trial_days_left !== null && sub.trial_days_left <= 7) ||
+    (periodDaysLeft !== null && periodDaysLeft <= 7)
 
   return (
     <div>
@@ -175,11 +188,27 @@ export default function Subscription() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label={t.currentPlan} value={planNameLabel(t, sub.plan_name)} sub={planGrade} />
         <Stat label={t.orgStatus} value={statusLabel} />
-        <Stat
-          label={t.trialDaysLeft}
-          value={sub.trial_days_left === null ? '—' : String(sub.trial_days_left)}
-          sub={sub.trial_ends_at ? formatDate(sub.trial_ends_at, lang) : undefined}
-        />
+        {sub.trial_days_left !== null ? (
+          <Stat
+            label={t.trialDaysLeft}
+            value={String(sub.trial_days_left)}
+            sub={sub.trial_ends_at ? formatDate(sub.trial_ends_at, lang) : undefined}
+          />
+        ) : (
+          <Stat
+            label={t.subPeriodEnds}
+            value={
+              sub.current_period_end
+                ? formatDate(sub.current_period_end, lang)
+                : '—'
+            }
+            sub={
+              periodDaysLeft !== null && periodDaysLeft >= 0
+                ? fmt(t.subDaysLeft, { days: periodDaysLeft })
+                : undefined
+            }
+          />
+        )}
         <Stat
           label={t.provider}
           value={
@@ -187,6 +216,29 @@ export default function Subscription() {
           }
         />
       </div>
+
+      <Card
+        className={`mt-6 p-5 ${renewUrgent ? 'border-warning/40 bg-warning-soft' : ''}`}
+      >
+        <h2 className="font-bold text-text">{t.subRenewTitle}</h2>
+        <p className="mt-1 text-sm leading-6 text-muted">
+          {renewUrgent ? t.subRenewUrgentBody : t.subRenewBody}
+        </p>
+        {(sub.current_period_end || sub.trial_ends_at) && (
+          <p className="mt-2 text-sm font-semibold text-text">
+            {t.subPeriodEnds}:{' '}
+            <bdi>
+              {formatDate(
+                (sub.current_period_end ?? sub.trial_ends_at) as string,
+                lang,
+              )}
+            </bdi>
+            {periodDaysLeft !== null && periodDaysLeft >= 0 && (
+              <> · {fmt(t.subDaysLeft, { days: periodDaysLeft })}</>
+            )}
+          </p>
+        )}
+      </Card>
 
       <Card className="mt-6 p-5">
         <h2 className="mb-4 font-bold text-text">{t.usage}</h2>
