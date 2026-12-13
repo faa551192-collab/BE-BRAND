@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     # SUPER_ADMIN support mode: maximum grant length (RBAC rule 5).
     support_max_duration_minutes: int = 480  # 8 hours
 
+    # --- Video upload feature flag (owner decision, Dec 13, 2026) ---
+    # VIDEO_UPLOAD_ENABLED: direct video upload is OFF by default.
+    # New lessons are added as Google Drive / YouTube links
+    # (POST /learning-materials/link). This flag gates ONLY the
+    # upload endpoint: no upload code or stored video is deleted,
+    # and already-uploaded lessons keep playing through the signed
+    # watch/stream URLs exactly as before. Set
+    # VIDEO_UPLOAD_ENABLED=true (and restart) to re-enable uploads.
+    video_upload_enabled: bool = False
+
     # --- Video protection (Phase 12) ---
     # HMAC secret for signed watch URLs. If unset, it is derived from the
     # JWT secret with a domain separator, so a video token can never be
@@ -80,6 +90,12 @@ class Settings(BaseSettings):
     # multi-page PDF without letting the database fill up (bytes
     # live in Postgres stored_files since the gap-audit fix).
     homework_max_upload_bytes: int = 10 * 1024 * 1024
+    # Upload cost control (Dec 13): homework file retention.
+    # 0 = keep forever (default; nothing is auto-deleted). When the
+    # owner sets HOMEWORK_FILE_RETENTION_DAYS>0, the purge hook in
+    # app/storage.py may delete homework file BYTES older than that
+    # (submission rows/grades stay; only the photo/PDF bytes go).
+    homework_file_retention_days: int = 0
     # Longest one ffmpeg call (probe or transcode) may run. A
     # transcode that outlives this is killed and the upload is
     # rejected — the request never hangs forever.
