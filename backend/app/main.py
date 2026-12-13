@@ -25,6 +25,7 @@ from app.sentry_config import init_sentry, is_sentry_active
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
 from app.routers import branches as branches_router
+from app.routers import consent as consent_router
 from app.routers import exams as exams_router
 from app.routers import finance as finance_router
 from app.routers import groups as groups_router
@@ -198,6 +199,9 @@ app.include_router(leaderboard_router.router, prefix="/api/v1")
 app.include_router(finance_router.router, prefix="/api/v1")
 app.include_router(finance_router.finance_router, prefix="/api/v1")
 app.include_router(me_router.router, prefix="/api/v1")
+# Launch blocker: guardian consent (parent + staff capture points).
+app.include_router(consent_router.me_router, prefix="/api/v1")
+app.include_router(consent_router.students_router, prefix="/api/v1")
 app.include_router(jobs_router.router, prefix="/api/v1")
 app.include_router(learning_router.router, prefix="/api/v1")
 app.include_router(stream_router.router, prefix="/api/v1")
@@ -236,6 +240,9 @@ async def health() -> dict:
         "status": "ok",
         "app": settings.app_name,
         "version": settings.app_version,
+        # Which environment answered (development/staging/production)
+        # — catches "I set the env var on the wrong service".
+        "environment": settings.app_environment,
         # Integration wiring, booleans only (gap-audit fix): the
         # owner can verify Sentry/VAPID actually took effect after
         # setting env vars, instead of trusting a silent no-op.
@@ -251,7 +258,24 @@ async def health() -> dict:
 
 
 @app.get("/health/db")
-async def health_db() -> dict:
-    async with engine.connect() as conn:
-        await conn.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected"}
+async def health_db() -> JSONResponse:
+    # Readiness: 200 only when the database actually answers. On
+    # failure return an honest 503 "degraded" (uptime monitors and
+    # load balancers key off the status code) instead of an
+    # unhandled 500. No internals in the body; the log line carries
+    # only the exception type — connection errors can embed the
+    # DATABASE_URL, credentials included.
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        logging.getLogger("bebrand.health").error(
+            "health/db: database unreachable (%s)", type(exc).__name__
+        )
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable"},
+        )
+    return JSONResponse(
+        content={"status": "ok", "database": "connected"}
+    )
