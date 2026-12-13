@@ -84,19 +84,19 @@ export default function PrintSheetDialog({
                   <table className="w-full border-collapse text-sm">
                     <thead>
                       <tr className="border-b-2 border-border text-start">
-                        <th className="px-2 py-2 text-start font-semibold text-text">
+                        <th scope="col" className="px-2 py-2 text-start font-semibold text-text">
                           {t.tableStudent}
                         </th>
-                        <th className="px-2 py-2 text-start font-semibold text-text">
+                        <th scope="col" className="px-2 py-2 text-start font-semibold text-text">
                           {t.studentCodeLabel}
                         </th>
                         {sheet.session_dates.map((d) => (
-                          <th key={d} className="px-2 py-2 text-center font-semibold text-text ltr" dir="ltr">
+                          <th scope="col" key={d} className="px-2 py-2 text-center font-semibold text-text ltr" dir="ltr">
                             {d.slice(5)}
                           </th>
                         ))}
                         {sheet.exams.map((ex) => (
-                          <th key={ex.exam_id} className="px-2 py-2 text-center font-semibold text-text">
+                          <th scope="col" key={ex.exam_id} className="px-2 py-2 text-center font-semibold text-text">
                             {ex.title} ({ex.total_marks})
                           </th>
                         ))}
