@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -253,8 +254,23 @@ async def health() -> dict:
             "sentry": is_sentry_active(),
             "web_push": push_enabled(),
             "ai_generation": False,
+            "alert_webhook": bool(
+                settings.alert_webhook_url
+                and settings.alert_webhook_url.strip()
+            ),
         },
     }
+
+
+# A hung (not refused) database must not hang the readiness check
+# with it: cap the probe well under any uptime-monitor timeout.
+HEALTH_DB_TIMEOUT_SECONDS = 5.0
+_alert_tasks: set[asyncio.Task] = set()
+
+
+async def _db_ping() -> None:
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
 
 
 @app.get("/health/db")
@@ -266,12 +282,29 @@ async def health_db() -> JSONResponse:
     # only the exception type — connection errors can embed the
     # DATABASE_URL, credentials included.
     try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        await asyncio.wait_for(
+            _db_ping(), timeout=HEALTH_DB_TIMEOUT_SECONDS
+        )
     except Exception as exc:
         logging.getLogger("bebrand.health").error(
             "health/db: database unreachable (%s)", type(exc).__name__
         )
+        # Optional alert webhook (app/alerting.py), fire-and-forget:
+        # it must never delay or change this 503. Cooldown inside
+        # maybe_send_alert stops a polling monitor spamming it.
+        if settings.alert_webhook_url:
+            from app.alerting import maybe_send_alert
+
+            task = asyncio.create_task(
+                maybe_send_alert(
+                    settings.alert_webhook_url,
+                    event="health_db_degraded",
+                    detail="database unreachable",
+                    environment=settings.app_environment,
+                )
+            )
+            _alert_tasks.add(task)
+            task.add_done_callback(_alert_tasks.discard)
         return JSONResponse(
             status_code=503,
             content={"status": "degraded", "database": "unreachable"},
