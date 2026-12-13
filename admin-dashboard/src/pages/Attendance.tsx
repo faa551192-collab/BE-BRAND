@@ -369,7 +369,7 @@ export default function Attendance() {
       </Card>
 
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -384,7 +384,7 @@ export default function Attendance() {
           <h2 className="mb-2 font-bold text-text">{t.scanQrTitle}</h2>
           <QrScanner onScan={(p) => void handleScan(p)} onFallback={() => setMode('manual')} />
           {scanError && (
-            <p className="mt-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+            <p className="mt-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
               {scanError}
             </p>
           )}
@@ -554,11 +554,11 @@ export default function Attendance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.attendanceCorrectBtn}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStatus}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.attendanceCorrectBtn}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -619,12 +619,12 @@ export default function Attendance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.statusPresent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.statusAbsent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.statusLate}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.total}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableRate}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.statusPresent}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.statusAbsent}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.statusLate}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.total}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableRate}</th>
                     </tr>
                   </thead>
                   <tbody>
