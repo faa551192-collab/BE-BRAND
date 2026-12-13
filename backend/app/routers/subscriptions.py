@@ -57,6 +57,7 @@ class PlanCreateRequest(BaseModel):
     max_groups: StrictInt | None = None
     max_teachers: StrictInt | None = None
     max_video_lessons: StrictInt | None = None
+    max_storage_mb: StrictInt | None = None
     is_default: bool = False
 
 
@@ -71,6 +72,7 @@ class PlanUpdateRequest(BaseModel):
     max_groups: StrictInt | None = None
     max_teachers: StrictInt | None = None
     max_video_lessons: StrictInt | None = None
+    max_storage_mb: StrictInt | None = None
     is_active: bool | None = None
     is_default: bool | None = None
 
@@ -90,6 +92,7 @@ class PlanOut(BaseModel):
     max_groups: int | None
     max_teachers: int | None
     max_video_lessons: int | None
+    max_storage_mb: int | None = None
     is_active: bool
     is_default: bool
     created_at: datetime
@@ -205,6 +208,7 @@ async def create_plan(
         max_groups=payload.max_groups,
         max_teachers=payload.max_teachers,
         max_video_lessons=payload.max_video_lessons,
+        max_storage_mb=payload.max_storage_mb,
         is_default=payload.is_default,
     )
     return sub_service.plan_out(plan)
@@ -232,6 +236,7 @@ async def update_plan(
         max_groups=payload.max_groups,
         max_teachers=payload.max_teachers,
         max_video_lessons=payload.max_video_lessons,
+        max_storage_mb=payload.max_storage_mb,
         is_active=payload.is_active,
         is_default=payload.is_default,
     )
