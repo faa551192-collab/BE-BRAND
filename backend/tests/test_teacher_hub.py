@@ -14,6 +14,7 @@ from datetime import date, timedelta
 import pytest
 from sqlalchemy import select
 
+from app.consent import CONSENT_VERSION
 from tests.helpers import (
     STRONG_PASSWORD,
     auth_headers,
@@ -522,7 +523,10 @@ async def test_invite_create_redeem_revoke(client, session):
     # so it is idempotent) and marks the invite used.
     r = await client.post(
         f"/api/v1/invites/{invite['token']}/redeem",
-        json={"full_name": "Ahmed Hassan"},
+        json={"full_name": "Ahmed Hassan", "guardian_name": "Fatma Hassan",
+            "guardian_phone": "01044444444",
+            "consent_version": CONSENT_VERSION,
+            "consent_accepted": True,},
     )
     assert r.status_code == 201, r.text
     assert r.json()["group_id"] == ctx["group"]["id"]
@@ -547,6 +551,10 @@ async def test_invite_create_redeem_revoke(client, session):
             "full_name": "New Student",
             "phone": "01033333333",
             "parent_phone": "01044444444",
+            "guardian_name": "Fatma Hassan",
+            "guardian_phone": "01044444444",
+            "consent_version": CONSENT_VERSION,
+            "consent_accepted": True,
         },
     )
     assert r.status_code == 201, r.text
