@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog'
-import { Button } from './ui'
+import { Button, buttonVariants } from './ui'
 import { fmt, useLang } from '../lib/i18n'
 import { formatDate, formatPercent } from '../lib/format'
 import { formatEgp, type StudentReport } from '../lib/types'
@@ -150,10 +150,8 @@ export default function StudentReportPrintDialog({
             <Printer className="h-4 w-4" /> {t.printBtn}
           </Button>
           {waUrl ? (
-            <a href={waUrl} target="_blank" rel="noreferrer">
-              <Button variant="secondary" type="button">
+            <a href={waUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>
                 <MessageCircle className="h-4 w-4" /> {t.shareParentReport}
-              </Button>
             </a>
           ) : (
             <span className="self-center text-sm text-faint">{t.noParentPhone}</span>
