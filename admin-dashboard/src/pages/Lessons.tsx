@@ -7,7 +7,9 @@ import { z } from 'zod'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatFileSize } from '../lib/format'
-import { useGroups, useLessons } from '../lib/queries'
+import { isVideoUploadEnabled } from '../lib/featureFlags'
+import { useLessons } from '../lib/queries'
+import { useGroupsPicker } from '../lib/queries-students'
 import {
   useCreateLessonLink,
   useDeleteLesson,
@@ -50,10 +52,18 @@ function formatDuration(seconds: number | null): string | null {
  * to the signed watch page and can be deleted; there are no dead
  * buttons. Students and parents do not upload — they watch from
  * their home pages.
+ *
+ * Video upload is behind VITE_VIDEO_UPLOAD_ENABLED (default OFF,
+ * owner decision — see lib/featureFlags): with the flag off the
+ * form is link-only (YouTube / Drive), the upload option and file
+ * field are hidden, and no upload request can be submitted. The
+ * upload code below is kept intact for re-enabling; lessons that
+ * were already uploaded keep listing and playing either way.
  */
 export default function Lessons() {
   const { org, canManageStudents } = useAuth()
   const { t, lang } = useLang()
+  const videoUploadEnabled = isVideoUploadEnabled()
   const orgId = org?.organizationId
   const [page, setPage] = useState(1)
   const [groupFilter, setGroupFilter] = useState('')
@@ -62,8 +72,8 @@ export default function Lessons() {
   const [pendingDelete, setPendingDelete] = useState<LearningMaterial | null>(null)
   const [file, setFile] = useState<File | null>(null)
 
-  const groupsQ = useGroups(orgId, { per_page: 50 })
-  const groups = groupsQ.data?.items ?? []
+  const groupsQ = useGroupsPicker(orgId)
+  const groups = groupsQ.data ?? []
   const materialsQ = useLessons(orgId, {
     group_id: groupFilter || undefined,
     page,
@@ -98,14 +108,21 @@ export default function Lessons() {
   type LessonFormValues = z.infer<typeof lessonSchema>
   const lessonForm = useForm<LessonFormValues>({
     resolver: zodResolver(lessonSchema),
-    defaultValues: { title: '', groupId: '', sourceType: 'upload', linkUrl: '' },
+    defaultValues: {
+      title: '',
+      groupId: '',
+      sourceType: videoUploadEnabled ? 'upload' : 'youtube',
+      linkUrl: '',
+    },
   })
   const sourceType = lessonForm.watch('sourceType')
   const linkUrl = lessonForm.watch('linkUrl')
 
   const uploadMaterial = lessonForm.handleSubmit(async (values) => {
     if (!orgId || uploading) return
-    if (values.sourceType === 'upload' && !file) return
+    // Flag off: upload is unreachable from the UI; guard anyway so
+    // no code path can submit an upload while it is disabled.
+    if (values.sourceType === 'upload' && (!videoUploadEnabled || !file)) return
     setFormError(null)
     try {
       if (values.sourceType !== 'upload') {
@@ -126,7 +143,12 @@ export default function Lessons() {
         })
         toast.success(t.lessonUploaded)
       }
-      lessonForm.reset()
+      lessonForm.reset({
+        title: '',
+        groupId: '',
+        sourceType: videoUploadEnabled ? 'upload' : 'youtube',
+        linkUrl: '',
+      })
       setFile(null)
       setShowUpload(false)
     } catch (err) {
@@ -159,13 +181,13 @@ export default function Lessons() {
       <ConfirmDialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)} title={pendingDelete ? fmt(t.deleteLessonConfirm, { title: pendingDelete.title }) : ''} destructive busy={busy} onConfirm={async () => { if (pendingDelete) await deleteMaterial(pendingDelete); setPendingDelete(null) }} />
       <PageHeader
         title={t.lessons}
-        subtitle={t.lessonsSubtitle}
+        subtitle={videoUploadEnabled ? t.lessonsSubtitle : t.lessonsSubtitleLinkOnly}
         actions={
           canManageStudents ? (
             <Button
               onClick={() => setShowUpload((v) => !v)}
             >
-              <Plus className="h-4 w-4" /> {t.uploadLesson}
+              <Plus className="h-4 w-4" /> {videoUploadEnabled ? t.uploadLesson : t.addLesson}
             </Button>
           ) : undefined
         }
@@ -192,7 +214,9 @@ export default function Lessons() {
 
       {showUpload && (
         <Card className="mb-4 p-5">
-          <h2 className="mb-4 font-bold text-text">{t.uploadLessonTitle}</h2>
+          <h2 className="mb-4 font-bold text-text">
+            {videoUploadEnabled ? t.uploadLessonTitle : t.addLessonLinkTitle}
+          </h2>
           <form onSubmit={uploadMaterial} noValidate className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={t.lessonTitle} error={lessonForm.formState.errors.title?.message}>
               <Input {...lessonForm.register('title')} />
@@ -210,7 +234,9 @@ export default function Lessons() {
             {/* Phase 20C: three lesson sources. */}
             <Field label={t.lessonSource}>
               <Select {...lessonForm.register('sourceType')}>
-                <option value="upload">{t.sourceUpload}</option>
+                {videoUploadEnabled && (
+                  <option value="upload">{t.sourceUpload}</option>
+                )}
                 <option value="drive">{t.sourceDrive}</option>
                 <option value="youtube">{t.sourceYoutube}</option>
               </Select>
@@ -247,7 +273,9 @@ export default function Lessons() {
                 }
               >
                 {uploading
-                  ? t.uploading
+                  ? sourceType === 'upload'
+                    ? t.uploading
+                    : t.addingLesson
                   : sourceType === 'upload'
                     ? t.uploadLessonBtn
                     : t.addLessonLink}
@@ -269,7 +297,9 @@ export default function Lessons() {
                 ? t.lessonLinkHintDrive
                 : t.lessonLinkHintYoutube}
           </p>
-          <p className="mt-2 text-xs text-muted">{t.lessonSourceNote}</p>
+          <p className="mt-2 text-xs text-muted">
+            {videoUploadEnabled ? t.lessonSourceNote : t.lessonSourceNoteLinkOnly}
+          </p>
         </Card>
       )}
 
@@ -344,7 +374,7 @@ export default function Lessons() {
         </Card>
       ) : (
         <Card>
-          <EmptyState message={t.noLessonsYet} />
+          <EmptyState message={videoUploadEnabled ? t.noLessonsYet : t.noLessonsYetLinkOnly} />
         </Card>
       )}
     </div>
