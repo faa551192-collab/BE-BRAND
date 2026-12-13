@@ -13,7 +13,8 @@ import {
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
 import { formatDate, formatFileSize } from '../lib/format'
-import { useGroups, useHomework } from '../lib/queries'
+import { useHomework } from '../lib/queries'
+import { useGroupsPicker } from '../lib/queries-students'
 import {
   fetchHomeworkFileUrl,
   useCreateHomework,
@@ -101,8 +102,8 @@ export default function HomeworkPage() {
 
   // Per-section queries: list, roster dialog and the student/parent
   // submission map each load/fail independently.
-  const groupsQ = useGroups(orgId, { per_page: 50 })
-  const groups = groupsQ.data?.items ?? []
+  const groupsQ = useGroupsPicker(orgId)
+  const groups = groupsQ.data ?? []
   const homeworkQ = useHomework(orgId, {
     group_id: groupFilter || undefined,
     // `month` is not in queries.ts ListParams; the cast keeps the
@@ -640,7 +641,7 @@ export default function HomeworkPage() {
                             err instanceof UnsupportedImageError
                               ? t.imageUnsupported
                               : err instanceof Error
-                                ? err.message
+                                ? apiErrorLabel(t, err.message)
                                 : t.unknownError
                           }
                           onUpload={(file, onProgress) =>
@@ -661,7 +662,7 @@ export default function HomeworkPage() {
                             err instanceof UnsupportedImageError
                               ? t.imageUnsupported
                               : err instanceof Error
-                                ? err.message
+                                ? apiErrorLabel(t, err.message)
                                 : t.unknownError
                           }
                           onUpload={(file, onProgress) =>
