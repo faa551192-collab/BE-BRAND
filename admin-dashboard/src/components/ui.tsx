@@ -98,16 +98,31 @@ export function Button({
   variant,
   size,
   className = '',
+  loading = false,
+  disabled,
+  'aria-busy': ariaBusy,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> &
-  VariantProps<typeof buttonVariants>) {
+  VariantProps<typeof buttonVariants> & {
+    /** In-flight action: spinner + aria-busy, and the button cannot
+     *  be tapped again (double-submit guard) until it clears. */
+    loading?: boolean
+  }) {
   return (
     <button
       // No default type: existing forms rely on implicit submit;
       // callers outside forms pass type="button" explicitly.
       className={cn(buttonVariants({ variant, size }), className)}
+      disabled={disabled || loading}
+      aria-busy={loading || ariaBusy || undefined}
       {...props}
     >
+      {loading && (
+        <span
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      )}
       {children}
     </button>
   )
@@ -392,11 +407,13 @@ export function Skeleton({ className = '' }: { className?: string }) {
 }
 
 export function SkeletonRows({ rows = 4 }: { rows?: number }) {
+  const { t } = useLang()
   return (
-    <div className="space-y-4" aria-hidden="true">
+    <div role="status" aria-busy="true" aria-label={t.loading} className="space-y-4">
       {Array.from({ length: rows }).map((_, i) => (
         <Skeleton key={i} className="h-14 w-full" />
       ))}
+      <span className="sr-only">{t.loading}</span>
     </div>
   )
 }
@@ -404,9 +421,8 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
 /** PageSkeleton (F1): content-area placeholder while a lazy route
  *  chunk loads; the shell stays mounted around it. */
 export function PageSkeleton() {
-  const { t } = useLang()
   return (
-    <div role="status" aria-busy="true" aria-label={t.loading}>
+    <div>
       <Skeleton className="h-9 w-48 max-w-full" />
       <Skeleton className="mt-3 h-5 w-72 max-w-full" />
       <div className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-4" aria-hidden="true">
@@ -414,10 +430,11 @@ export function PageSkeleton() {
           <Skeleton key={i} className="h-24 w-full" />
         ))}
       </div>
-      <div className="mt-6" aria-hidden="true">
+      <div className="mt-6">
+        {/* SkeletonRows carries role="status" — the one loading
+            announcement for the whole page placeholder. */}
         <SkeletonRows rows={4} />
       </div>
-      <span className="sr-only">{t.loading}</span>
     </div>
   )
 }
@@ -513,11 +530,16 @@ export function EmptyState({
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useLang()
+  // ONE sentence only: t.error is itself a full sentence ("couldn't
+  // load… try again"), so heading + message read as the same line
+  // twice. Show the specific message; fall back to the generic
+  // sentence when the message is empty or already that generic line.
+  const text = message.trim()
+  const shown = !text || text === t.error || text === t.unknownError ? t.error : text
   return (
     <div role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger-soft-text">
-      <p className="font-semibold">{t.error}</p>
-      <p className="mt-1 ltr text-left" dir="ltr">
-        {message}
+      <p dir="auto" className="text-start font-semibold">
+        {shown}
       </p>
       {onRetry && (
         <Button variant="secondary" className="mt-3" onClick={onRetry}>
@@ -623,8 +645,9 @@ export function Pagination({
   const safePage = Math.min(page, pages)
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-muted sm:px-5">
-      <span>
-        {t.page} {safePage} {t.of} {pages} · {t.total}: {total}
+      <span className="tabular-nums">
+        {t.page} <bdi>{safePage}</bdi> {t.of} <bdi>{pages}</bdi> · {t.total}:{' '}
+        <bdi>{total}</bdi>
       </span>
       <div className="flex gap-2">
         <Button variant="secondary" disabled={safePage <= 1} onClick={() => onPage(safePage - 1)}>
