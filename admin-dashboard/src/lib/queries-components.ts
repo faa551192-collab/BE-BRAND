@@ -14,7 +14,7 @@
  * still enforces who may delete a group or close a month.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, qs } from './api'
+import { api, fetchAllPages, qs } from './api'
 import { getStudentQr, type StudentQr } from './phase19'
 import type { Group, HomeworkMonth, Page, Student } from './types'
 
@@ -36,22 +36,34 @@ export function useQrCards(orgId: string, groupId: string) {
   return useQuery({
     queryKey: ['qr-cards', orgId, groupId],
     queryFn: async (): Promise<QrCardsResult> => {
-      const students = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 50 })}`,
+      const studentItems = await fetchAllPages<Student>((page) =>
+        api<Page<Student>>(
+          `/students${qs({ organization_id: orgId, group_id: groupId, page, per_page: 50 })}`,
+        ),
       )
-      const cards: StudentQr[] = []
-      let skipped = 0
-      for (const s of students.items) {
-        if (!s.code) {
-          skipped += 1
-          continue
-        }
-        try {
-          cards.push(await getStudentQr(orgId, s.id))
-        } catch {
-          skipped += 1
-        }
-      }
+      // Bounded-parallel (8): a 100-student group was 100
+      // SEQUENTIAL QR requests before the print sheet appeared.
+      // Order preserved; one bad card still never hides the rest.
+      const withCode = studentItems.filter((s) => s.code)
+      let skipped = studentItems.length - withCode.length
+      const fetched: (StudentQr | null)[] = new Array(withCode.length).fill(null)
+      let next = 0
+      const workers = Array.from(
+        { length: Math.min(8, withCode.length) },
+        async () => {
+          while (next < withCode.length) {
+            const i = next
+            next += 1
+            try {
+              fetched[i] = await getStudentQr(orgId, withCode[i].id)
+            } catch {
+              skipped += 1
+            }
+          }
+        },
+      )
+      await Promise.all(workers)
+      const cards = fetched.filter((c): c is StudentQr => c !== null)
       return { cards, skipped }
     },
     enabled: !!orgId && !!groupId,
@@ -61,8 +73,8 @@ export function useQrCards(orgId: string, groupId: string) {
 // --- StudentFileDialog (transfer picker) ------------------------------------
 
 /**
- * All groups (first 100) for the transfer target picker. Shares
- * the ['groups', org, 'picker-100'] key with useGroupsPicker
+ * ALL groups for the transfer target picker. Shares
+ * the ['groups', org, 'picker-all'] key with useGroupsPicker
  * (queries-students.ts) — same endpoint, same payload — and is
  * fetched only once the transfer card is opened (`enabled`),
  * like the old on-open fetch. A failed load degrades to an
@@ -70,13 +82,13 @@ export function useQrCards(orgId: string, groupId: string) {
  */
 export function useTransferGroups(orgId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['groups', orgId, 'picker-100'],
-    queryFn: async () => {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
-      )
-      return data.items
-    },
+    queryKey: ['groups', orgId, 'picker-all'],
+    queryFn: () =>
+      fetchAllPages<Group>((page) =>
+        api<Page<Group>>(
+          `/groups${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
+      ),
     enabled: enabled && !!orgId,
   })
 }
