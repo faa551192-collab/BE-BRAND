@@ -238,6 +238,57 @@ export function qs(params: Record<string, string | number | boolean | null | und
   return out ? `?${out}` : ''
 }
 
+/**
+ * Fetch EVERY page of a paginated list (backend caps per_page at 50).
+ * ONLY for bounded lists now: one group (50–100), a student's own
+ * history, ~60 groups. Org-wide student selection must use the
+ * server-side StudentPicker search instead — at 3,000 students
+ * fetch-all was 60 requests and, with the old 40-page guard,
+ * silently truncated at 2,000. Remaining pages load with bounded
+ * concurrency (6) so a long own-history never bursts 59 parallel
+ * requests at a low-end phone / free-tier backend. maxPages is a
+ * runaway guard (120×50=6,000), not a product limit.
+ */
+export async function fetchAllPages<T>(
+  fetchPage: (page: number) => Promise<{ items: T[]; total: number }>,
+  maxPages = 120,
+): Promise<T[]> {
+  const first = await fetchPage(1)
+  const pageSize = first.items.length || 50
+  const pages = Math.min(maxPages, Math.ceil(first.total / pageSize))
+  if (pages <= 1) return first.items
+  const rest: { items: T[] }[] = new Array(pages - 1)
+  let next = 2
+  const workers = Array.from({ length: Math.min(6, pages - 1) }, async () => {
+    while (next <= pages) {
+      const page = next
+      next += 1
+      rest[page - 2] = await fetchPage(page)
+    }
+  })
+  await Promise.all(workers)
+  return [...first.items, ...rest.flatMap((p) => p.items)]
+}
+
+/** Same as fetchAllPages for bare-array endpoints that paginate
+ *  without a total (group enrollments): keep going until a short
+ *  page arrives. A group over 50 students otherwise loses the
+ *  rest of its attendance/grades roster silently. Sequential by
+ *  necessity (no total to plan from); group-bounded in practice. */
+export async function fetchAllBarePages<T>(
+  fetchPage: (page: number) => Promise<T[]>,
+  pageSize = 50,
+  maxPages = 120,
+): Promise<T[]> {
+  const out: T[] = []
+  for (let page = 1; page <= maxPages; page += 1) {
+    const items = await fetchPage(page)
+    out.push(...items)
+    if (items.length < pageSize) break
+  }
+  return out
+}
+
 /** Login against the real backend. The session arrives as httpOnly
  *  cookies — nothing is stored in localStorage, and the response
  *  carries no token to store. */
