@@ -483,6 +483,8 @@ async def list_scheduled_messages(
     user: User,
     organization_id: uuid.UUID,
     status: str | None = None,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     role = await _role(session, user, organization_id)
     if role not in _STAFF_ROLES:
@@ -494,7 +496,11 @@ async def list_scheduled_messages(
     if status:
         stmt = stmt.where(ScheduledMessage.status == status)
     rows = (
-        await session.execute(stmt.order_by(ScheduledMessage.send_at.asc()))
+        await session.execute(
+            stmt.order_by(ScheduledMessage.send_at.asc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
     ).scalars().all()
     return [_scheduled_out(r) for r in rows]
 
