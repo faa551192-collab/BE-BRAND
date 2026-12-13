@@ -34,7 +34,7 @@ import {
   TriangleAlert,
   UploadCloud,
 } from 'lucide-react'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatFileSize } from '../lib/format'
 import { cn } from '../lib/utils'
 
@@ -170,7 +170,7 @@ export function UploadField({
         status: 'error',
         error:
           formatError?.(err) ??
-          (err instanceof Error ? err.message : t.unknownError),
+          (err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError),
       })
     }
   }
