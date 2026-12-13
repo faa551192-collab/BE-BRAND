@@ -609,6 +609,15 @@ async def change_member_role(
     membership = await _membership_or_404(session, organization_id, target_user_id)
     if (
         membership.role == "ORGANIZATION_OWNER"
+        and caller_membership.role != "ORGANIZATION_OWNER"
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can change an owner's role.",
+        )
+    if (
+        membership.role == "ORGANIZATION_OWNER"
         and new_role != "ORGANIZATION_OWNER"
         and await _count_owners(session, organization_id) <= 1
     ):
@@ -652,7 +661,9 @@ async def remove_member(
     """ORG_OWNER / ADMIN removes a member. Nobody may remove themselves;
     the last owner cannot be removed (409). Only the membership row is
     deleted — the user account survives (it may belong to other orgs)."""
-    await _require_manage_access(session, user, organization_id)
+    caller_membership = await _require_manage_access(
+        session, user, organization_id
+    )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     if target_user_id == user.id:
@@ -660,6 +671,15 @@ async def remove_member(
             403, "forbidden", "You cannot remove yourself."
         )
     membership = await _membership_or_404(session, organization_id, target_user_id)
+    if (
+        membership.role == "ORGANIZATION_OWNER"
+        and caller_membership.role != "ORGANIZATION_OWNER"
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can remove an owner.",
+        )
     if (
         membership.role == "ORGANIZATION_OWNER"
         and await _count_owners(session, organization_id) <= 1
