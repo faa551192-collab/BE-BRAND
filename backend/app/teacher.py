@@ -730,6 +730,81 @@ async def _assistants_list(
 
 # --- hub -------------------------------------------------------------------
 
+# First-run journey: the day-one checklist, in the order a stranger
+# teacher actually does them. Derived live from existence — no
+# stored onboarding state to drift out of sync with reality.
+_ONBOARDING_STEPS = (
+    "create_group",
+    "add_student",
+    "record_attendance",
+    "create_fee",
+    "assign_homework",
+    "share_invite_link",
+)
+
+
+async def _onboarding(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    group_ids: set[uuid.UUID] | None,
+    student_ids: set[uuid.UUID] | None,
+) -> dict:
+    """Empty-state / first-run signal for the hub.
+
+    A brand-new org previously returned all-zero sections with no
+    hint what to do first — indistinguishable from a broken page.
+    Each step is done when at least one such row exists in the
+    caller's hub scope (org-wide for owner/admin/assistant, own
+    groups/students for a teacher), so the checklist never leaks
+    another teacher's progress. ``next_step`` is the first undone
+    step, or None when the center is fully set up."""
+
+    async def _exists(stmt) -> bool:
+        return (
+            await session.execute(stmt.limit(1))
+        ).scalar_one_or_none() is not None
+
+    def _scoped(model, ids, column):
+        stmt = scoped_select(model, organization_id)
+        if ids is not None:
+            if not ids:
+                return None
+            stmt = stmt.where(column.in_(ids))
+        return stmt
+
+    checks: dict[str, bool] = {}
+    stmt = _scoped(Group, group_ids, Group.id)
+    checks["create_group"] = stmt is not None and await _exists(
+        stmt.where(Group.deleted_at.is_(None))
+    )
+    stmt = _scoped(Student, student_ids, Student.id)
+    checks["add_student"] = stmt is not None and await _exists(
+        stmt.where(Student.deleted_at.is_(None))
+    )
+    for key, model in (
+        ("record_attendance", AttendanceRecord),
+        ("assign_homework", Homework),
+        ("share_invite_link", StudentInvite),
+    ):
+        stmt = _scoped(model, group_ids, model.group_id)
+        checks[key] = stmt is not None and await _exists(stmt)
+    stmt = _scoped(Fee, student_ids, Fee.student_id)
+    checks["create_fee"] = stmt is not None and await _exists(stmt)
+
+    steps = [
+        {"key": key, "done": checks[key]} for key in _ONBOARDING_STEPS
+    ]
+    completed = sum(1 for s in steps if s["done"])
+    next_step = next((s["key"] for s in steps if not s["done"]), None)
+    return {
+        "steps": steps,
+        "completed": completed,
+        "total": len(steps),
+        "next_step": next_step,
+        "is_complete": next_step is None,
+    }
+
+
 async def get_hub(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
 ) -> dict:
@@ -780,7 +855,11 @@ async def get_hub(
         if role in _MANAGE_ROLES
         else []
     )
+    onboarding = await _onboarding(
+        session, organization_id, group_ids, student_ids
+    )
     return {
+        "onboarding": onboarding,
         "business": business,
         "today_sessions": scheduled,
         "unscheduled_groups": unscheduled,
@@ -939,7 +1018,7 @@ async def get_student_file(
                 ),
             )
             .order_by(Homework.due_date.desc().nulls_last())
-            .limit(100)
+            .limit(50)
         )
     ).all()
     notes = await list_notes(
@@ -1043,7 +1122,7 @@ async def _student_file_fees(
         organization_id=organization_id,
         student_id=student.id,
         page=1,
-        per_page=100,
+        per_page=50,
     )
     return fees_rows
 
@@ -1135,6 +1214,8 @@ async def list_notes(
     user: User,
     organization_id: uuid.UUID,
     student_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     student = await load_org_row(session, Student, student_id, organization_id)
     if student.deleted_at is not None:
@@ -1150,6 +1231,8 @@ async def list_notes(
                 StudentNote.student_id == student.id,
             )
             .order_by(StudentNote.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
         )
     ).scalars().all()
     names: dict[uuid.UUID, str] = {}
@@ -1331,6 +1414,8 @@ async def list_invites(
     organization_id: uuid.UUID,
     student_id: uuid.UUID | None = None,
     group_id: uuid.UUID | None = None,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     role = await core_service._resolve_role(session, user, organization_id)
     stmt = scoped_select(StudentInvite, organization_id).order_by(
@@ -1360,7 +1445,11 @@ async def list_invites(
             "forbidden",
             "You do not have permission to list invites.",
         )
-    rows = (await session.execute(stmt)).scalars().all()
+    rows = (
+        await session.execute(
+            stmt.offset((page - 1) * per_page).limit(per_page)
+        )
+    ).scalars().all()
     names = {}
     if rows:
         groups = (
