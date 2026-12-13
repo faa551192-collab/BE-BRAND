@@ -12,10 +12,10 @@
  *                                     group_id, group_name, status }
  *   404 = wrong token, 410 = used / revoked / expired (one-shot).
  *
- * Student-facing, so it wears the cinematic black/red identity
- * (student-cinema token scope — inputs stay visible on the dark
- * surface, the white-on-white login bug cannot recur here) and is
- * mobile-first: one column, >=48px targets, Arabic first.
+ * Student-facing, so it wears the warm-light identity (cream
+ * surface, peach hero, purple capsule — inputs stay visible on
+ * the light surface) and is mobile-first: one column, >=48px
+ * targets, Arabic first.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
@@ -27,6 +27,11 @@ import { ApiError } from '../lib/api'
 import { usePublicInvite, useRedeemInvite, type InviteRedeemResult, type PublicInvite } from '../lib/queries-student'
 import { apiErrorLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
+import {
+  ConsentFields,
+  ConsentTextBlock,
+  type ConsentFieldValues,
+} from '../components/Consent'
 
 type LoadState =
   | { kind: 'loading' }
@@ -54,11 +59,13 @@ export function normalizeEgyptianPhone(raw: string): string | null {
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="student-cinema min-h-dvh bg-background px-4 py-8 text-text sm:py-12">
+    <div className="min-h-dvh bg-background px-4 py-8 text-text sm:py-12">
       <div className="mx-auto w-full max-w-md">
-        <p className="text-center text-3xl font-black tracking-tight">
-          BE BRAND<span className="text-accent">.</span>
-        </p>
+        <div className="bb-hero p-6 text-center">
+          <p className="text-3xl font-black tracking-tight text-text">
+            BE BRAND<span className="text-accent">.</span>
+          </p>
+        </div>
         <div className="mt-6">{children}</div>
       </div>
     </div>
@@ -74,6 +81,19 @@ export default function InviteRegister() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   // A redeem 410/404 flips the page to gone/invalid, as before.
   const [redeemGone, setRedeemGone] = useState<'gone' | 'invalid' | null>(null)
+  // Launch blocker: guardian consent (name/relationship/accept/
+  // WhatsApp opt-in; the parent-phone field above is the guardian
+  // phone, so it is asked once).
+  const [consentValues, setConsentValues] = useState<ConsentFieldValues>({
+    guardianName: '',
+    guardianPhone: '',
+    relationship: '',
+    accepted: false,
+    whatsappOptIn: false,
+  })
+  const [consentErrors, setConsentErrors] = useState<
+    Partial<Record<keyof ConsentFieldValues, string>>
+  >({})
 
   const schema = useMemo(
     () =>
@@ -90,8 +110,8 @@ export default function InviteRegister() {
         parentPhone: z
           .string()
           .refine(
-            (v) => !v.trim() || normalizeEgyptianPhone(v) !== null,
-            t.invitePhoneInvalid,
+            (v) => normalizeEgyptianPhone(v) !== null,
+            t.consentGuardianPhoneRequired,
           ),
       }),
     [t],
@@ -129,6 +149,16 @@ export default function InviteRegister() {
   const busy = redeem.isPending
   const submit = handleSubmit((values) => {
     if (!token || state.kind !== 'ready' || busy) return
+    const guardianPhone = normalizeEgyptianPhone(values.parentPhone)
+    const nextErrors: typeof consentErrors = {}
+    if (consentValues.guardianName.trim().length < 2) {
+      nextErrors.guardianName = t.consentGuardianNameRequired
+    }
+    if (!consentValues.accepted) {
+      nextErrors.accepted = t.consentAcceptRequired
+    }
+    setConsentErrors(nextErrors)
+    if (Object.keys(nextErrors).length || !guardianPhone) return
     setSubmitError(null)
     redeem.mutate(
       {
@@ -136,9 +166,13 @@ export default function InviteRegister() {
         phone: values.phone.trim()
           ? normalizeEgyptianPhone(values.phone)
           : null,
-        parent_phone: values.parentPhone.trim()
-          ? normalizeEgyptianPhone(values.parentPhone)
-          : null,
+        parent_phone: guardianPhone,
+        guardian_name: consentValues.guardianName.trim(),
+        guardian_phone: guardianPhone,
+        relationship: consentValues.relationship.trim() || null,
+        consent_version: state.invite.consent.version,
+        consent_accepted: true,
+        whatsapp_opt_in: consentValues.whatsappOptIn,
       },
       {
         onSuccess: (result) => setDone(result),
@@ -147,6 +181,12 @@ export default function InviteRegister() {
             setRedeemGone('gone')
           } else if (err instanceof ApiError && err.status === 404) {
             setRedeemGone('invalid')
+          } else if (
+            err instanceof ApiError &&
+            err.code === 'consent_version_stale'
+          ) {
+            setSubmitError(t.consentStaleError)
+            void inviteQ.refetch()
           } else {
             setSubmitError(
               err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
@@ -171,7 +211,7 @@ export default function InviteRegister() {
           </p>
           <Link
             to="/login"
-            className="mt-5 inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-6 py-3 font-bold text-white hover:bg-accent-strong"
+            className="bb-capsule bb-glow mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 py-3 font-bold text-white transition hover:bg-accent-strong"
           >
             {t.loginTitle}
           </Link>
@@ -232,7 +272,7 @@ export default function InviteRegister() {
           {t.inviteWelcomeTitle}
         </h1>
         <p className="mt-1.5 leading-7 text-muted">{t.inviteSubtitle}</p>
-        <p className="mt-4 rounded-xl bg-accent-soft px-4 py-3 font-semibold leading-7 text-accent-soft-text">
+        <p className="mt-4 rounded-[1.5rem] bg-accent-soft px-4 py-3 font-semibold leading-7 text-accent-soft-text">
           {fmt(t.inviteGroupLine, {
             org: invite.organization_name ?? 'Be Brand',
             group: invite.group_name ?? '—',
@@ -264,6 +304,7 @@ export default function InviteRegister() {
           </Field>
           <Field
             label={t.inviteParentPhone}
+            required
             hint={t.invitePhoneHint}
             error={errors.parentPhone?.message}
           >
@@ -275,10 +316,19 @@ export default function InviteRegister() {
               {...register('parentPhone')}
             />
           </Field>
+          <div className="space-y-4 border-t border-border pt-4">
+            <ConsentTextBlock consent={invite.consent} />
+            <ConsentFields
+              values={consentValues}
+              onChange={setConsentValues}
+              errors={consentErrors}
+              showPhone={false}
+            />
+          </div>
           {submitError && (
             <p
               role="alert"
-              className="rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 text-sm font-medium leading-6 text-danger"
+              className="rounded-[1.5rem] border border-danger/40 bg-danger-soft px-4 py-3 text-sm font-medium leading-6 text-danger"
             >
               {submitError}
             </p>
