@@ -37,7 +37,7 @@ export function useQrCards(orgId: string, groupId: string) {
     queryKey: ['qr-cards', orgId, groupId],
     queryFn: async (): Promise<QrCardsResult> => {
       const students = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 100 })}`,
+        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 50 })}`,
       )
       const cards: StudentQr[] = []
       let skipped = 0
@@ -73,7 +73,7 @@ export function useTransferGroups(orgId: string, enabled: boolean) {
     queryKey: ['groups', orgId, 'picker-100'],
     queryFn: async () => {
       const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
       )
       return data.items
     },
