@@ -1,3 +1,7 @@
+// DORMANT (owner decision Dec 13, 2026): card payments disabled —
+// payments are Vodafone Cash + InstaPay only; nothing imports this
+// except the dormant OnlinePayment component. Kept, not deleted.
+//
 // Online card payment (Paymob) — API call + honest unconfigured
 // state. Backend contract (backend/app/routers/payments.py):
 //   POST /fees/{fee_id}/checkout-online?organization_id=…
