@@ -267,11 +267,11 @@ export default function TeacherHome() {
       </div>
       <div className="flex items-center gap-2">
         {s.recorded ? (
-          <span className="flex items-center gap-1 rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
+          <span className="flex items-center gap-1 rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success-soft-text">
             <CheckCircle2 className="h-4 w-4" /> {t.recordedToday}
           </span>
         ) : (
-          <span className="flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+          <span className="flex items-center gap-1 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
             <CircleAlert className="h-4 w-4" /> {t.notRecordedYet}
           </span>
         )}
@@ -334,13 +334,13 @@ export default function TeacherHome() {
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="text-2xl font-bold text-text text-start">
+              <p className="mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-2xl font-bold text-white dark:text-[#1e1b33]">
                 <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="text-2xl font-bold text-text text-start">
+              <p className="mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-2xl font-bold text-white">
                 <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
@@ -871,6 +871,7 @@ export default function TeacherHome() {
           orgId={orgId}
           studentId={fileStudent.id}
           studentName={fileStudent.name}
+          canWithdrawConsent={canManageOrg}
           onClose={() => setFileStudent(null)}
         />
       )}
