@@ -334,8 +334,9 @@ describe('ExamTakeDialog', () => {
     expect(await screen.findByText(/جاوب على كل الأسئلة قبل التسليم/)).toBeInTheDocument()
     expect(mockedSubmitExam).not.toHaveBeenCalled()
     // Answer both questions (the correct ones).
-    await user.click(screen.getByLabelText('seeing'))
-    await user.click(screen.getByLabelText('goes'))
+    await user.click(screen.getByLabelText(/seeing/))
+    await user.click(screen.getByRole('button', { name: 'التالي' }))
+    await user.click(screen.getByLabelText(/goes/))
     await user.click(screen.getByRole('button', { name: /تسليم الامتحان/ }))
     await waitFor(() => expect(mockedSubmitExam).toHaveBeenCalledWith(
       'org-1',
@@ -356,7 +357,7 @@ describe('ExamTakeDialog', () => {
       <ExamTakeDialog orgId="org-1" examId="e1" examTitle="امتحان الوحدة الأولى" onClose={() => {}} />,
     )
     await screen.findByText(/أديت هذا الامتحان من قبل/)
-    expect(screen.getByLabelText('seeing')).toBeChecked()
+    expect(screen.getByLabelText(/seeing/)).toBeChecked()
   })
 })
 
