@@ -48,7 +48,7 @@ from arq import Retry, create_pool, cron
 from arq import func as arq_func
 from arq.connections import RedisSettings
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
@@ -63,6 +63,7 @@ from app.messaging import (
     ProviderError,
     ProviderMisconfigured,
     get_provider,
+    manual_fallback_payload,
     template_for_notification_type,
 )
 from app.models import (
@@ -71,6 +72,8 @@ from app.models import (
     ExamResult,
     Fee,
     Group,
+    GuardianConsent,
+    Payment,
     Notification,
     NotificationDelivery,
     NotificationPreference,
@@ -854,7 +857,7 @@ async def export_group_report_job(
 # Types that have a WhatsApp template (see app/messaging.py). A
 # notification of any other type is never sent — it is marked
 # skipped.
-_TEMPLATED_TYPES = {"absence", "fee_due", "grade_posted"}
+_TEMPLATED_TYPES = {"absence", "fee_due", "payment_received", "grade_posted"}
 
 # Phase 17 Step 3: a delivery is attempted at most this many times
 # in total (across arq retries AND cron re-enqueues). After the cap
@@ -1024,6 +1027,47 @@ async def _template_params(
             "amount_egp": amount,
             "due_date": due,
         }
+    if notification.type == "payment_received":
+        # Digital receipt (be_payment_receipt): amount + date from
+        # the payment row, remaining = fee total minus ALL payments
+        # on that fee (reversals included, they are negative rows).
+        payment = None
+        if notification.entity_id is not None:
+            payment = (
+                await session.execute(
+                    select(Payment).where(
+                        Payment.id == notification.entity_id
+                    )
+                )
+            ).scalars().first()
+        amount = f"{(payment.amount if payment else 0) / 100:.2f}"
+        payment_date = (
+            payment.received_at.date().isoformat()
+            if payment and payment.received_at
+            else notification.created_at.date().isoformat()
+        )
+        remaining = "0.00"
+        if payment is not None:
+            fee = (
+                await session.execute(
+                    select(Fee).where(Fee.id == payment.fee_id)
+                )
+            ).scalars().first()
+            paid = (
+                await session.execute(
+                    select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                        Payment.fee_id == payment.fee_id
+                    )
+                )
+            ).scalar_one()
+            if fee is not None:
+                remaining = f"{max(fee.amount - int(paid), 0) / 100:.2f}"
+        return {
+            "student_name": student.full_name,
+            "amount_egp": amount,
+            "payment_date": payment_date,
+            "remaining_egp": remaining,
+        }
     # grade_posted
     exam_title = ""
     total = ""
@@ -1177,7 +1221,31 @@ async def deliver_notification(
         return {"status": "skipped"}
     # Opt-in at send time, against the owner of the resolved number.
     if contact.opt_in_via_student_flag:
-        if not student.parent_whatsapp_opted_in:
+        # Consent may live in EITHER place for the bare parent
+        # number: the student-row flag, or an active guardian
+        # consent whose whatsapp_opt_in covers this exact number
+        # (guardian_consents, launch consent wave). A withdrawn
+        # consent never counts.
+        consent_opted_in = student.parent_whatsapp_opted_in
+        if not consent_opted_in:
+            from app.contacts import normalize_phone
+
+            consents = (
+                await session.execute(
+                    select(GuardianConsent).where(
+                        GuardianConsent.organization_id
+                        == notification.organization_id,
+                        GuardianConsent.student_id == student.id,
+                        GuardianConsent.whatsapp_opt_in.is_(True),
+                        GuardianConsent.withdrawn_at.is_(None),
+                    )
+                )
+            ).scalars().all()
+            consent_opted_in = any(
+                normalize_phone(c.guardian_phone) == contact.phone
+                for c in consents
+            )
+        if not consent_opted_in:
             await _mark_delivery(
                 session,
                 delivery,
@@ -1235,7 +1303,18 @@ async def deliver_notification(
             },
         )
         await _mark_delivery(
-            session, delivery, status="failed", error=str(exc)
+            session, delivery, status="failed",
+            error=(
+                f"{exc} Manual wa.me fallback payload is attached "
+                "to this error for staff (not_sent until tapped)."
+            ),
+        )
+        # Opt-in was already verified above, so the fallback link
+        # is lawful to hand to staff. It is NOT stored in the
+        # delivery row (the URL embeds the message text).
+        exc.manual_fallback = manual_fallback_payload(  # type: ignore[attr-defined]
+            to=contact.phone, template=template, params=params,
+            opted_in=True,
         )
         raise
     except ProviderError as exc:
