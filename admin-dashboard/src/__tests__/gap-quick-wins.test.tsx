@@ -102,7 +102,7 @@ describe('StudentLinksPanel (guardians + student-link)', () => {
 
     const parentSelect = await screen.findByLabelText(/اختر حساب ولي الأمر/)
     fireEvent.change(parentSelect, { target: { value: 'p1' } })
-    fireEvent.click(screen.getByRole('button', { name: 'اربط ولي أمر' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ربط ولي أمر' }))
     await waitFor(() =>
       expect(
         calls.some(
@@ -175,7 +175,7 @@ describe('AnnouncementsBanner', () => {
     wrap(<AnnouncementsBanner />)
     expect(await screen.findByText('صيانة')).toBeInTheDocument()
     expect(screen.queryByText('قديم')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'إخفاء الإعلان' }))
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق الإعلان' }))
     await waitFor(() =>
       expect(screen.queryByText('صيانة')).not.toBeInTheDocument(),
     )
