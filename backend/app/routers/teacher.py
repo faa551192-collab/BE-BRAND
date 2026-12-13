@@ -80,7 +80,7 @@ async def teacher_hub(
 async def student_file(
     student_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
-    attendance_limit: int = Query(30, ge=1, le=500),
+    attendance_limit: int = Query(30, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -120,6 +120,8 @@ async def create_note(
 async def list_notes(
     student_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -128,6 +130,8 @@ async def list_notes(
         user=user,
         organization_id=organization_id,
         student_id=student_id,
+        page=page,
+        per_page=per_page,
     )
 
 
@@ -187,6 +191,8 @@ async def list_invites(
     organization_id: uuid.UUID = Query(...),
     student_id: uuid.UUID | None = Query(None),
     group_id: uuid.UUID | None = Query(None),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -196,6 +202,8 @@ async def list_invites(
         organization_id=organization_id,
         student_id=student_id,
         group_id=group_id,
+        page=page,
+        per_page=per_page,
     )
 
 
