@@ -88,7 +88,7 @@ export default function ReceiptDialog({
           <ErrorBox message={error} onRetry={() => void receiptQ.refetch()} />
         ) : receipt ? (
           <>
-            <div className="print-sheet rounded-xl border border-border p-5">
+            <div className="bb-ticket print-sheet p-6 [&_.text-muted]:text-[#57482c] [&_.text-text]:text-[#1e1b33]">
               <OrgBrandHeader
                 identity={identity}
                 subtitle={`${t.receiptTitle} · ${formatDate(receipt.issued_at, lang)}`}
