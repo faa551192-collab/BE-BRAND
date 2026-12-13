@@ -3,12 +3,15 @@
 Owner spec (Dec 11, roadmap step 7): a user who forgot their
 password requests a 6-digit code on the WhatsApp number linked to
 their account, enters it, and sets a new password; a new account
-verifies its WhatsApp number the same way to activate it. Live
-delivery needs the WhatsApp Business keys (still pending from the
-owner) — until then this service is honestly OFF: no code is minted
-when no real provider is configured outside development, and the
-public response never pretends a code was sent to a real phone
-(it is the same uniform sentence either way, see below).
+verifies its WhatsApp number the same way to activate it. OWNER
+DECISION: the code is sent from the user's ORGANIZATION's own
+connected WhatsApp number (resolved from their memberships /
+student / guardian links, app/whatsapp_config.py) — there is no
+platform sender. When that org has not connected WhatsApp (or the
+user belongs to no org), this service is honestly OFF for them:
+no code is minted outside development, and the public response
+never pretends a code was sent to a real phone (it is the same
+uniform sentence either way, see below).
 
 Security rules (Dec 11 review, all enforced here):
 - Uniform response: the request endpoint answers the identical
@@ -53,8 +56,7 @@ from app.errors import ApiError
 from app.messaging import (
     ProviderError,
     ProviderMisconfigured,
-    get_provider,
-    whatsapp_delivery_status,
+    log_only_allowed,
 )
 from app.models import User, WhatsappOtpCode, WhatsappOtpRequest
 from app.security import hash_password, validate_password
@@ -163,6 +165,9 @@ class PreparedOtp:
     otp_id: uuid.UUID | None = None
     phone_e164: str | None = None
     code: str | None = None
+    # The org whose own WhatsApp number sends this code (resolved
+    # from the user; None = no org / dev log-only).
+    organization_id: uuid.UUID | None = None
 
 
 async def prepare_otp(
@@ -225,16 +230,34 @@ async def prepare_otp(
 
     if phone_e164 is None:
         return PreparedOtp("invalid_phone", purpose)
-    if provider is None and not whatsapp_delivery_status()["available"]:
-        # Honest OFF state (keys pending / half-configured): in
-        # development log-only still mints so the flow is testable,
-        # and dispatch records delivery_status='log_only' — never
-        # 'sent'. Outside dev, no code is minted at all.
-        if whatsapp_delivery_status()["mode"] != "log_only_dev":
-            return PreparedOtp("provider_off", purpose)
     user = await _user_by_phone(session, phone_e164)
     if user is None or not user.is_active:
         return PreparedOtp("no_account", purpose)
+    # Per-org routing: the code sends from the user's organization's
+    # own connected WhatsApp number. Resolved server-side from
+    # memberships/links — never from the request.
+    from app.whatsapp_config import (
+        organization_can_send,
+        resolve_organization_for_user,
+    )
+
+    organization_id = await resolve_organization_for_user(
+        session, user.id
+    )
+    if provider is None and not await organization_can_send(
+        session, organization_id,
+        template=TEMPLATE_BY_PURPOSE[purpose],
+    ):
+        # Honest OFF state (org disconnected/pending/error, template
+        # not approved in its WABA, or no org at all): in
+        # development log-only still mints so the flow is testable,
+        # and dispatch records delivery_status='log_only' — never
+        # 'sent'. Outside dev, no code is minted at all.
+        if not log_only_allowed():
+            return PreparedOtp(
+                "provider_off", purpose,
+                organization_id=organization_id,
+            )
 
     # Only the newest code stays live.
     stale = (
@@ -251,6 +274,7 @@ async def prepare_otp(
     code = f"{secrets.randbelow(1_000_000):06d}"
     row = WhatsappOtpCode(
         user_id=user.id,
+        organization_id=organization_id,
         phone_e164=phone_e164,
         purpose=purpose,
         code_hmac=_code_hmac(
@@ -261,7 +285,8 @@ async def prepare_otp(
     session.add(row)
     await session.commit()
     return PreparedOtp(
-        "issued", purpose, otp_id=row.id, phone_e164=phone_e164, code=code
+        "issued", purpose, otp_id=row.id, phone_e164=phone_e164,
+        code=code, organization_id=organization_id,
     )
 
 
@@ -288,7 +313,19 @@ async def dispatch_otp(
         chosen = provider if provider is not None else None
         try:
             if chosen is None:
-                chosen = get_provider()
+                # Route via the org recorded at mint time (its own
+                # connected number; disconnected by then = honest
+                # provider_off, never a platform fallback).
+                from app.whatsapp_config import (
+                    provider_for_organization,
+                )
+
+                chosen = await provider_for_organization(
+                    session,
+                    prepared.organization_id
+                    or row.organization_id,
+                    template=TEMPLATE_BY_PURPOSE[prepared.purpose],
+                )
             result = await chosen.send(
                 to=prepared.phone_e164,
                 template=TEMPLATE_BY_PURPOSE[prepared.purpose],
