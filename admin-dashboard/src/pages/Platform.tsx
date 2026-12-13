@@ -64,6 +64,7 @@ import {
   useClientPage,
 } from '../components/ui'
 import { SupportGrantPanel } from '../components/GapQuickWins'
+import { TrialApplicationsPanel } from '../components/TrialApplicationsPanel'
 
 const STATUS_OPTIONS = ['trial', 'active', 'past_due', 'suspended', 'cancelled']
 
@@ -1155,6 +1156,10 @@ export default function Platform() {
           )}
         </Card>
       )}
+
+      {/* Teacher free-month applications: owner approves/rejects
+          by identity (Dec 13) before the support inbox. */}
+      <TrialApplicationsPanel enabled={isSuperAdmin} />
 
       {tickets !== null && (
         <Card className="mt-6 p-5">
