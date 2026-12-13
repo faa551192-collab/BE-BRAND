@@ -149,7 +149,7 @@ describe('assistants management', () => {
     expect(await screen.findByText('المساعدون')).toBeInTheDocument()
     const row = screen.getByText('مساعد أول').closest('li')
     expect(row).not.toBeNull()
-    expect(within(row as HTMLElement).getByText('الحضور', { selector: 'span' })).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByText('تسجيل الحضور', { selector: 'span' })).toBeInTheDocument()
 
     // Create a grades-job assistant.
     await user.type(screen.getByLabelText(/البريد الإلكتروني/), 'new-asst@example.com')
