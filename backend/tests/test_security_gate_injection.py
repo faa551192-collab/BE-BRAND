@@ -202,6 +202,23 @@ def test_production_refuses_short_jwt_secret_and_debug():
         )
 
 
+def test_hosted_db_refuses_dev_jwt_even_without_production_env():
+    # QA Dec 13: forgetting APP_ENVIRONMENT=production on a hosted
+    # deploy must not boot on the public dev placeholder.
+    with pytest.raises(Exception):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+asyncpg://u:p@db.example.com:5432/x",
+            jwt_secret_key="dev-only-insecure-secret-change-me-in-production",
+        )
+    # Local dev database + placeholder stays allowed (laptop only).
+    s = Settings(
+        _env_file=None,
+        jwt_secret_key="dev-only-insecure-secret-change-me-in-production",
+    )
+    assert s.app_environment == "development"
+
+
 def test_production_accepts_strong_jwt_secret():
     s = Settings(
         _env_file=None,
