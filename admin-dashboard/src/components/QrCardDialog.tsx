@@ -12,6 +12,7 @@ import {
 } from './ui/dialog'
 import { Button, ErrorBox, Spinner } from './ui'
 import { useLang } from '../lib/i18n'
+import { safeQrSvg } from '../lib/qrSvg'
 import { getStudentQr, type StudentQr } from '../lib/phase19'
 import {
   identityFromOrg,
@@ -98,7 +99,7 @@ export default function QrCardDialog({
               {groupName && <p className="text-sm text-black/70">{groupName}</p>}
               <div
                 className="mx-auto mt-3 w-56 [&_svg]:h-auto [&_svg]:w-full"
-                dangerouslySetInnerHTML={{ __html: qr.qr_svg }}
+                dangerouslySetInnerHTML={{ __html: safeQrSvg(qr.qr_svg) }}
               />
               <p className="mt-3 text-2xl font-black tracking-widest text-black ltr" dir="ltr">
                 #{qr.code}
