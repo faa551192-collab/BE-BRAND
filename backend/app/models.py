@@ -428,6 +428,33 @@ class Student(Base, BaseMixin):
             name="fk_students_branch",
         ),
         Index("ix_students_branch_id", "branch_id"),
+        # Migration-only indexes declared here so autogenerate never
+        # proposes dropping them (QA Dec 13: uq_students_org_code is
+        # the per-org student-code uniqueness guarantee).
+        Index(
+            "uq_students_org_code",
+            "organization_id",
+            "code",
+            unique=True,
+            postgresql_where=text("code IS NOT NULL"),
+        ),
+        Index(
+            "ix_students_org_created",
+            "organization_id",
+            text("created_at DESC"),
+        ),
+        Index(
+            "ix_students_full_name_trgm",
+            "full_name",
+            postgresql_using="gin",
+            postgresql_ops={"full_name": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_students_name_search_trgm",
+            text("translate(full_name, 'أإآةى', 'اااهي') gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
+        Index("ix_students_archived_at", "archived_at"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -547,6 +574,10 @@ class StudentNote(Base, BaseMixin):
             ["student_id", "organization_id"],
             ["students.id", "students.organization_id"],
         ),
+        Index(
+            "ix_student_notes_org_student_created",
+            "organization_id", "student_id", "created_at",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -582,6 +613,18 @@ class StudentInvite(Base, BaseMixin):
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
             ["groups.id", "groups.organization_id"],
+        ),
+        Index(
+            "ix_student_invites_org_created",
+            "organization_id", "created_at",
+        ),
+        Index(
+            "ix_student_invites_org_group_created",
+            "organization_id", "group_id", "created_at",
+        ),
+        Index(
+            "ix_student_invites_org_student_created",
+            "organization_id", "student_id", "created_at",
         ),
     )
 
@@ -619,6 +662,8 @@ class Group(Base, BaseMixin):
             name="fk_groups_branch",
         ),
         Index("ix_groups_branch_id", "branch_id"),
+        Index("ix_groups_org_created", "organization_id", "created_at"),
+        Index("ix_groups_org_name", "organization_id", "name"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -661,6 +706,10 @@ class GroupEnrollment(Base, BaseMixin):
             "student_id",
             unique=True,
             postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index(
+            "ix_group_enrollments_org_group_active_enrolled",
+            "organization_id", "group_id", "ended_at", "enrolled_at",
         ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
@@ -1021,6 +1070,11 @@ class RevisionQuizDraftQuestion(Base, BaseMixin):
             ["draft_id", "organization_id"],
             ["revision_quiz_drafts.id", "revision_quiz_drafts.organization_id"],
         ),
+        Index(
+            "ix_revision_quiz_draft_questions_org_draft",
+            "organization_id",
+            "draft_id",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1056,6 +1110,7 @@ class SpeakingTask(Base, BaseMixin):
             ["group_id", "organization_id"],
             ["groups.id", "groups.organization_id"],
         ),
+        Index("ix_speaking_tasks_org_group", "organization_id", "group_id"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1093,6 +1148,11 @@ class SpeakingSubmission(Base, BaseMixin):
             "speaking_task_id",
             "student_id",
             name="uq_speaking_submissions_task_student",
+        ),
+        Index(
+            "ix_speaking_submissions_org_task",
+            "organization_id",
+            "speaking_task_id",
         ),
         ForeignKeyConstraint(
             ["speaking_task_id", "organization_id"],
@@ -1387,6 +1447,12 @@ class Fee(Base, BaseMixin):
             "id", "organization_id", name="uq_fees_id_organization_id"
         ),
         CheckConstraint("amount > 0", name="ck_fees_amount_positive"),
+        Index(
+            "ix_fees_org_due_created",
+            "organization_id",
+            "due_date",
+            text("created_at DESC"),
+        ),
         ForeignKeyConstraint(
             ["student_id", "organization_id"],
             ["students.id", "students.organization_id"],
@@ -1427,6 +1493,11 @@ class Payment(Base, BaseMixin):
             ["students.id", "students.organization_id"],
         ),
         Index("ix_payments_fee_id", "fee_id"),
+        Index(
+            "ix_payments_org_received",
+            "organization_id",
+            text("received_at DESC"),
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1504,6 +1575,10 @@ class PaymentClaim(Base, BaseMixin):
             "organization_id",
             "status",
         ),
+        Index(
+            "ix_payment_claims_org_status_created",
+            "organization_id", "status", "created_at",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1556,6 +1631,9 @@ class AuditLog(Base, CreatedOnlyMixin):
             "organization_id",
             "created_at",
         ),
+        Index(
+            "ix_audit_logs_action_created", "action", "created_at"
+        ),
     )
 
     # NULL = platform-level action
@@ -1602,6 +1680,10 @@ class SupportTicket(Base, BaseMixin):
         Index(
             "ix_support_tickets_org_status", "organization_id", "status"
         ),
+        Index(
+            "ix_support_tickets_org_creator_created",
+            "organization_id", "created_by", "created_at",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1639,6 +1721,10 @@ class PlatformAnnouncement(Base, BaseMixin):
         CheckConstraint(
             "audience IN ('all')",
             name="ck_announcements_audience_allowed",
+        ),
+        Index(
+            "ix_platform_announcements_active_created",
+            "is_active", "created_at",
         ),
     )
 
@@ -1910,6 +1996,15 @@ class BackgroundJob(Base, BaseMixin):
         Index(
             "ix_background_jobs_org_status", "organization_id", "status"
         ),
+        Index(
+            "ix_background_jobs_org_updated",
+            "organization_id", "updated_at",
+        ),
+        Index(
+            "ix_background_jobs_org_requester_updated",
+            "organization_id", "requested_by_user_id", "updated_at",
+        ),
+        Index("ix_background_jobs_stuck", "status", "lease_expires_at"),
     )
 
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -2150,6 +2245,7 @@ class SubstituteDelegation(Base, BaseMixin):
         CheckConstraint("ends_at > starts_at", name="ck_substitute_delegations_window"),
         ForeignKeyConstraint(["group_id", "organization_id"], ["groups.id", "groups.organization_id"]),
         Index("ix_substitute_delegations_org_sub", "organization_id", "substitute_user_id"),
+        Index("ix_substitute_delegations_org_created", "organization_id", "created_at"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
@@ -2176,6 +2272,8 @@ class VoiceFeedback(Base, BaseMixin):
         ForeignKeyConstraint(["homework_submission_id", "organization_id"], ["homework_submissions.id", "homework_submissions.organization_id"]),
         ForeignKeyConstraint(["speaking_submission_id", "organization_id"], ["speaking_submissions.id", "speaking_submissions.organization_id"]),
         ForeignKeyConstraint(["student_id", "organization_id"], ["students.id", "students.organization_id"]),
+        Index("ix_voice_feedback_org_homework_created", "organization_id", "homework_submission_id", "created_at"),
+        Index("ix_voice_feedback_org_speaking_created", "organization_id", "speaking_submission_id", "created_at"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
     homework_submission_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
@@ -2251,6 +2349,10 @@ class ScheduledMessage(Base, BaseMixin):
             "organization_id",
             "status",
             "send_at",
+        ),
+        Index(
+            "ix_scheduled_messages_org_send",
+            "organization_id", "send_at",
         ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
