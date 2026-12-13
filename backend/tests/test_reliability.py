@@ -315,3 +315,85 @@ async def test_backup_and_restore_round_trip(session):
     finally:
         for dump in tmp.glob("*.dump"):
             dump.unlink(missing_ok=True)
+
+
+# ------------------------------------------- monitoring hardening (Dec 13)
+
+
+async def test_health_reports_environment(client):
+    """/health names the environment that answered, so an env var set
+    on the wrong service is visible at a glance."""
+    response = await client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["environment"] == settings.app_environment
+
+
+async def test_health_db_degraded_when_database_unreachable(client, monkeypatch):
+    """Readiness fails HONESTLY: 503 degraded, no internals leaked,
+    when the database cannot be reached (was: unhandled 500)."""
+    import app.main as main_module
+
+    class _BrokenEngine:
+        def connect(self):
+            raise ConnectionError(
+                "postgresql://bebrand:secretpw@db.internal:5432/bebrand"
+            )
+
+    monkeypatch.setattr(main_module, "engine", _BrokenEngine())
+    response = await client.get("/health/db")
+    assert response.status_code == 503
+    assert response.json() == {"status": "degraded", "database": "unreachable"}
+    assert "secretpw" not in response.text
+    assert "db.internal" not in response.text
+
+
+def test_sentry_bad_dsn_fails_loudly_without_leaking_dsn(caplog):
+    """A malformed DSN must not silently disable error tracking:
+    init returns False, logs a warning, and the DSN value itself
+    never appears in the log."""
+    from app.sentry_config import init_sentry, is_sentry_active
+
+    bad_dsn = "not-a-dsn-secretvalue"
+    # Alembic fileConfig disables existing loggers mid-suite (see
+    # _capture_http_logs note) — re-enable ours before capturing.
+    logging.getLogger("bebrand.sentry").disabled = False
+    with caplog.at_level(logging.WARNING, logger="bebrand.sentry"):
+        assert init_sentry(bad_dsn) is False
+    assert is_sentry_active() is False
+    assert "FAILED" in caplog.text
+    assert bad_dsn not in caplog.text
+
+
+async def test_backup_retention_prunes_only_old_own_dumps(session, tmp_path):
+    """BACKUP_KEEP_DAYS prunes the script's own old dumps after a
+    verified backup; other files and fresh dumps survive."""
+    if shutil.which("pg_dump") is None:
+        pytest.skip("pg_dump not installed")
+    import time
+
+    old_dump = tmp_path / "bebrand-20200101-000000.dump"
+    old_dump.write_bytes(b"old")
+    other_file = tmp_path / "keep-me.txt"
+    other_file.write_text("not a dump")
+    long_ago = time.time() - 30 * 24 * 3600
+    os.utime(old_dump, (long_ago, long_ago))
+    os.utime(other_file, (long_ago, long_ago))
+
+    env = {
+        **os.environ,
+        "DATABASE_URL": settings.database_url,
+        "BACKUP_KEEP_DAYS": "14",
+    }
+    backup = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "backup.sh"), str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert backup.returncode == 0, backup.stdout + backup.stderr
+    assert "retention: pruned 1" in backup.stdout
+    assert not old_dump.exists()
+    assert other_file.exists()
+    fresh = [p for p in tmp_path.glob("bebrand-*.dump")]
+    assert len(fresh) == 1  # today's verified dump
