@@ -129,7 +129,7 @@ describe('Phase 22C — phone fields open the numeric keyboard', () => {
     await openStudentsPage()
     await user.click(screen.getByRole('button', { name: 'إضافة طالب' }))
     const studentPhone = screen.getByLabelText('هاتف الطالب') as HTMLInputElement
-    const parentPhone = screen.getByLabelText('هاتف ولي الأمر') as HTMLInputElement
+    const parentPhone = screen.getByLabelText('رقم هاتف ولي الأمر') as HTMLInputElement
     expect(studentPhone).toHaveAttribute('type', 'tel')
     expect(studentPhone.inputMode).toBe('tel')
     expect(parentPhone).toHaveAttribute('type', 'tel')
@@ -169,7 +169,7 @@ describe('Phase 22C — Arabic search normalization', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'الطلاب', level: 1 }, { timeout: 5000 })
     await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
-    await user.type(screen.getByPlaceholderText('بحث بالاسم…'), 'أحمد')
+    await user.type(screen.getByPlaceholderText('ابحث بالاسم…'), 'أحمد')
     await user.click(screen.getByRole('button', { name: 'بحث' }))
     await waitFor(() => {
       const qs = calls
