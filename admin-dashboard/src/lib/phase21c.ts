@@ -141,9 +141,9 @@ export async function createDraft(
   })
 }
 
-export async function listDrafts(orgId: string, groupId?: string): Promise<Page<RevisionDraft>> {
+export async function listDrafts(orgId: string, groupId?: string, page = 1): Promise<Page<RevisionDraft>> {
   return api<Page<RevisionDraft>>(
-    `/revision-quizzes${qs({ organization_id: orgId, group_id: groupId || undefined, per_page: 20 })}`,
+    `/revision-quizzes${qs({ organization_id: orgId, group_id: groupId || undefined, page, per_page: 20 })}`,
   )
 }
 
@@ -197,13 +197,14 @@ export async function createSpeakingTask(
 
 export async function listSpeakingTasks(
   orgId: string,
-  opts?: { group_id?: string; active_only?: boolean },
+  opts?: { group_id?: string; active_only?: boolean; page?: number },
 ): Promise<Page<SpeakingTask>> {
   return api<Page<SpeakingTask>>(
     `/speaking-tasks${qs({
       organization_id: orgId,
       group_id: opts?.group_id || undefined,
       active_only: opts?.active_only || undefined,
+      page: opts?.page ?? 1,
       per_page: 20,
     })}`,
   )
@@ -223,9 +224,10 @@ export async function submitSpeaking(
 export async function listSpeakingSubmissions(
   orgId: string,
   taskId: string,
+  page = 1,
 ): Promise<Page<SpeakingSubmission>> {
   return api<Page<SpeakingSubmission>>(
-    `/speaking-tasks/${taskId}/submissions${qs({ organization_id: orgId, per_page: 50 })}`,
+    `/speaking-tasks/${taskId}/submissions${qs({ organization_id: orgId, page, per_page: 20 })}`,
   )
 }
 
