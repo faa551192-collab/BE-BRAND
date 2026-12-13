@@ -120,11 +120,11 @@ describe('cheating flags panel (§23.7)', () => {
       </QueryClientProvider>,
     )
     // Arabic UI, honest hint visible before any check.
-    expect(screen.getByText(/إشارات غش محتملة/)).toBeInTheDocument()
-    expect(screen.getByText(/الدرجات مش بتتغير أبدًا/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /فحص إشارات الغش/ }))
+    expect(screen.getByText(/إشارات تحتاج مراجعة/)).toBeInTheDocument()
+    expect(screen.getByText(/تنبيهات للمراجعة فقط — لن تتغير الدرجات ولن يُفرض أي عقاب تلقائيًا./)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /مراجعة الإشارات/ }))
     expect(await screen.findByText('Ahmed Ali')).toBeInTheDocument()
-    expect(screen.getByText(/إجابات سريعة جدًا \(9 ثانية\)/)).toBeInTheDocument()
+    expect(screen.getByText(/تمت الإجابة بسرعة غير معتادة \(9 ثانية\)/)).toBeInTheDocument()
     expect(screen.getByText(/إجابات متطابقة مع: Sara Mohamed/)).toBeInTheDocument()
     expect(screen.getByText(/نفس الجهاز مع: Sara Mohamed/)).toBeInTheDocument()
   })
