@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Clock, PlayCircle, ShieldCheck } from 'lucide-re
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatFileSize } from '../lib/format'
+import { lessonEmbedUrl, withEnableJsApi } from '../lib/lessonEmbed'
 import {
   useReportWatchSegments,
   useWatchLesson,
@@ -149,8 +150,11 @@ function loadYouTubeApi(): Promise<void> {
  *   /api/v1/stream/{token}; <video> reports played segments.
  * - youtube: youtube-nocookie embed (rel=0, modestbranding=1) +
  *   IFrame API for real currentTime/playbackRate. The embed cannot
- *   fully block click-through to YouTube — the UI says so honestly,
- *   and a lesson that must not leak should be an upload.
+ *   fully block click-through to YouTube — the UI says so honestly.
+ *   The embed URL is normalised client-side (lib/lessonEmbed) so a
+ *   link lesson plays in-app even if the API returned no embed_url
+ *   or a plain watch/view URL. Uploaded lessons keep playing via
+ *   the signed URL regardless of the video-upload feature flag.
  * - drive: /preview embed. Drive offers no playback API, so no
  *   segments are reported for it and no % is shown — the UI says
  *   so instead of inventing watch time.
@@ -226,12 +230,18 @@ export default function WatchLesson() {
     return () => window.clearInterval(id)
   }, [material, watchUrl])
 
+  // Normalised in-app embed for link lessons (youtube-nocookie /
+  // drive /preview), derived from embed_url or the pasted link.
+  const embedUrl = material
+    ? lessonEmbedUrl(material.source_type, material.embed_url, material.source_url)
+    : null
+
   // YouTube player: IFrame API + 1 s poll while playing (the API
   // gives real currentTime/playbackRate; the plain iframe gives
   // nothing). The iframe keeps the nocookie embed URL with
   // enablejsapi=1 appended.
   useEffect(() => {
-    if (!material || material.source_type !== 'youtube' || !material.embed_url) return
+    if (!material || material.source_type !== 'youtube' || !embedUrl) return
     let player: YouTubePlayer | null = null
     let poll: number | undefined
     let heartbeat: number | undefined
@@ -280,12 +290,17 @@ export default function WatchLesson() {
       if (poll !== undefined) window.clearInterval(poll)
       if (heartbeat !== undefined) window.clearInterval(heartbeat)
       try {
+        // Report the final played interval instead of losing it
+        // between heartbeats when the student leaves the page.
+        if (player && player.getPlayerState() === 1) {
+          trackerRef.current?.onPause(player.getCurrentTime())
+        }
         player?.destroy()
       } catch {
         // Already gone.
       }
     }
-  }, [material])
+  }, [material, embedUrl])
 
   // Next lesson after the current one: same group first, otherwise the
   // next item in the list. Purely from the real materials list.
@@ -315,7 +330,7 @@ export default function WatchLesson() {
     material !== null &&
     (sourceType === 'upload'
       ? watchUrl !== null || externalVideoUrl !== null
-      : material.embed_url !== null || externalVideoUrl !== null)
+      : embedUrl !== null || externalVideoUrl !== null)
   if (!material || !playable) {
     return (
       <div>
@@ -425,18 +440,15 @@ export default function WatchLesson() {
                 trackerRef.current?.onTick(e.currentTarget.currentTime, e.currentTarget.playbackRate)
               }
             />
-          ) : material.embed_url ? (
+          ) : embedUrl ? (
             <iframe
               ref={isYoutube ? ytFrameRef : undefined}
-              key={material.embed_url}
-              src={
-                isYoutube
-                  ? `${material.embed_url}&enablejsapi=1`
-                  : material.embed_url
-              }
+              key={embedUrl}
+              src={isYoutube ? withEnableJsApi(embedUrl) : embedUrl}
               title={material.title}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
               className="h-full w-full border-0"
               data-testid="lesson-embed"
             />
@@ -444,7 +456,10 @@ export default function WatchLesson() {
           {/* Visible watermark: the student's own name, bottom corner + faint diagonal. */}
           {studentName && (
             <>
-              <span className="pointer-events-none absolute bottom-3 end-3 rounded-md bg-black/55 px-2.5 py-1 text-xs font-bold text-white/90">
+              <span
+                data-testid="lesson-watermark"
+                className="pointer-events-none absolute bottom-3 end-3 rounded-md bg-black/55 px-2.5 py-1 text-xs font-bold text-white/90"
+              >
                 {studentName}
               </span>
               <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-12 select-none whitespace-nowrap text-2xl font-extrabold text-white/10">
