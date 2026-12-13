@@ -100,19 +100,52 @@ async def upload_material(
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("upload_material")),
 ):
-    from app.config import settings as _settings
-
-    data = await file.read(_settings.video_max_upload_bytes + 1)
-    return await core_service.upload_material(
-        session,
-        user=user,
-        organization_id=organization_id,
+    # Authorize BEFORE consuming the body, then spool to disk in
+    # chunks: a 500 MB upload must never sit in RAM (the hosted
+    # instance has ~0.5 GB), and an unauthorized caller must not be
+    # able to make the server receive it at all.
+    await core_service.authorize_material_upload(
+        session, user=user, organization_id=organization_id,
         group_id=group_id,
-        title=title,
-        filename=file.filename or "video",
-        mime_type=file.content_type or "application/octet-stream",
-        data=data,
     )
+    from app.config import settings as _settings
+    from app.errors import ApiError
+
+    import tempfile
+    from pathlib import Path
+
+    tmp = tempfile.NamedTemporaryFile(
+        prefix="bebrand-video-", delete=False
+    )
+    tmp_path = Path(tmp.name)
+    try:
+        total = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _settings.video_max_upload_bytes:
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "File is too large (max 500 MB).",
+                )
+            tmp.write(chunk)
+        tmp.close()
+        return await core_service.upload_material(
+            session,
+            user=user,
+            organization_id=organization_id,
+            group_id=group_id,
+            title=title,
+            filename=file.filename or "video",
+            mime_type=file.content_type or "application/octet-stream",
+            source_path=tmp_path,
+        )
+    finally:
+        tmp.close()
+        tmp_path.unlink(missing_ok=True)
 
 
 @router.post("/link", response_model=MaterialOut, status_code=201)
@@ -144,8 +177,8 @@ async def create_material_link(
 async def list_materials(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
