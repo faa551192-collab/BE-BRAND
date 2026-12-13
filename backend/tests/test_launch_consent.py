@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.consent import CONSENT_VERSION
 from app.models import GuardianConsent, Student
 from tests.helpers import (
+    STRONG_PASSWORD,
     auth_headers,
     client,  # noqa: F401
     make_group_via_api,
@@ -372,6 +373,7 @@ async def test_totp_enroll_returns_qr_svg_and_recovery_codes(
     ctx = await org_with_roles(session, client)
     r = await client.post(
         "/api/v1/auth/2fa/enroll",
+        json={"password": STRONG_PASSWORD},
         headers=_h(ctx, "ORGANIZATION_OWNER"),
     )
     assert r.status_code == 200, r.text
@@ -384,7 +386,9 @@ async def test_totp_enroll_returns_qr_svg_and_recovery_codes(
     # Students/parents/teachers are not eligible (opt-in admin only).
     for role in ("STUDENT", "PARENT", "TEACHER", "ASSISTANT"):
         r = await client.post(
-            "/api/v1/auth/2fa/enroll", headers=_h(ctx, role)
+            "/api/v1/auth/2fa/enroll",
+            json={"password": STRONG_PASSWORD},
+            headers=_h(ctx, role),
         )
         assert r.status_code == 403, (role, r.text)
         r = await client.get(
