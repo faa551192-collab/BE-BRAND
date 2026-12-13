@@ -289,7 +289,7 @@ export default function OrgIdentityForm({
     err instanceof UnsupportedImageError
       ? t.imageUnsupported
       : err instanceof Error
-        ? err.message
+        ? apiErrorLabel(t, err.message)
         : t.unknownError
 
   // The file arrives already shrunk on the phone (UploadField's
