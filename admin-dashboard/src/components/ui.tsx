@@ -50,7 +50,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'ui-card rounded-3xl border border-border bg-surface shadow-sm',
+        'ui-card rounded-[2rem] border border-border bg-surface shadow-sm',
         variant === 'glass' && 'bb-glass',
         variant === 'hero' && 'bb-hero',
         className,
@@ -70,7 +70,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bb-glow bg-accent text-white hover:bg-accent-strong',
+        primary: 'bb-glow bg-accent text-white hover:bg-accent-strong dark:text-[#1e1b33]',
         secondary:
           'bb-chip border border-border bg-surface text-text hover:bg-surface-muted',
         danger: 'bb-glow bg-danger text-white hover:bg-danger-strong',
