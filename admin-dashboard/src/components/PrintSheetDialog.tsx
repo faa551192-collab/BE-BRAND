@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from './ui/dialog'
 import { Button, EmptyState, EnumLabel, ErrorBox, Spinner } from './ui'
-import { useLang } from '../lib/i18n'
+import { apiErrorLabel, useLang } from '../lib/i18n'
 import { getPrintSheet, type PrintSheet } from '../lib/teacherHub'
 
 const STATUS_MARK: Record<string, string> = {
@@ -45,7 +45,7 @@ export default function PrintSheetDialog({
     try {
       setSheet(await getPrintSheet(orgId, groupId))
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
