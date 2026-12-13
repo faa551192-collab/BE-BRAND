@@ -51,6 +51,7 @@ import {
   SkeletonRows,
   Spinner,
   Textarea,
+  useClientPage,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { HomeworkMonthBar } from '../components/Retention'
@@ -100,7 +101,7 @@ export default function HomeworkPage() {
 
   // Per-section queries: list, roster dialog and the student/parent
   // submission map each load/fail independently.
-  const groupsQ = useGroups(orgId, { per_page: 100 })
+  const groupsQ = useGroups(orgId, { per_page: 50 })
   const groups = groupsQ.data?.items ?? []
   const homeworkQ = useHomework(orgId, {
     group_id: groupFilter || undefined,
@@ -113,6 +114,7 @@ export default function HomeworkPage() {
   const homework = homeworkQ.data ?? null
   const rosterQ = useHomeworkRoster(orgId, selected?.id)
   const roster = rosterQ.data ?? null
+  const rosterPager = useClientPage(roster?.students ?? [])
   // Student/parent: one submissions query per listed homework — the
   // backend scopes them (student: own row only, parent: linked
   // children only), so this is the status + grade view.
@@ -414,7 +416,7 @@ export default function HomeworkPage() {
       </Card>
 
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -710,7 +712,7 @@ export default function HomeworkPage() {
                   })}
                 </p>
                 <div className="space-y-3">
-                  {roster.students.map((entry) => {
+                  {rosterPager.pageItems.map((entry) => {
                     const sub = entry.submission
                     const expanded = expandedStudent === entry.student_id
                     return (
@@ -838,6 +840,9 @@ export default function HomeworkPage() {
                 </div>
                 {roster.students.length === 0 && (
                   <p className="text-sm text-faint">{t.noStudentsInGroup}</p>
+                )}
+                {rosterPager.total > rosterPager.perPage && (
+                  <Pagination page={rosterPager.page} perPage={rosterPager.perPage} total={rosterPager.total} onPage={rosterPager.setPage} />
                 )}
               </>
             ) : null}
