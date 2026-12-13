@@ -273,7 +273,7 @@ describe('login page: org-aware themes', () => {
     ).toBeInTheDocument()
     // The cinematic BE BRAND wordmark must NOT appear for another org.
     expect(screen.queryByText('BE BRAND')).not.toBeInTheDocument()
-    expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
+    expect(screen.getByText('يعمل بواسطة Be Brand')).toBeInTheDocument()
     expect(
       screen.getByPlaceholderText('name@example.com'),
     ).toBeInTheDocument()
@@ -298,7 +298,7 @@ describe('login page: org-aware themes', () => {
     render(<App />)
     expect(await screen.findByText('تسجيل الدخول')).toBeInTheDocument()
     expect(
-      screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
+      screen.getByText('أهلًا بيك! سجّل دخولك عشان تتابع دروسك ودرجاتك'),
     ).toBeInTheDocument()
     expect(screen.queryByText('BE BRAND')).not.toBeInTheDocument()
   })
@@ -309,7 +309,7 @@ describe('login page: org-aware themes', () => {
     render(<App />)
     expect(await screen.findByText('تسجيل الدخول')).toBeInTheDocument()
     expect(
-      screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
+      screen.getByText('أهلًا بيك! سجّل دخولك عشان تتابع دروسك ودرجاتك'),
     ).toBeInTheDocument()
   })
 
@@ -350,14 +350,14 @@ describe('public landing page /o/:slug', () => {
     // 13000 piasters = 130 EGP per month.
     expect(screen.getByText(/130/)).toBeInTheDocument()
     // A group with no price shows "price on booking".
-    expect(screen.getByText('السعر عند الحجز')).toBeInTheDocument()
+    expect(screen.getByText('اسأل عن السعر عند الحجز')).toBeInTheDocument()
     // Book CTA is a styled link (no button nested in an anchor).
     const link = screen.getByRole('link', { name: /احجز مكانك/ })
     expect(link.getAttribute('href')).toContain('wa.me/201000000000')
     expect(link.getAttribute('href')).toContain(
       encodeURIComponent('مركز النور'),
     )
-    expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
+    expect(screen.getByText('يعمل بواسطة Be Brand')).toBeInTheDocument()
   })
 
   it('shows not-found for an unknown slug', async () => {
@@ -365,7 +365,7 @@ describe('public landing page /o/:slug', () => {
     window.history.pushState({}, '', '/o/no-such-org')
     render(<App />)
     expect(
-      await screen.findByText('الصفحة دي مش موجودة أو مخفية.'),
+      await screen.findByText('هذه الصفحة غير موجودة أو غير ظاهرة حاليًا.'),
     ).toBeInTheDocument()
   })
 })
@@ -384,7 +384,7 @@ describe('org identity form', () => {
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await user.click(await screen.findByRole('link', { name: 'المنظمات' }))
     expect(await screen.findByText('هوية المنظمة')).toBeInTheDocument()
-    const preset = screen.getByLabelText('ثيم جاهز بضغطة واحدة')
+    const preset = screen.getByLabelText('مظهر جاهز بضغطة واحدة')
     await user.selectOptions(preset, 'heritage')
     // Both the color picker and the hex text input now show green.
     expect(screen.getAllByDisplayValue('#1b5e3b').length).toBe(2)
@@ -422,12 +422,12 @@ describe('org identity form', () => {
     )
     // The cinematic option is disabled for a non-brand org.
     const cinematic = screen.getByLabelText(
-      'سينمائي Be Brand (لمنظمة Be Brand بس)',
+      'سينمائي Be Brand (لمنظمة Be Brand فقط)',
     )
     expect(cinematic).toBeDisabled()
     // The durable-storage note is visible (uploads survive updates).
     expect(
-      screen.getAllByText(/بتتحفظ بشكل دائم — بتفضل موجودة بعد أي تحديث/)[0],
+      screen.getAllByText(/تُحفظ بأمان، فلن تضيع عند تحديث التطبيق/)[0],
     ).toBeInTheDocument()
   })
 })
