@@ -7,7 +7,7 @@ import { Button, Card, Field, Input, Spinner, Textarea } from './ui'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from './ui/dialog'
-import { fmt, useLang } from '../lib/i18n'
+import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { lookupWord } from '../lib/dictionary'
 import { API_URL } from '../lib/api'
 import {
@@ -60,7 +60,7 @@ export function SupportButton({ orgId }: { orgId: string }) {
       setSubject(''); setMessage('')
       await load()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t.unknownError)
+      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally { setBusy(false) }
   }
   return (
@@ -124,7 +124,7 @@ export function VoiceFeedbackWidget({ orgId, homeworkSubmissionId, canRecord }: 
           await uploadVoiceFeedback(orgId, homeworkSubmissionId, blob)
           await load()
         } catch (err) {
-          toast.error(err instanceof Error ? err.message : t.unknownError)
+          toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
         }
       }
       recorder.current = rec
