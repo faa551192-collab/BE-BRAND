@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, useLang } from '../lib/i18n'
-import { formatDateTime } from '../lib/format'
-import { Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
+import { formatDate, formatDateTime } from '../lib/format'
+import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, Select, Spinner } from '../components/ui'
 import { PushOptIn, TodayDigestBanner } from '../components/SmartWidgets'
 import type { CalendarEvent } from '../lib/phase23a'
 import {
@@ -30,6 +30,10 @@ export default function Calendar() {
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth() + 1)
+  // Day tap: the selected day's full list renders below the grid
+  // (cells are too narrow on a phone to read event titles in).
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const [selectedDate, setSelectedDate] = useState(todayIso)
   // I3 slice: cached React Query read — revisiting a month renders
   // instantly, month switches keep the previous grid (no blank shell).
   const calendar = useCalendarMonth(orgId, year, month)
@@ -54,7 +58,18 @@ export default function Calendar() {
   const move = (delta: number) => {
     const d = new Date(year, month - 1 + delta, 1)
     setYear(d.getFullYear()); setMonth(d.getMonth() + 1)
+    // Keep the day list inside the visible month: today when we
+    // land back on the current month, else its first day — never
+    // a stale date from the previous month reading as "empty".
+    const day =
+      d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+        ? now.getDate()
+        : 1
+    setSelectedDate(
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    )
   }
+  const selectedEvents = byDate.get(selectedDate) ?? []
   const typeLabel = (type: CalendarEvent['type']) =>
     type === 'session' ? t.calendarSession : type === 'exam' ? t.calendarExam
       : type === 'homework' ? t.calendarHomework : t.calendarFee
@@ -65,9 +80,16 @@ export default function Calendar() {
       <PageHeader title={t.calendar} />
       {!isStudent && !isParent && <TodayDigestBanner orgId={orgId} />}
       <div className="mb-3 flex items-center gap-2">
-        <Button type="button" variant="secondary" aria-label={t.previous} onClick={() => move(-1)}>‹</Button>
+        {/* RTL: "previous" points right, "next" points left — the
+            glyphs flip with the language (flex already mirrors
+            which side each button sits on). */}
+        <Button type="button" variant="secondary" className="min-w-12" aria-label={t.previous} onClick={() => move(-1)}>
+          <span aria-hidden="true">{lang === 'ar' ? '›' : '‹'}</span>
+        </Button>
         <span className="flex-1 text-center text-lg font-extrabold text-text">{monthName}</span>
-        <Button type="button" variant="secondary" aria-label={t.next} onClick={() => move(1)}>›</Button>
+        <Button type="button" variant="secondary" className="min-w-12" aria-label={t.next} onClick={() => move(1)}>
+          <span aria-hidden="true">{lang === 'ar' ? '‹' : '›'}</span>
+        </Button>
       </div>
       <div className="mb-4 flex flex-wrap gap-2" aria-label={t.calendar}>
         {(['session', 'exam', 'homework', 'fee'] as const).map((type) => (
@@ -79,6 +101,7 @@ export default function Calendar() {
       {error ? <ErrorBox message={error} onRetry={() => void calendar.refetch()} />
         : events === null ? <Spinner />
         : (
+          <>
           <div className="grid grid-cols-7 gap-1" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
             {[t.weekday0, t.weekday1, t.weekday2, t.weekday3, t.weekday4, t.weekday5, t.weekday6].map(
               (name) => (
@@ -92,27 +115,60 @@ export default function Calendar() {
               const day = i + 1
               const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
               const dayEvents = byDate.get(iso) ?? []
-              const isToday =
-                year === now.getFullYear() && month === now.getMonth() + 1 && day === now.getDate()
+              const isToday = iso === todayIso
+              const isSelected = iso === selectedDate
               return (
-                <Card
+                <button
                   key={iso}
-                  className={`min-h-20 p-1.5 sm:p-2 ${isToday ? 'ring-2 ring-accent' : ''}`}
+                  type="button"
+                  aria-pressed={isSelected}
+                  aria-label={formatDate(iso, lang)}
+                  onClick={() => setSelectedDate(iso)}
+                  className={`min-h-20 rounded-2xl border border-border bg-surface p-1.5 text-start shadow-sm transition active:scale-[0.98] sm:p-2 ${
+                    isSelected ? 'ring-2 ring-accent' : isToday ? 'ring-1 ring-accent' : ''
+                  }`}
                 >
-                  <p className={`text-xs font-bold ${isToday ? 'text-accent' : ''}`}>
+                  <span className={`block text-xs font-bold ${isToday ? 'text-accent' : 'text-text'}`}>
                     {day}
                     {isToday ? t.calendarTodaySuffix : ''}
-                  </p>
+                  </span>
                   {dayEvents.map((e, j) => (
-                    <p key={j} className={`mt-1 break-words rounded-md px-1.5 py-1 text-xs font-medium leading-5 ${TYPE_STYLE[e.type]}`}
+                    <span key={j} className={`mt-1 block break-words rounded-md px-1.5 py-1 text-xs font-medium leading-5 ${TYPE_STYLE[e.type]}`}
                       title={`${typeLabel(e.type)}: ${e.title}`}>
                       {e.start_time ? `${e.start_time.slice(0, 5)} ` : ''}{e.title}
-                    </p>
+                    </span>
                   ))}
-                </Card>
+                </button>
               )
             })}
           </div>
+          {/* Selected day: full readable list, or an honest empty. */}
+          <Card className="mt-4 p-4">
+            <h2 className="mb-2 font-bold text-text">
+              <bdi>{formatDate(selectedDate, lang)}</bdi>
+              {selectedDate === todayIso ? t.calendarTodaySuffix : ''}
+            </h2>
+            {selectedEvents.length === 0 ? (
+              <EmptyState message={t.empty} />
+            ) : (
+              <ul className="divide-y divide-border">
+                {selectedEvents.map((e, j) => (
+                  <li key={j} className="flex flex-wrap items-center gap-2 py-2.5 text-sm">
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold leading-5 ${TYPE_STYLE[e.type]}`}>
+                      {typeLabel(e.type)}
+                    </span>
+                    {e.start_time ? (
+                      <span className="font-semibold text-muted ltr" dir="ltr">
+                        {e.start_time.slice(0, 5)}
+                      </span>
+                    ) : null}
+                    <span className="min-w-0 flex-1 break-words font-medium text-text">{e.title}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          </>
         )}
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <PushOptIn orgId={orgId} />
