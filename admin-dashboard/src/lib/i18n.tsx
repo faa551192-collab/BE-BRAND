@@ -104,7 +104,11 @@ export function fmt(
 ): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = vars[key]
-    return value === null || value === undefined ? '' : String(value)
+    if (value === null || value === undefined || value === '') return ''
+    // FSI…PDI (U+2068/U+2069): bidi-isolate every substitution so a
+    // Latin name/number/code inside an Arabic sentence (or Arabic
+    // inside English) cannot reorder the words/punctuation around it.
+    return `\u2068${String(value)}\u2069`
   })
 }
 
@@ -331,14 +335,21 @@ export function planNameLabel(
   }
 }
 
-/** Payment method / provider: cash / transfer / other / manual. */
+/** Payment method / provider: vodafone_cash / instapay (the two
+ *  live rails, Dec 13) plus cash / transfer / other / manual, and
+ *  legacy paymob for old records only — no card UI is rendered. */
 export function paymentMethodLabel(
   t: StringsSubset<
-    'paymentCash' | 'paymentTransfer' | 'paymentOther' | 'paymentManual'
+    | 'paymentCash' | 'paymentTransfer' | 'paymentOther' | 'paymentManual'
+    | 'vcName' | 'instapayName' | 'providerPaymob'
   >,
   method: string | null | undefined,
 ): string {
   switch ((method ?? '').trim().toLowerCase()) {
+    case 'vodafone_cash':
+      return t.vcName
+    case 'instapay':
+      return t.instapayName
     case 'cash':
       return t.paymentCash
     case 'transfer':
@@ -347,6 +358,8 @@ export function paymentMethodLabel(
       return t.paymentOther
     case 'manual':
       return t.paymentManual
+    case 'paymob':
+      return t.providerPaymob
     default:
       return '—'
   }
