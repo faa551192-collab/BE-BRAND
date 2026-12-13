@@ -193,9 +193,20 @@ async def enroll(session: AsyncSession, *, user: User) -> dict:
         f"otpauth://totp/{label}?secret={secret}"
         f"&issuer={issuer}&digits={_DIGITS}&period={_STEP_SECONDS}"
     )
+    # QR as SVG (segno, already a dependency for student QR cards)
+    # so the enrollment UI needs no QR library of its own. The SVG
+    # encodes the same otpauth URI — it is shown once, to the
+    # enrolling user only, exactly like the secret.
+    import io
+
+    import segno
+
+    buf = io.BytesIO()
+    segno.make(uri, error="m").save(buf, kind="svg", scale=6)
     return {
         "secret": secret,
         "otpauth_uri": uri,
+        "qr_svg": buf.getvalue().decode("utf-8"),
         "recovery_codes": recovery_codes,
     }
 
