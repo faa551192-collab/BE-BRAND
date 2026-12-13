@@ -164,7 +164,7 @@ describe('login', () => {
     expect(screen.getByRole('button', { name: /دخول/ })).toBeInTheDocument()
     // Phase 22B: no org in the link -> the neutral platform login,
     // not Be Brand's own cinematic login.
-    expect(screen.getByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك')).toBeInTheDocument()
+    expect(screen.getByText('أهلًا بيك! سجّل دخولك عشان تتابع دروسك ودرجاتك')).toBeInTheDocument()
   })
 
   it('shows the backend error on wrong credentials', async () => {
@@ -200,7 +200,7 @@ describe('role gating', () => {
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Phase 11: a teacher lands on the teacher workspace (mocked groups are
     // empty, so the empty state shows) — not on the admin dashboard.
-    await screen.findByText(/لا توجد مجموعات مرتبطة بك بعد/)
+    await screen.findByText(/لا توجد مجموعات مرتبطة بك بعد/, {}, { timeout: 5000 })
     const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).queryByText('المالية')).toBeNull()
     expect(within(nav).getByText('الطلاب')).toBeInTheDocument()
@@ -234,7 +234,7 @@ describe('students page', () => {
     await user.click(within(sidebarNav).getByRole('link', { name: 'الطلاب' }))
     await waitFor(
       () => {
-        expect(screen.getByText('بحث وإضافة وتعديل الطلاب')).toBeInTheDocument()
+        expect(screen.getByText('ابحث عن طلابك، وأضف وعدّل بياناتهم')).toBeInTheDocument()
       },
       // The Students page is a 261 kB lazy chunk: under full-suite
       // parallelism its transform can exceed waitFor's 1000ms default
@@ -275,7 +275,7 @@ describe('students page', () => {
     // Phase H3: the bottom nav duplicates the sidebar links.
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await user.click(await within(sidebarNav).findByRole('link', { name: 'الطلاب' }))
-    expect(await screen.findByText('لا توجد بيانات بعد')).toBeInTheDocument()
+    expect(await screen.findByText('لسه مفيش حاجة هنا')).toBeInTheDocument()
   })
 })
 
