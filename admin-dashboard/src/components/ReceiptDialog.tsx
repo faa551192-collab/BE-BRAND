@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog'
-import { Button, ErrorBox, Spinner } from './ui'
+import { Button, buttonVariants, ErrorBox, Spinner } from './ui'
 import { apiErrorLabel, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { useFeeReceipt } from '../lib/queries-finance'
@@ -149,10 +149,8 @@ export default function ReceiptDialog({
                 <Printer className="h-4 w-4" /> {t.printBtn}
               </Button>
               {waUrl ? (
-                <a href={waUrl} target="_blank" rel="noreferrer">
-                  <Button variant="secondary" type="button">
+                <a href={waUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>
                     <MessageCircle className="h-4 w-4" /> {t.receiptWhatsappBtn}
-                  </Button>
                 </a>
               ) : (
                 <span className="self-center text-sm text-faint">{t.noParentPhone}</span>
