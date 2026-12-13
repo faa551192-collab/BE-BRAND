@@ -265,6 +265,8 @@ export default function Finance() {
   const methodLabel = (method: string) =>
     method === 'vodafone_cash'
       ? t.vcName
+      : method === 'instapay'
+      ? t.instapayName
       : method === 'waiver'
       ? t.methodWaiver
       : method === 'cash'
@@ -287,7 +289,17 @@ export default function Finance() {
         subtitle={t.financeSubtitle}
         actions={
           <Button
-            onClick={() => setShowCreate((v) => !v)}
+            onClick={() => {
+              // The create form lives on the fees tab only — from any
+              // other tab, switch there and open it instead of
+              // toggling a form the user cannot see.
+              if (tab !== 'fees') {
+                setTab('fees')
+                setShowCreate(true)
+              } else {
+                setShowCreate((v) => !v)
+              }
+            }}
           >
             <Plus className="h-4 w-4" /> {t.addFee}
           </Button>
@@ -300,6 +312,17 @@ export default function Finance() {
       {feesQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
       {fees && fees.items.length > 0 && (
         <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          {/* Honest scope: these sums/counts cover only the loaded
+              page (20 rows, current status filter), never the whole
+              org — say so above the numbers, for both roles. */}
+          <p className="mb-3 text-sm font-semibold text-muted">
+            {lang === 'ar' ? 'إجمالي هذه الصفحة فقط' : 'Page total only'}
+            {' — '}
+            <bdi>
+              {fees.items.length} / {fees.total}
+            </bdi>
+            {statusFilter && <> · {feeStatusLabel(t, statusFilter)}</>}
+          </p>
           {isOwner ? (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -316,7 +339,6 @@ export default function Finance() {
               <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.balance ?? 0), 0), lang)}</bdi></p>
             </div>
               </div>
-              <p className="mt-3 text-sm text-muted">{fmt(t.feesShown, { count: fees.items.length })}</p>
             </>
           ) : (
             <div className="grid grid-cols-3 gap-4">
@@ -353,7 +375,7 @@ export default function Finance() {
           </Button>
         )}
         <Button variant={tab === 'vodafone' ? 'primary' : 'secondary'} onClick={() => setTab('vodafone')}>
-          {t.vcName}
+          {t.pmName}
         </Button>
       </div>
 
@@ -459,7 +481,21 @@ export default function Finance() {
                           className="cursor-pointer border-b border-border hover:bg-surface-muted"
                           onClick={() => openFee(f)}
                         >
-                          <td className="px-3 py-3.5 font-medium text-text sm:px-4">{f.student_name ?? '—'}</td>
+                          <td className="px-3 py-3.5 font-medium text-text sm:px-4">
+                            {/* Real button so keyboard/screen-reader
+                                users can open the fee, not just row
+                                clickers. */}
+                            <button
+                              type="button"
+                              className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                openFee(f)
+                              }}
+                            >
+                              {f.student_name ?? '—'}
+                            </button>
+                          </td>
                           {isOwner && <td className="px-3 py-3.5 text-muted sm:px-4"><bdi>{formatMoney(f.amount, lang)}</bdi></td>}
                           {isOwner && <td className="hidden px-4 py-3.5 text-muted md:table-cell"><bdi>{formatMoney(f.paid, lang)}</bdi></td>}
                           {isOwner && <td className="px-3 py-3.5 font-semibold text-text sm:px-4"><bdi>{formatMoney(f.balance, lang)}</bdi></td>}
