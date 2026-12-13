@@ -102,32 +102,19 @@ describe('Swiss Daylight scope (Phase 20B)', () => {
     expect(document.querySelector('.admin-daylight')).toBeNull()
   })
 
-  it('tokens are Swiss Daylight: cream, white, #111111, red sole accent, no indigo', () => {
-    // Vitest runs with cwd = the dashboard package dir.
+  it('tokens are warm-light (owner Dec 13): cream, peach hero, purple accent, red danger only', () => {
     const css = readFileSync('src/index.css', 'utf8')
-    // Light (default) tokens.
-    expect(css).toContain('--background: #f5f2eb;')
-    expect(css).toContain('--surface: #ffffff;')
-    expect(css).toContain('--text: #111111;')
-    expect(css).toContain('--accent: #e8112d;')
-    expect(css).toContain('--accent-soft: #fcecef;')
-    // Dark variant: warm charcoal + red, never slate/indigo.
-    expect(css).toContain('--background: #171512;')
-    expect(css).toContain('--accent: #ff4d61;')
-    // No indigo/blue token value anywhere except the comment that
-    // documents the removal.
-    const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
-    expect(withoutComments).not.toMatch(/#4f46e5|#818cf8|#6366f1|#4338ca|#eef2ff/)
-    // (Not a bare /slate/ — "translateY" contains it. Check real
-    // Tailwind slate utilities and the word indigo instead.)
-    expect(withoutComments).not.toMatch(/\bindigo\b|slate-[0-9]/)
-    // The student cinema block is untouched: near-black + red.
+    expect(css).toContain('--background: #f7f1e5;')
+    expect(css).toContain('--surface: #fffdf8;')
+    expect(css).toContain('--text: #241f3e;')
+    expect(css).toContain('--accent: #49426c;')
+    expect(css).toContain('--hero-bg: #f0c18d;')
+    expect(css).toContain('--danger: #c81e1e;')
+    // Student/parent scope is the same warm light, not near-black.
     expect(css).toContain('.student-cinema {')
-    expect(css).toContain('--background: #0a0a0c;')
-    expect(css).toContain('--accent: #e8112d;')
-    // PWA chrome matches the daylight theme, not indigo.
+    const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(withoutComments).not.toContain('#0a0a0c')
     const viteConfig = readFileSync('vite.config.ts', 'utf8')
-    expect(viteConfig).toContain("theme_color: '#f5f2eb'")
-    expect(viteConfig).not.toContain('#4f46e5')
+    expect(viteConfig).toContain("theme_color: '#f7f1e5'")
   })
 })
