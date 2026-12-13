@@ -57,6 +57,9 @@ export default defineConfig({
         // cache after logout. It is removed entirely; offline
         // reads fall back to the app shell, not to stale data.
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // html5-qrcode chunk (~368K raw) loads only for QR scanning;
+        // precaching it taxed every first install on low-end phones.
+        globIgnores: ['**/esm-*.js'],
         // Purge caches from older service workers (notably the old
         // 'be-brand-api' cache) when this worker activates — so
         // browsers that already installed the old worker drop the
