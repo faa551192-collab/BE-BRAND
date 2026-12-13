@@ -8,9 +8,9 @@
  * Also asserts every Phase 21C i18n key exists in BOTH Arabic and
  * English with a non-empty, non-identical-to-the-key value.
  */
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ApiError } from '../lib/api'
-import { translateFor } from '../lib/i18n'
+import { loadEnStrings, translateFor } from '../lib/i18n'
 import {
   isAiUnavailableError,
   isRevisionQuiz,
@@ -161,6 +161,11 @@ describe('AI-unavailable error detector', () => {
 })
 
 describe('Phase 21C i18n keys', () => {
+  // English table loads lazily now; preload it so translateFor('en')
+  // reads the real table instead of the Arabic fallback.
+  beforeAll(async () => {
+    await loadEnStrings()
+  })
   it.each(['ar', 'en'] as const)('every key exists and is non-empty in %s', (lang) => {
     for (const key of PHASE21C_KEYS) {
       // translateFor falls back to the key itself when missing, so
