@@ -58,7 +58,10 @@ async def _setup(client, session):
     students = []
     for name in ("Ahmed Ali", "Sara Mohamed", "Omar Khaled"):
         student = await make_student_via_api(
-            client, tokens, org.id, full_name=name
+            client, tokens, org.id, full_name=name,
+            # Recorded WhatsApp consent for parent_phone: the
+            # notify-parent wa.me link is opt-in gated.
+            parent_whatsapp_opted_in=True,
         )
         r = await client.post(
             f"/api/v1/groups/{group['id']}/enrollments"
