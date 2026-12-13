@@ -35,10 +35,10 @@ export function ChangePasswordForm() {
       z
         .object({
           current: z.string().min(1, t.fieldRequired),
-          next: z.string().min(8, t.passwordTooShort),
+          next: z.string().min(10, t.passwordTooShort),
           repeat: z.string(),
         })
-        .refine((v) => v.next.length < 8 || v.next !== v.current, {
+        .refine((v) => v.next.length < 10 || v.next !== v.current, {
           message: t.passwordSameAsCurrent,
           path: ['next'],
         })
