@@ -247,7 +247,7 @@ export default function Organizations() {
 
       {orgData && (
         <>
-          <Card className="mb-6 p-5">
+          <Card variant="hero" className="animate-fade-up mb-6 p-5">
             <h2 className="text-lg font-bold text-text">{orgData.name}</h2>
             <div className="mt-2 grid grid-cols-1 gap-2 text-sm text-muted sm:grid-cols-3">
               <p>
