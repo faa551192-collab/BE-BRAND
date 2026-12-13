@@ -81,15 +81,23 @@ describe('i18n mapping helpers (step 5)', () => {
     expect(displayTextLabel(t, 'Revision month fee')).toBe('رسوم شهر المراجعة')
   })
 
-  it('translates known English backend errors, passes unknown through', () => {
+  it('translates English backend errors, never leaks them raw in Arabic', () => {
     expect(apiErrorLabel(t, 'Invalid email or password.')).toBe(
       'البريد الإلكتروني أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
     )
     expect(
       apiErrorLabel(t, 'This student has no code yet. Assign a code first.'),
     ).toBe('لا يوجد كود لهذا الطالب بعد. أضف له كودًا أولًا.')
+    // Unmapped English detail must not reach the Arabic UI raw.
     expect(apiErrorLabel(t, 'Some other server detail')).toBe(
-      'Some other server detail',
+      'حصل خطأ غير متوقع. حاول مرة أخرى.',
+    )
+    expect(apiErrorLabel(t, 'Organization not found.')).toBe(
+      'العنصر المطلوب مش موجود. حدّث الصفحة وحاول مرة أخرى.',
+    )
+    // Arabic backend messages pass through unchanged.
+    expect(apiErrorLabel(t, 'تم تأكيد دفع فودافون كاش')).toBe(
+      'تم تأكيد دفع فودافون كاش',
     )
   })
 })
