@@ -17,10 +17,10 @@ import {
 } from '../lib/queries'
 
 const TYPE_STYLE: Record<CalendarEvent['type'], string> = {
-  session: 'bg-sky-100 text-sky-900',
-  exam: 'bg-red-100 text-red-900',
-  homework: 'bg-amber-100 text-amber-900',
-  fee: 'bg-emerald-100 text-emerald-900',
+  session: 'bg-accent-soft text-accent-soft-text',
+  exam: 'bg-danger-soft text-danger',
+  homework: 'bg-warning-soft text-warning',
+  fee: 'bg-success-soft text-success-soft-text',
 }
 
 export default function Calendar() {
