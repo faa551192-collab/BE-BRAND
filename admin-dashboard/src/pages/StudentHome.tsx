@@ -55,6 +55,7 @@ import {
 } from '../components/ui'
 import ExamTakeDialog from '../components/ExamTakeDialog'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
+import { PayOnlineButton } from '../components/OnlinePayment'
 
 /** Attendance rate is a 0..1 fraction from the API; display via the
  *  unified formatting layer (lib/format) — never hand-glued %. */
@@ -1069,13 +1070,16 @@ export default function StudentHome() {
                     {formatMoney(f.amount, lang)} · {t.paidBare} {formatMoney(f.paid, lang)} · {t.remainingBare} {formatMoney(f.balance, lang)}
                   </span>
                   {f.status !== 'paid' && (
-                    <Button
-                      type="button"
-                      className="min-h-12"
-                      onClick={() => setPayFeeId(f.id)}
-                    >
-                      {t.vcPayTitle}
-                    </Button>
+                    <span className="flex flex-wrap items-start gap-2">
+                      <Button
+                        type="button"
+                        className="min-h-12"
+                        onClick={() => setPayFeeId(f.id)}
+                      >
+                        {t.vcPayTitle}
+                      </Button>
+                      {orgId && <PayOnlineButton orgId={orgId} feeId={f.id} />}
+                    </span>
                   )}
                 </li>
               ))}
