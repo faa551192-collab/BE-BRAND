@@ -306,9 +306,10 @@ describe('org subscription page', () => {
     await loginAs(user, 'owner@example.com')
     await screen.findByRole('link', { name: 'التقارير' })
     await user.click(screen.getByRole('link', { name: 'اشتراكي' }))
-    expect(await screen.findByText('الباقة الأساسية')).toBeInTheDocument()
+    expect(await screen.findByText('باقة البداية')).toBeInTheDocument()
     expect(screen.getByText('تجريبي')).toBeInTheDocument()
-    expect(screen.getByText('2')).toBeInTheDocument()
+    // Stat count-up animation: wait for the exact final value.
+    expect(await screen.findByText('2')).toBeInTheDocument()
     // Usage bars: students 3/50, groups 1/5, teachers 1/2, lessons 0/10.
     expect(screen.getByText('3 / 50')).toBeInTheDocument()
     expect(screen.getByText('1 / 5')).toBeInTheDocument()
@@ -407,11 +408,17 @@ describe('org subscription page', () => {
     await loginAs(user, 'owner@example.com')
     // Dashboard banner.
     expect(
-      await screen.findByText(/اشتراكك متأخر الدفع/),
+      await screen.findByText(
+        'اشتراكك متأخر في الدفع — إضافة طلاب أو مجموعات جديدة متوقفة حتى تجدّد الاشتراك. اضغط لعرض التفاصيل.',
+      ),
     ).toBeInTheDocument()
     await user.click(screen.getByRole('link', { name: 'اشتراكي' }))
     expect(await screen.findByText('متأخر الدفع')).toBeInTheDocument()
-    expect(screen.getByText(/اشتراكك متأخر الدفع/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'اشتراكك متأخر في الدفع — لن تتمكن من إضافة طلاب أو مجموعات أو مدرّسين أو دروس جديدة حتى تجدّد الاشتراك. يمكنك الاستمرار في العمل وتسجيل المدفوعات.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('shows the suspended warning', async () => {
@@ -429,7 +436,9 @@ describe('org subscription page', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
-    expect(await screen.findByText(/باقتك التجريبية تنتهي خلال 2/)).toBeInTheDocument()
+    expect(await screen.findByText(
+        'باقتك التجريبية هتنتهي خلال 2 أيام — تواصل مع إدارة المنصة لتفعيل اشتراكك.',
+      )).toBeInTheDocument()
   })
 
   it('does not show the platform nav item to an org owner', async () => {
@@ -450,9 +459,10 @@ describe('platform page', () => {
     render(<App />)
     await loginAs(user, 'admin@platform.example')
     expect(await screen.findByText('إحصائيات المنصة')).toBeInTheDocument()
-    // Stats: 2 orgs, 40 students.
-    expect(screen.getByText('2')).toBeInTheDocument()
-    expect(screen.getByText('40')).toBeInTheDocument()
+    // Stats: 2 orgs, 40 students. Stat values count up
+    // (AnimatedValue, 700ms), so wait for the exact final values.
+    expect(await screen.findByText('2')).toBeInTheDocument()
+    expect(await screen.findByText('40')).toBeInTheDocument()
     // Orgs table.
     expect(screen.getByText('مركز النور')).toBeInTheDocument()
     expect(screen.getByText('مركز الفجر')).toBeInTheDocument()
