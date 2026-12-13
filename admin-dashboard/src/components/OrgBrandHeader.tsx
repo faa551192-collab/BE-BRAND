@@ -26,18 +26,21 @@ export function OrgBrandHeader({
     <div>
       <div className="flex items-center gap-3">
         {src ? (
-          <img
-            src={src}
-            alt={name}
-            className="h-12 w-12 rounded-full object-cover"
-          />
+          <span className="bb-logo-disc h-14 w-14 shrink-0 p-1">
+            <img
+              src={src}
+              alt={name}
+              className="h-full w-full rounded-full object-cover"
+            />
+          </span>
         ) : (
-          <span
-            className="flex h-12 w-12 items-center justify-center rounded-full text-xl font-black text-white"
-            style={{ backgroundColor: colors.primary }}
-            aria-hidden="true"
-          >
-            {name.trim().charAt(0) || 'B'}
+          <span className="bb-logo-disc h-14 w-14 shrink-0 p-1" aria-hidden="true">
+            <span
+              className="flex h-full w-full items-center justify-center rounded-full text-xl font-black text-white"
+              style={{ backgroundColor: colors.primary }}
+            >
+              {name.trim().charAt(0) || 'B'}
+            </span>
           </span>
         )}
         <div>
