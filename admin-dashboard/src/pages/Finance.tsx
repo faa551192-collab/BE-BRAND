@@ -41,6 +41,7 @@ import {
   PageHeader,
   Pagination,
   Select,
+  Skeleton,
   SkeletonRows,
   Spinner,
   StatusBadge,
@@ -290,6 +291,49 @@ export default function Finance() {
         }
       />
 
+      {/* Visual layer: money-at-a-glance hero (loaded page only,
+          labelled as shown). Amounts owner-only — supervision sees
+          status counts, never money (Dec 12 privacy rule). */}
+      {feesQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {fees && fees.items.length > 0 && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          {isOwner ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.expectedMoney}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.amount ?? 0), 0), lang)}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.collectedMoney}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.paid ?? 0), 0), lang)}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.remainingMoney}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.balance ?? 0), 0), lang)}</bdi></p>
+            </div>
+              </div>
+              <p className="mt-3 text-sm text-muted">{fmt(t.feesShown, { count: fees.items.length })}</p>
+            </>
+          ) : (
+            <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.statusPaid}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{fees.items.filter((f) => f.status === 'paid').length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.statusPartial}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{fees.items.filter((f) => f.status === 'partial').length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.statusUnpaid}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{fees.items.filter((f) => f.status === 'unpaid').length}</bdi></p>
+            </div>
+            </div>
+          )}
+        </Card>
+      )}
+
       <div className="mb-4 flex flex-wrap gap-2">
         <Button variant={tab === 'fees' ? 'primary' : 'secondary'} onClick={() => setTab('fees')}>
           {t.fees}
@@ -322,7 +366,7 @@ export default function Finance() {
         </div>
       )}
       {success && (
-        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-text">
           {success}
         </div>
       )}
@@ -532,7 +576,7 @@ export default function Finance() {
             <ErrorBox message={errorOf(arrearsQ) as string} onRetry={() => void arrearsQ.refetch()} />
           ) : arrears && arrears.items.length > 0 ? (
             <>
-              <div className="bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
+              <div className="bg-warning-soft px-4 py-3 text-sm font-semibold text-warning">
                 {isOwner
                   ? fmt(arrears.total === 1 ? t.totalArrearsOne : t.totalArrearsOther, { amount: formatMoney(arrears.total_outstanding, lang), count: arrears.total })
                   : fmt(t.arrearsStudentsCount, { count: arrears.total })}
@@ -586,7 +630,7 @@ export default function Finance() {
                                     href={wa}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex min-h-12 items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                                    className="inline-flex min-h-12 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 dark:text-[#1e1b33]"
                                     title={
                                       row.parent_whatsapp_opted_in
                                         ? undefined
@@ -689,7 +733,7 @@ export default function Finance() {
           ) : history && history.items.length > 0 ? (
             <>
               {isOwner && (
-                <div className="bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
+                <div className="bg-success-soft px-4 py-3 text-sm font-semibold text-success-soft-text">
                   {fmt(t.totalCollectedNet, { amount: formatMoney(history.total_collected, lang) })}
                 </div>
               )}
@@ -758,9 +802,10 @@ export default function Finance() {
             {summary ? (
               <>
                 <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl bg-green-50 p-3">
-                    <p className="text-xs text-green-800">{t.incomeThisMonth}</p>
-                    <p className="text-lg font-bold text-green-900"><bdi>{formatMoney(summary.income_piasters, lang)}</bdi>
+                  <div className="bb-ticket p-4">
+                    <p className="text-xs font-medium opacity-75">{t.incomeThisMonth}</p>
+                    <div className="bb-ticket-divider my-2" aria-hidden="true" />
+                    <p className="text-lg font-bold"><bdi>{formatMoney(summary.income_piasters, lang)}</bdi>
                     </p>
                   </div>
                   <div className="rounded-xl bg-surface-muted p-3">
