@@ -51,6 +51,18 @@ services:
         value: https://be-brand-web.onrender.com
       - key: DEBUG
         value: "false"
+      # QA Dec 13: without these the production guard never fires,
+      # log-only WhatsApp is allowed, cookies are Lax (dropped on
+      # cross-site POSTs between *.onrender.com subdomains — login
+      # writes 403), and per-IP rate limiting sees only the proxy.
+      - key: APP_ENVIRONMENT
+        value: production
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
 
   - type: static
     name: be-brand-web
