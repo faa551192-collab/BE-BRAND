@@ -2,7 +2,7 @@
  * Phone-first image upload (logo 404 fix batch):
  * - resize helper: big phone photos shrink to ≤512, small files
  *   pass through, HEIC/unsupported throws the typed error.
- * - OrgIdentityForm order: «ارفع الشعار من التليفون» big tap
+ * - OrgIdentityForm order: «ارفع شعارك من موبايلك» big tap
  *   button + preview FIRST, paste-a-link collapsed below it;
  *   signature gets the same phone upload. Mobile: the button is
  *   full-width-flexible with a ≥48px target, preview capped.
@@ -139,7 +139,7 @@ describe('OrgIdentityForm phone-first order', () => {
         </LanguageProvider>
       </QueryClientProvider>,
     )
-    const upload = screen.getByText('ارفع الشعار من التليفون')
+    const upload = screen.getByText('ارفع شعارك من موبايلك')
     const paste = screen.getAllByText('أو الصق رابط صورة')[0]
     // DOM order: upload first, link option after it.
     expect(
@@ -156,7 +156,7 @@ describe('OrgIdentityForm phone-first order', () => {
     expect(dropzone?.parentElement?.className).toContain('flex-1')
     // Signature has its own phone upload too.
     expect(
-      screen.getByText('ارفع صورة التوقيع من التليفون'),
+      screen.getByText('ارفع صورة توقيعك من موبايلك'),
     ).toBeTruthy()
     // No native unstyled file inputs are visible.
     container
