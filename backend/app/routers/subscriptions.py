@@ -118,6 +118,8 @@ class SubscriptionOut(BaseModel):
     current_period_start: datetime | None
     current_period_end: datetime | None
     cancelled_at: datetime | None
+    cancel_at_period_end: bool = False
+    grace_ends_at: datetime | None = None
     trial_days_left: int | None
     usage: dict[str, UsageOut]
     created_at: datetime
@@ -325,3 +327,319 @@ async def get_org_subscription(
     session: AsyncSession = Depends(get_session),
 ):
     return await sub_service.org_subscription_detail(session, organization_id)
+
+
+# --- subscription billing: invoices / receipts / renewal / cancel ---
+# Dec 13 money audit. Org OWNER/ADMIN see and pay their own invoices;
+# only SUPER_ADMIN issues explicit-amount invoices, records manual
+# payments, voids, or runs the lifecycle sweep. Cancel is OWNER-only.
+
+from fastapi import Header  # noqa: E402
+
+from app import billing as billing_service  # noqa: E402
+
+
+class InvoiceOut(BaseModel):
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    subscription_id: uuid.UUID
+    plan_id: uuid.UUID | None
+    plan_name: str | None
+    invoice_number: str
+    receipt_number: str | None
+    amount_piasters: int
+    currency: str
+    status: str
+    provider: str | None
+    period_start: datetime | None
+    period_end: datetime | None
+    due_at: datetime | None
+    paid_at: datetime | None
+    gateway: str | None
+    gateway_order_id: str | None
+    gateway_transaction_id: str | None
+    payment_url: str | None
+    description: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class InvoicePage(BaseModel):
+    items: list[InvoiceOut]
+    total: int
+    page: int
+    per_page: int
+
+
+class CreateInvoiceRequest(BaseModel):
+    # SUPER_ADMIN only (platform route). Org route ignores/rejects a
+    # caller-chosen amount: an org never sets its own price.
+    amount_piasters: StrictInt | None = None
+    description: str | None = None
+
+
+class InvoiceCheckoutOut(BaseModel):
+    invoice_id: uuid.UUID
+    amount_piasters: int
+    currency: str
+    gateway: str | None
+    payment_url: str
+    gateway_order_id: str
+    already_created: bool
+
+
+class CancelSubscriptionRequest(BaseModel):
+    at_period_end: bool = True
+
+
+class ManualPayRequest(BaseModel):
+    idempotency_key: str | None = None
+
+
+@org_router.get(
+    "/{organization_id}/subscription/invoices",
+    response_model=InvoicePage,
+)
+async def list_org_invoices(
+    organization_id: uuid.UUID,
+    status: str | None = Query(None),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await billing_service.list_invoices(
+        session,
+        organization_id=organization_id,
+        status=status,
+        page=page,
+        per_page=per_page,
+    )
+    return InvoicePage(
+        items=[InvoiceOut(**i) for i in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@org_router.post(
+    "/{organization_id}/subscription/invoices",
+    response_model=InvoiceOut,
+    status_code=201,
+)
+async def create_org_invoice(
+    organization_id: uuid.UUID,
+    payload: CreateInvoiceRequest,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Issue a renewal invoice at the configured plan price. A
+    caller-chosen amount is rejected (422) — pricing is the
+    platform's, and an unconfigured price is an honest 422 from the
+    service, never a guessed charge."""
+    from app.errors import ApiError
+
+    if payload.amount_piasters is not None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "The invoice amount comes from the configured plan "
+            "price; it cannot be chosen by the organization.",
+        )
+    invoice, _created = await billing_service.create_invoice(
+        session,
+        organization_id=organization_id,
+        idempotency_key=idempotency_key,
+        created_by=user,
+    )
+    return InvoiceOut(**billing_service.invoice_out(invoice))
+
+
+@org_router.get(
+    "/{organization_id}/subscription/invoices/{invoice_id}",
+    response_model=InvoiceOut,
+)
+async def get_org_invoice(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    session: AsyncSession = Depends(get_session),
+):
+    """One invoice; once paid this is the receipt (receipt_number,
+    paid_at, provider, gateway transaction id)."""
+    invoice = await billing_service.get_invoice(
+        session, organization_id=organization_id, invoice_id=invoice_id
+    )
+    return InvoiceOut(**billing_service.invoice_out(invoice))
+
+
+@org_router.post(
+    "/{organization_id}/subscription/invoices/{invoice_id}"
+    "/checkout-online",
+    response_model=InvoiceCheckoutOut,
+)
+async def checkout_org_invoice(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Paymob checkout for the invoice (503 until owner keys are
+    set; replay returns the same payment URL)."""
+    return await billing_service.create_invoice_checkout(
+        session,
+        user=user,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+    )
+
+
+@org_router.post(
+    "/{organization_id}/subscription/cancel",
+    response_model=SubscriptionOut,
+)
+async def cancel_org_subscription(
+    organization_id: uuid.UUID,
+    payload: CancelSubscriptionRequest,
+    _membership=Depends(require_org_role("ORGANIZATION_OWNER")),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    return await billing_service.cancel_subscription(
+        session,
+        organization_id=organization_id,
+        at_period_end=payload.at_period_end,
+        actor=user,
+    )
+
+
+@router.post(
+    "/organizations/{organization_id}/subscription/invoices",
+    response_model=InvoiceOut,
+    status_code=201,
+)
+async def create_platform_invoice(
+    organization_id: uuid.UUID,
+    payload: CreateInvoiceRequest,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    invoice, _created = await billing_service.create_invoice(
+        session,
+        organization_id=organization_id,
+        amount_piasters=payload.amount_piasters,
+        idempotency_key=idempotency_key,
+        created_by=super_admin,
+        description=payload.description,
+    )
+    return InvoiceOut(**billing_service.invoice_out(invoice))
+
+
+@router.get(
+    "/organizations/{organization_id}/subscription/invoices",
+    response_model=InvoicePage,
+)
+async def list_platform_invoices(
+    organization_id: uuid.UUID,
+    status: str | None = Query(None),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    items, total = await billing_service.list_invoices(
+        session,
+        organization_id=organization_id,
+        status=status,
+        page=page,
+        per_page=per_page,
+    )
+    return InvoicePage(
+        items=[InvoiceOut(**i) for i in items],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.post(
+    "/organizations/{organization_id}/subscription/invoices"
+    "/{invoice_id}/pay-manual",
+    response_model=InvoiceOut,
+)
+async def pay_invoice_manual(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    payload: ManualPayRequest,
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    result = await billing_service.record_manual_payment(
+        session,
+        super_admin=super_admin,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+        idempotency_key=payload.idempotency_key,
+    )
+    result.pop("settlement", None)
+    return InvoiceOut(**result)
+
+
+@router.post(
+    "/organizations/{organization_id}/subscription/invoices"
+    "/{invoice_id}/void",
+    response_model=InvoiceOut,
+)
+async def void_platform_invoice(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    result = await billing_service.void_invoice(
+        session,
+        super_admin=super_admin,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+    )
+    return InvoiceOut(**result)
+
+
+@router.post("/billing/sweep")
+async def billing_sweep(
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    """Sync stored subscription statuses with live effective status
+    (grace expiry -> suspended, cancel-at-period-end -> cancelled).
+    Idempotent; enforcement never waits for it."""
+    result = await billing_service.sweep_lifecycle(session)
+    return {
+        "transitioned": result["transitioned"],
+        "transitions": [
+            {
+                "organization_id": str(t["organization_id"]),
+                "old_status": t["old_status"],
+                "new_status": t["new_status"],
+            }
+            for t in result["transitions"]
+        ],
+    }
