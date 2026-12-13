@@ -554,7 +554,7 @@ describe('ChangePasswordForm', () => {
     await userEvent.click(
       screen.getByRole('button', { name: /غيّر كلمة المرور/ }),
     )
-    expect(await screen.findByText(/يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل/)).toBeTruthy()
+    expect(await screen.findByText(/يجب أن تتكون كلمة المرور الجديدة من 10 أحرف على الأقل/)).toBeTruthy()
     expect(screen.getByText(/كلمتا المرور غير متطابقتين/)).toBeTruthy()
 
     await userEvent.clear(nextInput)
