@@ -186,7 +186,7 @@ describe('Radix Dialog', () => {
     await loginAs(user)
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'الطلاب' }))
-    await screen.findByText('بحث وإضافة وتعديل الطلاب', {}, { timeout: 5000 })
+    await screen.findByText('ابحث عن طلابك، وأضف وعدّل بياناتهم', {}, { timeout: 5000 })
     await user.click(await screen.findByText('أحمد محمد'))
     // Radix Dialog: proper dialog role + focus trap.
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
@@ -224,7 +224,7 @@ describe('Sonner toast', () => {
     await loginAs(user)
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'الطلاب' }))
-    await screen.findByText('بحث وإضافة وتعديل الطلاب', {}, { timeout: 5000 })
+    await screen.findByText('ابحث عن طلابك، وأضف وعدّل بياناتهم', {}, { timeout: 5000 })
     await user.click(screen.getByRole('button', { name: /إضافة طالب/ }))
     await user.type(screen.getByLabelText('الاسم الكامل'), 'محمد أحمد')
     await user.click(screen.getByRole('button', { name: 'حفظ الطالب' }))
