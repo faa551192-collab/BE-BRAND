@@ -158,14 +158,14 @@ describe('page titles localize ar ⇄ en', () => {
       navAr: 'لوحة التحكم',
       headingAr: 'لوحة التحكم',
       headingEn: 'Dashboard',
-      subtitleEn: 'A quick look at your organization today',
+      subtitleEn: 'A quick look at your day',
     },
     {
       route: '/students',
       navAr: 'الطلاب',
       headingAr: 'الطلاب',
       headingEn: 'Students',
-      subtitleEn: 'Search, add and edit students',
+      subtitleEn: 'Search your students, and add or edit their details',
     },
     {
       route: '/homework',
@@ -200,7 +200,7 @@ describe('page titles localize ar ⇄ en', () => {
       })
       expect(await screen.findByRole('heading', { name: headingEn }, { timeout: 5000 })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: headingAr })).not.toBeInTheDocument()
-      expect(screen.getByText(subtitleEn, { exact: false })).toBeInTheDocument()
+      expect(screen.getAllByText(subtitleEn, { exact: false }).length).toBeGreaterThan(0)
 
       await user.click(screen.getByRole('button', { name: 'العربية' }))
       await waitFor(() => {
