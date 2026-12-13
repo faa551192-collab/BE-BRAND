@@ -186,21 +186,37 @@ class Settings(BaseSettings):
     # decision) via the REDIS_URL env var.
     redis_url: str = "redis://localhost:6379/0"
 
-    # --- Phase E: WhatsApp notifications ---
-    # Meta WhatsApp Business Cloud API credentials. BOTH must be set
-    # for real sending; when either is empty the app uses the log-only
-    # provider and nothing leaves the server. The owner must create
-    # the WhatsApp Business number + access token in Meta's dashboard
-    # (open decision); the token lives ONLY in the environment.
-    whatsapp_phone_number_id: str | None = None
-    whatsapp_access_token: str | None = None
+    # --- Per-organization WhatsApp (owner decision) ---
+    # WhatsApp sends from EACH TEACHER/org's OWN number, never from
+    # a platform number. The old platform-wide
+    # WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN env keys are
+    # REMOVED: setting them no longer sends anything (pydantic
+    # ignores unknown env vars). Each org's phone_number_id /
+    # waba_id / token live in organization_whatsapp_configs, the
+    # token Fernet-encrypted (app/whatsapp_config.py). What remains
+    # platform-level is only the Meta APP used for Embedded Signup
+    # (the teacher connects their own WABA through our app) and the
+    # encryption secret for stored org tokens.
+    # META_APP_ID / META_EMBEDDED_SIGNUP_CONFIG_ID are public
+    # identifiers the frontend JS SDK needs; META_APP_SECRET is the
+    # server-side secret for exchanging the Embedded Signup code.
+    # Without app id + secret, Embedded Signup is honestly OFF
+    # (501) and manual connect is the only path.
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    meta_embedded_signup_config_id: str | None = None
+    # Dedicated secret for encrypting stored per-org WhatsApp
+    # tokens. Empty = derive from TOTP_ENCRYPTION_SECRET, else
+    # JWT_SECRET_KEY (domain-separated; rotating the source secret
+    # makes stored org tokens undecryptable — orgs must reconnect).
+    whatsapp_encryption_secret: str | None = None
     # --- Phase 17 Step 3: messaging provider honesty ---
     # Environment name (APP_ENVIRONMENT): "development" (default),
     # "staging", or "production". The log-only provider — which
     # writes the message to the log and returns a fake delivery id —
     # is allowed ONLY in development, or when the explicit flag below
-    # is set. In any other environment without real WhatsApp
-    # credentials, sending FAILS LOUDLY (ProviderMisconfigured)
+    # is set. In any other environment, an org without a CONNECTED
+    # WhatsApp config FAILS LOUDLY at send time (ProviderMisconfigured)
     # instead of silently pretending a message was delivered.
     app_environment: str = "development"
     # Explicit opt-in to the log-only provider outside development
@@ -243,6 +259,24 @@ class Settings(BaseSettings):
     # a fake payment link — even if APP_ENVIRONMENT was never set on
     # the host. Staging smoke tests only; NEVER in production.
     payments_allow_log_only: bool = False
+    # --- Manual rails only (owner decision Dec 13, 2026) ---
+    # Payments are ONLY Vodafone Cash + InstaPay (manual
+    # confirmation). Card/Paymob checkout code stays dormant:
+    # CARD_PAYMENTS_ENABLED defaults False and the checkout-online
+    # endpoints answer 503 card_payments_disabled before any
+    # gateway call. Flip it only if the owner re-decides.
+    card_payments_enabled: bool = False
+    # The PLATFORM's own receiving details for subscription
+    # payments (teacher -> platform): the owner sets these on
+    # Railway (PLATFORM_VODAFONE_CASH_NUMBER /
+    # PLATFORM_INSTAPAY_HANDLE / PLATFORM_INSTAPAY_LINK), never
+    # hard-coded. Empty = that rail is honestly not configured
+    # for subscription claims. Per-teacher fee rails live on the
+    # organization row instead (organizations.vodafone_cash_number
+    # / instapay_handle / instapay_link).
+    platform_vodafone_cash_number: str | None = None
+    platform_instapay_handle: str | None = None
+    platform_instapay_link: str | None = None
 
     # --- Subscription billing lifecycle (Dec 13 money audit) ---
     # BILLING_PERIOD_DAYS: one paid subscription period (renewal
