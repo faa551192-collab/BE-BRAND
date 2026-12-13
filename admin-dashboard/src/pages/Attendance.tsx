@@ -292,6 +292,25 @@ export default function Attendance() {
         ))}
       </div>
 
+      {tab === 'record' && enrollments.length > 0 && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.tableStudentCount}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{enrollments.length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.statusPresent}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{enrollments.filter((en) => (marks[en.student_id] ?? 'present') === 'present').length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.statusAbsent}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{enrollments.filter((en) => marks[en.student_id] === 'absent').length}</bdi></p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card className="mb-4 p-4">
         {groupsQ.isPending ? (
           <SkeletonRows rows={1} />
@@ -355,7 +374,7 @@ export default function Attendance() {
         </div>
       )}
       {success && (
-        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-text">
           {success}
         </div>
       )}
@@ -377,7 +396,7 @@ export default function Attendance() {
                   <li
                     key={s.record.id}
                     className={`flex items-center justify-between rounded-lg px-3 py-2 ${
-                      s.already_recorded ? 'bg-amber-500/10 text-amber-700' : 'bg-emerald-500/10 text-emerald-700'
+                      s.already_recorded ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success-soft-text'
                     }`}
                   >
                     <span className="font-medium">
@@ -487,10 +506,10 @@ export default function Attendance() {
                                 className={`min-h-12 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
                                   marks[en.student_id] === status
                                     ? status === 'present'
-                                      ? 'bg-green-600 text-white'
+                                      ? 'bg-success text-white dark:text-[#1e1b33]'
                                       : status === 'absent'
                                         ? 'bg-danger text-white'
-                                        : 'bg-amber-500 text-white'
+                                        : 'bg-warning text-white dark:text-[#1e1b33]'
                                     : 'bg-surface-muted text-muted hover:bg-surface-muted'
                                 }`}
                               >
