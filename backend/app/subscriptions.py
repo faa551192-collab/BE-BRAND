@@ -42,7 +42,12 @@ Design decisions (see DECISION_LOG D-010, D-011):
   to expire a trial.
 - Enforcement (all in the backend; the UI only hides what the backend
   already forbids):
-  - trial / active: full writes, within the plan's limits.
+  - trial: full writes, NO plan limits (owner decision Dec 13:
+    the free month must not block a real teacher — e.g. 3,000
+    students / 60 groups — so limits are skipped while the
+    effective status is 'trial'; the seeded Starter caps only
+    apply once the org is on a paid/active plan).
+  - active: full writes, within the plan's limits.
   - past_due: growth is frozen (no new students, groups, teachers,
     lessons, members) but the org can still operate and pay, so it can
     get current again.
@@ -68,6 +73,7 @@ from app.models import (
     Organization,
     OrganizationMembership,
     Payment,
+    StoredFile,
     Student,
     Subscription,
     SubscriptionPlan,
@@ -87,7 +93,7 @@ DEFAULT_TRIAL_DAYS = 30
 # Statuses that block every write (reads still work).
 _WRITE_BLOCKED_STATUSES = {"suspended", "cancelled"}
 # Dimensions a plan can limit. NULL limit = unlimited.
-_LIMIT_DIMENSIONS = ("students", "groups", "teachers", "video_lessons")
+_LIMIT_DIMENSIONS = ("students", "groups", "teachers", "video_lessons", "storage_mb")
 
 
 def effective_status(subscription: Subscription, now: datetime | None = None) -> str:
@@ -369,6 +375,14 @@ async def _count_dimension(
                 OrganizationMembership.role == "TEACHER",
             )
         )
+    elif dimension == "storage_mb":
+        result = await session.execute(
+            select(func.coalesce(func.sum(StoredFile.size_bytes), 0)).where(
+                StoredFile.organization_id == organization_id
+            )
+        )
+        total = result.scalar_one()
+        return -(-total // (1024 * 1024))  # ceil to MB
     elif dimension == "video_lessons":
         result = await session.execute(
             select(func.count())
@@ -388,10 +402,14 @@ async def plan_usage(
     subscription."""
     sub = await get_or_create_subscription(session, organization_id)
     plan = await session.get(SubscriptionPlan, sub.plan_id)
+    # Dec 13: during the free trial there is no effective limit
+    # (see check_limit), so usage reports limit=None — the UI must
+    # not show "50 students max" to a teacher still in trial.
+    in_trial = effective_status(sub) == "trial"
     usage = {}
     for dimension in _LIMIT_DIMENSIONS:
         used = await _count_dimension(session, organization_id, dimension)
-        limit = getattr(plan, f"max_{dimension}")
+        limit = None if in_trial else getattr(plan, f"max_{dimension}")
         usage[dimension] = {"used": used, "limit": limit}
     return usage
 
@@ -405,8 +423,18 @@ async def check_limit(
     """Raise 422 plan_limit_reached when creating `additional` more
     items in `dimension` would exceed the plan's limit. NULL = unlimited.
     `additional` defaults to 1 — the one item being created; a bulk
-    import passes the whole file's row count."""
+    import passes the whole file's row count.
+
+    Dec 13 (owner decision, 3,000-student simulation): while the
+    effective status is 'trial' limits do NOT block — the free
+    month is unlimited so a real teacher can load their whole
+    centre before paying. Paid/active plans still enforce, and an
+    expired trial is effectively past_due (growth frozen by
+    require_growth_allowed), so this cannot be used to grow for
+    free forever."""
     sub = await get_or_create_subscription(session, organization_id)
+    if effective_status(sub) == "trial":
+        return
     plan = await session.get(SubscriptionPlan, sub.plan_id)
     limit = getattr(plan, f"max_{dimension}")
     if limit is None:
@@ -419,6 +447,49 @@ async def check_limit(
             f"The {plan.name} plan allows at most {limit} {dimension} "
             f"({used} already used). Upgrade the plan to add more.",
             details={"dimension": dimension, "limit": limit, "used": used},
+        )
+
+
+
+async def check_storage_limit(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    additional_bytes: int,
+    replacing_bytes: int = 0,
+) -> None:
+    """Plan storage budget gate for uploads (Dec 13 cost control).
+
+    Byte-accurate version of check_limit for the storage_mb
+    dimension: replacing an existing file only counts the delta.
+    Trial is unlimited; NULL plan limit is unlimited."""
+    sub = await get_or_create_subscription(session, organization_id)
+    if effective_status(sub) == "trial":
+        return
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    if plan is None or plan.max_storage_mb is None:
+        return
+    used = (
+        await session.execute(
+            select(func.coalesce(func.sum(StoredFile.size_bytes), 0)).where(
+                StoredFile.organization_id == organization_id
+            )
+        )
+    ).scalar_one()
+    projected = used - replacing_bytes + additional_bytes
+    limit_bytes = plan.max_storage_mb * 1024 * 1024
+    if projected > limit_bytes:
+        raise ApiError(
+            422,
+            "plan_limit_reached",
+            f"The {plan.name} plan allows at most "
+            f"{plan.max_storage_mb} MB of stored files "
+            f"({used // (1024 * 1024)} MB already used). "
+            "Delete old files or upgrade the plan.",
+            details={
+                "dimension": "storage_mb",
+                "limit": plan.max_storage_mb,
+                "used": -(-used // (1024 * 1024)),
+            },
         )
 
 
@@ -487,6 +558,7 @@ async def create_plan(
     max_groups: int | None,
     max_teachers: int | None,
     max_video_lessons: int | None,
+    max_storage_mb: int | None = None,
     is_default: bool = False,
     grade_level: str | None = None,
 ) -> SubscriptionPlan:
@@ -535,6 +607,7 @@ async def create_plan(
         ("max_groups", max_groups),
         ("max_teachers", max_teachers),
         ("max_video_lessons", max_video_lessons),
+        ("max_storage_mb", max_storage_mb),
     ]:
         if value is not None and not (0 <= value <= 1_000_000):
             raise ApiError(
@@ -563,6 +636,7 @@ async def create_plan(
         max_groups=max_groups,
         max_teachers=max_teachers,
         max_video_lessons=max_video_lessons,
+        max_storage_mb=max_storage_mb,
         is_default=is_default,
     )
     session.add(plan)
@@ -595,6 +669,7 @@ async def update_plan(
     max_groups: int | None = None,
     max_teachers: int | None = None,
     max_video_lessons: int | None = None,
+    max_storage_mb: int | None = None,
     is_active: bool | None = None,
     is_default: bool | None = None,
     grade_level: str | None = None,
@@ -675,6 +750,7 @@ async def update_plan(
         ("max_groups", max_groups),
         ("max_teachers", max_teachers),
         ("max_video_lessons", max_video_lessons),
+        ("max_storage_mb", max_storage_mb),
     ]:
         if value is not None:
             if not (0 <= value <= 1_000_000):
@@ -767,6 +843,7 @@ def plan_out(plan: SubscriptionPlan) -> dict:
         "max_groups": plan.max_groups,
         "max_teachers": plan.max_teachers,
         "max_video_lessons": plan.max_video_lessons,
+        "max_storage_mb": plan.max_storage_mb,
         "is_active": plan.is_active,
         "is_default": plan.is_default,
         "created_at": plan.created_at,
