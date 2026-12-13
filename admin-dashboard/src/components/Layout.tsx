@@ -1,4 +1,4 @@
-import { Suspense, useState, type ReactNode } from 'react'
+import { Suspense, lazy, memo, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
@@ -26,11 +26,21 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { roleLabel, useLang } from '../lib/i18n'
+import { preloadEnStrings, roleLabel, useLang } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
-import CommandPalette from './CommandPalette'
-import { SupportButton } from './SmartWidgets' // Phase 23A
-import { AnnouncementsBanner } from './GapQuickWins'
+// Perf pass: shell widgets that are not first paint load lazily —
+// the command palette (only on Ctrl+K / search tap), the support
+// button (SmartWidgets also carries the bundled dictionary), and
+// the announcements banner (renders only when announcements exist).
+// Each is precached by the service worker, so they appear within
+// milliseconds; none of their code is parsed on first load.
+const CommandPalette = lazy(() => import('./CommandPalette'))
+const SupportButton = lazy(() =>
+  import('./SmartWidgets').then((m) => ({ default: m.SupportButton })),
+)
+const AnnouncementsBanner = lazy(() =>
+  import('./GapQuickWins').then((m) => ({ default: m.AnnouncementsBanner })),
+)
 import { pendingAttendance, replayAttendanceQueue } from '../lib/offlineQueue'
 import { saveLastRoute } from '../lib/phase23a'
 import { toast } from 'sonner'
@@ -108,7 +118,7 @@ const NAV_GROUPS = [
  * (onSelect preventDefault). Non-critical: a failed count just hides
  * the badge; the full list lives on /notifications.
  */
-function NotificationBell() {
+const NotificationBell = memo(function NotificationBell() {
   const { org } = useAuth()
   const { t } = useLang()
   const navigate = useNavigate()
@@ -193,9 +203,9 @@ function NotificationBell() {
       </DropdownMenuContent>
     </DropdownMenu>
   )
-}
+})
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+const SidebarContent = memo(function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useLang()
   const { user, org, role, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
   // Step 5: super admin with no org membership sees ONLY the
@@ -332,7 +342,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </Link>
     </div>
   )
-}
+})
 
 /**
  * Mobile bottom nav (Phase H3): the five destinations a teacher opens
@@ -340,7 +350,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
  * desktop (lg). Students/parents get only Home + Reports, matching the
  * sidebar rules. 44px minimum touch targets (min-h-11).
  */
-function BottomNav() {
+const BottomNav = memo(function BottomNav() {
   const { t } = useLang()
   const { org, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
   const superNoOrg = isSuperAdmin && !org
@@ -427,7 +437,7 @@ function BottomNav() {
       })}
     </nav>
   )
-}
+})
 
 /**
  * PageTransition (Phase H4): a short fade + rise when a page opens.
@@ -437,6 +447,14 @@ function BottomNav() {
  * `prefers-reduced-motion` media query in index.css collapses the
  * animation to nothing when the user prefers reduced motion.
  */
+/** The routed page, memoized: opening the mobile menu or the
+ *  command palette changes Layout state, and without this the whole
+ *  page (e.g. TeacherHome's lists) rerendered on every such tap.
+ *  Outlet still rerenders on navigation via router context. */
+const MemoOutlet = memo(function MemoOutlet() {
+  return <Outlet />
+})
+
 function PageTransition({ children }: { children: ReactNode }) {
   const location = useLocation()
   return (
@@ -456,6 +474,11 @@ export default function Layout({ children }: { children?: ReactNode }) {
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteMounted, setPaletteMounted] = useState(false)
+  const openPalette = () => {
+    setPaletteMounted(true)
+    setPaletteOpen(true)
+  }
   const membershipOrgIds = useMemo(
     () => user?.memberships.map((m) => m.organization_id) ?? [],
     [user],
@@ -470,12 +493,14 @@ export default function Layout({ children }: { children?: ReactNode }) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setPaletteOpen((v) => !v)
+        if (!paletteOpen) openPalette()
+        else setPaletteOpen(false)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paletteOpen])
 
   // Phase 23A: remember last route (continue where you left off) +
   // replay offline attendance queue on reconnect.
@@ -599,7 +624,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
               forcing overflow. Desktop is unchanged. */}
           <div className="ms-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
             <button
-              onClick={() => setPaletteOpen(true)}
+              onClick={openPalette}
               className="hidden min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm text-muted hover:bg-surface-muted sm:flex sm:px-3"
               aria-label={t.quickSearchHint}
             >
@@ -625,6 +650,8 @@ export default function Layout({ children }: { children?: ReactNode }) {
             )}
             <button
               onClick={toggle}
+              onMouseEnter={preloadEnStrings}
+              onFocus={preloadEnStrings}
               className="flex min-h-12 min-w-12 shrink-0 items-center justify-center bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-4"
             >
               {t.language}
@@ -652,20 +679,30 @@ export default function Layout({ children }: { children?: ReactNode }) {
         <PageTransition>
           {/* Gap wave: platform announcements reach orgs (GET
               /announcements/active); dismissible per browser. */}
-          <AnnouncementsBanner />
+          <Suspense fallback={null}>
+            <AnnouncementsBanner />
+          </Suspense>
           <ErrorBoundary title={t.errorPageTitle}>
             {/* F1: lazy-route loading shows a skeleton in the content
                 area only — sidebar/header/bottom nav stay mounted. */}
             <Suspense fallback={<PageSkeleton />}>
-              {children ?? <Outlet />}
+              {children ?? <MemoOutlet />}
             </Suspense>
           </ErrorBoundary>
         </PageTransition>
       </div>
 
       <BottomNav />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      {org && <SupportButton orgId={org.organizationId} />}
+      {paletteMounted && (
+        <Suspense fallback={null}>
+          <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        </Suspense>
+      )}
+      {org && (
+        <Suspense fallback={null}>
+          <SupportButton orgId={org.organizationId} />
+        </Suspense>
+      )}
     </div>
   )
 }
