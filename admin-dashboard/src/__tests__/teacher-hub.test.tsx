@@ -420,7 +420,8 @@ describe('teacher hub (RTL, Arabic)', () => {
     // The top-unpaid row is a button with the student name (the same
     // student also appears under late payers — take the first).
     await user.click(screen.getAllByRole('button', { name: /أحمد علي/ })[0])
-    const dialog = await screen.findByRole('dialog')
+    // Student file dialog chunk loads lazily on first open.
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 })
     expect(within(dialog).getByText('#1101')).toBeInTheDocument()
     // Attendance summary + exam + fee from the file payload.
     expect(within(dialog).getByText(/الحضور والغياب/)).toBeInTheDocument()
