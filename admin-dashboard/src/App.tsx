@@ -53,6 +53,9 @@ const Profile = lazy(routeImporters.profile)
 const InviteRegister = lazy(routeImporters.inviteRegister)
 // Money/WhatsApp polish: public reset-link landing (no login).
 const ResetPassword = lazy(routeImporters.resetPassword)
+// Teacher trial application (owner decision Dec 13): public /apply —
+// the free month is by application + owner approval, never self-service.
+const TrialApply = lazy(routeImporters.trialApply)
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -149,6 +152,15 @@ export default function App() {
                   element={
                     <Suspense fallback={<Spinner />}>
                       <ResetPassword />
+                    </Suspense>
+                  }
+                />
+                {/* Public teacher application for the free month. */}
+                <Route
+                  path="/apply"
+                  element={
+                    <Suspense fallback={<Spinner />}>
+                      <TrialApply />
                     </Suspense>
                   }
                 />
