@@ -293,7 +293,7 @@ export default function Organizations() {
                         </span>
                       )}
                       {!b.is_active && (
-                        <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger">
+                        <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger-soft-text">
                           {t.inactive}
                         </span>
                       )}
@@ -355,10 +355,10 @@ export default function Organizations() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border text-start text-muted">
-                        <th className="py-2 text-start font-medium">{t.nameHeader}</th>
-                        <th className="py-2 text-start font-medium">{t.email}</th>
-                        <th className="py-2 text-start font-medium">{t.roleHeader}</th>
-                        <th className="py-2 text-start font-medium">{t.actions}</th>
+                        <th scope="col" className="py-2 text-start font-medium">{t.nameHeader}</th>
+                        <th scope="col" className="py-2 text-start font-medium">{t.email}</th>
+                        <th scope="col" className="py-2 text-start font-medium">{t.roleHeader}</th>
+                        <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                       </tr>
                     </thead>
                     <tbody>
