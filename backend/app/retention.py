@@ -326,6 +326,8 @@ async def list_homework_months(
     *,
     organization_id: uuid.UUID,
     group_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     """Browse-by-month index for one group: every month that has
     homework (or a closure), newest first, with its honest state and
@@ -359,6 +361,8 @@ async def list_homework_months(
     ).scalars().all()
     by_month = {c.month_key: c for c in closures}
     months = sorted(set(counts) | set(by_month), reverse=True)
+    start = (page - 1) * per_page
+    months = months[start:start + per_page]
     return [
         {
             "group_id": group_id,
