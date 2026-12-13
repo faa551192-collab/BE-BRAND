@@ -426,7 +426,7 @@ def _health_status(
     return "live"
 
 
-async def org_health(session: AsyncSession) -> list[dict]:
+async def org_health(session: AsyncSession, *, page: int = 1, per_page: int = 20) -> list[dict]:
     """Every org with its health score, status, and the signals
     behind the score — the command center's org-health table."""
     await set_platform_context(session)
@@ -450,10 +450,12 @@ async def org_health(session: AsyncSession) -> list[dict]:
                 "created_at": org.created_at,
             }
         )
-    return sorted(rows, key=lambda r: r["health_score"])
+    rows = sorted(rows, key=lambda r: r["health_score"])
+    start = (page - 1) * per_page
+    return rows[start:start + per_page]
 
 
-async def churn_prediction(session: AsyncSession) -> list[dict]:
+async def churn_prediction(session: AsyncSession, *, page: int = 1, per_page: int = 20) -> list[dict]:
     """At-risk orgs with a reason and ONE suggested action each.
     A suggestion, not an automation — nothing here contacts an org."""
     await set_platform_context(session)
@@ -491,7 +493,9 @@ async def churn_prediction(session: AsyncSession) -> list[dict]:
                 "trial_ends_at": signals["trial_ends_at"],
             }
         )
-    return sorted(rows, key=lambda r: r["health_score"])
+    rows = sorted(rows, key=lambda r: r["health_score"])
+    start = (page - 1) * per_page
+    return rows[start:start + per_page]
 
 
 _FUNNEL_STAGES = (
@@ -809,7 +813,7 @@ async def update_ticket(
     }
 
 
-async def active_support_grants(session: AsyncSession) -> list[dict]:
+async def active_support_grants(session: AsyncSession, *, page: int = 1, per_page: int = 20) -> list[dict]:
     """Currently active support grants, derived from the audit log —
     the SAME source of truth app/auth.py uses (latest grant/revoke
     event per admin+org, auto-expired by ends_at). Read-only here:
@@ -822,7 +826,10 @@ async def active_support_grants(session: AsyncSession) -> list[dict]:
             .where(
                 AuditLog.action.in_(
                     ["support_access_granted", "support_access_revoked"]
-                )
+                ),
+                # Grants last at most 8h, so older events can never
+                # describe a currently-active grant.
+                AuditLog.created_at >= now - timedelta(hours=8),
             )
             .order_by(AuditLog.created_at.desc())
         )
@@ -866,7 +873,8 @@ async def active_support_grants(session: AsyncSession) -> list[dict]:
                 "reason": details.get("reason", ""),
             }
         )
-    return grants
+    start = (page - 1) * per_page
+    return grants[start:start + per_page]
 
 
 # --- 4. quality / control -----------------------------------------------------
@@ -1056,7 +1064,8 @@ async def suspend_org(
 # --- announcements ------------------------------------------------------------
 
 async def list_announcements(
-    session: AsyncSession, *, include_inactive: bool = True
+    session: AsyncSession, *, include_inactive: bool = True,
+    page: int = 1, per_page: int = 20,
 ) -> list[dict]:
     await set_platform_context(session)
     stmt = select(PlatformAnnouncement).order_by(
@@ -1064,7 +1073,11 @@ async def list_announcements(
     )
     if not include_inactive:
         stmt = stmt.where(PlatformAnnouncement.is_active.is_(True))
-    rows = (await session.execute(stmt)).scalars().all()
+    rows = (
+        await session.execute(
+            stmt.offset((page - 1) * per_page).limit(per_page)
+        )
+    ).scalars().all()
     return [
         {
             "id": r.id,
