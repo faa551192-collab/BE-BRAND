@@ -740,8 +740,18 @@ async def test_public_org_page_and_invite_leak_nothing_private(
         r = await client.get(f"/api/v1/invites/{bad}")
         assert r.status_code == 404, (bad, r.text)
     # Redeem is one-shot: second redeem of the same token is refused.
-    r = await client.post(f"/api/v1/invites/{token}/redeem",
-                          json={"full_name": f"{MARK} Student"})
+    from app.consent import CONSENT_VERSION
+
+    r = await client.post(
+        f"/api/v1/invites/{token}/redeem",
+        json={
+            "full_name": f"{MARK} Student",
+            "guardian_name": "Guardian",
+            "guardian_phone": "01099990002",
+            "consent_version": CONSENT_VERSION,
+            "consent_accepted": True,
+        },
+    )
     assert r.status_code == 201, r.text
     r = await client.post(f"/api/v1/invites/{token}/redeem",
                           json={"full_name": "Replay Attacker"})
