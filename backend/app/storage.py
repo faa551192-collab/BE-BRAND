@@ -26,7 +26,9 @@ HONEST LIMITS:
   recover it — the owner re-uploads once).
 """
 
+import io
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import select
@@ -49,6 +51,67 @@ KIND_MAX_BYTES = {
 }
 
 
+# --- Upload cost control (Dec 13) -----------------------------------
+# Phone photos are the storage bill: a 2 MB student photo x 3,000
+# students = 6 GB in Postgres + every backup. Every image that
+# enters put_stored_file is resized/re-encoded here (the single
+# choke point all upload kinds pass through), EXIF stripped.
+# PDFs and non-images pass through untouched (size caps still apply).
+_IMAGE_MAX_DIMENSION = {
+    "logo": 1024,
+    "signature": 1024,
+    "student_photo": 800,
+    "payment_screenshot": 1600,
+    "homework": 1920,
+}
+_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def compress_image(data: bytes, mime_type: str, kind: str) -> tuple[bytes, str]:
+    """Resize + re-encode an image to cut stored bytes.
+
+    Returns (data, mime_type) — possibly unchanged when the image
+    is already small, animated, or undecodable (callers validate
+    magic bytes; a decode failure here must not 500 the upload).
+    Alpha PNGs stay PNG (logo/signature transparency); everything
+    else becomes JPEG quality 80, which is visually lossless for
+    photos/screenshots at these sizes."""
+    mime = (mime_type or "").lower()
+    if mime not in _IMAGE_MIMES:
+        return data, mime_type
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(data)) as img:
+            if getattr(img, "is_animated", False):
+                return data, mime_type
+            img = ImageOps.exif_transpose(img)
+            max_dim = _IMAGE_MAX_DIMENSION.get(kind, 1920)
+            if max(img.size) > max_dim:
+                img.thumbnail((max_dim, max_dim), Image.LANCZOS)
+            out = io.BytesIO()
+            has_alpha = img.mode in ("RGBA", "LA", "P") and (
+                img.mode != "P" or "transparency" in img.info
+            )
+            if mime == "image/png" and has_alpha:
+                img.save(out, format="PNG", optimize=True)
+                new_mime = "image/png"
+            else:
+                img.convert("RGB").save(
+                    out, format="JPEG", quality=80, optimize=True,
+                    progressive=True,
+                )
+                new_mime = "image/jpeg"
+            compressed = out.getvalue()
+    except Exception:
+        return data, mime_type
+    # Never store MORE bytes than the user uploaded.
+    if len(compressed) >= len(data):
+        return data, mime_type
+    return compressed, new_mime
+
+
+
 async def put_stored_file(
     session: AsyncSession,
     *,
@@ -66,6 +129,7 @@ async def put_stored_file(
         raise ApiError(422, "validation_error", f"Unknown file kind: {kind}.")
     if not data:
         raise ApiError(422, "validation_error", "The file is empty.")
+    data, mime_type = compress_image(data, mime_type, kind)
     if len(data) > cap:
         raise ApiError(
             422, "validation_error",
@@ -79,6 +143,16 @@ async def put_stored_file(
             )
         )
     ).scalar_one_or_none()
+    # Plan storage budget (trial/NULL = unlimited). Lazy import:
+    # subscriptions is the limit authority, storage is its caller.
+    from app.subscriptions import check_storage_limit
+
+    await check_storage_limit(
+        session,
+        organization_id,
+        additional_bytes=len(data),
+        replacing_bytes=existing.size_bytes if existing else 0,
+    )
     if existing is None:
         row = StoredFile(
             organization_id=organization_id,
@@ -178,6 +252,45 @@ async def delete_stored_file(
         await session.flush()
     storage.delete(storage_key)
     storage.delete(f"homework_submissions/{storage_key}")
+
+
+
+async def purge_expired_homework_files(
+    session: AsyncSession,
+    *,
+    retention_days: int | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Homework retention hook (Dec 13 cost control).
+
+    Deletes homework file BYTES older than the retention window
+    (settings.homework_file_retention_days; 0/unset = keep forever,
+    the default — this is a no-op until the owner opts in).
+    Submission rows, marks and feedback are untouched; only the
+    photo/PDF bytes go, and the download endpoint then 404s for
+    that file. Flushes only — caller commits. Returns files purged.
+    Intended caller: a scheduled job once the owner enables it."""
+    days = (
+        settings.homework_file_retention_days
+        if retention_days is None
+        else retention_days
+    )
+    if not days or days <= 0:
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    rows = (
+        await session.execute(
+            select(StoredFile).where(
+                StoredFile.kind == "homework",
+                StoredFile.created_at < cutoff,
+            )
+        )
+    ).scalars().all()
+    for row in rows:
+        await session.delete(row)
+    if rows:
+        await session.flush()
+    return len(rows)
 
 
 class LocalDiskStorage:
