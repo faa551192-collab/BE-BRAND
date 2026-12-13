@@ -78,7 +78,7 @@ from app.auth import super_admin_has_support
 from app.branches import resolve_branch_id
 from app.config import settings
 from app.errors import ApiError
-from app.finance_privacy import redact_audit_details, redact_money
+from app.finance_privacy import is_supervision, redact_audit_details, redact_money
 from app.storage import (
     delete_stored_file,
     get_stored_file,
@@ -641,6 +641,8 @@ def _group_out(
     student_count: int = 0,
     schedules: list[dict] | None = None,
     effective_price_piasters: int | None = None,
+    *,
+    show_price: bool = True,
 ) -> dict:
     return {
         "id": group.id,
@@ -657,9 +659,14 @@ def _group_out(
         # Phase 20A: the group's own price override (NULL = org
         # grade price), capacity (NULL = unlimited), and the
         # resolved per-student price the group actually charges.
-        "price_piasters": group.price_piasters,
+        # Dec 12 payment privacy: supervision is status-only, so a
+        # group's price (which plus paid/unpaid counts reveals the
+        # org's income) is owner/student/parent/public only.
+        "price_piasters": group.price_piasters if show_price else None,
         "capacity": group.capacity,
-        "effective_price_piasters": effective_price_piasters,
+        "effective_price_piasters": (
+            effective_price_piasters if show_price else None
+        ),
         "created_at": group.created_at,
         "updated_at": group.updated_at,
     }
@@ -833,12 +840,18 @@ async def create_student(
     parent_whatsapp_opted_in: bool = False,
     # Phase 18: teacher-assigned student code (unique per org).
     code: str | None = None,
+    # First-run journey: enroll into this group atomically with the
+    # creation (same transaction — a bad/full group creates nothing).
+    group_id: uuid.UUID | None = None,
 ) -> Student:
     """ORG_OWNER / ADMIN / TEACHER (matrix). A teacher's created student is
     readable by them only once enrolled in one of their groups.
     Phase 17 Step 2: `branch_id` defaults to the org's default branch
     (resolve_branch_id); a branch from another org is a 403, a
-    deactivated branch a 422."""
+    deactivated branch a 422. With `group_id`, the student is also
+    enrolled in that group in the same transaction (enrollment scope
+    + capacity enforced exactly as add_enrollment; branch follows
+    the group when branch_id is omitted)."""
     role = await _resolve_role(session, user, organization_id)
     if role not in _CREATE_STUDENT_ROLES:
         raise ApiError(
@@ -849,6 +862,29 @@ async def create_student(
     # Phase 14: growth gate + student limit for the plan.
     await require_growth_allowed(session, organization_id)
     await check_limit(session, organization_id, "students")
+    # First-run journey: validate the target group BEFORE inserting
+    # anything, so a bad group_id never leaves an orphan student.
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        await _check_enrollment_scope(
+            session, user=user, organization_id=organization_id, group=group
+        )
+        if group.capacity is not None:
+            counts = await _group_student_counts(
+                session, organization_id, [group.id]
+            )
+            if counts.get(group.id, 0) >= group.capacity:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    "This group is full (capacity reached).",
+                )
+        if branch_id is None:
+            # The student belongs where their group meets, not
+            # silently on the default branch.
+            branch_id = group.branch_id
     resolved_branch_id = await resolve_branch_id(
         session, organization_id, branch_id
     )
@@ -876,6 +912,15 @@ async def create_student(
     )
     session.add(student)
     await session.flush()
+    if group is not None:
+        session.add(
+            GroupEnrollment(
+                organization_id=organization_id,
+                group_id=group.id,
+                student_id=student.id,
+            )
+        )
+        await session.flush()
     await log_audit(
         session,
         action="student.created",
@@ -883,7 +928,10 @@ async def create_student(
         organization_id=organization_id,
         target_type="student",
         target_id=student.id,
-        details={"grade_level": student.grade_level},
+        details={
+            "grade_level": student.grade_level,
+            "group_id": str(group.id) if group is not None else None,
+        },
     )
     await session.commit()
     await session.refresh(student)
@@ -1927,6 +1975,12 @@ async def create_group(
             "forbidden",
             "You do not have permission to create groups.",
         )
+    if price_piasters is not None and role != "ORGANIZATION_OWNER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can set group prices.",
+        )
     if role == "TEACHER":
         if teacher_user_id is not None and teacher_user_id != user.id:
             raise ApiError(
@@ -1994,7 +2048,8 @@ async def create_group(
         session, organization_id, group
     )
     return _group_out(
-        group, 0, schedule_map.get(group.id, []), effective
+        group, 0, schedule_map.get(group.id, []), effective,
+        show_price=not is_supervision(role),
     )
 
 
@@ -2082,7 +2137,7 @@ async def list_groups(
     return [
         _group_out(
             g, counts.get(g.id, 0), schedules.get(g.id, []),
-            prices.get(g.id),
+            prices.get(g.id), show_price=not is_supervision(role),
         )
         for g in groups
     ], total
@@ -2100,6 +2155,7 @@ async def get_group(
     await _group_access(
         session, user=user, organization_id=organization_id, group=group
     )
+    role = await _resolve_role(session, user, organization_id)
     counts = await _group_student_counts(session, organization_id, [group.id])
     schedules = await _group_schedules_map(
         session, organization_id, [group.id]
@@ -2109,7 +2165,7 @@ async def get_group(
     )
     return _group_out(
         group, counts.get(group.id, 0), schedules.get(group.id, []),
-        effective,
+        effective, show_price=not is_supervision(role),
     )
 
 
@@ -2210,6 +2266,12 @@ async def update_group(
             group.id,
             _validate_schedules(schedules),
         )
+    if price_piasters is not None and role != "ORGANIZATION_OWNER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can set group prices.",
+        )
     if price_piasters is not None:
         # Phase 20A: 0 clears the override (back to the org grade
         # price); any other value must be a positive price.
@@ -2256,7 +2318,7 @@ async def update_group(
     )
     return _group_out(
         group, counts.get(group.id, 0), schedule_map.get(group.id, []),
-        effective,
+        effective, show_price=not is_supervision(role),
     )
 
 
@@ -2315,6 +2377,8 @@ async def list_enrollments(
     user: User,
     organization_id: uuid.UUID,
     group_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     """The group's roster: enrolled, non-deleted students with their
     enrollment date. OWNER/ADMIN, the group's teacher, or an assistant.
@@ -2349,7 +2413,13 @@ async def list_enrollments(
         if not allowed:
             return []
         stmt = stmt.where(GroupEnrollment.student_id.in_(allowed))
-    rows = (await session.execute(stmt.order_by(GroupEnrollment.enrolled_at))).all()
+    rows = (
+        await session.execute(
+            stmt.order_by(GroupEnrollment.enrolled_at)
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).all()
     return [
         {
             "group_id": group_id,
@@ -2621,9 +2691,9 @@ async def group_summary(
     average_percentage: float | None = None
     exams_taken = 0
     if enrolled:
-        att_rows, _ = await attendance_summary(
+        att_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id,
+            group_id=group.id, which="attendance",
         )
         # attendance_summary is per student; the group rate is the
         # mean of the per-student rates, weighted by sessions.
@@ -2639,9 +2709,9 @@ async def group_summary(
         present = total_present
         absent = total_absent
         late = total_late
-        grade_rows, _ = await grades_summary(
+        grade_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id,
+            group_id=group.id, which="grades",
         )
         obtained = sum(
             float(r["total_obtained"]) for r in grade_rows
@@ -2711,7 +2781,7 @@ async def group_summary(
     return {
         "group": _group_out(
             group, counts.get(group.id, 0), schedules.get(group.id, []),
-            effective,
+            effective, show_price=not is_supervision(role),
         ),
         "student_count": counts.get(group.id, 0),
         "attendance_rate_pct": attendance_rate,
@@ -8421,12 +8491,17 @@ async def create_online_checkout(
     except GatewayMisconfigured as exc:
         # No real gateway configured: honest 503, no fake link,
         # no intent row (the gateway is called before it is made).
+        # Provider/config details stay server-side.
+        logger.warning("payment gateway not configured: %s", type(exc).__name__)
         raise ApiError(
-            503, "payment_gateway_not_configured", str(exc)
+            503,
+            "payment_gateway_not_configured",
+            "Online payments are not configured.",
         ) from exc
     except GatewayError as exc:
+        logger.warning("payment gateway failed: %s", type(exc).__name__)
         raise ApiError(
-            502, "gateway_error", f"Payment gateway failed: {exc}"
+            502, "gateway_error", "Payment gateway failed. Try again later."
         ) from exc
     intent = PaymentIntent(
         id=intent_id,
@@ -9521,6 +9596,15 @@ async def waive_fee(
     )
     await require_writes_allowed(session, organization_id)
     fee = await load_org_row(session, Fee, fee_id, organization_id)
+    # Lock BEFORE reading the balance: without this, two concurrent
+    # waivers (or a waiver racing a payment confirmation) could both
+    # pass the <= balance check and waive more than was owed.
+    await session.execute(
+        select(Fee)
+        .where(Fee.id == fee.id, Fee.organization_id == organization_id)
+        .with_for_update()
+    )
+    await session.refresh(fee)
     clean_reason = (reason or "").strip()
     if not clean_reason:
         raise ApiError(
@@ -9629,10 +9713,17 @@ async def fee_receipt(
     sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
     paid = sums["paid"]
     waived = sums["waived"]
-    payments, _ = await list_payments(
-        session, user=user, organization_id=organization_id,
-        fee_id=fee.id, page=1, per_page=100,
-    )
+    payments = []
+    _page = 1
+    while True:
+        _batch, _total = await list_payments(
+            session, user=user, organization_id=organization_id,
+            fee_id=fee.id, page=_page, per_page=50,
+        )
+        payments.extend(_batch)
+        if len(payments) >= _total or not _batch:
+            break
+        _page += 1
     return {
         "organization_name": org.name if org else None,
         "organization_phone": org.phone if org else None,
@@ -10172,6 +10263,36 @@ async def _material_access(
     )
 
 
+async def authorize_material_upload(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+) -> tuple[str, Group | None]:
+    """Role/group gate for video upload, callable BEFORE the request
+    body is consumed so an unauthorized caller cannot make the
+    server spool a 500 MB upload first."""
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _MANAGE_ROLES and role != "TEACHER":
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to upload learning materials.",
+        )
+    group = None
+    if group_id is not None:
+        group = await load_org_row(session, Group, group_id, organization_id)
+        _check_not_deleted(group, "Group")
+        if role == "TEACHER" and group.teacher_user_id != user.id:
+            raise ApiError(
+                403,
+                "forbidden",
+                "Teachers can only upload to their own groups.",
+            )
+    return role, group
+
+
 async def upload_material(
     session: AsyncSession,
     *,
@@ -10181,7 +10302,8 @@ async def upload_material(
     title: str,
     filename: str,
     mime_type: str,
-    data: bytes,
+    data: bytes | None = None,
+    source_path: Path | None = None,
 ) -> dict:
     """OWNER/ADMIN, or the group's own teacher. The upload is
     watermarked inline, in this request (Phase 17 Step 6, D-05):
@@ -10204,23 +10326,10 @@ async def upload_material(
     to a job — the watermark function itself
     (app/video_watermark.py) is already worker-ready.
     """
-    role = await _resolve_role(session, user, organization_id)
-    if role not in _MANAGE_ROLES and role != "TEACHER":
-        raise ApiError(
-            403,
-            "forbidden",
-            "You do not have permission to upload learning materials.",
-        )
-    group = None
-    if group_id is not None:
-        group = await load_org_row(session, Group, group_id, organization_id)
-        _check_not_deleted(group, "Group")
-        if role == "TEACHER" and group.teacher_user_id != user.id:
-            raise ApiError(
-                403,
-                "forbidden",
-                "Teachers can only upload to their own groups.",
-            )
+    role, group = await authorize_material_upload(
+        session, user=user, organization_id=organization_id,
+        group_id=group_id,
+    )
     # Phase 14: growth gate + video-lesson limit for the plan.
     await require_growth_allowed(session, organization_id)
     await check_limit(session, organization_id, "video_lessons")
@@ -10233,9 +10342,15 @@ async def upload_material(
             "validation_error",
             "Only video files are accepted (mp4, webm, mov, avi).",
         )
-    if len(data) > settings.video_max_upload_bytes:
+    if source_path is not None:
+        size = source_path.stat().st_size
+    elif data is not None:
+        size = len(data)
+    else:
+        raise ApiError(422, "validation_error", "The file is empty.")
+    if size > settings.video_max_upload_bytes:
         raise ApiError(422, "validation_error", "File is too large (max 500 MB).")
-    if not data:
+    if size == 0:
         raise ApiError(422, "validation_error", "The file is empty.")
     from app.video_watermark import (
         WatermarkError,
@@ -10260,7 +10375,10 @@ async def upload_material(
     watermarked = scratch / "watermarked.mp4"
     duration_seconds = None
     try:
-        src.write_bytes(data)
+        if source_path is not None:
+            shutil.copyfile(source_path, src)
+        else:
+            src.write_bytes(data or b"")
         info = await asyncio.to_thread(probe_video, src)
         duration_seconds = info.get("duration_seconds")
         if (
@@ -11395,13 +11513,13 @@ async def group_report(
         enrolled &= {linked} if linked is not None else set()
     roster: list[dict] = []
     if enrolled:
-        att_rows, _ = await attendance_summary(
+        att_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id,
+            group_id=group.id, which="attendance",
         )
-        grade_rows, _ = await grades_summary(
+        grade_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id,
+            group_id=group.id, which="grades",
         )
         att_by_student = {r["student_id"]: r for r in att_rows}
         grade_by_student = {r["student_id"]: r for r in grade_rows}
@@ -11433,7 +11551,7 @@ async def group_report(
             )
     exam_items, _ = await list_exams(
         session, user=user, organization_id=organization_id,
-        group_id=group.id, page=1, per_page=100,
+        group_id=group.id, page=1, per_page=50,
     )
     counts = await _group_student_counts(session, organization_id, [group.id])
     finance = None
@@ -11446,7 +11564,10 @@ async def group_report(
             student_ids=all_enrolled,
         )
     return {
-        "group": _group_out(group, counts.get(group.id, 0)),
+        "group": _group_out(
+            group, counts.get(group.id, 0),
+            show_price=not is_supervision(role),
+        ),
         "roster": roster,
         "exams": exam_items,
         "finance": finance,
@@ -11490,7 +11611,33 @@ async def _all_summary_rows(
     while True:
         batch, total = await fn(
             session, user=user, organization_id=organization_id,
-            page=page, per_page=100,
+            page=page, per_page=50,
+        )
+        rows.extend(batch)
+        if len(rows) >= total or not batch:
+            break
+        page += 1
+    return rows
+
+
+async def _all_group_summary_rows(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    which: str,
+) -> list[dict]:
+    """All summary rows for ONE group, paging at 50 (a group can
+    hold more than one page of students; aggregates must not
+    silently truncate)."""
+    fn = attendance_summary if which == "attendance" else grades_summary
+    rows: list[dict] = []
+    page = 1
+    while True:
+        batch, total = await fn(
+            session, user=user, organization_id=organization_id,
+            group_id=group_id, page=page, per_page=50,
         )
         rows.extend(batch)
         if len(rows) >= total or not batch:
@@ -11504,6 +11651,8 @@ async def at_risk_students(
     *,
     user: User,
     organization_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     """Phase 21B: students who need follow-up — attendance rate
     below AT_RISK_ATTENDANCE_RATE (75%) and/or grade average below
@@ -11556,7 +11705,8 @@ async def at_risk_students(
             }
         )
     flagged.sort(key=lambda r: (r["full_name"] or "").lower())
-    return flagged
+    start = (page - 1) * per_page
+    return flagged[start:start + per_page]
 
 
 async def groups_compare(
@@ -11564,6 +11714,8 @@ async def groups_compare(
     *,
     user: User,
     organization_id: uuid.UUID,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     """Phase 21B: group-vs-group comparison — attendance rate,
     average grade, and money (expected / collected / remaining)
@@ -11577,21 +11729,26 @@ async def groups_compare(
             "forbidden",
             "You do not have permission to compare groups.",
         )
-    groups = (
-        await session.execute(
-            scoped_select(Group, organization_id).where(
-                Group.deleted_at.is_(None)
-            ).order_by(Group.created_at)
-        )
-    ).scalars().all()
+    groups_stmt = scoped_select(Group, organization_id).where(
+        Group.deleted_at.is_(None)
+    )
     if role == "TEACHER":
         mine = await _teacher_group_ids(session, organization_id, user.id)
-        groups = [g for g in groups if g.id in mine]
+        if not mine:
+            return []
+        groups_stmt = groups_stmt.where(Group.id.in_(mine))
+    groups = (
+        await session.execute(
+            groups_stmt.order_by(Group.created_at)
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+    ).scalars().all()
     rows: list[dict] = []
     for group in groups:
-        att_rows, _ = await attendance_summary(
+        att_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id, page=1, per_page=100,
+            group_id=group.id, which="attendance",
         )
         total_sessions = sum(r["total"] for r in att_rows)
         total_present = sum(r["present"] + r["late"] for r in att_rows)
@@ -11600,9 +11757,9 @@ async def groups_compare(
             if total_sessions > 0
             else None
         )
-        grade_rows, _ = await grades_summary(
+        grade_rows = await _all_group_summary_rows(
             session, user=user, organization_id=organization_id,
-            group_id=group.id, page=1, per_page=100,
+            group_id=group.id, which="grades",
         )
         obtained = sum(float(r["total_obtained"]) for r in grade_rows)
         marks = sum(float(r["total_marks"]) for r in grade_rows)
