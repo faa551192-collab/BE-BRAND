@@ -55,7 +55,6 @@ import {
 } from '../components/ui'
 import ExamTakeDialog from '../components/ExamTakeDialog'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
-import { PayOnlineButton } from '../components/OnlinePayment'
 
 /** Attendance rate is a 0..1 fraction from the API; display via the
  *  unified formatting layer (lib/format) — never hand-glued %. */
@@ -277,6 +276,7 @@ export default function StudentHome() {
   const [hwSuccess, setHwSuccess] = useState<string | null>(null)
   const [payFeeId, setPayFeeId] = useState<string | null>(null)
   const [takeExam, setTakeExam] = useState<Exam | null>(null)
+  const [tab, setTab] = useState<'overview' | 'learn' | 'exams' | 'account'>('overview')
   const [speakingAnswers, setSpeakingAnswers] = useState<Record<string, string>>({})
   const [speakingError, setSpeakingError] = useState<string | null>(null)
   const [speakingSuccess, setSpeakingSuccess] = useState<string | null>(null)
@@ -543,8 +543,26 @@ export default function StudentHome() {
         </Link>
       </Card>
 
+      {/* Organized tabs: everything reachable upfront, no endless scroll */}
+      <nav aria-label={t.studentPageTitle} className="sticky top-2 z-20 flex gap-1.5 overflow-x-auto rounded-full border border-border bg-surface/95 p-1.5 shadow-sm backdrop-blur">
+        {([
+          ['overview', t.studentTabOverview, null],
+          ['learn', t.studentTabLearn, lessons.length + homework.length],
+          ['exams', t.studentTabExams, myExams.length],
+          ['account', t.studentTabAccount, feesBalance > 0 ? fees.filter((f) => (f.balance ?? 0) > 0).length : null],
+        ] as const).map(([key, label, count]) => (
+          <button key={key} type="button" onClick={() => setTab(key)} aria-pressed={tab === key}
+            className={`flex min-h-12 flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-extrabold transition ${tab === key ? 'bg-accent text-white' : 'text-muted hover:bg-surface-muted'}`}>
+            {label}
+            {count !== null && count > 0 && (
+              <span dir="ltr" className={`rounded-full px-1.5 text-[11px] font-black ${tab === key ? 'bg-white/25 text-white' : 'bg-accent-soft text-accent-soft-text'}`}>{count}</span>
+            )}
+          </button>
+        ))}
+      </nav>
+
       {/* Achievements: earned from real data only */}
-      <section className="animate-fade-up" style={{ animationDelay: '60ms' }} aria-label={t.achievements}>
+      <section className={`animate-fade-up ${tab !== 'overview' ? 'hidden' : ''}`} style={{ animationDelay: '60ms' }} aria-label={t.achievements}>
         {badges.length > 0 ? (
           <div className="flex flex-wrap gap-3">
             {badges.map((b) => (
@@ -571,7 +589,7 @@ export default function StudentHome() {
       </section>
 
       {/* Progress rings + counts */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-4 sm:grid-cols-4 ${tab !== 'overview' ? 'hidden' : ''}`}>
         <Card className="animate-fade-up flex items-center justify-center p-6" style={{ animationDelay: '90ms' }}>
           <Ring value={attendanceRate} label={t.attendanceRateLabel} color="#49426c" />
         </Card>
@@ -596,7 +614,7 @@ export default function StudentHome() {
 
       {/* Milestone toward excellence (real average only) */}
       {milestoneProgress !== null && average !== null && (
-        <Card className="animate-fade-up p-6" style={{ animationDelay: '240ms' }}>
+        <Card className={`animate-fade-up p-6 ${tab !== 'overview' ? 'hidden' : ''}`} style={{ animationDelay: '240ms' }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-text">
               <Target className="h-5 w-5 text-accent" />
@@ -617,7 +635,7 @@ export default function StudentHome() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className={`grid grid-cols-1 gap-6 lg:grid-cols-2 ${tab !== 'overview' ? 'hidden' : ''}`}>
         {/* My groups */}
         <Card className="animate-fade-up p-6" style={{ animationDelay: '270ms' }}>
           <div className="mb-4 flex items-center gap-2">
@@ -653,7 +671,7 @@ export default function StudentHome() {
             <h2 className="text-lg font-extrabold text-text">{t.myLatestGrades}</h2>
             {average !== null && (
               <span className="ms-auto rounded-full bg-success-soft px-3 py-1 text-xs font-bold text-success-soft-text ltr" dir="ltr">
-                {t.averageLabel} {formatPercent(average / 100, lang)}
+                {t.averageLabel} <bdi dir="ltr">{formatPercent(average / 100, lang)}</bdi>
               </span>
             )}
           </div>
@@ -705,7 +723,7 @@ export default function StudentHome() {
       {/* Phase 21C: my revision quizzes — same take flow as exams
           (MCQ in-app, Google Forms link), listed separately so
           revision feels like practice, not a test. */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '310ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'exams' ? 'hidden' : ''}`} style={{ animationDelay: '310ms' }}>
         <div className="mb-4 flex items-center gap-2">
           <BookOpen className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myRevisionTitle}</h2>
@@ -744,7 +762,7 @@ export default function StudentHome() {
       {/* Phase 19: my exams — MCQ exams open the in-app take flow,
           Google Forms exams open the form; manual exams show nothing
           new (their grades already appear in Latest grades above). */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '315ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'exams' ? 'hidden' : ''}`} style={{ animationDelay: '315ms' }}>
         <div className="mb-4 flex items-center gap-2">
           <Trophy className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myExamsTitle}</h2>
@@ -783,7 +801,7 @@ export default function StudentHome() {
       {/* Phase 21C: my speaking tasks — the current task per group,
           text answer (voice recording is parked), teacher feedback
           once reviewed. */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '320ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'learn' ? 'hidden' : ''}`} style={{ animationDelay: '320ms' }}>
         <div className="mb-4 flex items-center gap-2">
           <Mic className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.mySpeakingTitle}</h2>
@@ -842,7 +860,7 @@ export default function StudentHome() {
       {/* Phase 21C: leaderboard — top 3 only, plus my own points
           and rank. Hidden entirely when the teacher hides it. */}
       {board && board.visible && (
-        <Card className="animate-fade-up p-6" style={{ animationDelay: '325ms' }}>
+        <Card className={`animate-fade-up p-6 ${tab !== 'exams' ? 'hidden' : ''}`} style={{ animationDelay: '325ms' }}>
           <div className="mb-4 flex items-center gap-2">
             <Trophy className="h-5 w-5 text-accent" />
             <h2 className="text-lg font-extrabold text-text">{t.leaderboardTitle}</h2>
@@ -874,11 +892,12 @@ export default function StudentHome() {
                   key={entry.student_id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-[1.5rem] border border-border px-4 py-3"
                 >
-                  <span className="font-bold text-text">
-                    {entry.rank}. {entry.full_name}
+                  <span className="flex items-center gap-2 font-bold text-text">
+                    <span dir="ltr" className="flex h-7 w-7 items-center justify-center rounded-full bg-surface-muted text-xs font-black">{entry.rank}</span>
+                    <bdi>{entry.full_name}</bdi>
                   </span>
                   <span className="text-sm text-muted">
-                    {entry.points} {t.pointsUnit}
+                    <bdi dir="ltr">{entry.points}</bdi> {t.pointsUnit}
                   </span>
                 </li>
               ))}
@@ -889,7 +908,7 @@ export default function StudentHome() {
       )}
 
       {/* My lessons — big warm cards */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '330ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'learn' ? 'hidden' : ''}`} style={{ animationDelay: '330ms' }}>
         <div className="mb-5 flex items-center gap-2">
           <PlayCircle className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myLessonsTitle}</h2>
@@ -946,7 +965,7 @@ export default function StudentHome() {
 
       {/* My homework (Phase 17 Step 7, D-06): submit answers, see
           grades + teacher feedback. */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '345ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'learn' ? 'hidden' : ''}`} style={{ animationDelay: '345ms' }}>
         <div className="mb-5 flex items-center gap-2">
           <BookOpen className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myHomeworkTitle}</h2>
@@ -1036,7 +1055,7 @@ export default function StudentHome() {
       </Card>
 
       {/* My fees (Phase 13): what I paid and what I still owe. */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '360ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'account' ? 'hidden' : ''}`} style={{ animationDelay: '360ms' }}>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Wallet className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myFees}</h2>
@@ -1078,7 +1097,6 @@ export default function StudentHome() {
                       >
                         {t.vcPayTitle}
                       </Button>
-                      {orgId && <PayOnlineButton orgId={orgId} feeId={f.id} />}
                     </span>
                   )}
                 </li>
@@ -1134,12 +1152,12 @@ export default function StudentHome() {
       </Card>
 
       {/* Attendance at a glance */}
-      <Card className="animate-fade-up p-6" style={{ animationDelay: '390ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'account' ? 'hidden' : ''}`} style={{ animationDelay: '390ms' }}>
         <div className="mb-4 flex items-center gap-2">
           <CalendarCheck className="h-5 w-5 text-success" />
           <h2 className="text-lg font-extrabold text-text">{t.myAttendanceTitle}</h2>
           <span className="ms-auto rounded-full bg-surface-muted px-3 py-1.5 text-xs font-semibold text-muted">
-            {t.attendanceLabel} {pct(attendanceRate, lang)}
+            {t.attendanceLabel} <bdi dir="ltr">{pct(attendanceRate, lang)}</bdi>
           </span>
         </div>
         {records.length === 0 ? (
