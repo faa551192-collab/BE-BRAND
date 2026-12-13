@@ -13,19 +13,21 @@ import { Spinner } from './components/ui'
 import { initUiSounds } from './lib/sounds'
 import { routeImporters } from './lib/routeChunks'
 import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import TeacherHome from './pages/TeacherHome'
-import StudentHome from './pages/StudentHome'
-import ParentHome from './pages/ParentHome'
 
 /**
  * Code splitting (Phase H1): each secondary page is its own JS chunk,
  * downloaded only when the user opens that page — the first load
- * (login + landing) stays small. Landing pages (Dashboard, TeacherHome,
- * StudentHome, ParentHome, Login) stay eager: they are the first paint.
+ * (login + landing) stays small. Role homes are lazy too (audit
+ * Dec 13): eager homes put all four roles' pages in the main chunk
+ * for every user; now a student never downloads TeacherHome. Login
+ * stays eager: it is the first paint for signed-out users.
  * The QueryClientProvider lives here (not main.tsx) so tests rendering
  * <App /> directly also get a query client.
  */
+const Dashboard = lazy(routeImporters.dashboard)
+const TeacherHome = lazy(routeImporters.teacherHome)
+const StudentHome = lazy(routeImporters.studentHome)
+const ParentHome = lazy(routeImporters.parentHome)
 const WatchLesson = lazy(routeImporters.watchLesson)
 const Organizations = lazy(routeImporters.organizations)
 const Students = lazy(routeImporters.students)
