@@ -109,7 +109,7 @@ export default function QrScanner({
         <p className="mt-2 text-sm text-muted">{t.scanQrHint}</p>
       )}
       {state === 'error' && (
-        <div className="mt-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div className="mt-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {errorKind === 'denied' ? t.scanCameraDenied : t.scanCameraUnavailable}
         </div>
       )}
