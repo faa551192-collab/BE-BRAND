@@ -10,7 +10,7 @@
  * on 401 are unchanged.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, qs } from './api'
+import { api, fetchAllBarePages, qs } from './api'
 import { getHub, type TeacherHub } from './teacherHub'
 import {
   getLeaderboard,
@@ -343,9 +343,13 @@ export function useGroupEnrollments(
 ) {
   return useQuery({
     queryKey: [...queryKeys.groups(orgId), 'enrollments', groupId],
+    // Bare-array endpoint, paginated at 50: fetch every page or a
+    // group over 50 loses students from attendance/rosters.
     queryFn: () =>
-      api<Enrollment[]>(
-        `/groups/${groupId}/enrollments${qs({ organization_id: orgId })}`,
+      fetchAllBarePages<Enrollment>((page) =>
+        api<Enrollment[]>(
+          `/groups/${groupId}/enrollments${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
       ),
     enabled: !!orgId && !!groupId,
   })
