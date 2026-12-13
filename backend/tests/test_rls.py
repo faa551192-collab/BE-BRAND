@@ -111,6 +111,8 @@ TENANT_TABLES = [
     "homework_month_closures",
     # Dec 12: Vodafone Cash payment claims are tenant rows.
     "payment_claims",
+    # Launch blocker: guardian consent rows are tenant rows.
+    "guardian_consents",
 ]
 
 
