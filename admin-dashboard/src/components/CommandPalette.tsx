@@ -189,7 +189,7 @@ export default function CommandPalette({
               }
             }}
             placeholder={t.searchPageHint}
-            className="min-h-11 w-full bg-transparent text-sm text-text outline-none placeholder:text-faint"
+            className="min-h-12 w-full bg-transparent text-sm text-text outline-none placeholder:text-faint"
             aria-label={t.searchPage}
           />
           <kbd className="shrink-0 rounded-md border border-border bg-surface-muted px-1.5 py-0.5 text-[10px] text-muted">
