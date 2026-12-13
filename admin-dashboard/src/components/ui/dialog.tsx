@@ -55,7 +55,7 @@ const DialogContent = React.forwardRef<
       {children}
       {!hideClose && (
         <DialogPrimitive.Close
-          className="absolute end-2 top-2 flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-surface-muted hover:text-text focus:outline-none"
+          className="absolute end-2 top-2 flex h-12 w-12 items-center justify-center rounded-xl text-muted transition hover:bg-surface-muted hover:text-text"
           aria-label={t.close}
         >
           <X className="h-5 w-5" />
