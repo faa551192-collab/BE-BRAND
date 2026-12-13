@@ -168,7 +168,7 @@ async def enqueue_job(
             )
         await pool.enqueue_job(job_name, str(job_id), **kwargs)
     except Exception as exc:
-        raise QueueUnavailable(f"Redis queue unavailable: {exc}") from exc
+        raise QueueUnavailable("Redis queue unavailable") from exc
     finally:
         if own_pool and pool is not None:
             await pool.aclose()
