@@ -22,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import subscriptions as sub_service
 from app.auth import get_current_user, require_org_role, require_super_admin
+from app.config import settings
+from app.errors import ApiError
 from app.db import get_session
 from app.models import User
 
@@ -334,7 +336,7 @@ async def get_org_subscription(
 # only SUPER_ADMIN issues explicit-amount invoices, records manual
 # payments, voids, or runs the lifecycle sweep. Cancel is OWNER-only.
 
-from fastapi import Header  # noqa: E402
+from fastapi import File, Form, Header, Response, UploadFile  # noqa: E402
 
 from app import billing as billing_service  # noqa: E402
 
@@ -360,8 +362,41 @@ class InvoiceOut(BaseModel):
     gateway_transaction_id: str | None
     payment_url: str | None
     description: str | None
+    # Manual rail claim (Dec 13, additive; defaults keep old
+    # payloads valid).
+    claim_method: str | None = None
+    claim_reference: str | None = None
+    claim_status: str | None = None
+    claim_rejection_reason: str | None = None
+    has_claim_screenshot: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class PlatformPaymentMethodOut(BaseModel):
+    method: str
+    configured: bool
+    destination: str | None
+    link: str | None
+    steps: list[str]
+
+
+class InvoicePaymentMethodsOut(BaseModel):
+    invoice_id: uuid.UUID
+    organization_id: uuid.UUID
+    status: str
+    amount_piasters: int
+    currency: str
+    methods: list[PlatformPaymentMethodOut]
+    claim_method: str | None = None
+    claim_reference: str | None = None
+    claim_status: str | None = None
+    claim_rejection_reason: str | None = None
+    has_claim_screenshot: bool = False
+
+
+class RejectInvoiceClaimRequest(BaseModel):
+    reason: str
 
 
 class InvoicePage(BaseModel):
@@ -482,6 +517,64 @@ async def get_org_invoice(
     return InvoiceOut(**billing_service.invoice_out(invoice))
 
 
+@org_router.get(
+    "/{organization_id}/subscription/invoices/{invoice_id}"
+    "/payment-methods",
+    response_model=InvoicePaymentMethodsOut,
+)
+async def invoice_payment_methods(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    session: AsyncSession = Depends(get_session),
+):
+    """How to pay this invoice: the platform's Vodafone Cash /
+    InstaPay destinations (env-configured), amount, steps, and
+    the current claim state."""
+    return await billing_service.invoice_payment_methods(
+        session, organization_id=organization_id, invoice_id=invoice_id
+    )
+
+
+@org_router.post(
+    "/{organization_id}/subscription/invoices/{invoice_id}"
+    "/payment-claim",
+    response_model=InvoiceOut,
+    status_code=201,
+)
+async def submit_invoice_payment_claim(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    method: str = Form(...),
+    transaction_reference: str = Form(...),
+    screenshot: UploadFile | None = File(None),
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Submit a Vodafone Cash / InstaPay transfer reference for
+    this invoice. Pending confirmation — NOT paid until a
+    platform admin confirms."""
+    shot = None
+    if screenshot is not None and screenshot.filename:
+        data = await screenshot.read(2 * 1024 * 1024 + 1)
+        shot = (data, (screenshot.content_type or "").lower())
+    result = await billing_service.submit_invoice_claim(
+        session,
+        user=user,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+        method=method,
+        transaction_reference=transaction_reference,
+        screenshot=shot,
+    )
+    return InvoiceOut(**result)
+
+
 @org_router.post(
     "/{organization_id}/subscription/invoices/{invoice_id}"
     "/checkout-online",
@@ -497,7 +590,16 @@ async def checkout_org_invoice(
     session: AsyncSession = Depends(get_session),
 ):
     """Paymob checkout for the invoice (503 until owner keys are
-    set; replay returns the same payment URL)."""
+    set; replay returns the same payment URL). Owner decision
+    Dec 13: card payments are disabled — 503 before any gateway
+    call; pay by Vodafone Cash / InstaPay claim instead."""
+    if not settings.card_payments_enabled:
+        raise ApiError(
+            503,
+            "card_payments_disabled",
+            "Card payments are disabled — pay by Vodafone Cash "
+            "or InstaPay.",
+        )
     return await billing_service.create_invoice_checkout(
         session,
         user=user,
@@ -620,6 +722,78 @@ async def void_platform_invoice(
         invoice_id=invoice_id,
     )
     return InvoiceOut(**result)
+
+
+@router.post(
+    "/organizations/{organization_id}/subscription/invoices"
+    "/{invoice_id}/payment-claim/confirm",
+    response_model=InvoiceOut,
+)
+async def confirm_invoice_payment_claim(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    """SUPER_ADMIN: platform received the money — settle +
+    renew (provider = the claim's rail)."""
+    result = await billing_service.confirm_invoice_claim(
+        session,
+        super_admin=super_admin,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+    )
+    result.pop("settlement", None)
+    return InvoiceOut(**result)
+
+
+@router.post(
+    "/organizations/{organization_id}/subscription/invoices"
+    "/{invoice_id}/payment-claim/reject",
+    response_model=InvoiceOut,
+)
+async def reject_invoice_payment_claim(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    payload: RejectInvoiceClaimRequest,
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    """SUPER_ADMIN: reject with a reason; invoice stays open,
+    reference freed."""
+    result = await billing_service.reject_invoice_claim(
+        session,
+        super_admin=super_admin,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+        reason=payload.reason,
+    )
+    return InvoiceOut(**result)
+
+
+@router.get(
+    "/organizations/{organization_id}/subscription/invoices"
+    "/{invoice_id}/payment-claim/screenshot"
+)
+async def invoice_payment_claim_screenshot(
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    data, media_type = await billing_service.invoice_claim_screenshot(
+        session,
+        super_admin=super_admin,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+    )
+    return Response(
+        content=data, media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post("/billing/sweep")
