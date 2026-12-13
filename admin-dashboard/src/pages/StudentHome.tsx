@@ -44,6 +44,7 @@ import { formatDate, formatFileSize, formatMoney, formatPercent } from '../lib/f
 import { whatsappUrl } from '../lib/whatsapp'
 import {
   Button,
+  buttonVariants,
   Card,
   EmptyState,
   ErrorBox,
@@ -727,9 +728,7 @@ export default function StudentHome() {
                 {ex.mode === 'mcq' ? (
                   <Button onClick={() => setTakeExam(ex)}>{t.takeExam}</Button>
                 ) : ex.mode === 'forms' && ex.forms_url ? (
-                  <a href={ex.forms_url} target="_blank" rel="noreferrer">
-                    <Button variant="secondary">{t.formsOpenLink} ↗</Button>
-                  </a>
+                  <a href={ex.forms_url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>{t.formsOpenLink} ↗</a>
                 ) : (
                   <span className="rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
                     {t.examModeBadgeManual}
@@ -768,9 +767,7 @@ export default function StudentHome() {
                 {ex.mode === 'mcq' ? (
                   <Button onClick={() => setTakeExam(ex)}>{t.takeExam}</Button>
                 ) : ex.mode === 'forms' && ex.forms_url ? (
-                  <a href={ex.forms_url} target="_blank" rel="noreferrer">
-                    <Button variant="secondary">{t.formsOpenLink} ↗</Button>
-                  </a>
+                  <a href={ex.forms_url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>{t.formsOpenLink} ↗</a>
                 ) : (
                   <span className="rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
                     {t.examModeBadgeManual}
@@ -959,7 +956,7 @@ export default function StudentHome() {
           )}
         </div>
         {hwError && (
-          <p className="mb-3 rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <p className="mb-3 rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
             {hwError}
           </p>
         )}
@@ -1156,7 +1153,7 @@ export default function StudentHome() {
                       ? 'bg-success-soft text-success-soft-text'
                       : r.status === 'late'
                         ? 'bg-warning-soft text-warning'
-                        : 'bg-danger-soft text-danger'
+                        : 'bg-danger-soft text-danger-soft-text'
                   }`}
                 >
                   {r.status === 'present' ? t.statusPresent : r.status === 'late' ? t.statusLate : t.statusAbsent}
