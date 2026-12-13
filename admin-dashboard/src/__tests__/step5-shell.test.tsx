@@ -18,8 +18,8 @@ import {
   planNameLabel,
   roleLabel,
   subscriptionStatusLabel,
-  STRING_TABLES,
 } from '../lib/i18n'
+import { STRING_TABLES } from '../lib/i18n-tables'
 import type { Me } from '../lib/types'
 
 const ORG_ID = '11111111-1111-1111-1111-111111111111'
