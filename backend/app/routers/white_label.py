@@ -27,7 +27,7 @@ authorization is a generic 403 whether the resource exists or not.
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -115,9 +115,13 @@ class LogoUploadOut(BaseModel):
 @public_router.get("/{slug}", response_model=PublicOrgOut)
 async def public_org(
     slug: str,
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     session: AsyncSession = Depends(get_session),
 ):
-    return await wl_service.get_public_org(session, slug=slug)
+    return await wl_service.get_public_org(
+        session, slug=slug, page=page, per_page=per_page
+    )
 
 
 @public_router.get("/{slug}/login", response_model=LoginIdentityOut)
