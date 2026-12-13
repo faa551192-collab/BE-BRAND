@@ -59,7 +59,11 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         // html5-qrcode chunk (~368K raw) loads only for QR scanning;
         // precaching it taxed every first install on low-end phones.
-        globIgnores: ['**/esm-*.js'],
+        // Same for the lazy English string table: Arabic is the
+        // default, so first install skips it; switching to English
+        // fetches it once (then the HTTP cache keeps it). If that
+        // fetch fails offline, the provider falls back to Arabic.
+        globIgnores: ['**/esm-*.js', '**/strings-en-*.js'],
         // Purge caches from older service workers (notably the old
         // 'be-brand-api' cache) when this worker activates — so
         // browsers that already installed the old worker drop the
@@ -67,6 +71,39 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        // Vendor chunks (perf pass): libraries that change only on
+        // dependency upgrades get their own long-lived cached files,
+        // so an app-only deploy re-downloads just the app chunk
+        // (and the PWA precache diff stays small) instead of the
+        // whole ~850 kB main bundle. Only packages already in the
+        // main bundle are listed — forcing a lazy-only package
+        // (lucide icons, radix tabs, react-table, html5-qrcode)
+        // into a vendor chunk would pull it into first load.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (
+            /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|@remix-run\/router)\//.test(
+              id,
+            )
+          )
+            return 'vendor-react'
+          if (id.includes('node_modules/@tanstack/react-query/') || id.includes('node_modules/@tanstack/query-core/'))
+            return 'vendor-query'
+          if (
+            id.includes('node_modules/zod/') ||
+            id.includes('node_modules/react-hook-form/') ||
+            id.includes('node_modules/@hookform/')
+          )
+            return 'vendor-forms'
+          if (id.includes('node_modules/sonner/')) return 'vendor-sonner'
+          return undefined
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
