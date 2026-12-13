@@ -61,6 +61,7 @@ import {
   Field,
   Input,
   PageHeader,
+  Pagination,
   Select,
   Spinner,
   Textarea,
@@ -72,9 +73,12 @@ export default function Revision() {
   const { t } = useLang()
   const orgId = org?.organizationId
 
+  const [draftsPage, setDraftsPage] = useState(1)
+  const [tasksPage, setTasksPage] = useState(1)
+  const [subsPage, setSubsPage] = useState(1)
   const groupsQ = useOrgGroups(orgId)
-  const draftsQ = useRevisionDraftsList(orgId)
-  const tasksQ = useSpeakingTasksList(orgId)
+  const draftsQ = useRevisionDraftsList(orgId, draftsPage)
+  const tasksQ = useSpeakingTasksList(orgId, tasksPage)
   const settingsQ = useLeaderboardSettingsQuery(orgId)
   const boardQ = useLeaderboardPreview(orgId)
   const groups = groupsQ.data ?? []
@@ -157,8 +161,9 @@ export default function Revision() {
 
   // Speaking submissions, per task id (lazy query on expand).
   const [openTaskId, setOpenTaskId] = useState<string | null>(null)
-  const submissionsQ = useSpeakingSubmissions(orgId, openTaskId)
-  const submissions = submissionsQ.data ?? []
+  const submissionsQ = useSpeakingSubmissions(orgId, openTaskId, subsPage)
+  const submissions = submissionsQ.data?.items ?? []
+  const submissionsTotal = submissionsQ.data?.total ?? 0
   const subsLoading = !!openTaskId && submissionsQ.isPending
   const [feedback, setFeedback] = useState<Record<string, string>>({})
 
@@ -315,7 +320,7 @@ export default function Revision() {
   })
 
   const toggleSubmissions = (task: SpeakingTask) => {
-    setOpenTaskId(openTaskId === task.id ? null : task.id)
+    setOpenTaskId(openTaskId === task.id ? null : task.id); setSubsPage(1)
   }
 
   const onReview = (task: SpeakingTask, sub: SpeakingSubmission) => {
@@ -456,6 +461,9 @@ export default function Revision() {
           ) : (
             <EmptyState message={t.noDrafts} />
           )}
+          {drafts && drafts.total > 20 && (
+            <Pagination page={draftsPage} perPage={20} total={drafts.total} onPage={setDraftsPage} />
+          )}
         </div>
       </Card>
 
@@ -552,6 +560,7 @@ export default function Revision() {
                                     setFeedback((prev) => ({ ...prev, [sub.id]: e.target.value }))
                                   }
                                   placeholder={t.speakingFeedbackPlaceholder}
+                                  aria-label={`${t.speakingFeedback} — ${sub.student_name}`}
                                 />
                                 <Button onClick={() => onReview(task, sub)}>
                                   {t.speakingReview}
@@ -561,6 +570,9 @@ export default function Revision() {
                           </div>
                         ))
                       )}
+                      {submissionsTotal > 20 && (
+                        <Pagination page={subsPage} perPage={20} total={submissionsTotal} onPage={setSubsPage} />
+                      )}
                     </div>
                   )}
                 </li>
@@ -568,6 +580,9 @@ export default function Revision() {
             </ul>
           ) : (
             <EmptyState message={t.noSpeakingTask} />
+          )}
+          {tasks && tasks.total > 20 && (
+            <Pagination page={tasksPage} perPage={20} total={tasks.total} onPage={setTasksPage} />
           )}
         </div>
       </Card>
