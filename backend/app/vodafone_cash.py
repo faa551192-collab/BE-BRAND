@@ -437,6 +437,8 @@ async def list_claims(
     user: User,
     organization_id: uuid.UUID,
     status: str | None = None,
+    page: int = 1,
+    per_page: int = 20,
 ) -> list[dict]:
     """Owner: all claims with amounts. Supervision: who is
     pending/confirmed/rejected, amounts + reference hidden.
@@ -458,7 +460,9 @@ async def list_claims(
         stmt = stmt.where(PaymentClaim.status == status)
     rows = (
         await session.execute(
-            stmt.order_by(PaymentClaim.created_at.desc()).limit(200)
+            stmt.order_by(PaymentClaim.created_at.desc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
         )
     ).scalars().all()
     names = await core_service._student_names(
