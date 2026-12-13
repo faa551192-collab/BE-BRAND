@@ -2460,3 +2460,74 @@ class HomeworkMonthClosure(Base, BaseMixin):
     closed_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+
+
+class GuardianConsent(Base, BaseMixin):
+    """Parent/guardian consent for a minor student (launch blocker).
+
+    One row per GRANT. Withdrawal stamps ``withdrawn_at`` on the
+    grant (history is never deleted); re-granting creates a new row.
+    ``consent_version`` pins the exact consent text the guardian saw
+    (app/consent.py owns the current version + text), so a later text
+    change never silently re-purposes an old agreement — the status
+    reads 'outdated' until the guardian agrees to the new version.
+
+    ``parent_user_id`` is set when the guardian granted from their
+    own parent account; NULL for the public invite flow and for
+    staff-recorded paper/in-person consent (``source`` says which,
+    ``recorded_by`` is the staff member who attested it). Tenant
+    table: composite FK to students + RLS (migration launch000001).
+    """
+
+    __tablename__ = "guardian_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_guardian_consents_id_org",
+        ),
+        CheckConstraint(
+            "source IN ('invite', 'parent_account', 'staff_recorded')",
+            name="ck_guardian_consents_source",
+        ),
+        ForeignKeyConstraint(
+            ["student_id", "organization_id"],
+            ["students.id", "students.organization_id"],
+            name="fk_guardian_consents_student",
+        ),
+        Index(
+            "ix_guardian_consents_org_student",
+            "organization_id", "student_id",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    student_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    parent_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
+    guardian_name: Mapped[str] = mapped_column(Text, nullable=False)
+    guardian_phone: Mapped[str] = mapped_column(Text, nullable=False)
+    # Free text as the guardian states it ('الأب', 'الأم', 'الجد'…);
+    # NULL when not stated. Never inferred.
+    relationship: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_version: Mapped[str] = mapped_column(Text, nullable=False)
+    # Optional extra, separate from the core consent: WhatsApp
+    # messages about the student to guardian_phone.
+    whatsapp_opt_in: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    withdrawn_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    withdrawn_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
