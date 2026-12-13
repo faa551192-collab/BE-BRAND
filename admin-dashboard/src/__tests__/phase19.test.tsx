@@ -289,7 +289,7 @@ describe('QrScanner (fake camera)', () => {
     expect(
       await screen.findByText(/لا توجد كاميرا متاحة/),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /استخدام البحث بالكود/ }))
+    await user.click(screen.getByRole('button', { name: /ابحث بالكود بدل الكاميرا/ }))
     expect(onFallback).toHaveBeenCalled()
   })
 })
@@ -328,7 +328,7 @@ describe('ExamTakeDialog', () => {
     )
     await screen.findByText(/I look forward to/)
     await user.click(screen.getByRole('button', { name: /تسليم الامتحان/ }))
-    expect(await screen.findByText(/أجب عن كل الأسئلة/)).toBeInTheDocument()
+    expect(await screen.findByText(/جاوب على كل الأسئلة قبل التسليم/)).toBeInTheDocument()
     expect(mockedSubmitExam).not.toHaveBeenCalled()
     // Answer both questions (the correct ones).
     await user.click(screen.getByLabelText('seeing'))
