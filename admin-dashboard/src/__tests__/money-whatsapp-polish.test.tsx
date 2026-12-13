@@ -1,27 +1,26 @@
 /**
  * Money/WhatsApp polish tests:
- * - Paymob entry: a 503 payment_gateway_not_configured flips the
- *   button to an honest disabled state (and is remembered for the
- *   session); a real checkout opens the gateway payment_url.
+ * - No card payment UI (owner decision Dec 13, 2026): payments are
+ *   Vodafone Cash + InstaPay only — the student/parent homes render
+ *   no PayOnlineButton and the pay dialog offers no card button.
+ *   (components/OnlinePayment + lib/onlinePayment stay dormant.)
  * - Password-reset confirm page: missing/invalid token is honest,
  *   short/mismatched passwords never reach the backend, a valid
  *   submit posts { token, new_password } and shows the done state.
- * - Vodafone Cash screenshot guard: >2 MB is refused in place.
+ * - Payment screenshot guard: >2 MB is refused in place.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { PayOnlineButton } from '../components/OnlinePayment'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
+// @ts-expect-error no @types/node in this project; fs is node-only
+import { readFileSync } from 'node:fs'
 import ResetPassword from '../pages/ResetPassword'
 import { LanguageProvider } from '../lib/i18n'
-import { _resetOnlinePaymentStateForTests } from '../lib/onlinePayment'
 
-beforeEach(() => _resetOnlinePaymentStateForTests())
 afterEach(() => {
   vi.restoreAllMocks()
-  _resetOnlinePaymentStateForTests()
 })
 
 function jsonResponse(status: number, body: unknown) {
@@ -44,61 +43,52 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown) {
   return fn
 }
 
-describe('PayOnlineButton (Paymob entry)', () => {
-  it('503 unconfigured -> honest disabled state, remembered', async () => {
-    mockFetch(() =>
-      jsonResponse(503, {
-        error: {
-          code: 'payment_gateway_not_configured',
-          message: 'Online payments are not configured.',
-        },
-      }),
-    )
-    const user = userEvent.setup()
-    render(
-      <LanguageProvider>
-        <PayOnlineButton orgId="org-1" feeId="fee-1" />
-        <PayOnlineButton orgId="org-1" feeId="fee-2" />
-      </LanguageProvider>,
-    )
-    const buttons = screen.getAllByRole('button', { name: /ادفع بالكارت/ })
-    expect(buttons).toHaveLength(2)
-    await user.click(buttons[0])
-    // Both fees switch to the disabled explanation — no fake link.
-    const disabled = await screen.findAllByRole('button', {
-      name: /الدفع بالكارت غير مفعّل بعد/,
-    })
-    expect(disabled).toHaveLength(2)
-    expect((disabled[0] as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getAllByText(/ادفع فودافون كاش/).length).toBeGreaterThan(0)
+describe('no card payment UI (Dec 13)', () => {
+  it('student/parent homes import and render no PayOnlineButton', () => {
+    for (const page of ['src/pages/StudentHome.tsx', 'src/pages/ParentHome.tsx']) {
+      const source = readFileSync(page, 'utf-8')
+      expect(source).not.toContain('PayOnlineButton')
+      expect(source).not.toContain('OnlinePayment')
+    }
   })
 
-  it('real checkout opens the gateway payment_url in a new tab', async () => {
-    const open = vi.fn()
-    vi.stubGlobal('open', open)
+  it('pay dialog renders Vodafone/InstaPay choice and no card button', async () => {
     mockFetch(() =>
       jsonResponse(200, {
-        payment_intent_id: 'pi-1',
         fee_id: 'fee-1',
-        amount: 15000,
-        currency: 'EGP',
-        gateway: 'paymob',
-        payment_url: 'https://accept.paymob.com/api/acceptance/iframes/1?payment_token=x',
-        gateway_order_id: 'ord-1',
+        student_id: 's-1',
+        status: 'unpaid',
+        due_date: null,
+        amount_due_piasters: 15000,
+        methods: [
+          {
+            method: 'vodafone_cash',
+            configured: true,
+            destination: '01012345678',
+            link: null,
+            steps: ['حوّل على الرقم'],
+          },
+          {
+            method: 'instapay',
+            configured: true,
+            destination: 'teacher@instapay',
+            link: null,
+            steps: ['حوّل على العنوان'],
+          },
+        ],
+        pending_claim: null,
       }),
     )
-    const user = userEvent.setup()
     render(
       <LanguageProvider>
-        <PayOnlineButton orgId="org-1" feeId="fee-1" />
+        <VodafoneCashPayDialog orgId="org-1" feeId="fee-1" open onClose={() => {}} />
       </LanguageProvider>,
     )
-    await user.click(screen.getByRole('button', { name: /ادفع بالكارت/ }))
-    expect(open).toHaveBeenCalledWith(
-      'https://accept.paymob.com/api/acceptance/iframes/1?payment_token=x',
-      '_blank',
-      'noopener',
-    )
+    expect(await screen.findByText('01012345678')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: /فودافون كاش/ })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: /إنستاباي/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /ادفع بالكارت/ })).toBeNull()
+    expect(screen.queryByText(/Paymob/)).toBeNull()
   })
 })
 
@@ -176,7 +166,7 @@ describe('ResetPassword page', () => {
   })
 })
 
-describe('Vodafone Cash screenshot guard', () => {
+describe('payment screenshot guard', () => {
   it('refuses a screenshot over 2 MB in place', async () => {
     mockFetch(() =>
       jsonResponse(200, {
@@ -184,10 +174,16 @@ describe('Vodafone Cash screenshot guard', () => {
         student_id: 's-1',
         status: 'unpaid',
         due_date: null,
-        configured: true,
-        vodafone_cash_number: '01012345678',
         amount_due_piasters: 15000,
-        steps: ['حوّل على الرقم'],
+        methods: [
+          {
+            method: 'vodafone_cash',
+            configured: true,
+            destination: '01012345678',
+            link: null,
+            steps: ['حوّل على الرقم'],
+          },
+        ],
         pending_claim: null,
       }),
     )
