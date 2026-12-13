@@ -96,7 +96,7 @@ export default function Dashboard() {
       {subscription && subscription.effective_status === 'past_due' && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-3xl border border-amber-200 bg-amber-50 p-4 text-sm font-medium text-amber-800 hover:bg-amber-100"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-warning/30 bg-warning-soft p-4 text-sm font-medium text-warning hover:opacity-90"
         >
           {t.pastDueBanner}
         </Link>
@@ -104,7 +104,7 @@ export default function Dashboard() {
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-3xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:bg-red-100"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:opacity-90"
         >
           {t.suspendedBanner}
         </Link>
@@ -152,13 +152,13 @@ export default function Dashboard() {
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="text-2xl font-bold text-emerald-300 text-start">
+              <p className="mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-2xl font-bold text-white dark:text-[#1e1b33]">
                 <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="text-2xl font-bold text-rose-300 text-start">
+              <p className="mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-2xl font-bold text-white">
                 <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
@@ -222,7 +222,7 @@ export default function Dashboard() {
                           </span>
                         )}
                     </span>
-                    <span className={s.recorded ? 'text-emerald-700' : 'text-amber-700'}>
+                    <span className={s.recorded ? 'font-semibold text-success' : 'font-semibold text-warning'}>
                       {s.recorded ? t.recordedToday : t.notRecordedYet}
                     </span>
                   </li>
@@ -309,11 +309,8 @@ export default function Dashboard() {
                   </p>
                   <div className="flex items-center gap-2">
                     <span className="w-16 shrink-0 text-xs text-muted">{t.trendAttendance}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                      <div
-                        className="h-full rounded-full bg-accent"
-                        style={{ width: `${w.attendance_rate_pct ?? 0}%` }}
-                      />
+                    <div className="bb-progress flex-1">
+                      <i style={{ width: `${w.attendance_rate_pct ?? 0}%` }} />
                     </div>
                     <span className="w-10 shrink-0 text-end text-xs font-bold text-text">
                       <PercentText rate={w.attendance_rate_pct === null ? null : w.attendance_rate_pct / 100} />
@@ -321,11 +318,8 @@ export default function Dashboard() {
                   </div>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="w-16 shrink-0 text-xs text-muted">{t.trendIncome}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                      <div
-                        className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${maxIncome > 0 ? ((w.collected_piasters ?? 0) / maxIncome) * 100 : 0}%` }}
-                      />
+                    <div className="bb-progress flex-1">
+                      <i style={{ width: `${maxIncome > 0 ? ((w.collected_piasters ?? 0) / maxIncome) * 100 : 0}%` }} />
                     </div>
                     <span className="w-16 shrink-0 text-end text-xs font-bold text-text ltr" dir="ltr">
                       {formatMoney(w.collected_piasters, lang)}
