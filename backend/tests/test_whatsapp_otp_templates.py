@@ -231,27 +231,20 @@ def test_manual_fallback_invalid_phone_and_otp_refused():
         )
 
 
-def test_delivery_status_honest_off_states(monkeypatch):
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", None)
-    monkeypatch.setattr(settings, "whatsapp_access_token", None)
+def test_delivery_status_honest_per_org(monkeypatch):
+    # No platform sender exists anymore: the platform-level status
+    # never claims availability, whatever env keys are set. An
+    # org's real state is its own config (owner/admin endpoint).
     monkeypatch.setattr(settings, "messaging_allow_log_only", False)
     monkeypatch.setattr(settings, "app_environment", "production")
     status = whatsapp_delivery_status()
     assert status["available"] is False
-    assert status["mode"] == "off_no_keys"
+    assert status["mode"] == "per_organization"
+    assert status["sender"] == "organization"
     assert status["manual_fallback_available"] is True
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123")
-    assert (
-        whatsapp_delivery_status()["mode"]
-        == "misconfigured_half_configured"
-    )
-    monkeypatch.setattr(settings, "whatsapp_access_token", "SECRET-TOKEN-XYZ")
-    status = whatsapp_delivery_status()
-    assert status["available"] is True
-    assert status["mode"] == "whatsapp_cloud"
-    # No key material, no approval claim.
-    assert "SECRET-TOKEN-XYZ" not in str(status.values())
     assert status["templates_must_be_approved_in_meta"] is True
+    assert not hasattr(settings, "whatsapp_access_token")
+    assert not hasattr(settings, "whatsapp_phone_number_id")
 
 
 # --- OTP service -------------------------------------------------------------
@@ -416,9 +409,8 @@ async def test_otp_provider_off_mints_nothing_outside_dev(
     session, monkeypatch
 ):
     monkeypatch.setattr(settings, "app_environment", "production")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", None)
-    monkeypatch.setattr(settings, "whatsapp_access_token", None)
     monkeypatch.setattr(settings, "messaging_allow_log_only", False)
+    # User belongs to no org with a connected WhatsApp: honest OFF.
     user = await _user_with_phone(session)
     prepared = await otp_service.prepare_otp(
         session, phone=user.phone, purpose="password_reset",
@@ -513,15 +505,13 @@ async def test_otp_request_endpoint_uniform_known_vs_unknown(
 
 
 async def test_otp_status_endpoint_honest(session, client, monkeypatch):
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", None)
-    monkeypatch.setattr(settings, "whatsapp_access_token", None)
     monkeypatch.setattr(settings, "app_environment", "production")
     monkeypatch.setattr(settings, "messaging_allow_log_only", False)
     r = await client.get("/api/v1/auth/whatsapp-otp/status")
     assert r.status_code == 200
     body = r.json()
     assert body["available"] is False
-    assert body["mode"] == "off_no_keys"
+    assert body["mode"] == "per_organization"
     assert "be_otp_password_reset" in body["template_names"]
 
 
@@ -631,8 +621,6 @@ async def test_misconfigured_delivery_carries_manual_fallback(
     session, client, monkeypatch
 ):
     monkeypatch.setattr(settings, "app_environment", "production")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", None)
-    monkeypatch.setattr(settings, "whatsapp_access_token", None)
     monkeypatch.setattr(settings, "messaging_allow_log_only", False)
     ctx = await org_with_roles(session, client)
     org, tokens = ctx["org"], ctx["tokens"]
