@@ -43,6 +43,7 @@ export default function ExamTakeDialog({
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [index, setIndex] = useState(0)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const autoSubmitted = useRef(false)
 
@@ -150,7 +151,7 @@ export default function ExamTakeDialog({
               )}
               {timed && secondsLeft !== null && (
                 <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-800" role="timer">
-                  {t.examTimeLeft}: {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
+                  {t.examTimeLeft}: <span dir="ltr">{Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</span>
                   {' · '}{t.examNoLeave}
                 </p>
               )}
@@ -159,37 +160,68 @@ export default function ExamTakeDialog({
                   {formError}
                 </p>
               )}
-              {take.questions.map((q, qi) => (
-                <fieldset key={q.id} className="rounded-xl border border-border p-4">
-                  <legend className="px-1 text-sm font-bold text-text">
-                    {fmt(t.questionOf, { n: qi + 1, total: take.questions.length })} — {q.question_text}
-                  </legend>
-                  <div className="mt-2 space-y-2">
-                    {q.options.map((opt, oi) => (
-                      <label key={oi} className="flex cursor-pointer items-center gap-2 text-sm text-text">
-                        <input
-                          type="radio"
-                          name={`take-${q.id}`}
-                          checked={answers[q.id] === oi}
-                          onChange={() => setAnswers((a) => ({ ...a, [q.id]: oi }))}
-                          className="h-4 w-4 shrink-0 accent-red-600"
-                        />
-                        {opt}
-                      </label>
-                    ))}
+              {(() => {
+                const q = take.questions[Math.min(index, take.questions.length - 1)]
+                const answered = take.questions.filter((x) => answers[x.id] !== undefined).length
+                if (!q) return null
+                return (
+                  <div className="space-y-4">
+                    {/* Progress: answered count + bar + tappable dots */}
+                    <div>
+                      <div className="mb-2 flex items-center justify-between text-xs font-bold text-muted">
+                        <span>{fmt(t.questionOf, { n: index + 1, total: take.questions.length })}</span>
+                        <span dir="ltr">{answered} / {take.questions.length}</span>
+                      </div>
+                      <div className="h-2.5 overflow-hidden rounded-full bg-surface-muted" role="progressbar" aria-valuenow={answered} aria-valuemax={take.questions.length}>
+                        <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${take.questions.length ? (answered / take.questions.length) * 100 : 0}%` }} />
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {take.questions.map((x, xi) => (
+                          <button key={x.id} type="button" onClick={() => setIndex(xi)} aria-label={fmt(t.questionOf, { n: xi + 1, total: take.questions.length })} aria-current={xi === index}
+                            className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold transition ${xi === index ? 'bg-accent text-white' : answers[x.id] !== undefined ? 'bg-success-soft text-success-soft-text' : 'bg-surface-muted text-muted'}`} dir="ltr">
+                            {xi + 1}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {/* One focused question. dir="auto": English questions
+                        render LTR even in the Arabic UI, Arabic ones RTL —
+                        never mixed into the Arabic label line. */}
+                    <fieldset key={q.id} className="rounded-[1.5rem] border border-border bg-surface p-5">
+                      <legend className="sr-only">{fmt(t.questionOf, { n: index + 1, total: take.questions.length })}</legend>
+                      <p dir="auto" className="text-start text-lg font-extrabold leading-relaxed text-text">{q.question_text}</p>
+                      <div className="mt-4 space-y-2.5">
+                        {q.options.map((opt, oi) => {
+                          const selected = answers[q.id] === oi
+                          return (
+                            <label key={oi} dir="auto" className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 text-start text-base font-semibold transition ${selected ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface text-text hover:border-accent/50'}`}>
+                              <input type="radio" name={`take-${q.id}`} checked={selected}
+                                onChange={() => setAnswers((a) => ({ ...a, [q.id]: oi }))}
+                                className="h-5 w-5 shrink-0 accent-[#49426c]" />
+                              <span dir="ltr" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected ? 'bg-accent text-white' : 'bg-surface-muted text-muted'}`}>{String.fromCharCode(65 + oi)}</span>
+                              <span dir="auto" className="min-w-0">{opt}</span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </fieldset>
+                    <div className="flex items-center gap-2">
+                      <Button variant="secondary" onClick={() => setIndex((i) => Math.max(0, i - 1))} disabled={index === 0}>{t.previous}</Button>
+                      {index < take.questions.length - 1 ? (
+                        <Button onClick={() => setIndex((i) => Math.min(take.questions.length - 1, i + 1))}>{t.next}</Button>
+                      ) : (
+                        <Button onClick={() => void submit()} disabled={busy}>{t.submitExam}</Button>
+                      )}
+                      {index < take.questions.length - 1 && (
+                        <Button variant="secondary" onClick={() => void submit()} disabled={busy} className="ms-auto">{t.submitExam}</Button>
+                      )}
+                      {!timed && index === take.questions.length - 1 && (
+                        <Button variant="secondary" onClick={onClose} className="ms-auto">{t.cancel}</Button>
+                      )}
+                    </div>
                   </div>
-                </fieldset>
-              ))}
-              <div className="flex gap-2">
-                <Button onClick={() => void submit()} disabled={busy}>
-                  {t.submitExam}
-                </Button>
-                {!timed && (
-                  <Button variant="secondary" onClick={onClose}>
-                    {t.cancel}
-                  </Button>
-                )}
-              </div>
+                )
+              })()}
             </div>
           )
         ) : null}
