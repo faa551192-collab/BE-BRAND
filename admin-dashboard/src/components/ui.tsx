@@ -2,7 +2,10 @@ import {
   cloneElement,
   forwardRef,
   isValidElement,
+  useEffect,
   useId,
+  useRef,
+  useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
   type InputHTMLAttributes,
@@ -383,7 +386,7 @@ export function Skeleton({ className = '' }: { className?: string }) {
     <div
       data-testid="skeleton"
       aria-hidden="true"
-      className={cn('animate-pulse rounded-xl bg-surface-muted', className)}
+      className={cn('bb-skeleton rounded-xl bg-surface-muted', className)}
     />
   )
 }
@@ -546,6 +549,38 @@ export function PageHeader({
   )
 }
 
+/** Count-up for stat numbers (motion system): animates the numeric
+ *  part of a pre-formatted value, preserving prefix/suffix (ج.م, %).
+ *  Reduced-motion / non-numeric values render instantly. */
+export function AnimatedValue({ value }: { value: string }) {
+  const match = value.match(/^([^0-9]*)([0-9][0-9,]*\.?[0-9]*)(.*)$/)
+  const target = match ? parseFloat(match[2].replace(/,/g, '')) : NaN
+  const [shown, setShown] = useState(0)
+  const raf = useRef(0)
+  useEffect(() => {
+    if (!match || Number.isNaN(target) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setShown(target); return }
+    let start = -1; const dur = 700
+    const tick = (now: number) => { if (start < 0) start = now; const k = Math.min(1, Math.max(0, (now - start) / dur)); setShown(target * (1 - Math.pow(1 - k, 3))); if (k < 1) raf.current = requestAnimationFrame(tick) }
+    raf.current = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value])
+  if (!match || Number.isNaN(target)) return <>{value}</>
+  const decimals = match[2].includes('.') ? (match[2].split('.')[1]?.length ?? 0) : 0
+  const num = shown.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return <>{match[1]}{num}{match[3]}</>
+}
+
+/** Animated success check (draw-in circle + tick). */
+export function SuccessCheck({ className = 'h-14 w-14' }: { className?: string }) {
+  return (
+    <svg className={cn('bb-success-check text-success', className)} viewBox="0 0 56 56" fill="none" aria-hidden="true">
+      <circle cx="28" cy="28" r="26" stroke="currentColor" strokeWidth="3" />
+      <path d="M17 29l7 7 15-15" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export function Stat({
   label,
   value,
@@ -563,7 +598,7 @@ export function Stat({
       />
       <p className="ps-3 text-sm leading-6 text-muted">{label}</p>
       <p className="mt-1 ps-3 text-2xl font-extrabold leading-8 text-text sm:text-3xl sm:leading-9">
-        <bdi>{value}</bdi>
+        <bdi><AnimatedValue value={value} /></bdi>
       </p>
       {sub && <p className="mt-1.5 ps-3 text-xs leading-5 text-faint">{sub}</p>}
     </Card>
