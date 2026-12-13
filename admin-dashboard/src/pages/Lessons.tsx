@@ -62,7 +62,7 @@ export default function Lessons() {
   const [pendingDelete, setPendingDelete] = useState<LearningMaterial | null>(null)
   const [file, setFile] = useState<File | null>(null)
 
-  const groupsQ = useGroups(orgId, { per_page: 100 })
+  const groupsQ = useGroups(orgId, { per_page: 50 })
   const groups = groupsQ.data?.items ?? []
   const materialsQ = useLessons(orgId, {
     group_id: groupFilter || undefined,
@@ -185,7 +185,7 @@ export default function Lessons() {
       </Card>
 
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -283,11 +283,11 @@ export default function Lessons() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
-                  <th className="px-4 py-3 text-start font-medium">{t.tableLesson}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tableDuration}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tableSize}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableLesson}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableDuration}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableSize}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.actions}</th>
                 </tr>
               </thead>
               <tbody>
