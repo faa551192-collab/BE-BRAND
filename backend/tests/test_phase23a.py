@@ -203,6 +203,13 @@ async def test_exam_mode_deadline(client, session):
     r = await client.post(f"/api/v1/exams/{exam_id}/submit?organization_id={org.id}", json={
         "answers": [{"question_id": qid, "selected_option": 1}]}, headers=_h(s, "STUDENT"))
     assert r.status_code == 422 and "exam_time_expired" in r.text
+    # Re-opening after expiry reports a finished attempt explicitly,
+    # so the client never renders an active 0:00 locked dialog.
+    r = await client.get(f"/api/v1/exams/{exam_id}/take?organization_id={org.id}",
+                         headers=_h(s, "STUDENT"))
+    assert r.status_code == 200, r.text
+    assert r.json()["attempt_status"] == "expired"
+    assert r.json()["submitted"] is False
 
 
 async def test_merged_exam_attempt_deadline_and_device(client, session):
