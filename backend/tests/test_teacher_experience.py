@@ -73,7 +73,7 @@ async def test_teacher_day_journey(client, session):
 
     # 1. My groups: only mine (the list the teacher home renders).
     response = await client.get(
-        f"/api/v1/groups?organization_id={org.id}&per_page=100", headers=teacher_h
+        f"/api/v1/groups?organization_id={org.id}&per_page=50", headers=teacher_h
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -82,7 +82,7 @@ async def test_teacher_day_journey(client, session):
 
     # 2. My students: only students in my groups (not the other teacher's).
     response = await client.get(
-        f"/api/v1/students?organization_id={org.id}&per_page=100", headers=teacher_h
+        f"/api/v1/students?organization_id={org.id}&per_page=50", headers=teacher_h
     )
     assert response.status_code == 200, response.text
     names = {s["full_name"] for s in response.json()["items"]}
