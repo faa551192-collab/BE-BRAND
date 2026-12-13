@@ -23,6 +23,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { api, fetchAllPages, qs } from './api'
+import {
+  getInvoicePaymentMethods,
+  listSubscriptionInvoices,
+  submitInvoicePaymentClaim,
+  type PaymentMethodKind,
+} from './vodafoneCash'
 import type {
   AbuseFlags,
   AtRiskStudent,
@@ -59,6 +65,8 @@ export const adminKeys = {
   orgSubscription: (orgId: string | undefined) =>
     ['organization', orgId, 'subscription'] as const,
   orgPricing: (orgId: string | undefined) => ['organization', orgId, 'pricing'] as const,
+  orgInvoices: (orgId: string | undefined) =>
+    ['organization', orgId, 'subscription', 'invoices'] as const,
   reports: (orgId: string | undefined) => ['reports', orgId] as const,
   platform: ['platform'] as const,
 }
@@ -246,6 +254,60 @@ export function useSaveOrgPricing(orgId: string | undefined) {
       queryClient.setQueryData(adminKeys.orgPricing(orgId), data)
       void queryClient.invalidateQueries({
         queryKey: adminKeys.orgPricing(orgId),
+      })
+    },
+  })
+}
+
+/** The org's own subscription invoices (Dec 13): the teacher pays
+ *  a renewal invoice by Vodafone Cash / InstaPay to the platform
+ *  destinations and submits a claim; no card checkout exists. A
+ *  failing invoices read shows its own error in that section only. */
+export function useOrgSubscriptionInvoices(orgId: string | undefined) {
+  return useQuery({
+    queryKey: adminKeys.orgInvoices(orgId),
+    queryFn: () => listSubscriptionInvoices(orgId as string),
+    enabled: !!orgId,
+    retry: false,
+  })
+}
+
+/** Platform payment destinations + claim state for one invoice,
+ *  fetched when its pay dialog opens. */
+export function useInvoicePaymentMethods(
+  orgId: string | undefined,
+  invoiceId: string | null,
+) {
+  return useQuery({
+    queryKey: [...adminKeys.orgInvoices(orgId), invoiceId, 'payment-methods'],
+    queryFn: () => getInvoicePaymentMethods(orgId as string, invoiceId as string),
+    enabled: !!orgId && !!invoiceId,
+    retry: false,
+  })
+}
+
+export function useSubmitInvoicePaymentClaim(orgId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      invoiceId: string
+      method: PaymentMethodKind
+      reference: string
+      screenshot: File | null
+    }) =>
+      submitInvoicePaymentClaim(
+        orgId as string,
+        input.invoiceId,
+        input.method,
+        input.reference,
+        input.screenshot,
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: adminKeys.orgInvoices(orgId),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: adminKeys.orgSubscription(orgId),
       })
     },
   })
