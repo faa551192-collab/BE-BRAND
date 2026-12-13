@@ -15,6 +15,7 @@ import {
 } from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
+import { PayOnlineButton } from '../components/OnlinePayment'
 import { ParentConsentCard } from '../components/Consent'
 
 interface ChildGrade {
@@ -419,13 +420,18 @@ export default function ParentHome() {
                                 <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatMoney(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatMoney(f.balance, lang)}</bdi>
                               </span>
                               {f.status !== 'paid' && (
-                                <button
-                                  type="button"
-                                  className="bb-capsule bb-glow inline-flex min-h-12 items-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
-                                  onClick={() => setPayFeeId(f.id)}
-                                >
-                                  {t.vcPayTitle}
-                                </button>
+                                <span className="flex flex-wrap items-start gap-2">
+                                  <button
+                                    type="button"
+                                    className="bb-capsule bb-glow inline-flex min-h-12 items-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
+                                    onClick={() => setPayFeeId(f.id)}
+                                  >
+                                    {t.vcPayTitle}
+                                  </button>
+                                  {orgId && (
+                                    <PayOnlineButton orgId={orgId} feeId={f.id} />
+                                  )}
+                                </span>
                               )}
                             </li>
                           ))}
