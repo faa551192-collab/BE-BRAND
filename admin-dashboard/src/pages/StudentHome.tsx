@@ -118,34 +118,34 @@ function earnedBadges(
     badges.push({
       title: t.badgeWeekStreak,
       desc: fmt(t.badgeStreakDays, { count: args.streak }),
-      tone: 'bg-orange-500/15 text-orange-300',
+      tone: 'bg-orange-500/15 text-orange-800',
     })
   } else if (args.streak >= 3) {
     badges.push({
       title: t.badgeFireStreak,
       desc: fmt(t.badgeStreakDays, { count: args.streak }),
-      tone: 'bg-orange-500/15 text-orange-300',
+      tone: 'bg-orange-500/15 text-orange-800',
     })
   }
   if (args.attendanceRate !== null && args.attendanceRate >= 0.9) {
     badges.push({
       title: t.badgeGreatAttendance,
       desc: fmt(t.badgeAttendancePct, { pct: Math.round(args.attendanceRate * 100) }),
-      tone: 'bg-emerald-500/15 text-emerald-300',
+      tone: 'bg-success-soft text-success-soft-text',
     })
   }
   if (args.average !== null && args.average >= 85) {
     badges.push({
       title: t.badgeTopStudent,
       desc: fmt(t.badgeAveragePct, { average: args.average }),
-      tone: 'bg-amber-500/15 text-amber-300',
+      tone: 'bg-warning-soft text-warning',
     })
   }
   if (args.hasFees && args.feesBalance === 0) {
     badges.push({
       title: t.badgePaidInFull,
       desc: t.badgeNoFees,
-      tone: 'bg-sky-500/15 text-sky-300',
+      tone: 'bg-accent-soft text-accent-soft-text',
     })
   }
   return badges
@@ -228,7 +228,7 @@ function scoreColor(percentage: number | null): string {
   if (percentage === null) return 'bg-surface-muted'
   if (percentage >= 85) return 'bg-emerald-500'
   if (percentage >= 60) return 'bg-amber-500'
-  return 'bg-rose-500'
+  return 'bg-danger'
 }
 
 /** Step 5: the REAL next session date from the group's weekly
@@ -264,10 +264,8 @@ function nextSession(groups: Group[]): { date: Date; group: Group; start: string
  * empty state (the backend returns 404 on /me/student) instead of an
  * error page.
  *
- * Redesign: Be Brand cinema — near-black, Be Brand red, huge display
- * type, the teacher's photo as the visual anchor. An original design
- * inspired by the HULK reference's level and direction, not a copy of
- * it. No mock data anywhere.
+ * Warm-light theme (Dec 13): cream surfaces, peach hero with dark
+ * text, purple capsules, pastel progress. No mock data anywhere.
  */
 export default function StudentHome() {
   const { org, user } = useAuth()
@@ -455,7 +453,7 @@ export default function StudentHome() {
 
   return (
     <div className="space-y-6">
-      {/* Cinema hero: giant type, red glow, teacher photo, live streak */}
+      {/* Warm hero: peach card, giant type, teacher photo, live streak */}
       <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
         <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[92px] leading-none sm:text-[140px]" aria-hidden="true">
           BE BRAND
@@ -467,7 +465,7 @@ export default function StudentHome() {
                 <span className="h-2 w-8 rounded-full bg-accent" />
                 BE BRAND · {myGradeLabel}
               </p>
-              <h1 className="mt-4 text-4xl font-black leading-[1.1] text-white sm:text-5xl">
+              <h1 className="mt-4 text-4xl font-black leading-[1.1] text-text sm:text-5xl">
                 {fmt(t.helloName, { name: firstName })}
                 <span className="text-accent" aria-hidden="true">.</span>
               </h1>
@@ -477,8 +475,8 @@ export default function StudentHome() {
                   : t.startStreak}
               </p>
               {board?.me && (
-                <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-sm font-extrabold text-amber-300">
-                  <Star className="h-4 w-4" />
+                <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-surface/70 px-3.5 py-1.5 text-sm font-extrabold text-text">
+                  <Star className="h-4 w-4 text-warning" />
                   {t.myPoints}: {board.me.points} {t.pointsUnit}
                   {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
                 </p>
@@ -493,7 +491,7 @@ export default function StudentHome() {
                 </Link>
               )}
                 <Link to="/calendar" className="inline-block">
-                  <span className="bb-glass bb-capsule inline-flex min-h-12 items-center gap-2 rounded-full px-6 py-3 text-base font-extrabold text-white transition hover:brightness-125">
+                  <span className="bb-glass bb-capsule inline-flex min-h-12 items-center gap-2 rounded-full px-6 py-3 text-base font-extrabold text-text transition hover:brightness-105">
                     <CalendarCheck className="h-5 w-5" />
                     {t.calendar}
                   </span>
@@ -502,19 +500,21 @@ export default function StudentHome() {
             </div>
             <div className="flex flex-col items-center gap-3">
               <div className="bb-glass animate-pop flex items-center gap-3 px-5 py-4">
-                <Flame className="h-10 w-10 text-orange-400" />
+                <Flame className="h-10 w-10 text-orange-600" />
                 <div>
-                  <p className="text-3xl font-black leading-7 text-white ltr" dir="ltr">{streak}</p>
+                  <p className="text-3xl font-black leading-7 text-text ltr" dir="ltr">{streak}</p>
                   <p className="mt-1 text-xs font-medium text-muted">{t.consecutiveDays}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-white/5 py-1.5 pe-4 ps-1.5">
-                <img
-                  src="/brand/teacher.jpg"
-                  alt={t.teacherName}
-                  className="h-9 w-9 rounded-full object-cover ring-2 ring-accent"
-                />
-                <span className="text-xs font-bold text-white">{t.teacherName}</span>
+              <div className="flex items-center gap-2.5 rounded-full bg-surface/70 py-1.5 pe-4 ps-1.5">
+                <span className="bb-logo-disc h-11 w-11 shrink-0 p-0.5">
+                  <img
+                    src="/brand/teacher.jpg"
+                    alt={t.teacherName}
+                    className="h-full w-full rounded-full object-cover"
+                  />
+                </span>
+                <span className="text-xs font-bold text-text">{t.teacherName}</span>
               </div>
             </div>
           </div>
@@ -548,7 +548,7 @@ export default function StudentHome() {
             {badges.map((b) => (
               <span
                 key={b.title}
-                className={`inline-flex items-center gap-2.5 rounded-2xl border border-white/5 px-4 py-3 text-sm font-bold shadow-sm ${b.tone}`}
+                className={`inline-flex items-center gap-2.5 rounded-[1.5rem] border border-border px-4 py-3 text-sm font-bold shadow-sm ${b.tone}`}
               >
                 <Award className="h-5 w-5" />
                 <span>
@@ -571,13 +571,13 @@ export default function StudentHome() {
       {/* Progress rings + counts */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Card className="animate-fade-up flex items-center justify-center p-6" style={{ animationDelay: '90ms' }}>
-          <Ring value={attendanceRate} label={t.attendanceRateLabel} color="#e8112d" />
+          <Ring value={attendanceRate} label={t.attendanceRateLabel} color="#49426c" />
         </Card>
         <Card className="animate-fade-up flex items-center justify-center p-6" style={{ animationDelay: '130ms' }}>
           <Ring
             value={average === null ? null : average / 100}
             label={t.averageGradeLabel}
-            color="#10b981"
+            color="#14713c"
           />
         </Card>
         <Card className="animate-fade-up flex flex-col items-center justify-center p-6" style={{ animationDelay: '170ms' }}>
@@ -604,11 +604,8 @@ export default function StudentHome() {
               {formatPercent(average / 100, lang)} / {formatPercent(milestoneTarget / 100, lang)}
             </span>
           </div>
-          <div className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted">
-            <div
-              className="h-full rounded-full bg-gradient-to-l from-accent to-accent-strong transition-all duration-700"
-              style={{ width: `${milestoneProgress}%` }}
-            />
+          <div className="bb-progress mt-4" aria-hidden="true">
+            <i style={{ width: `${milestoneProgress}%` }} />
           </div>
           <p className="mt-2.5 text-xs text-muted">
             {average >= 85
@@ -650,10 +647,10 @@ export default function StudentHome() {
         {/* Latest results */}
         <Card className="animate-fade-up p-6" style={{ animationDelay: '300ms' }}>
           <div className="mb-4 flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-amber-400" />
+            <Trophy className="h-5 w-5 text-warning" />
             <h2 className="text-lg font-extrabold text-text">{t.myLatestGrades}</h2>
             {average !== null && (
-              <span className="ms-auto rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300 ltr" dir="ltr">
+              <span className="ms-auto rounded-full bg-success-soft px-3 py-1 text-xs font-bold text-success-soft-text ltr" dir="ltr">
                 {t.averageLabel} {formatPercent(average / 100, lang)}
               </span>
             )}
@@ -796,7 +793,7 @@ export default function StudentHome() {
         <p className="mb-4 text-xs text-muted">{t.speakingVoiceParked}</p>
         {speakingError && <ErrorBox message={speakingError} />}
         {speakingSuccess && (
-          <p className="mb-3 rounded-xl bg-surface-muted px-4 py-2 text-sm font-medium text-text">
+          <p className="mb-3 rounded-[1.5rem] bg-surface-muted px-4 py-3 text-sm font-medium text-text">
             {speakingSuccess}
           </p>
         )}
@@ -818,7 +815,7 @@ export default function StudentHome() {
                     <p className="mt-2 text-sm text-text">{task.instructions}</p>
                   )}
                   {reviewed ? (
-                    <p className="mt-3 rounded-xl bg-surface-muted px-4 py-2 text-sm text-text">
+                    <p className="mt-3 rounded-[1.5rem] bg-surface-muted px-4 py-3 text-sm text-text">
                       {t.speakingReviewed} {sub.feedback ? `— ${sub.feedback}` : ''}
                     </p>
                   ) : (
@@ -854,7 +851,7 @@ export default function StudentHome() {
           </div>
           <p className="mb-4 text-xs text-muted">{t.leaderboardHint}</p>
           {board.me && (
-            <p className="mb-4 rounded-xl bg-accent-soft px-4 py-2 text-sm font-bold text-accent-soft-text">
+            <p className="mb-4 rounded-[1.5rem] bg-accent-soft px-4 py-3 text-sm font-bold text-accent-soft-text">
               {t.myPoints}: {board.me.points} {t.pointsUnit}
               {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
             </p>
@@ -862,11 +859,22 @@ export default function StudentHome() {
           {board.entries.length === 0 ? (
             <EmptyState message={t.noLeaderboardYet} />
           ) : (
+            <>
+            <div className="bb-avatars mb-4" aria-hidden="true">
+              {board.entries.map((entry) => (
+                <span
+                  key={entry.student_id}
+                  className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-white"
+                >
+                  {entry.full_name.trim().charAt(0)}
+                </span>
+              ))}
+            </div>
             <ol className="space-y-2">
               {board.entries.map((entry) => (
                 <li
                   key={entry.student_id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[1.5rem] border border-border px-4 py-3"
                 >
                   <span className="font-bold text-text">
                     {entry.rank}. {entry.full_name}
@@ -877,11 +885,12 @@ export default function StudentHome() {
                 </li>
               ))}
             </ol>
+            </>
           )}
         </Card>
       )}
 
-      {/* My lessons — big cinematic cards */}
+      {/* My lessons — big warm cards */}
       <Card className="animate-fade-up p-6" style={{ animationDelay: '330ms' }}>
         <div className="mb-5 flex items-center gap-2">
           <PlayCircle className="h-5 w-5 text-accent" />
@@ -901,18 +910,18 @@ export default function StudentHome() {
               return (
                 <li
                   key={m.id}
-                  className="group overflow-hidden rounded-2xl border border-border bg-surface transition hover:border-accent/50 hover:shadow-lg hover:shadow-red-950/40"
+                  className="group overflow-hidden rounded-[2rem] border border-border bg-surface transition hover:border-accent/50 hover:shadow-lg"
                 >
                   <Link to={`/watch/${m.id}`} className="block" aria-label={fmt(t.watchLessonAria, { title: m.title })}>
-                    <div className="relative flex h-32 items-center justify-center overflow-hidden bg-gradient-to-l from-[#1c1c20] via-[#17171a] to-black">
+                    <div className="bb-hero relative flex h-32 items-center justify-center overflow-hidden rounded-none border-0 shadow-none">
                       <span className="cinema-word absolute -bottom-3 end-2 text-6xl" aria-hidden="true">
                         {String(i + 1).padStart(2, '0')}
                       </span>
-                      <span className="relative flex h-16 w-16 items-center justify-center rounded-full bg-accent shadow-lg shadow-red-900/50 transition group-hover:scale-110">
+                      <span className="bb-glow relative flex h-16 w-16 items-center justify-center rounded-full bg-accent shadow-lg transition group-hover:scale-110">
                         <PlayCircle className="h-9 w-9 text-white" />
                       </span>
                       {duration && (
-                        <span className="absolute bottom-2 end-2 rounded-md bg-black/70 px-2 py-0.5 text-xs font-bold text-white ltr" dir="ltr">
+                        <span className="absolute bottom-2 end-2 rounded-full bg-surface/90 px-2.5 py-0.5 text-xs font-bold text-text ltr" dir="ltr">
                           {duration}
                         </span>
                       )}
@@ -925,7 +934,7 @@ export default function StudentHome() {
                           ? ` · ${formatFileSize(m.file_size_bytes, lang)}`
                           : ''}
                       </p>
-                      <span className="mt-4 inline-flex min-h-12 items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
+                      <span className="bb-capsule bb-glow mt-4 inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
                         <PlayCircle className="h-4 w-4" /> {t.watchLessonBtn}
                       </span>
                     </div>
@@ -950,12 +959,12 @@ export default function StudentHome() {
           )}
         </div>
         {hwError && (
-          <p className="mb-3 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+          <p className="mb-3 rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
             {hwError}
           </p>
         )}
         {hwSuccess && (
-          <p className="mb-3 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+          <p className="mb-3 rounded-[1.5rem] border border-success/30 bg-success-soft px-4 py-3 text-sm text-success-soft-text">
             {hwSuccess}
           </p>
         )}
@@ -973,9 +982,9 @@ export default function StudentHome() {
                     <span
                       className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         graded
-                          ? 'bg-emerald-500/15 text-emerald-300'
+                          ? 'bg-success-soft text-success-soft-text'
                           : mine
-                            ? 'bg-amber-500/15 text-amber-300'
+                            ? 'bg-warning-soft text-warning'
                             : 'bg-surface-muted text-muted'
                       }`}
                     >
@@ -1033,7 +1042,7 @@ export default function StudentHome() {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Wallet className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myFees}</h2>
-          <span className="ms-auto rounded-full bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300">
+          <span className="ms-auto rounded-full bg-accent-soft px-3 py-1.5 text-xs font-bold text-accent-soft-text">
             {t.totalBalance}: {formatMoney(feesBalance, lang)}
           </span>
         </div>
@@ -1047,11 +1056,8 @@ export default function StudentHome() {
                   <span>{t.paidBare} {formatMoney(feesTotal - feesBalance, lang)}</span>
                   <span>{t.total} {formatMoney(feesTotal, lang)}</span>
                 </div>
-                <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-surface-muted">
-                  <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${Math.round(((feesTotal - feesBalance) / feesTotal) * 100)}%` }}
-                  />
+                <div className="bb-progress mt-2" aria-hidden="true">
+                  <i style={{ width: `${Math.round(((feesTotal - feesBalance) / feesTotal) * 100)}%` }} />
                 </div>
               </div>
             )}
@@ -1078,7 +1084,7 @@ export default function StudentHome() {
               ))}
             </ul>
             {feesBalance > 0 && (
-              <div className="mt-4 rounded-2xl border border-border bg-surface-muted p-4">
+              <div className="mt-4 rounded-[2rem] border border-border bg-surface-muted p-5">
                 <p className="font-bold text-text">
                   {t.howToPayTitle}
                 </p>
@@ -1090,7 +1096,7 @@ export default function StudentHome() {
                     href={payWa}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                    className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-white transition hover:brightness-95"
                   >
                     {t.payViaWhatsappStudent}
                   </a>
@@ -1114,7 +1120,7 @@ export default function StudentHome() {
                       <span className="text-muted">
                         {paymentMethodLabel(t, p.method)} · {formatDate(p.received_at, lang)}
                       </span>
-                      <span className="font-bold text-emerald-400">
+                      <span className="font-bold text-success">
                         <bdi>{formatMoney(p.amount, lang)}</bdi>
                       </span>
                     </li>
@@ -1129,7 +1135,7 @@ export default function StudentHome() {
       {/* Attendance at a glance */}
       <Card className="animate-fade-up p-6" style={{ animationDelay: '390ms' }}>
         <div className="mb-4 flex items-center gap-2">
-          <CalendarCheck className="h-5 w-5 text-emerald-400" />
+          <CalendarCheck className="h-5 w-5 text-success" />
           <h2 className="text-lg font-extrabold text-text">{t.myAttendanceTitle}</h2>
           <span className="ms-auto rounded-full bg-surface-muted px-3 py-1.5 text-xs font-semibold text-muted">
             {t.attendanceLabel} {pct(attendanceRate, lang)}
@@ -1147,10 +1153,10 @@ export default function StudentHome() {
                 <span
                   className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
                     r.status === 'present'
-                      ? 'bg-emerald-500/15 text-emerald-300'
+                      ? 'bg-success-soft text-success-soft-text'
                       : r.status === 'late'
-                        ? 'bg-amber-500/15 text-amber-300'
-                        : 'bg-rose-500/15 text-rose-300'
+                        ? 'bg-warning-soft text-warning'
+                        : 'bg-danger-soft text-danger'
                   }`}
                 >
                   {r.status === 'present' ? t.statusPresent : r.status === 'late' ? t.statusLate : t.statusAbsent}
@@ -1162,7 +1168,7 @@ export default function StudentHome() {
       </Card>
 
       <p className="flex items-center justify-center gap-2 pb-2 text-center text-xs text-faint">
-        <Star className="h-4 w-4 text-amber-400" />
+        <Star className="h-4 w-4 text-warning" />
         {t.studentFooter}
       </p>
 
