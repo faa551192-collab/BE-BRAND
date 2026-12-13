@@ -1,10 +1,13 @@
 /**
- * Vodafone Cash + payment privacy (Dec 12, 2026):
+ * Payment methods + payment privacy (Dec 12 + Dec 13, 2026):
  * - formatEgp/formatMoney render hidden (null) amounts as '—'.
- * - Pay dialog shows the owner's number copyable, amount due and
- *   steps; a pending claim reads «قيد التأكيد — لم يُدفع بعد».
+ * - Pay dialog (Vodafone Cash | InstaPay choice) shows the
+ *   destination copyable, amount due and steps; a pending claim
+ *   reads «قيد التأكيد — لم يُدفع بعد» with its method label.
  * - Claims panel: supervision sees status only (no amount /
  *   reference / confirm buttons); owner sees confirm.
+ * Method-choice/settings/invoice coverage lives in
+ * payment-methods.test.tsx.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -55,15 +58,28 @@ describe('hidden amounts', () => {
 describe('VodafoneCashPayDialog', () => {
   it('shows number, amount due and steps', async () => {
     mockFetch({
-      '/vodafone-cash': {
+      '/payment-methods': {
         fee_id: 'fee-1',
         student_id: 's-1',
         status: 'unpaid',
         due_date: null,
-        configured: true,
-        vodafone_cash_number: '01012345678',
         amount_due_piasters: 15000,
-        steps: ['حوّل على الرقم', 'ابعت الرقم المرجعي'],
+        methods: [
+          {
+            method: 'vodafone_cash',
+            configured: true,
+            destination: '01012345678',
+            link: null,
+            steps: ['حوّل على الرقم', 'ابعت الرقم المرجعي'],
+          },
+          {
+            method: 'instapay',
+            configured: false,
+            destination: null,
+            link: null,
+            steps: [],
+          },
+        ],
         pending_claim: null,
       },
     })
@@ -78,28 +94,35 @@ describe('VodafoneCashPayDialog', () => {
       </LanguageProvider>,
     )
     expect(await screen.findByText('01012345678')).toBeTruthy()
-    expect(screen.getByText(/نسخ الرقم/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /نسخ/ })).toBeTruthy()
     expect(screen.getByText(/حوّل على الرقم/)).toBeTruthy()
     expect(screen.getByText(/إرسال طلب تأكيد الدفع/)).toBeTruthy()
   })
 
   it('pending claim is honest: not paid yet', async () => {
     mockFetch({
-      '/vodafone-cash': {
+      '/payment-methods': {
         fee_id: 'fee-1',
         student_id: 's-1',
         status: 'unpaid',
         due_date: null,
-        configured: true,
-        vodafone_cash_number: '01012345678',
         amount_due_piasters: 15000,
-        steps: [],
+        methods: [
+          {
+            method: 'vodafone_cash',
+            configured: true,
+            destination: '01012345678',
+            link: null,
+            steps: [],
+          },
+        ],
         pending_claim: {
           id: 'c-1',
           organization_id: 'org-1',
           fee_id: 'fee-1',
           student_id: 's-1',
           student_name: 'Ahmed',
+          method: 'vodafone_cash',
           amount_piasters: 15000,
           transaction_reference: 'REF123',
           has_screenshot: false,
@@ -122,6 +145,7 @@ describe('VodafoneCashPayDialog', () => {
       </LanguageProvider>,
     )
     expect(await screen.findByText(/قيد التأكيد — لم يُدفع بعد/)).toBeTruthy()
+    expect(screen.getByText(/طريقة الدفع: فودافون كاش/)).toBeTruthy()
   })
 })
 
@@ -132,6 +156,7 @@ describe('VodafoneCashClaimsPanel', () => {
     fee_id: 'fee-1',
     student_id: 's-1',
     student_name: 'Ahmed Ali',
+    method: 'vodafone_cash',
     amount_piasters: null,
     transaction_reference: null,
     has_screenshot: false,
