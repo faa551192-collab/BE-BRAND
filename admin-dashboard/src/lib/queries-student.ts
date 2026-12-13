@@ -127,18 +127,26 @@ export function useMyOrganizations(orgIds: string[]) {
     {
       queryKey: ['my-organizations', orgIds],
       queryFn: async () => {
-        const loaded: Organization[] = []
-        let failed = false
-        for (const id of orgIds) {
-          try {
-            loaded.push(await api<Organization>(`/organizations/${id}`))
-          } catch {
-            failed = true
-          }
+        // Perf pass: fetch memberships in parallel (was a sequential
+        // waterfall — N orgs = N round trips before the switcher
+        // appeared). Order and the `failed` flag are preserved.
+        const results = await Promise.all(
+          orgIds.map((id) =>
+            api<Organization>(`/organizations/${id}`).then(
+              (org) => ({ org, failed: false }),
+              () => ({ org: null, failed: true }),
+            ),
+          ),
+        )
+        return {
+          orgs: results.flatMap((r) => (r.org ? [r.org] : [])),
+          failed: results.some((r) => r.failed),
         }
-        return { orgs: loaded, failed }
       },
       enabled: orgIds.length > 0,
+      // Org names/settings change rarely; the switcher does not
+      // need a refetch on every page revisit.
+      staleTime: 60_000,
     },
     queryClient,
   )
@@ -985,7 +993,9 @@ export function useBellNotifications(
           .then((p) => p.items)
           .catch(() => [] as NotificationItem[]),
       enabled: !!orgId && open,
-      staleTime: 0,
+      // Mark-read/mark-all invalidate the bell family, so a short
+      // stale window is safe and stops a refetch on every open.
+      staleTime: 30_000,
     },
     queryClient,
   )
@@ -1162,6 +1172,9 @@ export function useActiveAnnouncements() {
         api<Announcement[]>('/announcements/active')
           .then((d) => (Array.isArray(d) ? d : []).filter((a) => a.is_active))
           .catch(() => [] as Announcement[]),
+      // Platform announcements change rarely; don't refetch on
+      // every navigation back to a page.
+      staleTime: 5 * 60_000,
     },
     queryClient,
   )
@@ -1263,6 +1276,7 @@ export function useLoginIdentity(slug: string | null | undefined) {
         fetchLoginIdentity(slug as string).catch(() => null),
       enabled: !!slug,
       retry: false,
+      staleTime: 5 * 60_000,
     },
     queryClient,
   )
@@ -1277,6 +1291,7 @@ export function usePublicOrg(slug: string | undefined) {
       queryFn: (): Promise<PublicOrg | null> => fetchPublicOrg(slug as string),
       enabled: !!slug,
       retry: false,
+      staleTime: 5 * 60_000,
     },
     queryClient,
   )
