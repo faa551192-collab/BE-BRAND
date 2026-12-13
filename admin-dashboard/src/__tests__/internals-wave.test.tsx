@@ -185,7 +185,7 @@ describe('primitives (I1)', () => {
       </>,
     )
     expect(screen.getByText('تالتة إعدادي')).toBeTruthy()
-    expect(screen.getByText('جزئي').className).toContain('bg-warning-soft')
+    expect(screen.getByText('مدفوع جزئيًا').className).toContain('bg-warning-soft')
     expect(screen.getByText('غائب').className).toContain('bg-danger-soft')
     expect(screen.queryByText('prep3')).toBeNull()
   })
@@ -279,7 +279,7 @@ describe('UploadField', () => {
         files: [new File(['x'], 'photo.jpg', { type: 'image/jpeg' })],
       },
     })
-    expect(await screen.findByText(/الرفع مكملش/)).toBeTruthy()
+    expect(await screen.findByText(/لم يكتمل الرفع\. حاول مرة أخرى\./)).toBeTruthy()
     expect(screen.getByText('photo.jpg')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /حاول تاني/ }))
     expect(await screen.findByText('تم الرفع')).toBeTruthy()
@@ -307,8 +307,8 @@ describe('UploadField', () => {
         ],
       },
     })
-    expect(await screen.findByText(/الملف كبير قوي/)).toBeTruthy()
-    expect(screen.getByText(/نوع الملف ده مش مدعوم/)).toBeTruthy()
+    expect(await screen.findByText(/الملف أكبر من الحد المسموح \(1 KB\)\. اختر ملفًا أصغر\./)).toBeTruthy()
+    expect(screen.getByText(/نوع هذا الملف غير مدعوم هنا\. جرّب صيغة أخرى\./)).toBeTruthy()
     expect(onUpload).not.toHaveBeenCalled()
   })
 
@@ -317,9 +317,9 @@ describe('UploadField', () => {
     const zone = screen.getByRole('button', { name: 'ارفع اللوجو' })
     fireEvent.dragEnter(zone)
     expect(zone.className).toContain('border-accent')
-    expect(screen.getByText(/سيب الملف هنا/)).toBeTruthy()
+    expect(screen.getByText(/اترك الملف هنا لبدء الرفع/)).toBeTruthy()
     fireEvent.dragLeave(zone)
-    expect(screen.queryByText(/سيب الملف هنا/)).toBeNull()
+    expect(screen.queryByText(/اترك الملف هنا لبدء الرفع/)).toBeNull()
   })
 })
 
@@ -455,7 +455,7 @@ describe('InviteRegister', () => {
     expect(screen.queryByText(/prep2/)).toBeNull()
 
     await userEvent.type(screen.getByLabelText(/اسمك بالكامل/), 'أحمد محمد')
-    await userEvent.type(screen.getByLabelText(/رقم موبايلك/), '01012345678')
+    await userEvent.type(screen.getByLabelText(/رقم هاتفك المحمول/), '01012345678')
     await userEvent.type(
       screen.getByLabelText(/رقم موبايل ولي الأمر/),
       '01055556666',
@@ -482,12 +482,12 @@ describe('InviteRegister', () => {
     )
     renderInvite()
     await screen.findByText(/أهلًا بيك يا بطل/)
-    await userEvent.type(screen.getByLabelText(/رقم موبايلك/), '123')
+    await userEvent.type(screen.getByLabelText(/رقم هاتفك المحمول/), '123')
     await userEvent.click(
       screen.getByRole('button', { name: /سجّلني في المجموعة/ }),
     )
     expect(await screen.findByText(/اكتب اسمك بالكامل/)).toBeTruthy()
-    expect(screen.getByText(/رقم موبايل مصري صحيح/)).toBeTruthy()
+    expect(screen.getByText(/اكتب رقم هاتف مصري صحيح \(11 رقمًا يبدأ بـ 01\)/)).toBeTruthy()
     const redeemCalls = fetchMock.mock.calls.filter(([u]) =>
       String(u).endsWith('/redeem'),
     )
@@ -503,7 +503,7 @@ describe('InviteRegister', () => {
         ),
     )
     const { unmount } = renderInvite()
-    expect(await screen.findByText('الرابط ده مش صح')).toBeTruthy()
+    expect(await screen.findByText('الرابط غير صحيح')).toBeTruthy()
     unmount()
 
     mockInviteFetch(
@@ -514,7 +514,7 @@ describe('InviteRegister', () => {
         ),
     )
     renderInvite()
-    expect(await screen.findByText('الرابط ده خلص')).toBeTruthy()
+    expect(await screen.findByText('هذا الرابط لم يعد صالحًا')).toBeTruthy()
     expect(screen.getByText(/اتستخدم قبل كده أو انتهت صلاحيته/)).toBeTruthy()
   })
 })
@@ -553,8 +553,8 @@ describe('ChangePasswordForm', () => {
     await userEvent.click(
       screen.getByRole('button', { name: /غيّر كلمة المرور/ }),
     )
-    expect(await screen.findByText(/8 حروف على الأقل/)).toBeTruthy()
-    expect(screen.getByText(/مش زي اللي كتبتها تاني/)).toBeTruthy()
+    expect(await screen.findByText(/يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل/)).toBeTruthy()
+    expect(screen.getByText(/كلمتا المرور غير متطابقتين/)).toBeTruthy()
 
     await userEvent.clear(nextInput)
     await userEvent.type(nextInput, 'new-pass-2')
