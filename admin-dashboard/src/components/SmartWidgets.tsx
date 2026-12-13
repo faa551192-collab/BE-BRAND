@@ -86,7 +86,7 @@ export function SupportButton({ orgId }: { orgId: string }) {
             {tickets.length === 0 ? <p className="text-sm text-muted">{t.supportNoTickets}</p>
               : tickets.map((tk) => (
                 <Card key={tk.id} className="p-3">
-                  <p className="font-semibold">{tk.subject} <span className="text-xs text-muted">({tk.status})</span></p>
+                  <p className="font-semibold">{tk.subject} <span className="text-xs text-muted">({tk.status === 'open' ? t.ticketOpen : tk.status === 'in_progress' ? t.ticketInProgress : tk.status === 'resolved' ? t.ticketResolved : t.auditActionOther})</span></p>
                   <p className="text-sm">{tk.message}</p>
                   {tk.reply && <p className="mt-1 text-sm"><b>{t.supportReply}:</b> {tk.reply}</p>}
                 </Card>
