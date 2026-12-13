@@ -171,6 +171,8 @@ class PlatformStatsOut(BaseModel):
 @router.get("/plans", response_model=list[PlanOut])
 async def list_plans(
     include_inactive: bool = Query(True),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
@@ -178,7 +180,8 @@ async def list_plans(
     plans = await sub_service.list_plans(
         session, include_inactive=include_inactive
     )
-    return [sub_service.plan_out(p) for p in plans]
+    start = (page - 1) * per_page
+    return [sub_service.plan_out(p) for p in plans[start:start + per_page]]
 
 
 @router.post("/plans", response_model=PlanOut, status_code=201)
@@ -250,8 +253,8 @@ async def platform_stats(
 async def list_platform_organizations(
     status: str | None = Query(None),
     q: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     super_admin: User = Depends(require_super_admin),
     _ctx=Depends(_platform_ctx),
     session: AsyncSession = Depends(get_session),
