@@ -452,6 +452,7 @@ export default function OrgIdentityForm({
                     setPrimary(e.target.value)
                     setPreset('custom')
                   }}
+                  aria-label={t.orgPrimaryColor}
                   dir="ltr"
                   className="ltr text-left font-mono"
                 />
@@ -475,6 +476,7 @@ export default function OrgIdentityForm({
                     setAccent(e.target.value)
                     setPreset('custom')
                   }}
+                  aria-label={t.orgAccentColor}
                   dir="ltr"
                   className="ltr text-left font-mono"
                 />
