@@ -178,6 +178,8 @@ class AttentionOut(BaseModel):
 @router.get("/at-risk", response_model=list[AtRiskStudentOut])
 async def at_risk(
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("report_at_risk")),
@@ -185,13 +187,16 @@ async def at_risk(
     """Phase 21B: students flagged by the at-risk thresholds
     (attendance < 75% and/or average < 50%)."""
     return await core_service.at_risk_students(
-        session, user=user, organization_id=organization_id
+        session, user=user, organization_id=organization_id,
+        page=page, per_page=per_page,
     )
 
 
 @router.get("/groups/compare", response_model=list[GroupCompareRowOut])
 async def compare_groups(
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("report_group")),
@@ -199,7 +204,8 @@ async def compare_groups(
     """Phase 21B: attendance / grades / money side by side for the
     org's groups."""
     return await core_service.groups_compare(
-        session, user=user, organization_id=organization_id
+        session, user=user, organization_id=organization_id,
+        page=page, per_page=per_page,
     )
 
 
@@ -330,7 +336,7 @@ async def export_group_report(
     except QueueUnavailable as exc:
         await session.delete(row)
         await session.commit()
-        raise ApiError(503, "queue_unavailable", str(exc))
+        raise ApiError(503, "queue_unavailable", "The background queue is unavailable. Try again later.")
     return ReportExportJobOut(job_id=row.id, status="queued")
 
 
@@ -339,8 +345,8 @@ async def audit_logs(
     organization_id: uuid.UUID = Query(...),
     action: str | None = Query(None),
     actor_user_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     _rate: None = Depends(rate_limit_dependency("audit_logs")),
