@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from 'react'
 import { Navigate } from 'react-router-dom'
-import { api, login as apiLogin, logout as apiLogout } from './api'
+import {
+  api,
+  login as apiLogin,
+  loginTotp as apiLoginTotp,
+  logout as apiLogout,
+} from './api'
 import type { Me, Membership, Role } from './types'
 
 export interface OrgContext {
@@ -26,7 +31,17 @@ interface AuthState {
   setOrg: (organizationId: string) => void
   /** Step 5: resolves with the signed-in user so the login page can
    *  restore only THIS user's last route (never another account's). */
-  login: (email: string, password: string) => Promise<Me | null>
+  /** Resolves with the signed-in user, or with a TOTP challenge
+   *  when the account has 2FA on (no session exists yet then —
+   *  completeTotpLogin finishes the sign-in). */
+  login: (
+    email: string,
+    password: string,
+  ) => Promise<{ me: Me | null; totpChallenge: string | null }>
+  completeTotpLogin: (
+    challengeToken: string,
+    code: string,
+  ) => Promise<Me | null>
   logout: () => Promise<void>
   /** Role of the current user inside the selected organization. */
   role: Role | null
@@ -120,8 +135,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [loadMe])
 
   const login = useCallback(
-    async (email: string, password: string): Promise<Me | null> => {
-      await apiLogin(email, password)
+    async (
+      email: string,
+      password: string,
+    ): Promise<{ me: Me | null; totpChallenge: string | null }> => {
+      const result = await apiLogin(email, password)
+      if (result.status === 'totp_required' && result.challenge_token) {
+        return { me: null, totpChallenge: result.challenge_token }
+      }
+      setLoading(true)
+      return { me: await loadMe(), totpChallenge: null }
+    },
+    [loadMe],
+  )
+
+  const completeTotpLogin = useCallback(
+    async (challengeToken: string, code: string): Promise<Me | null> => {
+      await apiLoginTotp(challengeToken, code)
       setLoading(true)
       return loadMe()
     },
@@ -154,6 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       org,
       setOrg,
       login,
+      completeTotpLogin,
       logout,
       role,
       assistantJob: org?.membership.assistant_job ?? null,
@@ -175,7 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isParent: role === 'PARENT',
       isSuperAdmin: user?.is_super_admin === true,
     }
-  }, [user, loading, org, setOrg, login, logout])
+  }, [user, loading, org, setOrg, login, completeTotpLogin, logout])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
