@@ -113,3 +113,22 @@ echo "verifying archive (first entries):"
 LISTING="$(pg_restore -l "$OUT")"
 printf '%s\n' "$LISTING" | sed -n '1,5p'  # sed reads all input; head would SIGPIPE printf (141) on large listings
 echo "backup OK: $OUT"
+
+# Retention (opt-in): BACKUP_KEEP_DAYS=N prunes this script's own
+# dumps older than N days in the output dir, AFTER the new backup
+# verified OK — a failed backup never deletes the last good one.
+# Unset = keep everything (manual backups are never auto-deleted).
+# Scheduled runs should set it (see docs/BACKUP_AND_RESTORE.md:
+# daily dumps, keep 14 days locally; Railway native backups carry
+# the longer retention).
+if [ -n "${BACKUP_KEEP_DAYS:-}" ]; then
+    case "$BACKUP_KEEP_DAYS" in
+        *[!0-9]*)
+            echo "backup.sh: BACKUP_KEEP_DAYS must be a number, got: $BACKUP_KEEP_DAYS" >&2
+            exit 1
+            ;;
+    esac
+    PRUNED="$(find "$OUT_DIR" -maxdepth 1 -name 'bebrand-*.dump' \
+        -mtime +"$BACKUP_KEEP_DAYS" -print -delete | wc -l)"
+    echo "retention: pruned $PRUNED dump(s) older than $BACKUP_KEEP_DAYS day(s)"
+fi
