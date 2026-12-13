@@ -1,4 +1,6 @@
-import { MessageCircle, User } from 'lucide-react'
+import { useState } from 'react'
+import { MessageCircle, User, Volume2, VolumeX } from 'lucide-react'
+import { playSound, setSoundsEnabled, soundsEnabled } from '../lib/sounds'
 import { useAuth } from '../lib/auth'
 import { useOrganization } from '../lib/queries-student'
 import { roleLabel, useLang } from '../lib/i18n'
@@ -24,6 +26,7 @@ export default function Profile() {
   const { data: orgData, isPending: orgPending } = useOrganization(orgId)
 
   const wa = whatsappUrl(orgData?.phone, t.forgotPassword)
+  const [sounds, setSounds] = useState(soundsEnabled())
 
   const rows: Array<{ label: string; value: string; ltr?: boolean }> = [
     { label: t.profileName, value: user?.full_name ?? '—' },
@@ -65,6 +68,26 @@ export default function Profile() {
             </div>
           ))}
         </dl>
+      </Card>
+
+
+      <Card className="mt-4 p-5">
+        <div className="flex min-h-12 items-center justify-between gap-3">
+          <div>
+            <p className="font-bold text-text">{t.uiSounds}</p>
+            <p className="text-sm text-muted">{t.uiSoundsHint}</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sounds}
+            aria-label={t.uiSounds}
+            onClick={() => { const next = !sounds; setSounds(next); setSoundsEnabled(next); if (next) playSound('success', true) }}
+            className={`flex h-12 w-20 shrink-0 items-center rounded-full p-1.5 transition ${sounds ? 'justify-end bg-accent text-white' : 'justify-start bg-surface-muted text-muted'}`}
+          >
+            {sounds ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
+          </button>
+        </div>
       </Card>
 
       <div className="mt-4">
