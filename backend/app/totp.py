@@ -123,12 +123,16 @@ async def is_eligible(session: AsyncSession, user: User) -> bool:
     return row is not None
 
 
-async def _row(session: AsyncSession, user_id: uuid.UUID) -> UserTotp | None:
-    return (
-        await session.execute(
-            select(UserTotp).where(UserTotp.user_id == user_id)
-        )
-    ).scalar_one_or_none()
+async def _row(
+    session: AsyncSession, user_id: uuid.UUID, *, for_update: bool = False
+) -> UserTotp | None:
+    stmt = select(UserTotp).where(UserTotp.user_id == user_id)
+    if for_update:
+        # Serialize code consumption: two concurrent requests with
+        # the same TOTP/recovery code must not both pass before
+        # either commits the consumed counter/hash.
+        stmt = stmt.with_for_update()
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def totp_status(session: AsyncSession, *, user: User) -> dict:
@@ -147,17 +151,23 @@ async def is_totp_enabled(session: AsyncSession, user_id: uuid.UUID) -> bool:
 
 # --- enroll / confirm / disable ------------------------------------------------
 
-async def enroll(session: AsyncSession, *, user: User) -> dict:
+async def enroll(
+    session: AsyncSession, *, user: User, password: str
+) -> dict:
     """Start (or restart a pending) enrollment. Returns the secret
     + otpauth URI + recovery codes ONCE — they are never readable
     again. 403 when not eligible, 409 when already enabled
-    (disable first, with password + code)."""
+    (disable first, with password + code). The current password is
+    required: a stolen session alone must not be able to enroll an
+    attacker's authenticator and lock the owner out."""
     if not await is_eligible(session, user):
         raise ApiError(
             403, "forbidden",
             "Two-factor authentication is for owner/admin accounts.",
         )
-    row = await _row(session, user.id)
+    if not verify_password(password or "", user.password_hash):
+        raise ApiError(401, "unauthorized", "Invalid password.")
+    row = await _row(session, user.id, for_update=True)
     if row is not None and row.enabled:
         raise ApiError(
             409, "conflict",
@@ -246,7 +256,7 @@ async def _verify_and_consume(
 
 async def confirm(session: AsyncSession, *, user: User, code: str) -> dict:
     """Prove possession of the authenticator and enable 2FA."""
-    row = await _row(session, user.id)
+    row = await _row(session, user.id, for_update=True)
     if row is None:
         raise ApiError(
             409, "conflict", "No two-factor enrollment in progress."
@@ -275,7 +285,7 @@ async def disable(
 ) -> dict:
     """Turn 2FA off — requires the account password AND a valid
     code, so a stolen session alone cannot strip it."""
-    row = await _row(session, user.id)
+    row = await _row(session, user.id, for_update=True)
     if row is None or not row.enabled:
         raise ApiError(
             409, "conflict",
@@ -301,7 +311,7 @@ async def verify_login_code(
 ) -> bool:
     """Second login step: verify + consume a code for an enabled
     enrollment. Commits the consumption."""
-    row = await _row(session, user_id)
+    row = await _row(session, user_id, for_update=True)
     if row is None or not row.enabled:
         return False
     ok = await _verify_and_consume(session, row, code)
