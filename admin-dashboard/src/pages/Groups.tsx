@@ -13,6 +13,7 @@ import {
 } from '../components/ui/dialog'
 import PrintSheetDialog from '../components/PrintSheetDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
+import { StudentPicker } from '../components/StudentPicker'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, useLang, type Strings, gradeLabel } from '../lib/i18n'
 import { egpToPiasters, formatMoney, piastersToEgp } from '../lib/format'
@@ -27,7 +28,6 @@ import {
   useDuplicateGroup,
   useEnrollStudent,
   useGroupsList,
-  useStudentsPicker,
   useUnenrollStudent,
   useUpdateGroup,
   type GroupPayload,
@@ -49,6 +49,7 @@ import {
   Select,
   Skeleton,
   SkeletonRows,
+  useClientPage,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { GroupDeleteDialog } from '../components/Retention'
@@ -270,6 +271,7 @@ export default function Groups() {
   const [printQrGroup, setPrintQrGroup] = useState<Group | null>(null)
   const [enrollStudentId, setEnrollStudentId] = useState('')
   const [bulkIds, setBulkIds] = useState<Set<string>>(new Set())
+  const [bulkNames, setBulkNames] = useState<Record<string, string>>({})
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmUnenroll, setConfirmUnenroll] = useState<{
     studentId: string
@@ -294,8 +296,15 @@ export default function Groups() {
   const enrollments = enrollmentsQ.data ?? []
   const summaryQ = useGroupSummary(orgId, selected?.id)
   const summary = summaryQ.data ?? null
-  const studentsQ = useStudentsPicker(orgId, !!selected)
-  const allStudents = studentsQ.data ?? []
+  // Enroll/bulk-add use server-side search pickers (per_page 20);
+  // the old fetch-all mounted every student twice (select +
+  // checkbox list) and truncated at 2,000.
+  const rosterPager = useClientPage(enrollments, 25)
+  const moneyPager = useClientPage(summary?.money?.students ?? [], 25)
+  const enrolledIds = useMemo(
+    () => new Set(enrollments.map((e) => e.student_id)),
+    [enrollments],
+  )
 
   const createMutation = useCreateGroup(orgId)
   const updateMutation = useUpdateGroup(orgId)
@@ -316,6 +325,7 @@ export default function Groups() {
   const openDetail = (g: Group) => {
     setSelected(g)
     setBulkIds(new Set())
+    setBulkNames({})
     setEnrollStudentId('')
     form.reset({
       name: g.name,
@@ -436,6 +446,7 @@ export default function Groups() {
         studentIds: [...bulkIds],
       })
       setBulkIds(new Set())
+      setBulkNames({})
       toast.success(fmt(t.bulkAddedCount, { count: result.added.length }))
       if (result.skipped.length > 0) {
         toast.info(fmt(t.bulkSkippedSome, { count: result.skipped.length }))
@@ -737,7 +748,7 @@ export default function Groups() {
                   ))}
                 </div>
                 <ul className="space-y-1 text-sm">
-                  {enrollments.map((en) => (
+                  {rosterPager.pageItems.map((en) => (
                     <li key={en.student_id} className="flex items-center justify-between py-1">
                       <span className="text-text">
                         {en.full_name} · {gradeLabel(t, en.grade_level)}
@@ -755,38 +766,29 @@ export default function Groups() {
                     </li>
                   ))}
                 </ul>
+                {rosterPager.total > rosterPager.perPage && (
+                  <Pagination page={rosterPager.page} perPage={rosterPager.perPage} total={rosterPager.total} onPage={rosterPager.setPage} />
+                )}
                 </>
               ) : (
                 <p className="text-sm text-faint">{t.noEnrolledStudents}</p>
               )}
 
-              {canManageStudents && studentsQ.isError && (
-                <div className="mt-4">
-                  <ErrorBox
-                    message={studentsQ.error instanceof Error ? apiErrorLabel(t, studentsQ.error.message) : t.unknownError}
-                    onRetry={() => void studentsQ.refetch()}
-                  />
-                </div>
-              )}
               {canManageStudents && (
                 <>
                   <form onSubmit={enroll} className="mt-4 flex flex-col gap-2 sm:flex-row">
-                    <Select
+                    <StudentPicker
+                      orgId={orgId}
                       value={enrollStudentId}
-                      onChange={(e) => setEnrollStudentId(e.target.value)}
+                      onChange={(id) => setEnrollStudentId(id)}
+                      placeholder={t.pickStudentToEnroll}
+                      ariaLabel={t.pickStudentToEnroll}
+                      excludeIds={enrolledIds}
                       className="flex-1"
-                      aria-label={t.pickStudentToEnroll}
-                    >
-                      <option value="">{t.pickStudentToEnroll}</option>
-                      {allStudents.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.full_name} · {gradeLabel(t, s.grade_level)}
-                        </option>
-                      ))}
-                    </Select>
+                    />
                     <Button
                       type="submit"
-                      disabled={busy || studentsQ.isPending || !enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
+                      disabled={busy || !enrollStudentId || (selected.capacity != null && enrollments.length >= selected.capacity)}
                       title={
                         selected.capacity != null && enrollments.length >= selected.capacity
                           ? t.enrollDisabledFull
@@ -797,32 +799,51 @@ export default function Groups() {
                     </Button>
                   </form>
 
-                  {/* Phase 20A: bulk add — tick several students, add
-                      them in one call. The server stops at capacity
-                      and reports who was skipped. */}
+                  {/* Phase 20A: bulk add — search and tap several
+                      students, add them in one call. The server
+                      stops at capacity and reports who was
+                      skipped. Search picker, not a checkbox list
+                      of the whole org (3,000 DOM rows before). */}
                   <div className="mt-4 rounded-xl border border-border p-3">
                     <p className="mb-2 text-sm font-medium text-text">{t.bulkAddStudents}</p>
                     <p className="mb-2 text-xs text-faint">{t.bulkAddHint}</p>
-                    <div className="max-h-48 space-y-1 overflow-y-auto">
-                      {allStudents
-                        .filter((s) => !enrollments.some((e) => e.student_id === s.id))
-                        .map((s) => (
-                          <label key={s.id} className="flex min-h-12 cursor-pointer items-center gap-2 py-1 text-sm text-text">
-                            <input
-                              type="checkbox"
-                              className="h-6 w-6 shrink-0 accent-accent"
-                              checked={bulkIds.has(s.id)}
-                              onChange={(e) => {
-                                const next = new Set(bulkIds)
-                                if (e.target.checked) next.add(s.id)
-                                else next.delete(s.id)
-                                setBulkIds(next)
+                    <StudentPicker
+                      orgId={orgId}
+                      value=""
+                      onChange={(id, student) => {
+                        if (!id || !student) return
+                        setBulkIds((prev) => new Set(prev).add(id))
+                        setBulkNames((prev) => ({
+                          ...prev,
+                          [id]: `${student.full_name} · ${gradeLabel(t, student.grade_level)}`,
+                        }))
+                      }}
+                      placeholder={t.pickStudentToEnroll}
+                      ariaLabel={t.bulkAddStudents}
+                      excludeIds={new Set([...enrolledIds, ...bulkIds])}
+                    />
+                    {bulkIds.size > 0 && (
+                      <ul className="mt-3 space-y-1 text-sm">
+                        {[...bulkIds].map((id) => (
+                          <li key={id} className="flex min-h-12 items-center justify-between gap-2 py-1">
+                            <span className="text-text">{bulkNames[id] ?? id}</span>
+                            <Button
+                              variant="ghost"
+                              type="button"
+                              onClick={() => {
+                                setBulkIds((prev) => {
+                                  const next = new Set(prev)
+                                  next.delete(id)
+                                  return next
+                                })
                               }}
-                            />
-                            {s.full_name} · {gradeLabel(t, s.grade_level)}
-                          </label>
+                            >
+                              {t.remove}
+                            </Button>
+                          </li>
                         ))}
-                    </div>
+                      </ul>
+                    )}
                     <Button
                       variant="secondary"
                       type="button"
@@ -917,8 +938,9 @@ export default function Groups() {
                       {t.whoPaidTitle} · {t.moneyForGroupOnly}
                     </h4>
                     {summary.money.students.length > 0 ? (
+                      <>
                       <ul className="space-y-1 text-sm">
-                        {summary.money.students.map((row) => (
+                        {moneyPager.pageItems.map((row) => (
                           <li key={row.student_id} className="flex items-center justify-between py-1">
                             <span className="text-text">{row.full_name ?? '—'}</span>
                             <span className={(row.remaining ?? 0) > 0 || row.status === 'unpaid' || row.status === 'partial' ? 'font-medium text-danger' : 'text-muted'}>
@@ -944,6 +966,10 @@ export default function Groups() {
                           </li>
                         ))}
                       </ul>
+                      {moneyPager.total > moneyPager.perPage && (
+                        <Pagination page={moneyPager.page} perPage={moneyPager.perPage} total={moneyPager.total} onPage={moneyPager.setPage} />
+                      )}
+                      </>
                     ) : (
                       <p className="text-sm text-faint">{t.noMoneyForGroup}</p>
                     )}
