@@ -74,6 +74,8 @@ export interface ExamTake {
   percentage: number | null
   time_limit_minutes?: number | null
   deadline_at?: string | null
+  attempt_status?: 'not_started' | 'active' | 'submitted' | 'expired'
+  submitted_at?: string | null
 }
 
 export interface SubmitResult {
