@@ -104,7 +104,7 @@ export default function Dashboard() {
       {subscription && ['suspended', 'cancelled'].includes(subscription.effective_status) && (
         <Link
           to="/subscription"
-          className="mb-4 flex min-h-12 items-center rounded-3xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger hover:opacity-90"
+          className="mb-4 flex min-h-12 items-center rounded-3xl border border-danger/30 bg-danger-soft p-4 text-sm font-medium text-danger-soft-text hover:opacity-90"
         >
           {t.suspendedBanner}
         </Link>
