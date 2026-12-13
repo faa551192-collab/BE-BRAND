@@ -21,7 +21,7 @@
  *    the caller must revoke).
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { API_URL, api, newIdempotencyKey, qs, uploadWithProgress } from './api'
+import { API_URL, api, fetchAllBarePages, newIdempotencyKey, qs, uploadWithProgress } from './api'
 import { queryKeys } from './queries'
 import {
   getExamQuestions,
@@ -197,9 +197,12 @@ export function useGradeSummaryTab(
   })
 }
 
-/** Bulk-entry roster: the exam's group enrollments, or every org
- *  student for an org-wide ("general") exam — same two calls the
- *  page used to hand-roll, now one cached query per exam. */
+/** Bulk-entry roster: the exam's group enrollments (50–100, two
+ *  pages at most). A general (org-wide) exam deliberately returns
+ *  NO roster: fetching every student meant 40 capped requests,
+ *  truncation at 2,000, and 3,000 mark inputs re-rendering per
+ *  keystroke. The page adds students one by one via the
+ *  server-side StudentPicker instead. */
 export function useExamEnrollments(
   orgId: string | undefined,
   exam: Exam | null,
@@ -207,21 +210,12 @@ export function useExamEnrollments(
   return useQuery({
     queryKey: [...queryKeys.exams(orgId), 'enrollments', exam?.id, exam?.group_id ?? null],
     queryFn: async (): Promise<Enrollment[]> => {
-      if (exam?.group_id) {
-        return api<Enrollment[]>(
-          `/groups/${exam.group_id}/enrollments${qs({ organization_id: orgId })}`,
-        )
-      }
-      const data = await api<Page<{ id: string; full_name: string; grade_level: string }>>(
-        `/students${qs({ organization_id: orgId, per_page: 50 })}`,
+      if (!exam?.group_id) return []
+      return fetchAllBarePages<Enrollment>((page) =>
+        api<Enrollment[]>(
+          `/groups/${exam.group_id}/enrollments${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
       )
-      return data.items.map((s) => ({
-        group_id: '',
-        student_id: s.id,
-        full_name: s.full_name,
-        grade_level: s.grade_level,
-        enrolled_at: '',
-      }))
     },
     enabled: !!orgId && !!exam,
   })
