@@ -34,6 +34,13 @@ def _load_env_file(path: str = ".env") -> None:
 # below would then drop the dev DB's tables. (That is exactly what
 # happened before this fix: tests ran on `bebrand` and wiped it.)
 _load_env_file()
+# Owner decision Dec 13, 2026: video upload is flag-disabled by
+# default in production (VIDEO_UPLOAD_ENABLED). The test suite
+# exercises the legacy upload path (watermark/stream/watch), so the
+# TEST environment explicitly enables it here, before app.config is
+# imported. Flag-off behavior is covered by
+# tests/test_video_upload_flag.py, which monkeypatches the setting.
+os.environ["VIDEO_UPLOAD_ENABLED"] = "true"
 _test_url = os.environ.get("TEST_DATABASE_URL")
 if _test_url:
     os.environ["DATABASE_URL"] = _test_url
