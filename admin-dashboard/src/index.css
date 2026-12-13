@@ -20,79 +20,81 @@
  * The student cinema scope below keeps its own near-black + red.
  */
 :root {
-  --background: #f5f2eb;
-  --surface: #ffffff;
-  --surface-muted: #efeadf;
-  --border: #e2ddd1;
-  --text: #111111;
-  --muted: #5b564a;
-  --faint: #8a8375;
-  --accent: #e8112d;
-  --accent-strong: #b30d24;
-  --accent-soft: #fcecef;
-  --accent-soft-text: #a30b20;
-  --danger: #dc2626;
-  --danger-strong: #b91c1c;
-  --danger-soft: #fef2f2;
-  --success: #16a34a;
-  --success-soft: #e7f6ec;
-  --success-soft-text: #146c2e;
-  --whatsapp: #1faa55;
-  --warning: #b45309;
-  --warning-soft: #fef3c7;
-  --focus-ring: #e8112d;
-  /* Spacing scale (F2): 4px base, one source for shell + cards. */
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.25rem;
-  --space-6: 1.5rem;
-  --space-8: 2rem;
-  --space-10: 2.5rem;
-  /* Visual identity layer (Dec 12): glass/capsule/glow tokens.
-     Staff = soft pill on cream, NO colored glow (Option B);
-     student cinema below carries the red glow (Option A). */
-  --glass-bg: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(17, 17, 17, 0.09);
-  --glass-shadow: 0 18px 40px -18px rgba(60, 48, 24, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --capsule-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 22px -10px rgba(179, 13, 36, 0.55);
-  --glow: rgba(232, 17, 45, 0.45);
-  --hero-bg: #111111;
-  --hero-text: #f5f2eb;
-  --hero-muted: rgba(245, 242, 235, 0.72);
-  --radius-card: 1.5rem;
+  /* Warm-light theme (owner approved Dec 13): warm cream everywhere,
+     peach hero #F0C18D, deep purple accent #49426C, red danger only. */
+  --background: #f7f1e5;
+  --surface: #fffdf8;
+  --surface-muted: #f1e7d7;
+  --border: #e7dcc8;
+  --text: #241f3e;
+  --muted: #554e73;
+  --faint: #6f6790;
+  --accent: #49426c;
+  --accent-strong: #38315a;
+  --accent-soft: #e9e4f5;
+  --accent-soft-text: #38315a;
+  --danger: #c81e1e;
+  --danger-strong: #a31212;
+  --danger-soft: #fdecec;
+  --success: #14713c;
+  --success-soft: #e4f4e8;
+  --success-soft-text: #0f5c2e;
+  --whatsapp: #128c4a;
+  --warning: #9a5b00;
+  --warning-soft: #fdeed3;
+  --focus-ring: #49426c;
+  --peach: #f0c18d;
+  --peach-soft: #f9e3c8;
+  --pastel-blue: #a7cff3;
+  --pastel-lavender: #b69dee;
+  --pastel-rose: #efc394;
+  --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem;
+  --space-4: 1rem; --space-5: 1.25rem; --space-6: 1.5rem;
+  --space-8: 2rem; --space-10: 2.5rem;
+  --glass-bg: rgba(255, 253, 248, 0.86);
+  --glass-border: rgba(73, 66, 108, 0.12);
+  --glass-shadow: 0 18px 40px -18px rgba(73, 66, 108, 0.35), inset 0 1px 0 rgba(255,255,255,.9);
+  --capsule-shadow: 0 12px 24px -10px rgba(73, 66, 108, 0.55), inset 0 1px 0 rgba(255,255,255,.35);
+  --glow: rgba(73, 66, 108, 0.35);
+  --hero-bg: #f0c18d;
+  --hero-text: #1e1b33;
+  --hero-muted: #57482c;
+  --radius-card: 2rem;
   --radius-control: 999px;
 }
 
 /* Swiss Daylight, dark variant: warm charcoal (never slate-blue),
    same red accent, brighter on dark so it stays readable. */
 .dark {
-  --background: #171512;
-  --surface: #221f1b;
-  --surface-muted: #171512;
-  --border: #3a352d;
-  --text: #f5f2eb;
-  --muted: #b4ac9c;
-  --faint: #8a8375;
-  --accent: #ff4d61;
-  --accent-strong: #e8112d;
-  --accent-soft: #331014;
-  --accent-soft-text: #ff8a96;
-  --danger: #f87171;
-  --danger-strong: #ef4444;
-  --danger-soft: #450a0a;
+  /* Dark toggle now = deep-purple Orix variant of the same warm
+     system (peach hero unchanged); default experience is warm light. */
+  --background: #38315a;
+  --surface: #49426c;
+  --surface-muted: #332e56;
+  --border: #5a5284;
+  --text: #f7f1e5;
+  --muted: #d8d2ee;
+  --faint: #c2bade;
+  --accent: #f0c18d;
+  --accent-strong: #e8b478;
+  --accent-soft: #332e56;
+  --accent-soft-text: #f0c18d;
+  --danger: #e8112d;
+  --danger-strong: #c40e26;
+  --danger-soft: #4a1420;
   --success: #4ade80;
-  --success-soft: #12291a;
+  --success-soft: #173d28;
   --success-soft-text: #86efac;
   --whatsapp: #25d366;
   --warning: #fbbf24;
-  --warning-soft: #3a2a08;
-  --focus-ring: #ff4d61;
-  --glass-bg: rgba(34, 31, 27, 0.78);
-  --glass-border: rgba(245, 242, 235, 0.12);
-  --glass-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --hero-bg: #0d0c0a;
+  --warning-soft: #45300a;
+  --focus-ring: #f0c18d;
+  --glass-bg: rgba(73, 66, 108, 0.86);
+  --glass-border: rgba(247, 241, 229, 0.16);
+  --glass-shadow: 0 18px 40px -18px rgba(20,16,45,.6);
+  --hero-bg: #f0c18d;
+  --hero-text: #1e1b33;
+  --hero-muted: #57482c;
 }
 
 @theme inline {
@@ -340,35 +342,18 @@ body {
  * near-black instead of cream. Phase 20B did not touch this block.
  */
 .student-cinema {
-  --background: #0a0a0c;
-  --surface: #141416;
-  --surface-muted: #1e1e21;
-  --border: #2b2b30;
-  --text: #fafafa;
-  --muted: #a1a1aa;
-  --faint: #71717a;
-  --accent: #e8112d;
-  --accent-strong: #b30d24;
-  --accent-soft: #2b0d13;
-  --accent-soft-text: #ff6b7a;
-  --danger: #ff4d5e;
-  --danger-strong: #e8112d;
-  --danger-soft: #2b0d13;
-  --success: #34d399;
-  --success-soft: #0c2b21;
-  --success-soft-text: #6ee7b7;
-  --whatsapp: #25d366;
-  --warning: #fbbf24;
-  --warning-soft: #33270a;
-  --focus-ring: #ff4d61;
-  /* Cinema glass: near-black translucent + red glow (Option A). */
-  --glass-bg: rgba(20, 20, 22, 0.68);
-  --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --capsule-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 12px 28px -8px rgba(232, 17, 45, 0.65);
-  --hero-bg: #101012;
-  --hero-text: #fafafa;
-  --hero-muted: rgba(250, 250, 250, 0.72);
+  /* Warm light (owner Dec 13): same cream/peach/purple as staff. */
+  --background: #f7f1e5; --surface: #fffdf8; --surface-muted: #f1e7d7;
+  --border: #e7dcc8; --text: #241f3e; --muted: #554e73; --faint: #6f6790;
+  --accent: #49426c; --accent-strong: #38315a; --accent-soft: #e9e4f5;
+  --accent-soft-text: #38315a; --danger: #c81e1e; --danger-strong: #a31212;
+  --danger-soft: #fdecec; --success: #14713c; --success-soft: #e4f4e8;
+  --success-soft-text: #0f5c2e; --whatsapp: #128c4a; --warning: #9a5b00;
+  --warning-soft: #fdeed3; --focus-ring: #49426c;
+  --glass-bg: rgba(255,253,248,.88); --glass-border: rgba(73,66,108,.12);
+  --glass-shadow: 0 18px 40px -18px rgba(73,66,108,.35);
+  --capsule-shadow: 0 12px 24px -10px rgba(73,66,108,.55);
+  --hero-bg: #f0c18d; --hero-text: #1e1b33; --hero-muted: #57482c;
 }
 
 /* Giant faint background wordmark for cinema heroes. */
@@ -376,14 +361,14 @@ body {
   font-weight: 900;
   letter-spacing: -0.02em;
   color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.07);
+  -webkit-text-stroke: 1px rgba(73, 66, 108, 0.10);
   user-select: none;
   pointer-events: none;
 }
 
 /* Red glow blob for cinema heroes (absolute, blurred). */
 .cinema-glow {
-  background: radial-gradient(closest-side, rgba(232, 17, 45, 0.45), transparent);
+  background: radial-gradient(closest-side, rgba(240, 193, 141, 0.6), transparent);
   filter: blur(8px);
 }
 
@@ -408,12 +393,12 @@ body {
 
 .bb-hero {
   background:
-    radial-gradient(120% 160% at 85% -20%, rgba(232, 17, 45, 0.38), transparent 55%),
+    radial-gradient(120% 160% at 85% -20%, rgba(255, 244, 224, 0.65), transparent 55%),
     var(--hero-bg);
   border: 1px solid transparent;
   border-radius: var(--radius-card);
   color: var(--hero-text);
-  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 22px 44px -20px rgba(146, 102, 44, 0.45);
 }
 .bb-hero .text-text { color: var(--hero-text); }
 .bb-hero .text-muted { color: var(--hero-muted); }
@@ -451,13 +436,13 @@ body {
 
 .bb-empty-mark {
   background:
-    radial-gradient(closest-side, rgba(232, 17, 45, 0.22), transparent),
+    radial-gradient(closest-side, rgba(240, 193, 141, 0.55), transparent),
     var(--surface-muted);
   border: 1px solid var(--border);
 }
 
 .bb-stat-bar {
-  background: linear-gradient(180deg, var(--accent), var(--accent-strong));
+  background: linear-gradient(180deg, var(--peach), var(--accent));
   border-radius: 999px;
 }
 
@@ -497,3 +482,15 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Warm-light components (Dec 13): pastel progress (display only,
+   peach knob), stacked avatars, ticket receipt, logo disc. */
+.bb-progress { height: 14px; border-radius: 999px; background: var(--surface-muted); overflow: visible; position: relative; }
+.bb-progress > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--pastel-lavender), var(--accent)); position: relative; }
+.bb-progress > i::after { content: ""; position: absolute; inset-inline-end: -7px; top: 50%; width: 26px; height: 26px; transform: translateY(-50%); border-radius: 50%; background: var(--peach); border: 3px solid var(--surface); box-shadow: 0 6px 14px -6px rgba(73,66,108,.5); }
+.bb-avatars { display: inline-flex; }
+.bb-avatars > * { margin-inline-start: -10px; border: 3px solid var(--surface); border-radius: 50%; }
+.bb-avatars > *:first-child { margin-inline-start: 0; }
+.bb-ticket { background: var(--peach); color: var(--hero-text); border-radius: var(--radius-card); position: relative; }
+.bb-ticket-divider { border-top: 2px dashed rgba(30,27,51,.35); }
+.bb-logo-disc { background: #fffdf8; border-radius: 50%; box-shadow: 0 10px 24px -12px rgba(73,66,108,.45); display: inline-flex; align-items: center; justify-content: center; }
