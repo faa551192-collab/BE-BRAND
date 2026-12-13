@@ -67,7 +67,13 @@ class HomeworkCreateRequest(BaseModel):
     title: str
     description: str | None = None
     due_date: date | None = None
-    total_marks: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    # First-run journey: marking is pass/fail (owner spec Dec 12),
+    # so forcing a new teacher to invent a marks total before their
+    # first homework is pure friction. Default 10; explicit values
+    # (including invalid ones -> 422) behave exactly as before.
+    total_marks: Decimal = Field(
+        default=Decimal("10"), gt=0, max_digits=8, decimal_places=2
+    )
     # Phase 23B (§23.8): model answer, revealed to students only
     # after the deadline (server-side, see core._homework_out).
     model_answer: str | None = None
@@ -260,8 +266,8 @@ async def list_homework(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
     month: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -286,6 +292,8 @@ async def list_homework(
 async def list_homework_months(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -308,7 +316,8 @@ async def list_homework_months(
         strict_group=True,
     )
     rows = await retention.list_homework_months(
-        session, organization_id=organization_id, group_id=group_id
+        session, organization_id=organization_id, group_id=group_id,
+        page=page, per_page=per_page,
     )
     return [HomeworkMonthOut(**row) for row in rows]
 
@@ -444,8 +453,8 @@ async def submit_homework_file(
 async def list_submissions(
     homework_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
