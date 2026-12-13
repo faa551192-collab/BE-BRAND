@@ -136,11 +136,14 @@ async def create_scheduled_message(
 async def list_scheduled_messages(
     organization_id: uuid.UUID = Query(...),
     status: str | None = Query(None),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     rows = await smart.list_scheduled_messages(
-        session, user=user, organization_id=organization_id, status=status
+        session, user=user, organization_id=organization_id, status=status,
+        page=page, per_page=per_page,
     )
     return [ScheduledMessageOut(**r) for r in rows]
 
