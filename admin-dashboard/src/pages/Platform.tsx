@@ -61,6 +61,7 @@ import {
   Skeleton,
   SkeletonRows,
   Stat,
+  useClientPage,
 } from '../components/ui'
 import { SupportGrantPanel } from '../components/GapQuickWins'
 
@@ -112,7 +113,7 @@ const ABUSE_REASON_LABEL: Record<string, TranslationKey> = {
 }
 
 // Audit event code -> i18n key (auditAction*); unknown codes fall
-// back to the raw code (honest, never hidden).
+// back to the generic «إجراء آخر» label (raw codes never leak).
 const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
   'auth.login': 'auditActionAuthLogin',
   'auth.logout': 'auditActionAuthLogout',
@@ -133,6 +134,19 @@ const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
   'payment.recorded': 'auditActionPaymentRecorded',
   'support.grant_created': 'auditActionSupportGrantCreated',
   'support.ticket_created': 'auditActionSupportTicketCreated',
+  // Aliases for the exact codes the backend emits (platform_admin.py,
+  // core.py) — without these the labels above are unreachable and the
+  // audit log shows the generic fallback for real events.
+  'org.created': 'auditActionOrganizationCreated',
+  'org.updated': 'auditActionOrganizationUpdated',
+  'org_warned': 'auditActionOrganizationWarned',
+  'org_suspended': 'auditActionOrganizationSuspended',
+  'subscription.changed': 'auditActionSubscriptionUpdated',
+  'platform_announcement.created': 'auditActionAnnouncementCreated',
+  'payments.recorded': 'auditActionPaymentRecorded',
+  'support_access_granted': 'auditActionSupportGrantCreated',
+  'support_ticket.created': 'auditActionSupportTicketCreated',
+  'fees.created': 'auditActionFeesCreated',
 }
 
 function fmtDate(value: string | null | undefined, lang: string): string {
@@ -172,6 +186,8 @@ export default function Platform() {
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null)
   const [planEdit, setPlanEdit] = useState({ price_egp: '', trial_days: '' })
   const [page, setPage] = useState(1)
+  const [ticketsPage, setTicketsPage] = useState(1)
+  const [auditPage, setAuditPage] = useState(1)
   const [editing, setEditing] = useState<PlatformOrgRow | null>(null)
   const [editPlanId, setEditPlanId] = useState('')
   const [editStatus, setEditStatus] = useState('')
@@ -193,12 +209,12 @@ export default function Platform() {
   const churnQ = usePlatformChurn(isSuperAdmin)
   const funnelQ = usePlatformFunnel(isSuperAdmin)
   const starsQ = usePlatformStars(isSuperAdmin)
-  const ticketsQ = usePlatformTickets(isSuperAdmin)
+  const ticketsQ = usePlatformTickets(isSuperAdmin, ticketsPage)
   const grantsQ = usePlatformGrants(isSuperAdmin)
   const abuseQ = usePlatformAbuse(isSuperAdmin)
   const announcementsQ = usePlatformAnnouncements(isSuperAdmin)
   const systemHealthQ = usePlatformSystemHealth(isSuperAdmin)
-  const auditQ = usePlatformAudit(auditAction, isSuperAdmin)
+  const auditQ = usePlatformAudit(auditAction, isSuperAdmin, auditPage)
   const editSubQ = usePlatformOrgSubscription(editing?.organization_id ?? null)
   const editPricingQ = usePlatformOrgPricing(editing?.organization_id ?? null)
 
@@ -210,12 +226,19 @@ export default function Platform() {
   const churn = churnQ.isError ? null : (churnQ.data ?? null)
   const funnel = funnelQ.isError ? null : (funnelQ.data ?? null)
   const stars = starsQ.isError ? null : (starsQ.data ?? null)
-  const tickets = ticketsQ.isError ? null : (ticketsQ.data ?? null)
+  const tickets = ticketsQ.isError ? null : (ticketsQ.data?.items ?? null)
+  const ticketsTotal = ticketsQ.data?.total ?? 0
   const grants = grantsQ.isError ? null : (grantsQ.data ?? null)
   const abuse = abuseQ.isError ? null : (abuseQ.data ?? null)
   const announcements = announcementsQ.isError ? null : (announcementsQ.data ?? null)
   const systemHealth = systemHealthQ.isError ? null : (systemHealthQ.data ?? null)
-  const auditRows = auditQ.isError ? null : (auditQ.data ?? null)
+  const auditRows = auditQ.isError ? null : (auditQ.data?.items ?? null)
+  const auditTotal = auditQ.data?.total ?? 0
+  // Bare-array sections (no server page yet): render 20/page.
+  const healthPager = useClientPage(orgHealth ?? [])
+  const churnPager = useClientPage(churn ?? [])
+  const grantsPager = useClientPage(grants ?? [])
+  const announcementsPager = useClientPage(announcements ?? [])
   // A malformed pricing payload must never take the page down.
   const pricing =
     editPricingQ.data &&
@@ -309,7 +332,7 @@ export default function Platform() {
   }, [searchInput])
 
   useEffect(() => {
-    const id = window.setTimeout(() => setAuditAction(auditInput.trim()), 350)
+    const id = window.setTimeout(() => { setAuditAction(auditInput.trim()); setAuditPage(1) }, 350)
     return () => window.clearTimeout(id)
   }, [auditInput])
 
@@ -585,6 +608,7 @@ export default function Platform() {
 
   const searchAudit = () => {
     setAuditAction(auditInput.trim())
+    setAuditPage(1)
     void invalidatePlatform()
   }
 
@@ -623,6 +647,7 @@ export default function Platform() {
                 setPage(1)
               }}
               className="w-full sm:w-40"
+              aria-label={t.orgStatus}
             >
               <option value="">{t.orgStatus}</option>
               {STATUS_OPTIONS.map((s) => (
@@ -639,14 +664,14 @@ export default function Platform() {
               <table className="w-full min-w-[720px] text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 pe-3 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.plan}</th>
-                    <th className="py-2 text-start font-medium">{t.orgStatus}</th>
-                    <th className="py-2 text-start font-medium">{t.students}</th>
+                    <th scope="col" className="py-2 pe-3 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.plan}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.orgStatus}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.students}</th>
                     {/* Phase 22B: the public landing page switch — the
                         super admin hides an abusive org's page here. */}
-                    <th className="py-2 pe-3 text-start font-medium">{t.orgPublicPageColumn}</th>
-                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                    <th scope="col" className="py-2 pe-3 text-start font-medium">{t.orgPublicPageColumn}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -827,12 +852,12 @@ export default function Platform() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
-                  <th className="py-2 text-start font-medium">{t.planName}</th>
-                  <th className="py-2 text-start font-medium">{t.planGrade}</th>
-                  <th className="py-2 text-start font-medium">{t.priceMonthly}</th>
-                  <th className="py-2 text-start font-medium">{t.trialDays}</th>
-                  <th className="py-2 text-start font-medium">{t.limits}</th>
-                  <th className="py-2 text-start font-medium">{t.actions}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.planName}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.planGrade}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.priceMonthly}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.trialDays}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.limits}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                 </tr>
               </thead>
               <tbody>
@@ -979,8 +1004,8 @@ export default function Platform() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="py-2 text-start font-medium">{t.organization}</th>
-                      <th className="py-2 text-start font-medium">{t.monthlyAmount}</th>
+                      <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                      <th scope="col" className="py-2 text-start font-medium">{t.monthlyAmount}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1006,15 +1031,15 @@ export default function Platform() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
-                  <th className="py-2 text-start font-medium">{t.organization}</th>
-                  <th className="py-2 text-start font-medium">{t.healthScore}</th>
-                  <th className="py-2 text-start font-medium">{t.orgStatus}</th>
-                  <th className="py-2 text-start font-medium">{t.students}</th>
-                  <th className="py-2 text-start font-medium">{t.lastActivity}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.healthScore}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.orgStatus}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.students}</th>
+                  <th scope="col" className="py-2 text-start font-medium">{t.lastActivity}</th>
                 </tr>
               </thead>
               <tbody>
-                {orgHealth.map((row) => (
+                {healthPager.pageItems.map((row) => (
                   <tr key={row.organization_id} className="border-b border-border">
                     <td className="py-2 font-medium text-text">{row.name}</td>
                     <td className="py-2 pe-3 text-muted text-start whitespace-nowrap">
@@ -1034,6 +1059,9 @@ export default function Platform() {
               </tbody>
             </table>
           </div>
+          {healthPager.total > healthPager.perPage && (
+            <Pagination page={healthPager.page} perPage={healthPager.perPage} total={healthPager.total} onPage={healthPager.setPage} />
+          )}
         </Card>
       )}
 
@@ -1045,14 +1073,14 @@ export default function Platform() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.healthScore}</th>
-                    <th className="py-2 text-start font-medium">{t.churnPrediction}</th>
-                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.healthScore}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.churnPrediction}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {churn.map((row) => (
+                  {churnPager.pageItems.map((row) => (
                     <tr key={row.organization_id} className="border-b border-border">
                       <td className="py-2 font-medium text-text">{row.name}</td>
                       <td className="py-2 pe-3 text-muted text-start whitespace-nowrap">
@@ -1068,6 +1096,9 @@ export default function Platform() {
                   ))}
                 </tbody>
               </table>
+              {churnPager.total > churnPager.perPage && (
+                <Pagination page={churnPager.page} perPage={churnPager.perPage} total={churnPager.total} onPage={churnPager.setPage} />
+              )}
             </div>
           ) : (
             <EmptyState message={t.noAtRisk} />
@@ -1093,11 +1124,11 @@ export default function Platform() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.totalTeachers}</th>
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.activityScore}</th>
-                    <th className="py-2 text-start font-medium">{t.attendance}</th>
-                    <th className="py-2 text-start font-medium">{t.exams}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.totalTeachers}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.activityScore}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.attendance}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.exams}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1169,10 +1200,10 @@ export default function Platform() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.ticketSubject}</th>
-                    <th className="py-2 text-start font-medium">{t.ticketStatus}</th>
-                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.ticketSubject}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.ticketStatus}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1207,6 +1238,9 @@ export default function Platform() {
                   ))}
                 </tbody>
               </table>
+              {ticketsTotal > 20 && (
+                <Pagination page={ticketsPage} perPage={20} total={ticketsTotal} onPage={setTicketsPage} />
+              )}
             </div>
           ) : (
             <EmptyState message={t.noTickets} />
@@ -1215,7 +1249,7 @@ export default function Platform() {
           <p className="mb-2 text-sm text-muted">{t.supportGrantHint}</p>
           {grants && grants.length > 0 ? (
             <ul className="space-y-1 text-sm text-muted">
-              {grants.map((g) => (
+              {grantsPager.pageItems.map((g) => (
                 <li key={`${g.organization_id}-${g.granted_by}`}>
                   {g.organization_name} — {t.grantedBy} {g.granted_by_name} — {t.supportEndsAt}{' '}
                   {g.ends_at ? fmtDate(g.ends_at, lang) : ''}
@@ -1224,6 +1258,9 @@ export default function Platform() {
             </ul>
           ) : (
             <p className="text-sm text-muted">{t.noGrants}</p>
+          )}
+          {grantsPager.total > grantsPager.perPage && (
+            <Pagination page={grantsPager.page} perPage={grantsPager.perPage} total={grantsPager.total} onPage={grantsPager.setPage} />
           )}
           {/* Gap wave: grant/revoke/status UI for /auth/support/*
               (previously grants were list-only). */}
@@ -1249,9 +1286,9 @@ export default function Platform() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 text-start font-medium">{t.students}</th>
-                    <th className="py-2 text-start font-medium">{t.flaggedOrganizations}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.students}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.flaggedOrganizations}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1390,7 +1427,7 @@ export default function Platform() {
           )}
           {announcements.length > 0 ? (
             <ul className="space-y-3">
-              {announcements.map((ann) => (
+              {announcementsPager.pageItems.map((ann) => (
                 <li key={ann.id} className="border-b border-border pb-3">
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-text">{ann.title}</span>
@@ -1411,6 +1448,9 @@ export default function Platform() {
             </ul>
           ) : (
             <EmptyState message={t.noAnnouncements} />
+          )}
+          {announcementsPager.total > announcementsPager.perPage && (
+            <Pagination page={announcementsPager.page} perPage={announcementsPager.perPage} total={announcementsPager.total} onPage={announcementsPager.setPage} />
           )}
         </Card>
       )}
@@ -1436,8 +1476,8 @@ export default function Platform() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 text-start font-medium">{t.failedJobs}</th>
-                    <th className="py-2 text-start font-medium">{t.actions}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.failedJobs}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1476,10 +1516,10 @@ export default function Platform() {
               <table className="w-full min-w-[680px] text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 pe-3 text-start font-medium">{t.organization}</th>
-                    <th className="py-2 pe-3 text-start font-medium">{t.email}</th>
-                    <th className="py-2 pe-3 text-start font-medium">{t.auditLog}</th>
-                    <th className="py-2 text-start font-medium">{t.auditEventTime}</th>
+                    <th scope="col" className="py-2 pe-3 text-start font-medium">{t.organization}</th>
+                    <th scope="col" className="py-2 pe-3 text-start font-medium">{t.email}</th>
+                    <th scope="col" className="py-2 pe-3 text-start font-medium">{t.auditLog}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.auditEventTime}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1492,7 +1532,7 @@ export default function Platform() {
                         <bdi dir="ltr">{row.actor_email ?? ''}</bdi>
                       </td>
                       <td className="py-2 pe-3 text-muted">
-                        {t[AUDIT_ACTION_LABEL[row.action]] ?? row.action}
+                        {AUDIT_ACTION_LABEL[row.action] ? t[AUDIT_ACTION_LABEL[row.action]] : t.auditActionOther}
                       </td>
                       <td className="py-2 text-muted whitespace-nowrap">
                         {formatDateTime(row.created_at, lang === 'en' ? 'en' : 'ar')}
@@ -1501,6 +1541,9 @@ export default function Platform() {
                   ))}
                 </tbody>
               </table>
+              {auditTotal > 20 && (
+                <Pagination page={auditPage} perPage={20} total={auditTotal} onPage={setAuditPage} />
+              )}
             </div>
           ) : (
             <EmptyState
