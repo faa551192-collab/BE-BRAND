@@ -355,14 +355,15 @@ async def create_delegation(session, *, user, organization_id, group_id,
     return _delegation_out(row, group.name, sub.full_name if sub else None)
 
 
-async def list_delegations(session, *, user, organization_id):
+async def list_delegations(session, *, user, organization_id, page=1, per_page=20):
     membership = await require_org_member(session, user.id, organization_id)
     stmt = scoped_select(SubstituteDelegation, organization_id)
     if membership.role not in MANAGE:
         stmt = stmt.where((SubstituteDelegation.substitute_user_id == user.id)
                           | (SubstituteDelegation.granted_by == user.id))
     rows = (await session.execute(stmt.order_by(
-        SubstituteDelegation.created_at.desc()))).scalars().all()
+        SubstituteDelegation.created_at.desc())
+        .offset((page - 1) * per_page).limit(per_page))).scalars().all()
     out = []
     for d in rows:
         g = await session.get(Group, d.group_id)
@@ -463,7 +464,8 @@ def _voice_out(v):
 
 
 async def list_voice_feedback(session, *, user, organization_id,
-                              homework_submission_id=None, speaking_submission_id=None):
+                              homework_submission_id=None, speaking_submission_id=None,
+                              page=1, per_page=20):
     membership = await require_org_member(session, user.id, organization_id)
     sub, group_id = await _voice_target(session, organization_id,
                                         homework_submission_id, speaking_submission_id)
@@ -476,7 +478,8 @@ async def list_voice_feedback(session, *, user, organization_id,
     stmt = scoped_select(VoiceFeedback, organization_id).where(
         VoiceFeedback.homework_submission_id == homework_submission_id,
         VoiceFeedback.speaking_submission_id == speaking_submission_id)
-    rows = (await session.execute(stmt.order_by(VoiceFeedback.created_at.desc()))).scalars().all()
+    rows = (await session.execute(stmt.order_by(VoiceFeedback.created_at.desc())
+        .offset((page - 1) * per_page).limit(per_page))).scalars().all()
     return [_voice_out(v) for v in rows]
 
 
@@ -521,9 +524,10 @@ async def create_support_ticket(session, *, user, organization_id, subject, mess
     return _ticket_out(row)
 
 
-async def list_my_support_tickets(session, *, user, organization_id):
+async def list_my_support_tickets(session, *, user, organization_id, page=1, per_page=20):
     await require_org_member(session, user.id, organization_id)
     rows = (await session.execute(scoped_select(SupportTicket, organization_id).where(
         SupportTicket.created_by == user.id).order_by(
-        SupportTicket.created_at.desc()))).scalars().all()
+        SupportTicket.created_at.desc())
+        .offset((page - 1) * per_page).limit(per_page))).scalars().all()
     return [_ticket_out(t) for t in rows]
