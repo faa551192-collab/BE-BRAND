@@ -27,7 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog'
-import { Button, Card, EmptyState, EnumLabel, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
+import { Button, buttonVariants, Card, EmptyState, EnumLabel, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
 import { ConfirmDialog } from './ConfirmDialog'
 import { StudentLinksPanel } from './GapQuickWins'
 import { StudentConsentSection } from './Consent'
@@ -275,10 +275,8 @@ export default function StudentFileDialog({
                 ) : null
               })()}
               {parentWa ? (
-                <a href={parentWa} target="_blank" rel="noreferrer">
-                  <Button variant="secondary">
+                <a href={parentWa} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>
                     <MessageCircle className="h-4 w-4" /> {t.whatsappParent}
-                  </Button>
                 </a>
               ) : (
                 <span className="text-sm text-faint">{t.noParentPhone}</span>
@@ -487,7 +485,7 @@ export default function StudentFileDialog({
               <h3 className="mb-2 font-semibold text-text">{t.inviteTitle}</h3>
               {invite && inviteUrl ? (
                 <div className="space-y-2">
-                  <Input value={inviteUrl} readOnly dir="ltr" className="ltr text-left" />
+                  <Input value={inviteUrl} readOnly dir="ltr" className="ltr text-left" aria-label={t.inviteTitle} />
                   <p className="text-xs text-muted">
                     {invite.expires_at
                       ? fmt(t.inviteExpires, { date: formatDate(invite.expires_at, lang) })
@@ -500,10 +498,8 @@ export default function StudentFileDialog({
                       <Copy className="h-4 w-4" /> {t.copyLink}
                     </Button>
                     {inviteWa && (
-                      <a href={inviteWa} target="_blank" rel="noreferrer">
-                        <Button variant="secondary">
+                      <a href={inviteWa} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary' })}>
                           <MessageCircle className="h-4 w-4" /> {t.shareWhatsApp}
-                        </Button>
                       </a>
                     )}
                     <Button variant="ghost" onClick={() => void dropInvite()} disabled={busy}>
@@ -541,6 +537,7 @@ export default function StudentFileDialog({
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
                   placeholder={t.addNotePlaceholder}
+                  aria-label={t.addNotePlaceholder}
                   rows={2}
                   className="flex-1"
                 />
@@ -557,6 +554,7 @@ export default function StudentFileDialog({
                           <Textarea
                             value={editingText}
                             onChange={(e) => setEditingText(e.target.value)}
+                            aria-label={t.notesTitle}
                             rows={2}
                             className="flex-1"
                           />
