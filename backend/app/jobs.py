@@ -62,7 +62,6 @@ from app.db import AsyncSessionLocal, engine
 from app.messaging import (
     ProviderError,
     ProviderMisconfigured,
-    get_provider,
     manual_fallback_payload,
     template_for_notification_type,
 )
@@ -1112,8 +1111,11 @@ async def deliver_notification(
     Phase 17 Step 3 contact resolution + delivery integrity).
     Directly testable — the arq wrapper (``deliver_notification_job``)
     only adds the job-row bookkeeping. ``provider`` is for tests
-    ONLY (a fake that records sends); production always uses
-    ``get_provider()`` — a fake provider is never reachable from
+    ONLY (a fake that records sends); production resolves the
+    provider from the NOTIFICATION'S ORGANIZATION config
+    (``app.whatsapp_config.provider_for_organization``) — WhatsApp
+    sends from each teacher/org's own connected number, never a
+    platform number, and a fake provider is never reachable from
     production config.
 
     Enforcement, in order:
@@ -1134,8 +1136,9 @@ async def deliver_notification(
        — no opt-in = ``skipped`` ("skipped-opt-out"), never sent.
     A provider refusal is recorded as ``failed`` (attempt counted)
     and re-raised so the arq wrapper retries / dead-letters it. A
-    misconfigured provider (``ProviderMisconfigured`` — e.g. no
-    WhatsApp credentials outside development) is recorded as
+    misconfigured provider (``ProviderMisconfigured`` — e.g. this
+    org has not connected its own WhatsApp outside development)
+    is recorded as
     ``failed`` with the loud error and re-raised: sending fails
     loudly, it is never recorded as delivered.
     """
@@ -1284,11 +1287,20 @@ async def deliver_notification(
     delivery.last_attempt_at = datetime.now(timezone.utc)
     await session.commit()
     try:
-        # get_provider() is inside the try on purpose: a
-        # misconfigured provider (no WhatsApp credentials outside
+        # Provider resolution is inside the try on purpose: a
+        # disconnected org (ProviderMisconfigured outside
         # development) must be RECORDED as failed, not escape
-        # unrecorded.
-        chosen = provider if provider is not None else get_provider()
+        # unrecorded. The org is the notification's own
+        # organization — its connected number is the sender.
+        if provider is not None:
+            chosen = provider
+        else:
+            from app.whatsapp_config import provider_for_organization
+
+            chosen = await provider_for_organization(
+                session, notification.organization_id,
+                template=template,
+            )
         result = await chosen.send(
             to=contact.phone, template=template, params=params
         )
@@ -1406,9 +1418,9 @@ async def deliver_pending_whatsapp_job(ctx) -> None:
 # --- Phase 23B (§23.6 scheduled messages + §23.10 pre-session) -------------
 # Both run under the platform RLS sentinel (job_session(None)) and are
 # idempotent, so the 5-minute cron + a deferred exact-time job can
-# safely race. Scheduled messages are NOT auto-sent on WhatsApp (no
-# WhatsApp Business yet): surfacing = in-app notifications + a ready
-# wa.me link for the teacher to tap.
+# safely race. Scheduled messages are NOT auto-sent on WhatsApp
+# (free-form text, no approved template): surfacing = in-app
+# notifications + a ready wa.me link for the teacher to tap.
 
 
 async def surface_scheduled_message_job(ctx, message_id: str) -> int:
