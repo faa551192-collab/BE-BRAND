@@ -2,15 +2,14 @@ import { describe, expect, it } from 'vitest'
 // @ts-expect-error no @types/node in this project; fs is node-only
 import { readFileSync } from 'node:fs'
 
-const src = readFileSync('src/lib/i18n.tsx', 'utf-8')
-const arStart = src.indexOf('\n  ar: {')
-const enStart = src.indexOf('\n  en: {')
-const ar = src.slice(arStart, enStart)
-const en = src.slice(enStart, src.indexOf('\n  },\n}', enStart))
+// Perf pass: the tables live in their own files now (Arabic eager,
+// English lazy) — parse each file directly.
+const ar = readFileSync('src/lib/strings-ar.ts', 'utf-8')
+const en = readFileSync('src/lib/strings-en.ts', 'utf-8')
 
 function parse(block: string) {
   const map = new Map<string, string>()
-  const re = /^\s{4}(\w+):\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"),?$/gm
+  const re = /^\s{2}(\w+):\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"),?$/gm
   for (const m of block.matchAll(re)) map.set(m[1], m[2] ?? m[3] ?? '')
   return map
 }
