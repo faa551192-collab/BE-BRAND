@@ -15,6 +15,7 @@ import {
 } from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
+import { ParentConsentCard } from '../components/Consent'
 
 interface ChildGrade {
   id: string
@@ -66,9 +67,8 @@ function pct(rate: number | null, lang: 'ar' | 'en'): string {
  * homework, so the full homework list with "not submitted yet" rows
  * still comes from the homework endpoints).
  *
- * Redesign: Be Brand cinema — near-black, Be Brand red, huge display
- * type, progress bars for each child. An original design inspired by
- * the HULK reference's level and direction, not a copy of it.
+ * Warm-light theme (Dec 13): cream surfaces, peach hero with dark
+ * text, purple capsules, pastel progress for each child.
  */
 export default function ParentHome() {
   const { org, user } = useAuth()
@@ -158,28 +158,45 @@ export default function ParentHome() {
 
   return (
     <div className="space-y-6">
-      {/* Cinema hero */}
-      <div className="animate-fade-up relative overflow-hidden rounded-3xl border border-border bg-[#101012] p-6 shadow-2xl sm:p-8">
+      {/* Warm hero: peach card, teacher photo on a light disc */}
+      <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
         <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[84px] leading-none sm:text-[120px]" aria-hidden="true">
           BE BRAND
         </span>
-        <div className="cinema-glow pointer-events-none absolute -top-24 end-0 h-72 w-72 rounded-full" aria-hidden="true" />
         <div className="relative flex flex-wrap items-center gap-5">
-          <img
-            src="/brand/teacher.jpg"
-            alt={t.teacherName}
-            className="h-16 w-16 rounded-full object-cover ring-2 ring-accent sm:h-20 sm:w-20"
-          />
+          <span className="bb-logo-disc h-20 w-20 shrink-0 p-1 sm:h-24 sm:w-24">
+            <img
+              src="/brand/teacher.jpg"
+              alt={t.teacherName}
+              className="h-full w-full rounded-full object-cover"
+            />
+          </span>
           <div className="min-w-0">
-            <h1 className="text-4xl font-black leading-none text-white sm:text-5xl">
+            <h1 className="text-4xl font-black leading-none text-text sm:text-5xl">
               {t.parentHome}<span className="text-accent" aria-hidden="true">.</span>
             </h1>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
               {fmt(t.parentSubtitle, { name: user?.full_name ?? '' })}
             </p>
+            {children.length > 0 && (
+              <div className="bb-avatars mt-4" aria-hidden="true">
+                {children.map((child) => (
+                  <span
+                    key={child.student.id}
+                    className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-white"
+                  >
+                    {child.student.full_name.trim().charAt(0)}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Launch blocker: guardian consent per child
+          (grant / renew / withdraw from the parent account). */}
+      <ParentConsentCard orgId={orgId} />
 
       {/* Step 5: next session with a REAL date + calendar. */}
       <Card className="animate-fade-up flex flex-wrap items-center gap-3 p-5">
@@ -232,15 +249,15 @@ export default function ParentHome() {
                       {gradeLabel(t, child.student.grade_level)}
                     </span>
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
+                  <span className="bb-chip flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-2 text-xs font-bold text-success-soft-text">
                     <CalendarCheck className="h-4 w-4" />
                     {t.attendanceLabel} <bdi>{pct(child.attendanceRate, lang)}</bdi>
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300">
+                  <span className="bb-chip flex items-center gap-2 rounded-full bg-warning-soft px-3.5 py-2 text-xs font-bold text-warning">
                     <GraduationCap className="h-4 w-4" />
                     {t.averageLabel} <bdi dir="ltr">{formatPercent(child.average === null ? null : child.average / 100, lang)}</bdi>
                   </span>
-                  <span className="flex items-center gap-2 rounded-full bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-300">
+                  <span className="bb-chip flex items-center gap-2 rounded-full bg-accent-soft px-3.5 py-2 text-xs font-bold text-accent-soft-text">
                     <Wallet className="h-4 w-4" />
                     {t.remaining} <bdi>{formatMoney(child.feesBalance, lang)}</bdi>
                   </span>
@@ -253,18 +270,15 @@ export default function ParentHome() {
                 <div className="space-y-2 px-5 pb-1 sm:px-6">
                   <div className="flex items-center gap-3 text-xs text-muted">
                     <span className="w-14 shrink-0 font-medium">{t.attendanceLabel}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                      <div className="h-full rounded-full bg-accent" style={{ width: `${attPct}%` }} />
+                    <div className="bb-progress flex-1" aria-hidden="true">
+                      <i style={{ width: `${attPct}%` }} />
                     </div>
                     <span className="w-14 shrink-0 text-end font-bold text-text"><bdi>{pct(child.attendanceRate, lang)}</bdi></span>
                   </div>
                   <div className="flex items-center gap-3 text-xs text-muted">
                     <span className="w-14 shrink-0 font-medium">{t.gradesBar}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                      <div
-                        className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${child.average ?? 0}%` }}
-                      />
+                    <div className="bb-progress flex-1" aria-hidden="true">
+                      <i style={{ width: `${child.average ?? 0}%` }} />
                     </div>
                     <span className="w-10 shrink-0 text-end font-bold text-text ltr" dir="ltr">
                       {formatPercent(child.average === null ? null : child.average / 100, lang)}
@@ -277,7 +291,7 @@ export default function ParentHome() {
                     <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                       <div>
                         <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
-                          <GraduationCap className="h-4 w-4 text-amber-400" />
+                          <GraduationCap className="h-4 w-4 text-warning" />
                           {fmt(child.examsTaken === 1 ? t.allGradesOne : t.allGradesOther, { count: child.examsTaken })}
                         </h3>
                         {child.results.length === 0 ? (
@@ -306,7 +320,7 @@ export default function ParentHome() {
                       </div>
                       <div>
                         <h3 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-text">
-                          <CalendarCheck className="h-4 w-4 text-emerald-400" />
+                          <CalendarCheck className="h-4 w-4 text-success" />
                           {fmt(t.allAttendance, { present: child.present, total: child.total })}
                         </h3>
                         {child.records.length === 0 ? (
@@ -325,10 +339,10 @@ export default function ParentHome() {
                                 <span
                                   className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
                                     r.status === 'present'
-                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      ? 'bg-success-soft text-success-soft-text'
                                       : r.status === 'late'
-                                        ? 'bg-amber-500/15 text-amber-300'
-                                        : 'bg-rose-500/15 text-rose-300'
+                                        ? 'bg-warning-soft text-warning'
+                                        : 'bg-danger-soft text-danger'
                                   }`}
                                 >
                                   {r.status === 'present'
@@ -366,9 +380,9 @@ export default function ParentHome() {
                               <span
                                 className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
                                   sub?.status === 'graded'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    ? 'bg-success-soft text-success-soft-text'
                                     : sub
-                                      ? 'bg-amber-500/15 text-amber-300'
+                                      ? 'bg-warning-soft text-warning'
                                       : 'bg-surface-muted text-muted'
                                 }`}
                               >
@@ -407,7 +421,7 @@ export default function ParentHome() {
                               {f.status !== 'paid' && (
                                 <button
                                   type="button"
-                                  className="inline-flex min-h-12 items-center rounded-xl bg-accent px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+                                  className="bb-capsule bb-glow inline-flex min-h-12 items-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
                                   onClick={() => setPayFeeId(f.id)}
                                 >
                                   {t.vcPayTitle}
@@ -418,7 +432,7 @@ export default function ParentHome() {
                         </ul>
                       )}
                       {child.feesBalance > 0 && (
-                        <div className="mt-4 rounded-2xl border border-border bg-surface-muted p-4">
+                        <div className="mt-4 rounded-[2rem] border border-border bg-surface-muted p-5">
                           <p className="font-bold text-text">
                             {t.howToPayTitle}
                           </p>
@@ -439,7 +453,7 @@ export default function ParentHome() {
                                 }
                                 target="_blank"
                                 rel="noreferrer"
-                                className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-700"
+                                className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-white transition hover:brightness-95"
                               >
                                 {t.payViaWhatsapp}
                               </a>
