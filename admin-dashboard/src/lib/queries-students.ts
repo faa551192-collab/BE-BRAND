@@ -69,7 +69,7 @@ export function useGroupsPicker(orgId: string | undefined) {
     queryKey: ['groups', orgId, 'picker-100'],
     queryFn: async () => {
       const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
       )
       return data.items
     },
@@ -84,7 +84,7 @@ export function useStudentsPicker(orgId: string | undefined, enabled: boolean) {
     queryKey: ['students', orgId, 'picker-100'],
     queryFn: async () => {
       const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/students${qs({ organization_id: orgId, per_page: 50 })}`,
       )
       return data.items
     },
@@ -394,7 +394,7 @@ export function useGroupStudentCodes(
     queryKey: ['students', orgId, 'group-codes', groupId],
     queryFn: async () => {
       const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 100 })}`,
+        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 50 })}`,
       )
       const map: Record<string, string | null> = {}
       for (const s of data.items) map[s.id] = s.code ?? null
@@ -420,7 +420,7 @@ export function useRosterSearch(
           organization_id: orgId,
           group_id: groupId,
           q: term,
-          per_page: 100,
+          per_page: 50,
         })}`,
       )
       const codes: Record<string, string | null> = {}
