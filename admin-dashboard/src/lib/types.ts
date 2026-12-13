@@ -723,6 +723,7 @@ export interface SubscriptionPlan {
   max_groups: number | null
   max_teachers: number | null
   max_video_lessons: number | null
+  max_storage_mb?: number | null
   is_active: boolean
   is_default: boolean
   created_at: string
