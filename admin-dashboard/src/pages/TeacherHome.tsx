@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useForm } from 'react-hook-form'
@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, useLang, gradeLabel, type Strings } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
+import { isVideoUploadEnabled } from '../lib/featureFlags'
 import {
   useChangeAssistantJob,
   useCreateAssistant,
@@ -42,8 +43,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog'
-import StudentFileDialog from '../components/StudentFileDialog'
-import PrintSheetDialog from '../components/PrintSheetDialog'
+// Perf pass: both dialogs load on first open, not with the hub —
+// a teacher who never taps a student name / print button never
+// downloads or parses them.
+const loadStudentFileDialog = () => import('../components/StudentFileDialog')
+const loadPrintSheetDialog = () => import('../components/PrintSheetDialog')
+const StudentFileDialog = lazy(loadStudentFileDialog)
+const PrintSheetDialog = lazy(loadPrintSheetDialog)
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
 
@@ -89,12 +95,113 @@ function assistantSchemaFor(t: Strings) {
 }
 type AssistantFormValues = z.infer<ReturnType<typeof assistantSchemaFor>>
 
+
+/** Memoized session row: the hub lists rerender only when their own
+ *  data changes, not on every form/dialog state change above them. */
+const SessionRow = memo(function SessionRow({
+  s,
+  t,
+  canRecordToday,
+  onPrint,
+}: {
+  s: HubSession
+  t: Strings
+  canRecordToday: boolean
+  onPrint: (group: { id: string; name: string }) => void
+}) {
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <div>
+        <p className="font-medium text-text">
+          {sessionTime(s) && (
+            <span className="me-2 text-sm font-semibold text-accent ltr" dir="ltr">
+              {sessionTime(s)}
+            </span>
+          )}
+          {s.name} · {gradeLabel(t, s.grade_level)}
+        </p>
+        <p className="text-xs text-muted">
+          {fmt(s.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: s.student_count })}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        {s.recorded ? (
+          <span className="flex items-center gap-1 rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success-soft-text">
+            <CheckCircle2 className="h-4 w-4" /> {t.recordedToday}
+          </span>
+        ) : (
+          <span className="flex items-center gap-1 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
+            <CircleAlert className="h-4 w-4" /> {t.notRecordedYet}
+          </span>
+        )}
+        {canRecordToday && !s.recorded && (
+          <Link to={`/attendance?group_id=${s.group_id}`}>
+            <Button variant="secondary">
+              <CalendarCheck className="h-4 w-4" /> {t.recordAttendanceBtn}
+            </Button>
+          </Link>
+        )}
+        <Button
+          variant="secondary"
+          onMouseEnter={() => void loadPrintSheetDialog()}
+          onFocus={() => void loadPrintSheetDialog()}
+          onClick={() => onPrint({ id: s.group_id, name: s.name })}
+          aria-label={`${t.printSheetBtn} — ${s.name}`}
+        >
+          <Printer className="h-4 w-4" />
+        </Button>
+      </div>
+    </li>
+  )
+})
+
+/** Student name + code button opening the student file (used by the
+ *  unpaid / late / absences / follow-up lists). Memoized like
+ *  SessionRow. */
+const StudentNameButton = memo(function StudentNameButton({
+  id,
+  name,
+  code,
+  onOpen,
+}: {
+  id: string
+  name: string | null
+  code?: string | null
+  onOpen: (id: string, name: string | null) => void
+}) {
+  return (
+    <button
+      className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline"
+      onMouseEnter={() => void loadStudentFileDialog()}
+      onFocus={() => void loadStudentFileDialog()}
+      onTouchStart={() => void loadStudentFileDialog()}
+      onClick={() => onOpen(id, name)}
+    >
+      {name ?? '—'}
+      {code ? (
+        <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
+          #{code}
+        </span>
+      ) : null}
+    </button>
+  )
+})
+
 export default function TeacherHome() {
   const { org, user, canManageOrg, canManageStudents, canRecordAttendance, assistantJob } = useAuth()
   const { t, lang } = useLang()
   const [showAddStudent, setShowAddStudent] = useState(false)
   const [fileStudent, setFileStudent] = useState<{ id: string; name: string | null } | null>(null)
   const [printGroup, setPrintGroup] = useState<{ id: string; name: string } | null>(null)
+  // Stable callbacks so the memoized rows below skip rerenders.
+  const openFile = useCallback(
+    (id: string, name: string | null) => setFileStudent({ id, name }),
+    [],
+  )
+  const openPrint = useCallback(
+    (group: { id: string; name: string }) => setPrintGroup(group),
+    [],
+  )
 
   const orgId = org?.organizationId
   const isAssistant = org?.role === 'ASSISTANT'
@@ -248,50 +355,7 @@ export default function TeacherHome() {
             ? t.jobAll
             : t.jobNone
 
-  const openFile = (id: string, name: string | null) => setFileStudent({ id, name })
 
-  const sessionRow = (s: HubSession) => (
-    <li key={`${s.group_id}-${s.start_time ?? 'unscheduled'}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
-      <div>
-        <p className="font-medium text-text">
-          {sessionTime(s) && (
-            <span className="me-2 text-sm font-semibold text-accent ltr" dir="ltr">
-              {sessionTime(s)}
-            </span>
-          )}
-          {s.name} · {gradeLabel(t, s.grade_level)}
-        </p>
-        <p className="text-xs text-muted">
-          {fmt(s.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: s.student_count })}
-        </p>
-      </div>
-      <div className="flex items-center gap-2">
-        {s.recorded ? (
-          <span className="flex items-center gap-1 rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success-soft-text">
-            <CheckCircle2 className="h-4 w-4" /> {t.recordedToday}
-          </span>
-        ) : (
-          <span className="flex items-center gap-1 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
-            <CircleAlert className="h-4 w-4" /> {t.notRecordedYet}
-          </span>
-        )}
-        {canRecordToday && !s.recorded && (
-          <Link to={`/attendance?group_id=${s.group_id}`}>
-            <Button variant="secondary">
-              <CalendarCheck className="h-4 w-4" /> {t.recordAttendanceBtn}
-            </Button>
-          </Link>
-        )}
-        <Button
-          variant="secondary"
-          onClick={() => setPrintGroup({ id: s.group_id, name: s.name })}
-          aria-label={`${t.printSheetBtn} — ${s.name}`}
-        >
-          <Printer className="h-4 w-4" />
-        </Button>
-      </div>
-    </li>
-  )
 
   return (
     <div>
@@ -397,17 +461,7 @@ export default function TeacherHome() {
             <ul className="divide-y divide-border">
               {business.top_unpaid.map((u) => (
                 <li key={u.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                  <button
-                    className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline"
-                    onClick={() => openFile(u.student_id, u.full_name)}
-                  >
-                    {u.full_name ?? '—'}
-                    {u.code ? (
-                      <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
-                        #{u.code}
-                      </span>
-                    ) : null}
-                  </button>
+                  <StudentNameButton id={u.student_id} name={u.full_name} code={u.code} onOpen={openFile} />
                   <span className="text-muted">
                     <bdi>{formatMoney(u.balance_piasters, lang)}</bdi>
                     {u.due_date ? ` · ${fmt(t.dueOn, { date: formatDate(u.due_date, lang) })}` : ''}
@@ -436,9 +490,9 @@ export default function TeacherHome() {
             </Card>
             <Card className="p-5">
               <h2 className="mb-1 font-bold text-text">{t.lessons}</h2>
-              <p className="mb-3 text-sm text-muted">{t.lessonsCardDesc}</p>
+              <p className="mb-3 text-sm text-muted">{isVideoUploadEnabled() ? t.lessonsCardDesc : t.lessonsCardDescLinkOnly}</p>
               <Link to="/lessons">
-                <Button variant="secondary">{t.uploadOrViewLessons}</Button>
+                <Button variant="secondary">{isVideoUploadEnabled() ? t.uploadOrViewLessons : t.addOrViewLessons}</Button>
               </Link>
             </Card>
           </div>
@@ -462,7 +516,15 @@ export default function TeacherHome() {
               </Link>
             </div>
             {hub.today_sessions.length > 0 ? (
-              <ul className="divide-y divide-border">{hub.today_sessions.map(sessionRow)}</ul>
+              <ul className="divide-y divide-border"> {hub.today_sessions.map((s) => (
+                    <SessionRow
+                      key={`${s.group_id}-${s.start_time ?? 'unscheduled'}`}
+                      s={s}
+                      t={t}
+                      canRecordToday={canRecordToday}
+                      onPrint={openPrint}
+                    />
+                  ))}</ul>
             ) : (
               <EmptyState message={t.noSessionsToday} />
             )}
@@ -470,7 +532,15 @@ export default function TeacherHome() {
               <>
                 <h3 className="mb-1 mt-4 font-semibold text-text">{t.unscheduledGroupsTitle}</h3>
                 <ul className="divide-y divide-border">
-                  {hub.unscheduled_groups.map((g) => sessionRow({ ...g, start_time: null, end_time: null }))}
+                  {hub.unscheduled_groups.map((g) => (
+                    <SessionRow
+                      key={`${g.group_id}-unscheduled`}
+                      s={{ ...g, start_time: null, end_time: null }}
+                      t={t}
+                      canRecordToday={canRecordToday}
+                      onPrint={openPrint}
+                    />
+                  ))}
                 </ul>
               </>
             )}
@@ -485,14 +555,7 @@ export default function TeacherHome() {
                 <ul className="mb-3 divide-y divide-border">
                   {hub.alerts.late_payers.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
-                        {a.full_name ?? '—'}
-                        {a.code ? (
-                          <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
-                            #{a.code}
-                          </span>
-                        ) : null}
-                      </button>
+                      <StudentNameButton id={a.student_id} name={a.full_name} code={a.code} onOpen={openFile} />
                       <span className="text-muted">
                         {a.balance_piasters !== undefined && <bdi>{formatMoney(a.balance_piasters, lang)}</bdi>}
                         {a.days_overdue !== undefined && a.days_overdue > 0
@@ -510,14 +573,7 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.alerts.many_absences.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(a.student_id, a.full_name)}>
-                        {a.full_name ?? '—'}
-                        {a.code ? (
-                          <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
-                            #{a.code}
-                          </span>
-                        ) : null}
-                      </button>
+                      <StudentNameButton id={a.student_id} name={a.full_name} code={a.code} onOpen={openFile} />
                       <span className="text-muted">
                         {a.absences_30d !== undefined && fmt(t.absences30d, { count: a.absences_30d })}
                       </span>
@@ -536,14 +592,7 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.needs_follow_up.map((f) => (
                     <li key={f.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <button className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline" onClick={() => openFile(f.student_id, f.full_name)}>
-                        {f.full_name ?? '—'}
-                        {f.code ? (
-                          <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
-                            #{f.code}
-                          </span>
-                        ) : null}
-                      </button>
+                      <StudentNameButton id={f.student_id} name={f.full_name} code={f.code} onOpen={openFile} />
                       <span className="text-muted">
                         {f.group_name ? `${f.group_name} · ` : ''}
                         {f.reason === 'absences_3_consecutive' ? t.followUpAbsences : t.followUpLatePayment}
@@ -629,7 +678,7 @@ export default function TeacherHome() {
 
           {/* Assistants — OWNER/ADMIN only (the backend returns [] otherwise). */}
           {canManageOrg && (
-            <Card className="mt-6 p-5">
+            <Card className="mt-6 p-5 bb-cv">
               <h2 className="mb-3 font-bold text-text">{t.assistantsTitle}</h2>
               {hub.assistants.length > 0 ? (
                 <ul className="mb-4 divide-y divide-border">
@@ -715,15 +764,15 @@ export default function TeacherHome() {
             </Card>
             <Card className="p-5">
               <h2 className="mb-1 font-bold text-text">{t.lessons}</h2>
-              <p className="mb-3 text-sm text-muted">{t.lessonsCardDesc}</p>
+              <p className="mb-3 text-sm text-muted">{isVideoUploadEnabled() ? t.lessonsCardDesc : t.lessonsCardDescLinkOnly}</p>
               <Link to="/lessons">
-                <Button variant="secondary">{t.uploadOrViewLessons}</Button>
+                <Button variant="secondary">{isVideoUploadEnabled() ? t.uploadOrViewLessons : t.addOrViewLessons}</Button>
               </Link>
             </Card>
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="p-5">
+            <Card className="p-5 bb-cv">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-bold text-text">{t.myGroupsLabel}</h2>
                 <Link to="/groups" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
@@ -767,7 +816,7 @@ export default function TeacherHome() {
               </ul>
             </Card>
 
-            <Card className="p-5">
+            <Card className="p-5 bb-cv">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-bold text-text">{t.latestExamsTitle}</h2>
                 <Link to="/exams" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
@@ -867,6 +916,7 @@ export default function TeacherHome() {
       )}
 
       {fileStudent && orgId && (
+        <Suspense fallback={null}>
         <StudentFileDialog
           orgId={orgId}
           studentId={fileStudent.id}
@@ -874,15 +924,18 @@ export default function TeacherHome() {
           canWithdrawConsent={canManageOrg}
           onClose={() => setFileStudent(null)}
         />
+        </Suspense>
       )}
 
       {printGroup && orgId && (
+        <Suspense fallback={null}>
         <PrintSheetDialog
           orgId={orgId}
           groupId={printGroup.id}
           groupName={printGroup.name}
           onClose={() => setPrintGroup(null)}
         />
+        </Suspense>
       )}
     </div>
   )
