@@ -69,7 +69,7 @@ describe('push off degradation', () => {
   it('explains push is off without VAPID keys, no crash', async () => {
     render(<LanguageProvider><PushOptIn orgId="o1" /></LanguageProvider>)
     await waitFor(() => {
-      expect(screen.queryByText(/VAPID/) ?? screen.queryByText(/مش بيدعم/)).toBeTruthy()
+      expect(screen.queryByText('هذا المتصفح لا يدعم الإشعارات الفورية. جرّب متصفحًا آخر.')).toBeTruthy()
     })
   })
 })
