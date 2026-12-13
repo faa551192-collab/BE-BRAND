@@ -73,6 +73,7 @@ export default function McqEditor({
                     update(qi, { options })
                   }}
                   placeholder={fmt(t.mcqOption, { n: oi + 1 })}
+                  aria-label={fmt(t.mcqOption, { n: oi + 1 })}
                   disabled={disabled}
                 />
                 <Button
