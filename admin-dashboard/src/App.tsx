@@ -51,6 +51,8 @@ const SmartTools = lazy(routeImporters.smart)
 const Profile = lazy(routeImporters.profile)
 // Internals wave: public invite registration — no login.
 const InviteRegister = lazy(routeImporters.inviteRegister)
+// Money/WhatsApp polish: public reset-link landing (no login).
+const ResetPassword = lazy(routeImporters.resetPassword)
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
@@ -137,6 +139,16 @@ export default function App() {
                   element={
                     <Suspense fallback={<Spinner />}>
                       <InviteRegister />
+                    </Suspense>
+                  }
+                />
+                {/* Password-reset link landing: /reset-password?token=…
+                    (delivery is step 7; see pages/ResetPassword). */}
+                <Route
+                  path="/reset-password"
+                  element={
+                    <Suspense fallback={<Spinner />}>
+                      <ResetPassword />
                     </Suspense>
                   }
                 />
