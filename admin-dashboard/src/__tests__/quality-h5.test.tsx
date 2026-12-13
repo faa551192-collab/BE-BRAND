@@ -84,7 +84,8 @@ describe('ErrorBoundary', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText('حدث خطأ غير متوقع. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.')).toBeInTheDocument()
-    expect(screen.getByText('boom-test')).toBeInTheDocument()
+    // Raw English error.message must never reach the Arabic UI.
+    expect(screen.queryByText('boom-test')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeInTheDocument()
     spy.mockRestore()
   })
