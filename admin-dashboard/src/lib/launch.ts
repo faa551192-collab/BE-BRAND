@@ -222,8 +222,11 @@ function invalidateTwoFactor() {
 export function useTwoFactorEnroll() {
   return useMutation(
     {
-      mutationFn: () =>
-        api<TwoFactorEnrollment>('/auth/2fa/enroll', { method: 'POST' }),
+      mutationFn: (password: string) =>
+        api<TwoFactorEnrollment>('/auth/2fa/enroll', {
+          method: 'POST',
+          body: { password },
+        }),
       retry: false,
       onSuccess: invalidateTwoFactor,
     },
