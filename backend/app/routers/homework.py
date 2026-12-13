@@ -197,6 +197,9 @@ class NotifyParentOut(BaseModel):
     message: str
     in_app_recipients: int
     whatsapp_url: str | None
+    # False = no recorded WhatsApp consent for parent_phone, so
+    # whatsapp_url is withheld (opt-in enforcement).
+    whatsapp_opted_in: bool = False
     parent_phone_present: bool
 
 
