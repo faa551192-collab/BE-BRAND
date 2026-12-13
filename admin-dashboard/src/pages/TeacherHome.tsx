@@ -355,15 +355,15 @@ export default function TeacherHome() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
-                    <th className="py-2 pe-2 text-start font-medium">{t.groups}</th>
+                    <th scope="col" className="py-2 pe-2 text-start font-medium">{t.groups}</th>
                     {business.expected_piasters != null && (
                       <>
-                        <th className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
-                        <th className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
-                        <th className="py-2 pe-2 text-start font-medium">{t.remainingMoney}</th>
+                        <th scope="col" className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
+                        <th scope="col" className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
+                        <th scope="col" className="py-2 pe-2 text-start font-medium">{t.remainingMoney}</th>
                       </>
                     )}
-                    <th className="py-2 text-start font-medium">{t.paidStudentsLabel}</th>
+                    <th scope="col" className="py-2 text-start font-medium">{t.paidStudentsLabel}</th>
                   </tr>
                 </thead>
                 <tbody>
