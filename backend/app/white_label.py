@@ -244,7 +244,7 @@ async def _org_by_slug(
 
 # --- public reads ------------------------------------------------------------
 
-async def get_public_org(session: AsyncSession, *, slug: str) -> dict:
+async def get_public_org(session: AsyncSession, *, slug: str, page: int = 1, per_page: int = 20) -> dict:
     """The public landing page (GET /public/orgs/{slug}): identity +
     the org's groups with their public per-student price. 404 when
     the slug is unknown OR the super admin hid the page
@@ -263,6 +263,8 @@ async def get_public_org(session: AsyncSession, *, slug: str) -> dict:
                 Group.deleted_at.is_(None),
             )
             .order_by(Group.name)
+            .offset((page - 1) * per_page)
+            .limit(per_page)
         )
     ).scalars().all()
     groups = []
