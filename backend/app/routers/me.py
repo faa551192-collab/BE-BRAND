@@ -39,9 +39,13 @@ async def my_student(
 @router.get("/children", response_model=list[StudentOut])
 async def my_children(
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    return await core_service.my_children(
+    rows = await core_service.my_children(
         session, user=user, organization_id=organization_id
     )
+    start = (page - 1) * per_page
+    return rows[start:start + per_page]
