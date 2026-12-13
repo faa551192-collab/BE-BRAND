@@ -17,14 +17,24 @@ performance tracing is enabled here (``traces_sample_rate=0``) —
 errors only.
 """
 
+import logging
+
 import sentry_sdk
+
+_log = logging.getLogger("bebrand.sentry")
 
 
 def init_sentry(dsn: str | None, environment: str = "development") -> bool:
     """Initialize Sentry when a DSN is configured. Returns True when
     Sentry is active, False when it stays off (no DSN). Never raises:
-    a broken DSN must not stop the app from booting."""
+    a broken DSN must not stop the app from booting.
+
+    Every outcome is logged (active / off / failed) so a silent
+    no-op is impossible to miss in the deploy logs. The DSN itself
+    is NEVER logged — not even inside an exception message, which
+    is why only the exception type name is recorded."""
     if not dsn or not dsn.strip():
+        _log.info("sentry: OFF (no SENTRY_DSN configured)")
         return False
     try:
         sentry_sdk.init(
@@ -32,9 +42,14 @@ def init_sentry(dsn: str | None, environment: str = "development") -> bool:
             environment=environment,
             traces_sample_rate=0.0,
         )
-        return True
-    except Exception:
+    except Exception as exc:
+        _log.warning(
+            "sentry: FAILED to initialize (%s) — error tracking is OFF",
+            type(exc).__name__,
+        )
         return False
+    _log.info("sentry: active (environment=%s)", environment)
+    return True
 
 
 def is_sentry_active() -> bool:
