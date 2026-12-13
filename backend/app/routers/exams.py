@@ -299,8 +299,8 @@ async def list_exams(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
     kind: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -326,8 +326,8 @@ async def grades_summary(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
     student_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -472,8 +472,8 @@ async def record_results(
 async def list_results(
     exam_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -523,8 +523,8 @@ async def update_result(
 async def list_student_results(
     student_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
