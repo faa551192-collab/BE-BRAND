@@ -63,11 +63,11 @@ function useInvalidate() {
 
 // --- Finance: gated reads ---------------------------------------------------
 
-export function useArrearsTab(orgId: string | undefined, enabled: boolean) {
+export function useArrearsTab(orgId: string | undefined, enabled: boolean, page = 1) {
   return useQuery({
-    queryKey: [...queryKeys.finance(orgId), 'arrears'],
+    queryKey: [...queryKeys.finance(orgId), 'arrears', page],
     queryFn: () =>
-      api<Arrears>(`/finance/arrears${qs({ organization_id: orgId, per_page: 20 })}`),
+      api<Arrears>(`/finance/arrears${qs({ organization_id: orgId, page, per_page: 20 })}`),
     enabled: !!orgId && enabled,
   })
 }
@@ -213,7 +213,7 @@ export function useExamEnrollments(
         )
       }
       const data = await api<Page<{ id: string; full_name: string; grade_level: string }>>(
-        `/students${qs({ organization_id: orgId, per_page: 100 })}`,
+        `/students${qs({ organization_id: orgId, per_page: 50 })}`,
       )
       return data.items.map((s) => ({
         group_id: '',
@@ -354,7 +354,7 @@ export function useHomeworkSubmissionMap(
       queryKey: [...queryKeys.homework(orgId), 'submissions', homeworkId],
       queryFn: () =>
         api<Page<HomeworkSubmission>>(
-          `/homework/${homeworkId}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
+          `/homework/${homeworkId}/submissions${qs({ organization_id: orgId, per_page: 50 })}`,
         ),
       enabled: !!orgId && enabled,
     })),
