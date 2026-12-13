@@ -115,6 +115,8 @@ TENANT_TABLES = [
     "guardian_consents",
     # Dec 13 money audit: subscription invoices/receipts.
     "subscription_invoices",
+    # Per-org WhatsApp config (encrypted token is a tenant row).
+    "organization_whatsapp_configs",
 ]
 
 
