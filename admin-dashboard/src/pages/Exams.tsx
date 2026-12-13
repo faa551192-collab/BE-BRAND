@@ -61,6 +61,7 @@ export default function Exams() {
   const orgId = org?.organizationId
   const [tab, setTab] = useState<Tab>('list')
   const [page, setPage] = useState(1)
+  const [resultsPage, setResultsPage] = useState(1)
   const [groupFilter, setGroupFilter] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
@@ -78,7 +79,7 @@ export default function Exams() {
 
   // Per-section queries: list / summary / dialog sections each
   // load and fail on their own; summary only when its tab opens.
-  const groupsQ = useGroups(orgId, { per_page: 100 })
+  const groupsQ = useGroups(orgId, { per_page: 50 })
   const groups = groupsQ.data?.items ?? []
   const examsQ = useExams(orgId, {
     group_id: groupFilter || undefined,
@@ -92,7 +93,7 @@ export default function Exams() {
     tab === 'summary',
   )
   const summary = summaryQ.data ?? null
-  const resultsQ = useExamResults(orgId, selected?.id)
+  const resultsQ = useExamResults(orgId, selected?.id, resultsPage)
   const results = resultsQ.data ?? null
   const enrollmentsQ = useExamEnrollments(orgId, selected)
   const enrollments = enrollmentsQ.data ?? []
@@ -209,7 +210,7 @@ export default function Exams() {
   }, [showCreate, isTeacherOnly, examGroupId, selectableGroups])
 
   const openExam = (exam: Exam) => {
-    setSelected(exam)
+    setSelected(exam); setResultsPage(1)
     setMarks({})
     setEditingQuestions(false)
     setEditQuestions([])
@@ -434,7 +435,7 @@ export default function Exams() {
       </Card>
 
       {formError && !showCreate && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -556,7 +557,7 @@ export default function Exams() {
             {formError && (
               <div
                 role="alert"
-                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger col-span-2 lg:col-span-4"
+                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger-soft-text col-span-2 lg:col-span-4"
               >
                 {formError}
               </div>
@@ -585,11 +586,11 @@ export default function Exams() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableExam}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.examMode}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.totalMarks}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableExam}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.examMode}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.totalMarks}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -653,11 +654,11 @@ export default function Exams() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableExamsTaken}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableObtained}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.totalMarksShort}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.avgPercentage}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableExamsTaken}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableObtained}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.totalMarksShort}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.avgPercentage}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -818,10 +819,10 @@ export default function Exams() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-3 py-2 text-start font-medium">{t.tableStudent}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.tableGrade}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.tableRate}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.correct}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.tableStudent}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.tableGrade}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.tableRate}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.correct}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -859,6 +860,9 @@ export default function Exams() {
                     ))}
                   </tbody>
                 </table>
+                {results.total > 20 && (
+                  <Pagination page={resultsPage} perPage={20} total={results.total} onPage={setResultsPage} />
+                )}
               </div>
             ) : (
               <p className="mb-6 text-sm text-faint">{t.noResultsYet}</p>
