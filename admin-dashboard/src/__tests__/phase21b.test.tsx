@@ -401,9 +401,9 @@ describe('reports: group comparison + at-risk', () => {
     render(<App />)
     await loginAs(user, 'owner@example.com')
     await user.click(await screen.findByRole('link', { name: 'التقارير' }))
-    await user.click(await screen.findByRole('button', { name: 'طلاب يحتاجون متابعة' }))
+    await user.click(await screen.findByRole('button', { name: 'طلاب يحتاجون إلى متابعة' }))
     expect(await screen.findByText('أحمد محمد')).toBeInTheDocument()
-    expect(screen.getByText(/حضور أقل من 75٪/)).toBeInTheDocument()
+    expect(screen.getByText(/حضور أقل من 75%/)).toBeInTheDocument()
     expect(screen.getByText(/متوسط أقل من 50٪/)).toBeInTheDocument()
   })
 
@@ -413,7 +413,7 @@ describe('reports: group comparison + at-risk', () => {
     render(<App />)
     await loginAs(user, 'owner@example.com')
     await user.click(await screen.findByRole('link', { name: 'التقارير' }))
-    const select = await screen.findByLabelText('اختر طالبًا')
+    const select = await screen.findByLabelText('اختر طالب')
     await user.selectOptions(select, 's1')
     expect(await screen.findByText('امتحان الوحدة 1')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'طباعة بطاقة الدرجات' }))
@@ -422,7 +422,7 @@ describe('reports: group comparison + at-risk', () => {
     expect(within(dialog).getByText('#A101')).toBeInTheDocument()
     expect(within(dialog).getByText('امتحان الوحدة 1')).toBeInTheDocument()
     // Manual wa.me link to the parent phone (01000000002 -> 201000000002).
-    const waLink = within(dialog).getByRole('link', { name: 'مشاركة مع ولي الأمر' })
+    const waLink = within(dialog).getByRole('link', { name: 'شارك التقرير مع ولي الأمر' })
     expect(waLink.getAttribute('href')).toContain('wa.me/201000000002')
   })
 })
@@ -457,7 +457,7 @@ describe('dashboard additions', () => {
     render(<App />)
     await loginAs(user, 'owner@example.com')
     // Money at a glance.
-    expect(await screen.findByText('المال في لمحة')).toBeInTheDocument()
+    expect(await screen.findByText('نظرة سريعة على الرسوم')).toBeInTheDocument()
     // Quick actions.
     expect(screen.getByText('إجراءات سريعة')).toBeInTheDocument()
     // Today's sessions.
@@ -474,8 +474,8 @@ describe('dashboard additions', () => {
     // Needs attention.
     expect(screen.getByText('يحتاج انتباهك')).toBeInTheDocument()
     expect(screen.getByText(/مجموعات بلا فيديو/)).toBeInTheDocument()
-    expect(screen.getByText(/طلاب بلا رسوم مسجلة/)).toBeInTheDocument()
-    expect(screen.getByText(/امتحانات بلا درجات/)).toBeInTheDocument()
+    expect(screen.getByText(/طلاب من غير رسوم مسجلة/)).toBeInTheDocument()
+    expect(screen.getByText(/امتحانات لم تُسجَّل درجاتها/)).toBeInTheDocument()
     expect(screen.getByText(/سارة أحمد/)).toBeInTheDocument()
   })
 })
