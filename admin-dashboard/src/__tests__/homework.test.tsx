@@ -367,7 +367,7 @@ describe('homework page (teacher)', () => {
 
     // List renders the homework with its group and due date.
     await waitFor(() => expect(screen.getByText('اكتب 10 جمل')).toBeInTheDocument())
-    expect(screen.getByText(/مجموعة أ · الدرجة الكلية 10/)).toBeInTheDocument()
+    expect(screen.getByText(/مجموعة أ · الدرجة النهائية 10/)).toBeInTheDocument()
 
     // Create: open the form, fill it, submit → POST /homework.
     await user.click(screen.getByRole('button', { name: /إضافة واجب/ }))
@@ -444,8 +444,8 @@ describe('homework page (student)', () => {
     expect(screen.getByText('تم التسليم — بانتظار التصحيح')).toBeInTheDocument()
     // Gap wave: camera capture + gallery/PDF multi-upload fields,
     // and the already-submitted photo is listed.
-    expect(screen.getByText('صوّر الواجب بالكاميرا')).toBeInTheDocument()
-    expect(screen.getByText('اختار صور أو PDF من التليفون')).toBeInTheDocument()
+    expect(screen.getByText('التقط صورة للواجب')).toBeInTheDocument()
+    expect(screen.getByText('اختر صورًا أو ملف PDF من هاتفك')).toBeInTheDocument()
     const fileInputs = document.querySelectorAll('input[type="file"]')
     expect(
       Array.from(fileInputs).some(
@@ -528,7 +528,7 @@ describe('lessons page (teacher)', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /فتح صفحة الواجبات/ })).toBeInTheDocument(),
     )
-    expect(screen.getByRole('button', { name: /رفع درس \/ عرض الدروس/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ارفع درسًا أو اعرض الدروس/ })).toBeInTheDocument()
     // The sidebar offers both pages too.
     const nav = screen.getByLabelText('القائمة الرئيسية')
     expect(within(nav).getByText('الواجبات')).toBeInTheDocument()
