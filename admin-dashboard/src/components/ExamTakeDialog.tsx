@@ -155,7 +155,7 @@ export default function ExamTakeDialog({
                 </p>
               )}
               {formError && (
-                <p className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+                <p className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
                   {formError}
                 </p>
               )}
