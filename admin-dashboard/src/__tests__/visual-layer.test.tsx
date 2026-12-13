@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { LanguageProvider, STRING_TABLES, gradeLabel } from '../lib/i18n'
+import { LanguageProvider, gradeLabel } from '../lib/i18n'
+import { STRING_TABLES } from '../lib/i18n-tables'
 import { Button, Card, EmptyState, Input, Stat } from '../components/ui'
 
 describe('grade labels (no raw codes)', () => {
