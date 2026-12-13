@@ -2,7 +2,7 @@
  * Vodafone Cash + payment privacy (Dec 12, 2026):
  * - formatEgp/formatMoney render hidden (null) amounts as '—'.
  * - Pay dialog shows the owner's number copyable, amount due and
- *   steps; a pending claim reads «قيد التأكيد — لسه مش مدفوع».
+ *   steps; a pending claim reads «قيد التأكيد — لم يُدفع بعد».
  * - Claims panel: supervision sees status only (no amount /
  *   reference / confirm buttons); owner sees confirm.
  */
@@ -80,7 +80,7 @@ describe('VodafoneCashPayDialog', () => {
     expect(await screen.findByText('01012345678')).toBeTruthy()
     expect(screen.getByText(/نسخ الرقم/)).toBeTruthy()
     expect(screen.getByText(/حوّل على الرقم/)).toBeTruthy()
-    expect(screen.getByText(/إرسال طلب التأكيد/)).toBeTruthy()
+    expect(screen.getByText(/إرسال طلب تأكيد الدفع/)).toBeTruthy()
   })
 
   it('pending claim is honest: not paid yet', async () => {
@@ -121,7 +121,7 @@ describe('VodafoneCashPayDialog', () => {
         />
       </LanguageProvider>,
     )
-    expect(await screen.findByText(/قيد التأكيد — لسه مش مدفوع/)).toBeTruthy()
+    expect(await screen.findByText(/قيد التأكيد — لم يُدفع بعد/)).toBeTruthy()
   })
 })
 
