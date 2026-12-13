@@ -1258,6 +1258,8 @@ export interface PublicInvite {
   grade_level: string | null
   student_name: string | null
   expires_at: string | null
+  /** Launch blocker: current guardian-consent text + version. */
+  consent: { version: string; text_ar: string; text_en: string }
 }
 
 export interface InviteRedeemResult {
@@ -1290,6 +1292,12 @@ export function useRedeemInvite(token: string | undefined) {
         full_name: string
         phone: string | null
         parent_phone: string | null
+        guardian_name: string
+        guardian_phone: string
+        relationship: string | null
+        consent_version: string
+        consent_accepted: boolean
+        whatsapp_opt_in: boolean
       }) =>
         api<InviteRedeemResult>(
           `/invites/${encodeURIComponent(token as string)}/redeem`,
