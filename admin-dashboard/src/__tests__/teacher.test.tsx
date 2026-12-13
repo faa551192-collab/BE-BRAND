@@ -277,10 +277,11 @@ describe('teacher home', () => {
     // Heading (h1) + stats: 2 groups, 20 students, 1 of 2 recorded today.
     // (The page also has an h2 "مجموعاتي" section — pin the h1 by level.)
     expect(
-      await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 }),
+      await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 }, { timeout: 5000 }),
     ).toBeInTheDocument()
-    expect(screen.getByText('20')).toBeInTheDocument()
-    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    // Stat values count up (AnimatedValue, 700ms) — wait for exact finals.
+    expect(await screen.findByText('20', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('1 / 2', {}, { timeout: 5000 })).toBeInTheDocument()
     // Groups and their attendance status.
     expect(screen.getByText('مجموعة أ')).toBeInTheDocument()
     expect(screen.getByText('مجموعة ب')).toBeInTheDocument()
