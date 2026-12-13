@@ -208,6 +208,25 @@ class Settings(BaseSettings):
     # where a human reads the logs; never set it in production.
     messaging_allow_log_only: bool = False
 
+    # --- WhatsApp OTP (forgot password + account activation) ---
+    # One-time 6-digit codes sent as Meta AUTHENTICATION templates
+    # (app/otp.py). Codes are stored only as HMAC-SHA256 keyed with
+    # OTP_HMAC_SECRET (empty = derived from JWT_SECRET_KEY with a
+    # domain separator; set it in production to decouple rotation).
+    # Rate limits are counted in the DATABASE (whatsapp_otp_requests),
+    # never in process memory, so they hold across instances.
+    otp_hmac_secret: str | None = None
+    otp_expire_minutes: int = 10
+    otp_max_verify_attempts: int = 5
+    # Max code requests per phone+purpose per window, and the
+    # minimum gap between two requests for the same phone+purpose.
+    otp_max_requests_per_phone: int = 3
+    otp_request_window_minutes: int = 15
+    otp_resend_cooldown_seconds: int = 60
+    # Max code requests per client IP per window (all purposes).
+    otp_max_requests_per_ip: int = 10
+    otp_ip_window_minutes: int = 60
+
     # --- Phase F: Paymob online payments ---
     # ALL FOUR must be set for real online payments; when any is
     # missing the app uses the log-only gateway and no real money
@@ -224,6 +243,30 @@ class Settings(BaseSettings):
     # a fake payment link — even if APP_ENVIRONMENT was never set on
     # the host. Staging smoke tests only; NEVER in production.
     payments_allow_log_only: bool = False
+
+    # --- Subscription billing lifecycle (Dec 13 money audit) ---
+    # BILLING_PERIOD_DAYS: one paid subscription period (renewal
+    # extends current_period_end by this many days, stacking on a
+    # still-live period). BILLING_GRACE_DAYS: after a trial/paid
+    # period ends the org is past_due (growth frozen, can still pay)
+    # for this many days, then effectively suspended (writes 403).
+    # Both are owner-tunable env vars; defaults 30 / 7.
+    billing_period_days: int = 30
+    billing_grace_days: int = 7
+
+    @field_validator("billing_period_days")
+    @classmethod
+    def _billing_period_range(cls, value: int) -> int:
+        if not (1 <= value <= 366):
+            raise ValueError("BILLING_PERIOD_DAYS must be 1..366.")
+        return value
+
+    @field_validator("billing_grace_days")
+    @classmethod
+    def _billing_grace_range(cls, value: int) -> int:
+        if not (0 <= value <= 90):
+            raise ValueError("BILLING_GRACE_DAYS must be 0..90.")
+        return value
 
     # --- Phase 23A: Web Push (VAPID) ---
     # All three must be set for push to send; otherwise push is OFF
