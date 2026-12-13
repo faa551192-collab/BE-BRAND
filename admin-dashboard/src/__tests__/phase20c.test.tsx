@@ -319,10 +319,10 @@ describe('phase 20C lessons page (teacher)', () => {
     await user.type(screen.getByLabelText('عنوان الدرس'), 'درس رابط جديد')
     await user.selectOptions(screen.getByLabelText('مصدر الدرس'), 'youtube')
     await user.type(
-      screen.getByLabelText('رابط الدرس'),
+      screen.getByLabelText('رابط فيديو الدرس'),
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     )
-    await user.click(screen.getByRole('button', { name: 'إضافة درس برابط' }))
+    await user.click(screen.getByRole('button', { name: 'إضافة درس من رابط' }))
     await waitFor(() =>
       expect(
         calls.some((c) => c.startsWith('POST') && c.includes('/learning-materials/link')),
@@ -378,7 +378,7 @@ describe('phase 20C homework page (student)', () => {
     // The zone is the accessible control; its hidden input is the
     // gallery one (accepts PDF, unlike the camera input).
     expect(
-      screen.getByRole('button', { name: 'اختار صور أو PDF من التليفون' }),
+      screen.getByRole('button', { name: 'اختر صورًا أو ملف PDF من هاتفك' }),
     ).toBeInTheDocument()
     const input = document.querySelector(
       'input[type="file"][accept*="application/pdf"]',
@@ -420,7 +420,7 @@ describe('phase 20C watch page (student)', () => {
     )
     // Real progress from the API (30 s watched, no % for a link).
     await waitFor(() =>
-      expect(screen.getByText('تقدّم المشاهدة')).toBeInTheDocument(),
+      expect(screen.getByText('نسبة المشاهدة')).toBeInTheDocument(),
     )
     expect(screen.getByText(/شاهدت 30 ثانية/)).toBeInTheDocument()
   })
@@ -439,7 +439,7 @@ describe('phase 20C watch page (student)', () => {
     const video = await screen.findByTestId('lesson-video')
     expect(video).toHaveAttribute('src', expect.stringContaining('/api/v1/stream/token123'))
     await waitFor(() =>
-      expect(screen.getByText(/رابط المشاهدة ده مؤقت ومربوط بحسابك/)).toBeInTheDocument(),
+      expect(screen.getByText(/رابط المشاهدة هذا مؤقت ومرتبط بحسابك/)).toBeInTheDocument(),
     )
   })
 })
