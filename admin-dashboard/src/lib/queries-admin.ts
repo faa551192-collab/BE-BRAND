@@ -22,7 +22,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { api, qs } from './api'
+import { api, fetchAllPages, qs } from './api'
 import type {
   AbuseFlags,
   AtRiskStudent,
@@ -270,16 +270,28 @@ export function useReportPickers(
     queryFn: () => api<Student[]>(`/me/children${qs({ organization_id: orgId })}`),
     enabled: !!orgId && role.isParent,
   })
+  // Staff pick a student via server-side search (StudentPicker);
+  // here we only need the org total for the hero count — one
+  // per_page=1 request instead of fetch-all (40 capped requests
+  // and a wrong, truncated count at 3,000 students).
   const students = useQuery({
-    queryKey: [...adminKeys.reports(orgId), 'students-picker'],
+    queryKey: [...adminKeys.reports(orgId), 'students-count'],
     queryFn: () =>
-      api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 50 })}`),
+      api<Page<Student>>(
+        `/students${qs({ organization_id: orgId, page: 1, per_page: 1 })}`,
+      ),
     enabled: !!orgId && staff,
   })
   const groups = useQuery({
     queryKey: [...adminKeys.reports(orgId), 'groups-picker'],
-    queryFn: () =>
-      api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 50 })}`),
+    queryFn: async () => {
+      const items = await fetchAllPages<Group>((page) =>
+        api<Page<Group>>(
+          `/groups${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
+      )
+      return { items, total: items.length, page: 1, per_page: items.length }
+    },
     enabled: !!orgId && staff,
   })
   const active = role.isStudent
@@ -288,13 +300,23 @@ export function useReportPickers(
       ? [children]
       : [students, groups]
   return {
+    // Only student/parent get a concrete list (own record /
+    // children — small by definition). Staff use StudentPicker
+    // search; `studentCount` is the real org total.
     students: role.isStudent
       ? me.data
         ? [me.data]
         : []
       : role.isParent
         ? (children.data ?? [])
-        : (students.data?.items ?? []),
+        : [],
+    studentCount: staff
+      ? (students.data?.total ?? 0)
+      : role.isStudent
+        ? me.data
+          ? 1
+          : 0
+        : (children.data?.length ?? 0),
     groups: groups.data?.items ?? [],
     isPending: active.some((q) => q.isPending),
     isError: active.some((q) => q.isError),
