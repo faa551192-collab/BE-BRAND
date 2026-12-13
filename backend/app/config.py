@@ -158,6 +158,11 @@ class Settings(BaseSettings):
     sentry_environment: str = "development"
     # Log level for the JSON structured logs (DEBUG/INFO/WARNING/ERROR).
     log_level: str = "INFO"
+    # Optional alert webhook (app/alerting.py): POSTed when /health/db
+    # is degraded, max once per 15 min per event. Empty = OFF (Sentry
+    # email + uptime monitor remain the alert channels). The URL
+    # usually embeds a secret token — env only, never logged.
+    alert_webhook_url: str | None = None
 
     # --- Phase D: background jobs (Redis queue) ---
     # Redis URL for the job queue (arq). Local dev runs redis-server
@@ -220,6 +225,27 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _production_guard(self):
+        # QA Dec 13: the guard below only fires when APP_ENVIRONMENT
+        # is explicitly "production". A hosted deploy that forgets
+        # that one variable would boot on the public dev JWT
+        # placeholder (forgeable tokens) with log-only messaging
+        # allowed. A non-local database host means this is not a
+        # laptop dev run — refuse the placeholder/short secret then
+        # too, whatever APP_ENVIRONMENT says.
+        from urllib.parse import urlparse
+
+        host = (urlparse(self.database_url or "").hostname or "").lower()
+        if host not in ("", "localhost", "127.0.0.1", "::1", "postgres", "db"):
+            if (
+                self.jwt_secret_key
+                == "dev-only-insecure-secret-change-me-in-production"
+                or len(self.jwt_secret_key or "") < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be a long random secret when "
+                    "DATABASE_URL points at a hosted database (the dev "
+                    "placeholder is public)."
+                )
         # Fail LOUDLY at boot rather than silently running production
         # on the public dev JWT placeholder (anyone who read the repo
         # could forge tokens), a short secret, or debug mode (which
