@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from './ui/dialog'
 import { Button, ErrorBox, Spinner } from './ui'
-import { useLang } from '../lib/i18n'
+import { apiErrorLabel, useLang } from '../lib/i18n'
 import { safeQrSvg } from '../lib/qrSvg'
 import { getStudentQr, type StudentQr } from '../lib/phase19'
 import {
@@ -51,7 +51,7 @@ export default function QrCardDialog({
     try {
       setQr(await getStudentQr(orgId, studentId))
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unknownError)
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
       setLoading(false)
     }
