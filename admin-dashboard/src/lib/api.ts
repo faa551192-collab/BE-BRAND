@@ -241,10 +241,18 @@ export function qs(params: Record<string, string | number | boolean | null | und
 /** Login against the real backend. The session arrives as httpOnly
  *  cookies — nothing is stored in localStorage, and the response
  *  carries no token to store. */
+export interface LoginResult {
+  status: 'ok' | 'totp_required'
+  expires_in: number
+  /** Present only when status is 'totp_required': present it with a
+   *  TOTP/recovery code at POST /auth/login/totp. No session yet. */
+  challenge_token?: string
+}
+
 export async function login(
   email: string,
   password: string,
-): Promise<{ expires_in: number }> {
+): Promise<LoginResult> {
   const res = await fetch(`${API_URL}/auth/login`, {
     method: 'POST',
     credentials: 'include',
@@ -259,7 +267,28 @@ export async function login(
   // next write's ensureCsrfToken fetches it instead.
   csrfTokenMemory = null
   await fetchCsrfToken()
-  return data as { expires_in: number }
+  const result = data as LoginResult
+  return { ...result, status: result.status ?? 'ok' }
+}
+
+/** Second login step for 2FA accounts: challenge token + code ->
+ *  session cookies (same CSRF re-sync as login). */
+export async function loginTotp(
+  challengeToken: string,
+  code: string,
+): Promise<LoginResult> {
+  const res = await fetch(`${API_URL}/auth/login/totp`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challenge_token: challengeToken, code }),
+  })
+  const data: unknown = await res.json().catch(() => null)
+  if (!res.ok) throw readError(data, res.status)
+  csrfTokenMemory = null
+  await fetchCsrfToken()
+  const result = data as LoginResult
+  return { ...result, status: result.status ?? 'ok' }
 }
 
 export async function logout(): Promise<void> {
