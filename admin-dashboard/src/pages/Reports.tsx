@@ -7,7 +7,7 @@ import type {
   GroupReport,
   StudentReport,
 } from '../lib/types'
-import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Select, SkeletonRows, Spinner } from '../components/ui'
+import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Select, Skeleton, SkeletonRows, Spinner } from '../components/ui'
 import { apiErrorLabel, displayTextLabel, feeStatusLabel, fmt, gradeLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import {
@@ -147,12 +147,28 @@ export default function Reports() {
         )}
       </div>
 
+      {pickers.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {!pickers.isPending && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.students}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{students.length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groups}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.length}</bdi></p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {tab === 'student' && (pickers.isPending ? <SkeletonRows rows={3} /> : (
         <div>
           <Select
             value={selectedStudent}
             onChange={(e) => setSelectedStudent(e.target.value)}
-            className={`mb-4 w-full max-w-md ${isStudent || isParent ? '[color-scheme:dark]' : ''}`}
+            className="mb-4 w-full max-w-md"
             aria-label={t.pickStudent}
           >
             <option value="">{t.pickStudent}</option>
@@ -192,7 +208,7 @@ export default function Reports() {
           <Select
             value={selectedGroup}
             onChange={(e) => setSelectedGroup(e.target.value)}
-            className={`mb-4 w-full max-w-md ${isStudent || isParent ? '[color-scheme:dark]' : ''}`}
+            className="mb-4 w-full max-w-md"
             aria-label={t.pickGroup}
           >
             <option value="">{t.pickGroup}</option>
