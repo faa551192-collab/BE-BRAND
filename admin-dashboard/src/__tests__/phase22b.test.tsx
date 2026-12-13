@@ -272,9 +272,9 @@ describe('login page identity', () => {
     window.history.pushState({}, '', '/login')
     render(<App />)
     expect(
-      await screen.findByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
+      await screen.findByText('أهلًا بيك! سجّل دخولك عشان تتابع دروسك ودرجاتك'),
     ).toBeInTheDocument()
-    expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
+    expect(screen.getByText('يعمل بواسطة Be Brand')).toBeInTheDocument()
   })
 
   it('renders the cinematic Be Brand login for the brand org only', async () => {
@@ -323,7 +323,7 @@ describe('login page identity', () => {
     window.history.pushState({}, '', '/login?org=no-such-org')
     render(<App />)
     expect(
-      await screen.findByText('أهلاً بيك — سجّل دخولك لمتابعة دروسك ودرجاتك'),
+      await screen.findByText('أهلًا بيك! سجّل دخولك عشان تتابع دروسك ودرجاتك'),
     ).toBeInTheDocument()
   })
 })
@@ -348,7 +348,7 @@ describe('public landing page', () => {
           el?.tagName === 'SPAN' && el.textContent?.trim() === '150 ج.م شهريًا',
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText('السعر عند الحجز')).toBeInTheDocument()
+    expect(screen.getByText('اسأل عن السعر عند الحجز')).toBeInTheDocument()
     // Book-your-place: a wa.me link to the org phone, message under
     // the org name (manual only — the teacher's phone opens WhatsApp).
     const book = screen.getByRole('link', { name: /احجز مكانك/ })
@@ -356,7 +356,7 @@ describe('public landing page', () => {
     expect(decodeURIComponent(book.getAttribute('href') ?? '')).toContain(
       'سنتر النور',
     )
-    expect(screen.getByText('مدعوم من Be Brand')).toBeInTheDocument()
+    expect(screen.getByText('يعمل بواسطة Be Brand')).toBeInTheDocument()
   })
 
   it('shows a plain not-found state for an unknown or hidden page', async () => {
@@ -364,7 +364,7 @@ describe('public landing page', () => {
     window.history.pushState({}, '', '/o/no-such-org')
     render(<App />)
     expect(
-      await screen.findByText('الصفحة دي مش موجودة أو مخفية.'),
+      await screen.findByText('هذه الصفحة غير موجودة أو غير ظاهرة حاليًا.'),
     ).toBeInTheDocument()
   })
 })
