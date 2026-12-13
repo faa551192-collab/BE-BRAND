@@ -7,7 +7,7 @@ import type {
   GroupReport,
   StudentReport,
 } from '../lib/types'
-import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Select, Skeleton, SkeletonRows, Spinner } from '../components/ui'
+import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Pagination, Select, Skeleton, SkeletonRows, Spinner, useClientPage } from '../components/ui'
 import { apiErrorLabel, displayTextLabel, feeStatusLabel, fmt, gradeLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import {
@@ -51,6 +51,19 @@ const AUDIT_ACTION_LABEL: Record<string, TranslationKey> = {
   'payment.recorded': 'auditActionPaymentRecorded',
   'support.grant_created': 'auditActionSupportGrantCreated',
   'support.ticket_created': 'auditActionSupportTicketCreated',
+  // Aliases for the exact codes the backend emits (platform_admin.py,
+  // core.py) — without these the labels above are unreachable and the
+  // audit log shows the generic fallback for real events.
+  'org.created': 'auditActionOrganizationCreated',
+  'org.updated': 'auditActionOrganizationUpdated',
+  'org_warned': 'auditActionOrganizationWarned',
+  'org_suspended': 'auditActionOrganizationSuspended',
+  'subscription.changed': 'auditActionSubscriptionUpdated',
+  'platform_announcement.created': 'auditActionAnnouncementCreated',
+  'payments.recorded': 'auditActionPaymentRecorded',
+  'support_access_granted': 'auditActionSupportGrantCreated',
+  'support_ticket.created': 'auditActionSupportTicketCreated',
+  'fees.created': 'auditActionFeesCreated',
 }
 
 export default function Reports() {
@@ -64,6 +77,7 @@ export default function Reports() {
   // The audit filter applies on Search/Enter (as before), not per
   // keystroke; the applied value is what the query key carries.
   const [appliedAction, setAppliedAction] = useState('')
+  const [auditPage, setAuditPage] = useState(1)
 
   const orgId = org?.organizationId
 
@@ -87,7 +101,7 @@ export default function Reports() {
   const groupReportQ = useGroupReport(orgId, selectedGroup, tab === 'group')
   const compareQ = useGroupCompare(orgId, tab === 'compare')
   const atRiskQ = useAtRiskStudents(orgId, tab === 'at-risk')
-  const auditQ = useAuditLogs(orgId, appliedAction, tab === 'audit' && canManageOrg)
+  const auditQ = useAuditLogs(orgId, appliedAction, tab === 'audit' && canManageOrg, auditPage)
   const studentReport = studentReportQ.data ?? null
   const groupReport = groupReportQ.data ?? null
   const compareRows = compareQ.data ?? null
@@ -242,14 +256,14 @@ export default function Reports() {
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') setAppliedAction(actionFilter.trim())
+                if (e.key === 'Enter') { setAppliedAction(actionFilter.trim()); setAuditPage(1) }
               }}
-              placeholder="fees.created"
+              placeholder={t.auditSearchPlaceholder}
               aria-label={t.auditLog}
               className="ms-auto min-h-12 w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-2 text-base text-text outline-none focus:border-accent ltr sm:w-48"
               dir="ltr"
             />
-            <Button variant="secondary" onClick={() => setAppliedAction(actionFilter.trim())}>
+            <Button variant="secondary" onClick={() => { setAppliedAction(actionFilter.trim()); setAuditPage(1) }}>
               {t.search}
             </Button>
           </div>
@@ -263,7 +277,7 @@ export default function Reports() {
               {audit.map((row) => (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                   <span className="text-sm font-semibold text-text">
-                    {t[AUDIT_ACTION_LABEL[row.action]] ?? row.action}
+                    {AUDIT_ACTION_LABEL[row.action] ? t[AUDIT_ACTION_LABEL[row.action]] : t.auditActionOther}
                   </span>
                   <span className="text-xs text-muted ltr" dir="ltr">
                     {formatDateTime(row.created_at, lang)}
@@ -272,6 +286,9 @@ export default function Reports() {
               ))}
             </ul>
             ))}
+          {auditTotal > 20 && (
+            <Pagination page={auditPage} perPage={20} total={auditTotal} onPage={setAuditPage} />
+          )}
         </Card>
       )}
     </div>
@@ -332,7 +349,7 @@ function StudentReportView({
                 voice — admin/parent views get neutral wording. */}
             <h3 className="font-bold text-text">{isStudent ? t.myFees : t.fees}</h3>
             {(report.finance.total_fees ?? 0) > 0 && (
-              <span className="ms-auto rounded-full bg-danger-soft px-3 py-1 text-xs font-bold text-danger">
+              <span className="ms-auto rounded-full bg-danger-soft px-3 py-1 text-xs font-bold text-danger-soft-text">
                 {isStudent ? t.totalBalance : t.feesRemainingLabel}:{' '}
                 <bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi>
               </span>
@@ -482,6 +499,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
  */
 function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
   const { t, lang } = useLang()
+  const pager = useClientPage(rows ?? [])
   if (!rows) return <Spinner />
   if (rows.length === 0) {
     return (
@@ -496,16 +514,16 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-start text-muted">
-              <th className="py-2 pe-2 text-start font-medium">{t.tableGroup}</th>
-              <th className="py-2 pe-2 text-start font-medium">{t.compareAttendance}</th>
-              <th className="py-2 pe-2 text-start font-medium">{t.compareAverage}</th>
-              <th className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
-              <th className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
-              <th className="py-2 text-start font-medium">{t.remainingMoney}</th>
+              <th scope="col" className="py-2 pe-2 text-start font-medium">{t.tableGroup}</th>
+              <th scope="col" className="py-2 pe-2 text-start font-medium">{t.compareAttendance}</th>
+              <th scope="col" className="py-2 pe-2 text-start font-medium">{t.compareAverage}</th>
+              <th scope="col" className="py-2 pe-2 text-start font-medium">{t.expectedMoney}</th>
+              <th scope="col" className="py-2 pe-2 text-start font-medium">{t.collectedMoney}</th>
+              <th scope="col" className="py-2 text-start font-medium">{t.remainingMoney}</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {pager.pageItems.map((row) => (
               <tr key={row.group_id} className="border-b border-border">
                 <td className="py-2 pe-2 font-medium text-text">
                   {row.group_name} · {gradeLabel(t, row.grade_level)}
@@ -533,6 +551,9 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
           </tbody>
         </table>
       </div>
+      {pager.total > pager.perPage && (
+        <Pagination page={pager.page} perPage={pager.perPage} total={pager.total} onPage={pager.setPage} />
+      )}
     </Card>
   )
 }
@@ -544,6 +565,7 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
  */
 function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
   const { t, lang } = useLang()
+  const pager = useClientPage(rows ?? [])
   if (!rows) return <Spinner />
   if (rows.length === 0) {
     return (
@@ -555,7 +577,7 @@ function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
   return (
     <Card className="p-5">
       <ul className="divide-y divide-border">
-        {rows.map((row) => (
+        {pager.pageItems.map((row) => (
           <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
               <span className="font-medium text-text">{row.full_name ?? '—'}</span>
@@ -577,6 +599,9 @@ function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
           </li>
         ))}
       </ul>
+      {pager.total > pager.perPage && (
+        <Pagination page={pager.page} perPage={pager.perPage} total={pager.total} onPage={pager.setPage} />
+      )}
     </Card>
   )
 }
