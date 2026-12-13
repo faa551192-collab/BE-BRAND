@@ -90,9 +90,12 @@ async def create_delegation(payload: DelegationRequest,
 
 @router.get("/delegations")
 async def list_delegations(organization_id: uuid.UUID = Query(...),
+                           page: int = Query(1, ge=1, le=10000),
+                           per_page: int = Query(20, ge=1, le=50),
                            user: User = Depends(get_current_user),
                            session: AsyncSession = Depends(get_session)):
-    return await svc.list_delegations(session, user=user, organization_id=organization_id)
+    return await svc.list_delegations(session, user=user, organization_id=organization_id,
+                                      page=page, per_page=per_page)
 
 
 @router.delete("/delegations/{delegation_id}")
@@ -123,12 +126,15 @@ async def create_voice(organization_id: uuid.UUID = Query(...),
 async def list_voice(organization_id: uuid.UUID = Query(...),
                      homework_submission_id: uuid.UUID | None = Query(None),
                      speaking_submission_id: uuid.UUID | None = Query(None),
+                     page: int = Query(1, ge=1, le=10000),
+                     per_page: int = Query(20, ge=1, le=50),
                      user: User = Depends(get_current_user),
                      session: AsyncSession = Depends(get_session)):
     return await svc.list_voice_feedback(
         session, user=user, organization_id=organization_id,
         homework_submission_id=homework_submission_id,
-        speaking_submission_id=speaking_submission_id)
+        speaking_submission_id=speaking_submission_id,
+        page=page, per_page=per_page)
 
 
 @router.get("/voice-feedback/{voice_id}/audio")
@@ -154,6 +160,9 @@ async def create_support(payload: SupportRequest,
 
 @router.get("/support")
 async def my_support(organization_id: uuid.UUID = Query(...),
+                     page: int = Query(1, ge=1, le=10000),
+                     per_page: int = Query(20, ge=1, le=50),
                      user: User = Depends(get_current_user),
                      session: AsyncSession = Depends(get_session)):
-    return await svc.list_my_support_tickets(session, user=user, organization_id=organization_id)
+    return await svc.list_my_support_tickets(session, user=user, organization_id=organization_id,
+                                             page=page, per_page=per_page)
