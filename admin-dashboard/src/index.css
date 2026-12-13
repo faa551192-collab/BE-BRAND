@@ -494,3 +494,76 @@ body {
 .bb-ticket { background: var(--peach); color: var(--hero-text); border-radius: var(--radius-card); position: relative; }
 .bb-ticket-divider { border-top: 2px dashed rgba(30,27,51,.35); }
 .bb-logo-disc { background: #fffdf8; border-radius: 50%; box-shadow: 0 10px 24px -12px rgba(73,66,108,.45); display: inline-flex; align-items: center; justify-content: center; }
+
+/* Motion system (Dec 13, owner: simple, eye-catching tap feedback).
+   Transform/opacity only (low-end Android), no library. Every rule
+   collapses under prefers-reduced-motion below. */
+:root{--motion-fast:140ms;--motion:240ms;--motion-slow:480ms;--ease-out:cubic-bezier(.22,1,.36,1);--ease-pop:cubic-bezier(.2,.9,.3,1.35)}
+.page-enter{animation:page-enter var(--motion-slow) var(--ease-out) both}
+@keyframes page-enter{from{opacity:0;transform:translateY(14px) scale(.995)}to{opacity:1;transform:none}}
+.page-enter>*{animation:fade-up var(--motion-slow) var(--ease-out) both}
+.page-enter>*:nth-child(2){animation-delay:50ms}.page-enter>*:nth-child(3){animation-delay:100ms}
+.page-enter>*:nth-child(4){animation-delay:150ms}.page-enter>*:nth-child(5){animation-delay:200ms}
+.page-enter>*:nth-child(n+6){animation-delay:240ms}
+/* Card stagger inside grids/lists */
+.grid>.ui-card,.space-y-4>.ui-card{animation:fade-up var(--motion-slow) var(--ease-out) both}
+.grid>.ui-card:nth-child(2),.space-y-4>.ui-card:nth-child(2){animation-delay:60ms}
+.grid>.ui-card:nth-child(3),.space-y-4>.ui-card:nth-child(3){animation-delay:120ms}
+.grid>.ui-card:nth-child(4),.space-y-4>.ui-card:nth-child(4){animation-delay:180ms}
+.grid>.ui-card:nth-child(n+5),.space-y-4>.ui-card:nth-child(n+5){animation-delay:220ms}
+@media(hover:hover) and (pointer:fine){.ui-card{transition:transform var(--motion) var(--ease-out),box-shadow var(--motion) var(--ease-out)}.ui-card:hover{transform:translateY(-3px)}}
+/* Press feedback: buttons, chips, nav, tappable cards */
+.ui-button,.bb-chip,.bb-dock a,nav a{transition:transform var(--motion-fast) var(--ease-out),background-color var(--motion-fast),color var(--motion-fast),opacity var(--motion-fast)}
+.ui-button:active:not(:disabled),.bb-chip:active,.bb-dock a:active{transform:scale(.96)}
+nav a:active{transform:scale(.98)}
+/* Nav active indicator + icon pop */
+.bb-nav-active{animation:pop-in 320ms var(--ease-pop) both}
+.bb-nav-active svg{animation:pop-in 380ms var(--ease-pop) both}
+/* Progress fills sweep in (scaleX, RTL-aware origin) */
+.bb-progress>i{transform-origin:left;animation:progress-in 800ms var(--ease-out) both}
+[dir="rtl"] .bb-progress>i{transform-origin:right}
+@keyframes progress-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+/* Skeleton shimmer (moving highlight, transform only) */
+.bb-skeleton{position:relative;overflow:hidden}
+.bb-skeleton::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-100%);animation:shimmer 1.4s ease-in-out infinite}
+[dir="rtl"] .bb-skeleton::after{animation-name:shimmer-rtl}
+@keyframes shimmer{to{transform:translateX(100%)}}
+@keyframes shimmer-rtl{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
+/* Toast + dialog + sheet entrances */
+[data-sonner-toast]{animation:toast-in 340ms var(--ease-pop) both}
+@keyframes toast-in{from{opacity:0;transform:translateY(-14px) scale(.96)}to{opacity:1;transform:none}}
+[role="dialog"]{animation:dialog-in 300ms var(--ease-out) both}
+@keyframes dialog-in{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+/* Success check draw */
+.bb-success-check circle{stroke-dasharray:166;stroke-dashoffset:166;animation:draw 500ms var(--ease-out) forwards}
+.bb-success-check path{stroke-dasharray:48;stroke-dashoffset:48;animation:draw 350ms 380ms var(--ease-out) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion: reduce){
+  .page-enter,.page-enter>*,.grid>.ui-card,.space-y-4>.ui-card,.bb-progress>i,.bb-nav-active,.bb-nav-active svg,[data-sonner-toast],[role="dialog"]{animation:none!important}
+  .bb-skeleton::after{display:none}
+  .ui-button:active,.bb-chip:active,.bb-dock a:active,nav a:active,.ui-card:hover{transform:none}
+}
+
+/* Medium density (Dec 13, owner: everything too big — Orix
+   proportions). Type/spacing scale down ~8-12%, hero/padding
+   tighter, icons smaller; touch targets stay >=48px by explicit
+   px floors overriding the rem scale. */
+html{font-size:15px}
+.min-h-12{min-height:48px}.min-h-14{min-height:52px}.h-12{height:48px}.w-12{width:48px}
+.admin-daylight .ui-card.p-4,.student-cinema .ui-card.p-4{padding:1rem}
+.admin-daylight .ui-card.p-5,.student-cinema .ui-card.p-5,.ui-card.p-6{padding:1.15rem}
+.bb-hero.p-6,.bb-hero.p-8{padding:1.15rem}
+@media(min-width:640px){.bb-hero.sm\:p-8{padding:1.5rem}.admin-daylight .ui-card.p-4,.student-cinema .ui-card.p-4{padding:1.15rem}}
+h1{letter-spacing:-.01em}
+.text-2xl{font-size:1.35rem;line-height:1.9rem}
+.text-3xl{font-size:1.6rem;line-height:2.1rem}
+.text-xl{font-size:1.12rem;line-height:1.65rem}
+.text-lg{font-size:1.02rem;line-height:1.55rem}
+svg.lucide{transform:scale(.92)}
+.bb-dock svg.lucide{transform:scale(1)}
+.admin-daylight .space-y-4,.student-cinema .space-y-4>:not([hidden])~:not([hidden]){margin-block-start:1.1rem}
+.admin-daylight .space-y-6,.student-cinema .space-y-6>:not([hidden])~:not([hidden]){margin-block-start:1.4rem}
+.admin-daylight .gap-4,.student-cinema .gap-4{gap:1rem}
+.admin-daylight .mb-4,.student-cinema .mb-4{margin-bottom:1.1rem}
+.admin-daylight .mt-6,.student-cinema .mt-6{margin-top:1.4rem}
+main.page-enter{padding-top:1.1rem}
