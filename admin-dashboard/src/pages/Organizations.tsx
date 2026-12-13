@@ -17,6 +17,7 @@ import {
   useUpdateBranch,
 } from '../lib/queries-admin'
 import OrgIdentityForm from '../components/OrgIdentityForm'
+import { WhatsAppSettingsCard } from '../components/WhatsAppSettingsCard'
 import {
   Button,
   Card,
@@ -270,6 +271,12 @@ export default function Organizations() {
             />
           )}
 
+          {/* Per-teacher WhatsApp: the owner/admin connects THEIR
+              OWN number so messages come from it, not the platform.
+              Deliberately NOT shown to the super admin — nobody else
+              should hold a teacher's WhatsApp token. */}
+          {canManageOrg && orgId && <WhatsAppSettingsCard orgId={orgId} />}
+
           {/* Phase 17 Step 2: branches — every org has one default
               branch; new students/groups without a branch land there. */}
           <Card className="mb-6 p-5">
@@ -349,6 +356,8 @@ export default function Organizations() {
             <h2 className="mb-4 font-bold text-text">{t.membersHeading}</h2>
             {membersQ.isPending ? (
               <SkeletonRows rows={3} />
+            ) : membersQ.isError ? (
+              <ErrorBox message={membersQ.error instanceof Error ? apiErrorLabel(t, membersQ.error.message) : t.unknownError} onRetry={() => void membersQ.refetch()} />
             ) : members && members.items.length > 0 ? (
               <>
                 <div className="overflow-x-auto">
