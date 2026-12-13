@@ -200,7 +200,7 @@ async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) 
 async function openStudentsPage(user: ReturnType<typeof userEvent.setup>) {
   const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
   await user.click(within(sidebarNav).getByRole('link', { name: 'الطلاب' }))
-  await screen.findByText('بحث وإضافة وتعديل الطلاب', {}, { timeout: 5000 })
+  await screen.findByText('ابحث عن طلابك، وأضف وعدّل بياناتهم', {}, { timeout: 5000 })
 }
 
 beforeEach(() => {
@@ -224,7 +224,7 @@ describe('student form schema (Zod, Arabic errors)', () => {
     })
     expect(result.success).toBe(false)
     if (!result.success) {
-      expect(result.error.issues[0].message).toBe('الاسم الكامل مطلوب')
+      expect(result.error.issues[0].message).toBe('من فضلك اكتب الاسم الكامل')
     }
   })
 
@@ -238,7 +238,7 @@ describe('student form schema (Zod, Arabic errors)', () => {
     })
     expect(result.success).toBe(false)
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain('رقم الهاتف غير صحيح')
+      expect(result.error.issues[0].message).toContain('أدخل رقم هاتف صحيحًا: أرقام فقط، من 7 إلى 15 رقمًا')
     }
   })
 
@@ -265,7 +265,7 @@ describe('students page (Hook Form + TanStack Table)', () => {
     await user.click(screen.getByRole('button', { name: /إضافة طالب/ }))
     await screen.findByText('إضافة طالب جديد')
     await user.click(screen.getByRole('button', { name: 'حفظ الطالب' }))
-    expect(await screen.findByText('الاسم الكامل مطلوب')).toBeInTheDocument()
+    expect(await screen.findByText('من فضلك اكتب الاسم الكامل')).toBeInTheDocument()
     expect(calls.some((c) => c.startsWith('POST') && c.includes('/students'))).toBe(false)
   })
 
@@ -334,7 +334,7 @@ describe('command palette (Ctrl+K)', () => {
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const dialog = await screen.findByRole('dialog', { name: 'البحث السريع' })
-    await user.type(screen.getByLabelText('ابحث عن صفحة'), 'الحضور')
+    await user.type(screen.getByLabelText('ابحث عن صفحة…'), 'الحضور')
     expect(within(dialog).getByText('الحضور')).toBeInTheDocument()
     expect(within(dialog).queryByText('الطلاب')).toBeNull()
     await user.keyboard('{Enter}')
@@ -350,8 +350,8 @@ describe('command palette (Ctrl+K)', () => {
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const dialog = await screen.findByRole('dialog', { name: 'البحث السريع' })
-    await user.type(screen.getByLabelText('ابحث عن صفحة'), 'المنصة')
-    expect(await screen.findByText('لا توجد نتائج مطابقة')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('ابحث عن صفحة…'), 'المنصة')
+    expect(await screen.findByText('لا توجد نتائج مطابقة لبحثك. جرّب كلمة أخرى.')).toBeInTheDocument()
     expect(within(dialog).queryByText('المنصة')).toBeNull()
   })
 })
