@@ -25,7 +25,7 @@ and the public Paymob webhook /api/v1/payments/webhooks/paymob.
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +53,9 @@ class CheckoutOut(BaseModel):
 async def checkout_online(
     fee_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
+    idempotency_key: str | None = Header(
+        None, alias="Idempotency-Key"
+    ),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -61,12 +64,30 @@ async def checkout_online(
         user=user,
         organization_id=organization_id,
         fee_id=fee_id,
+        idempotency_key=idempotency_key,
     )
 
 
 @webhook_router.post("/webhooks/paymob")
 async def paymob_webhook(request: Request):
-    payload = await request.json()
+    # Dec 13 audit: bound the public webhook body (a real Paymob
+    # transaction callback is a few KB); never parse unbounded JSON
+    # from an unauthenticated caller.
+    from app.errors import ApiError
+
+    body = await request.body()
+    if len(body) > 64 * 1024:
+        raise ApiError(
+            413, "payload_too_large", "Webhook payload too large."
+        )
+    import json
+
+    try:
+        payload = json.loads(body) if body else {}
+    except ValueError as exc:
+        raise ApiError(
+            422, "validation_error", "Webhook payload must be JSON."
+        ) from exc
     # Paymob sends the HMAC as a query parameter (?hmac=<hex>),
     # not in the JSON body — reading it from the body would reject
     # every real Paymob webhook (Phase 17 Step 4 fix).
