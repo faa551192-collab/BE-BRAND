@@ -18,8 +18,8 @@
  * useTeacherHub swallows failures to null (optional section), while
  * TeacherHome must surface the error with a retry.
  */
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { api, qs, uploadWithProgress, API_URL } from './api'
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { api, fetchAllPages, qs, uploadWithProgress, API_URL } from './api'
 import {
   duplicateExam,
   duplicateGroup,
@@ -62,33 +62,40 @@ function invalidateAttendanceFamily(qc: QueryClient, orgId: string | undefined) 
 
 // --- shared pickers --------------------------------------------------------
 
-/** All groups (first 100) for selectors: bulk-move target on Students,
- *  the group picker on Attendance. */
+/** ALL groups for selectors: bulk-move target on Students, the
+ *  group picker on Attendance (fetchAllPages — page 1 alone would
+ *  hide group 51+). */
 export function useGroupsPicker(orgId: string | undefined) {
   return useQuery({
-    queryKey: ['groups', orgId, 'picker-100'],
-    queryFn: async () => {
-      const data = await api<Page<Group>>(
-        `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
-      )
-      return data.items
-    },
+    queryKey: ['groups', orgId, 'picker-all'],
+    queryFn: () =>
+      fetchAllPages<Group>((page) =>
+        api<Page<Group>>(
+          `/groups${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
+      ),
     enabled: !!orgId,
   })
 }
 
-/** First 100 students for enroll pickers (Groups dialog). Fetched only
- *  while the dialog is open (`enabled`). */
-export function useStudentsPicker(orgId: string | undefined, enabled: boolean) {
+/** Server-side student search for pickers (StudentPicker): ONE
+ *  request, per_page 20, backend `q` matches name OR code (Arabic
+ *  variants normalized server-side). Replaces the old fetch-all
+ *  picker, which at 3,000 students meant 40 capped requests,
+ *  silent truncation at 2,000, and 3,000 <option> nodes. */
+export function useStudentSearch(
+  orgId: string | undefined,
+  term: string,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: ['students', orgId, 'picker-100'],
-    queryFn: async () => {
-      const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, per_page: 50 })}`,
-      )
-      return data.items
-    },
+    queryKey: ['students', orgId, 'picker-search', term],
+    queryFn: () =>
+      api<Page<Student>>(
+        `/students${qs({ organization_id: orgId, q: term || undefined, page: 1, per_page: 20 })}`,
+      ),
     enabled: !!orgId && enabled,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -393,11 +400,13 @@ export function useGroupStudentCodes(
   return useQuery({
     queryKey: ['students', orgId, 'group-codes', groupId],
     queryFn: async () => {
-      const data = await api<Page<Student>>(
-        `/students${qs({ organization_id: orgId, group_id: groupId, per_page: 50 })}`,
+      const items = await fetchAllPages<Student>((page) =>
+        api<Page<Student>>(
+          `/students${qs({ organization_id: orgId, group_id: groupId, page, per_page: 50 })}`,
+        ),
       )
       const map: Record<string, string | null> = {}
-      for (const s of data.items) map[s.id] = s.code ?? null
+      for (const s of items) map[s.id] = s.code ?? null
       return map
     },
     enabled: !!orgId && !!groupId && enabled,
