@@ -135,7 +135,7 @@ describe('manual exam creation (owner bug Dec 11)', () => {
     await user.click(await screen.findByRole('button', { name: /إضافة امتحان/ }))
     // The manual mode explains itself: grades are entered by the
     // teacher, students do not take it inside the app.
-    expect(await screen.findByText(/لا يؤدّيه الطلاب داخل التطبيق/)).toBeInTheDocument()
+    expect(await screen.findByText(/ولا يؤديه الطلاب داخل التطبيق/)).toBeInTheDocument()
 
     await user.type(screen.getByLabelText('عنوان الامتحان'), 'امتحان الوحدة الأولى')
     await user.click(screen.getByRole('button', { name: /حفظ الامتحان/ }))
@@ -155,7 +155,7 @@ describe('manual exam creation (owner bug Dec 11)', () => {
     renderPage()
 
     await user.click(await screen.findByRole('button', { name: /إضافة امتحان/ }))
-    await screen.findByText(/لا يؤدّيه الطلاب داخل التطبيق/)
+    await screen.findByText(/ولا يؤديه الطلاب داخل التطبيق/)
     // No "general exam" trap and no other teacher's group in the
     // create form (the list filter above may still show all groups).
     const form = screen
@@ -213,7 +213,7 @@ describe('manual exam creation (owner bug Dec 11)', () => {
     await user.type(
       await screen.findByLabelText('عنوان الامتحان'), 'امتحان فورمز',
     )
-    await user.selectOptions(screen.getByLabelText(/طريقة الامتحان/), 'forms')
+    await user.selectOptions(screen.getByLabelText(/كيف سيؤدي الطلاب الامتحان؟/), 'forms')
     const save = screen.getByRole('button', { name: /حفظ الامتحان/ })
     await user.click(save)
     const form = save.closest('form') as HTMLElement
@@ -240,10 +240,10 @@ describe('manual exam creation (owner bug Dec 11)', () => {
     await user.type(
       await screen.findByLabelText('عنوان الامتحان'), 'امتحان اختيار',
     )
-    await user.selectOptions(screen.getByLabelText(/طريقة الامتحان/), 'mcq')
-    expect(await screen.findByText(/يؤدّيه الطلاب داخل التطبيق/)).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText(/كيف سيؤدي الطلاب الامتحان؟/), 'mcq')
+    expect(await screen.findByText(/يخوضه الطلاب داخل التطبيق/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('نص السؤال'), 'I ___ to school')
-    const options = screen.getAllByPlaceholderText(/اختيار/)
+    const options = screen.getAllByPlaceholderText(/^الخيار \d+$/)
     await user.type(options[0], 'go')
     await user.type(options[1], 'goes')
     await user.click(screen.getByRole('button', { name: /حفظ الامتحان/ }))
@@ -261,13 +261,13 @@ describe('create-form UX traps (live evaluation Dec 11)', () => {
     renderPage()
     await user.click(await screen.findByRole('button', { name: /إضافة امتحان/ }))
 
-    expect(screen.getByLabelText(/طريقة الامتحان/)).toBeInTheDocument()
-    expect(screen.getByLabelText('امتحان أم مراجعة؟')).toBeInTheDocument()
+    expect(screen.getByLabelText(/كيف سيؤدي الطلاب الامتحان؟/)).toBeInTheDocument()
+    expect(screen.getByLabelText('ده امتحان ولا مراجعة؟')).toBeInTheDocument()
     expect(screen.queryByLabelText('نوع الامتحان')).not.toBeInTheDocument()
 
     const date = screen.getByLabelText(/تاريخ الامتحان/) as HTMLInputElement
     expect(date.value).toBe(new Date().toISOString().slice(0, 10))
-    expect(screen.getByText(/مش هيمنع الحفظ/)).toBeInTheDocument()
+    expect(screen.getByText(/ولن يمنع ذلك الحفظ/)).toBeInTheDocument()
 
     await user.type(screen.getByLabelText('عنوان الامتحان'), 'امتحان بتاريخ')
     await user.click(screen.getByRole('button', { name: /حفظ الامتحان/ }))
