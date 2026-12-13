@@ -348,7 +348,7 @@ describe('ExamTakeDialog', () => {
     ))
     expect(await screen.findByText('نتيجتك')).toBeInTheDocument()
     expect(screen.getByText('10 / 10')).toBeInTheDocument()
-    expect(screen.getByText(/2 إجابة صحيحة من 2/)).toBeInTheDocument()
+    expect(screen.getByText(/2\u2069? إجابة صحيحة من \u2068?2/)).toBeInTheDocument()
   })
 
   it('prefills previous answers when the exam was already submitted', async () => {
