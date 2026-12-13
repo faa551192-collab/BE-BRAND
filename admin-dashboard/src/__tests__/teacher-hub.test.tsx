@@ -365,27 +365,30 @@ describe('teacher hub (RTL, Arabic)', () => {
     await loginAs(user, 'teacher@example.com')
 
     expect(
-      await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 }),
+      await screen.findByRole('heading', { name: 'مجموعاتي', level: 1 }, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(document.documentElement.dir).toBe('rtl')
 
     // Business overview: expected 1450, collected 900, remaining 550 EGP.
-    expect(screen.getByText('1,450 ج.م')).toBeInTheDocument()
+    // Exact rendered format (formatMoney ar): '1,450 ج.م' — findBy
+    // because the h1 also renders in the loading state.
+    expect(await screen.findByText('1,450 ج.م', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('900 ج.م')).toBeInTheDocument()
     expect(screen.getByText('550 ج.م')).toBeInTheDocument()
     // Top unpaid student with code badge (also listed under late payers).
     expect(screen.getAllByText('#1101')).toHaveLength(2)
     // Stats: 3 groups, 25 students, 1 of 3 sessions recorded today.
-    expect(screen.getByText('25')).toBeInTheDocument()
-    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    // Stat values count up (AnimatedValue, 700ms) — wait for exact finals.
+    expect(await screen.findByText('25', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('1 / 3', {}, { timeout: 5000 })).toBeInTheDocument()
     // Sessions render in time order: 09:00 before 16:00.
     const html = document.body.innerHTML
     expect(html.indexOf('09:00')).toBeLessThan(html.indexOf('16:00'))
     // Unscheduled group section (name also listed under My groups).
-    expect(screen.getByText('مجموعات بلا موعد اليوم')).toBeInTheDocument()
+    expect(screen.getByText('مجموعات من غير حصة النهارده')).toBeInTheDocument()
     expect(screen.getByText('مجموعة ج')).toBeInTheDocument()
     // Alerts + follow-up (سارة محمد appears in both lists).
-    expect(screen.getByText('متأخرو الدفع')).toBeInTheDocument()
+    expect(screen.getByText('طلاب متأخرون في الدفع')).toBeInTheDocument()
     expect(screen.getAllByText('سارة محمد')).toHaveLength(2)
     expect(screen.getByText('يحتاج متابعة')).toBeInTheDocument()
     // Pending homework: 2 ungraded submissions of 'واجب الوحدة 2'.
@@ -425,7 +428,7 @@ describe('teacher hub (RTL, Arabic)', () => {
     expect(within(dialog).getByText(/رسوم ديسمبر/)).toBeInTheDocument()
     // Parent WhatsApp button points at the parent number.
     expect(
-      within(dialog).getByRole('link', { name: /واتساب ولي الأمر/ }),
+      within(dialog).getByRole('link', { name: /مراسلة ولي الأمر على واتساب/ }),
     ).toHaveAttribute('href', 'https://wa.me/201022222222')
     // Invite: pick the group and create the link.
     await user.click(within(dialog).getByRole('button', { name: /إنشاء رابط دعوة/ }))
@@ -455,13 +458,13 @@ describe('assistant hub', () => {
 
     await screen.findByRole('heading', { name: 'المجموعات' })
     // No business overview, no week money, no late-payer names.
-    expect(screen.queryByText('نظرة على الفلوس')).toBeNull()
+    expect(screen.queryByText('ملخص الرسوم والمدفوعات')).toBeNull()
     expect(screen.queryByText('المُحصَّل هذا الأسبوع')).toBeNull()
     expect(screen.queryByText('1,450 ج.م')).toBeNull()
     expect(screen.queryByText('أحمد علي')).toBeNull()
     // Non-money sections still render: sessions, absences, follow-up.
     expect(screen.getByText('مجموعة أ')).toBeInTheDocument()
-    expect(screen.getByText('كثيرو الغياب')).toBeInTheDocument()
+    expect(screen.getByText('الأكثر غيابًا')).toBeInTheDocument()
     expect(screen.getByText('ملخص الأسبوع')).toBeInTheDocument()
     // Unified formatPercent renders whole percents (87.5 -> 88)
     // with bidi marks around the % sign.
@@ -478,14 +481,14 @@ describe('teacher hub (LTR, English)', () => {
     await loginAs(user, 'teacher@example.com', 'Password', /sign in/i)
 
     expect(
-      await screen.findByRole('heading', { name: 'My workspace', level: 1 }),
+      await screen.findByRole('heading', { name: 'My groups', level: 1 }, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(document.documentElement.dir).toBe('ltr')
-    expect(screen.getByText('Business overview')).toBeInTheDocument()
+    expect(await screen.findByText('Fees and payments overview', {}, { timeout: 5000 })).toBeInTheDocument()
     // 'Expected' labels both the org total and the per-group column.
     expect(screen.getAllByText('Expected')).toHaveLength(2)
     // Money formats in English: EGP 1,450.
-    expect(screen.getByText('EGP 1,450')).toBeInTheDocument()
+    expect(await screen.findByText('EGP 1,450', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText("Today's sessions")).toBeInTheDocument()
     expect(screen.getByText('Needs follow-up')).toBeInTheDocument()
     expect(screen.getByText('Week summary')).toBeInTheDocument()
