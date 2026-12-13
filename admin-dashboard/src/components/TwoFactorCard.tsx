@@ -16,6 +16,7 @@ import { Copy, Download, ShieldCheck, ShieldOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiError } from '../lib/api'
 import { apiErrorLabel, useLang } from '../lib/i18n'
+import { safeQrSvg } from '../lib/qrSvg'
 import {
   useTwoFactorConfirm,
   useTwoFactorDisable,
@@ -44,6 +45,7 @@ export function TwoFactorCard() {
   const [savedCodes, setSavedCodes] = useState(false)
   const [disabling, setDisabling] = useState(false)
   const [disablePassword, setDisablePassword] = useState('')
+  const [enrollPassword, setEnrollPassword] = useState('')
   const [disableCode, setDisableCode] = useState('')
   const [disableError, setDisableError] = useState<string | null>(null)
 
@@ -79,7 +81,7 @@ export function TwoFactorCard() {
   const busy = enroll.isPending || confirm.isPending || disable.isPending
 
   const startEnroll = () => {
-    enroll.mutate(undefined, {
+    enroll.mutate(enrollPassword, {
       onSuccess: (data) => {
         setEnrollment(data)
         setCode('')
@@ -182,14 +184,24 @@ export function TwoFactorCard() {
       </p>
 
       {!enabled && !enrollment && (
-        <Button
+        <div className="mt-4 space-y-3">
+          <Field label={t.currentPassword} required>
+            <Input
+              type="password"
+              autoComplete="current-password"
+              value={enrollPassword}
+              onChange={(e) => setEnrollPassword(e.target.value)}
+            />
+          </Field>
+          <Button
           type="button"
           className="mt-4 w-full sm:w-auto"
-          disabled={busy}
-          onClick={startEnroll}
+          disabled={busy || !enrollPassword}
+            onClick={startEnroll}
         >
-          {enroll.isPending ? t.saving : t.twoFactorEnableBtn}
-        </Button>
+            {enroll.isPending ? t.saving : t.twoFactorEnableBtn}
+          </Button>
+        </div>
       )}
 
       {!enabled && enrollment && (
@@ -202,7 +214,7 @@ export function TwoFactorCard() {
               className="mx-auto mt-3 w-fit rounded-2xl bg-white p-3 [&_svg]:h-48 [&_svg]:w-48"
               // Server-generated QR SVG (segno) encoding the otpauth
               // URI — same pattern as the student QR card.
-              dangerouslySetInnerHTML={{ __html: enrollment.qr_svg }}
+              dangerouslySetInnerHTML={{ __html: safeQrSvg(enrollment.qr_svg) }}
             />
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className="text-sm text-muted">
