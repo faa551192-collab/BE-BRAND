@@ -195,8 +195,8 @@ async def list_groups(
     grade_level: str | None = Query(None),
     teacher_user_id: uuid.UUID | None = Query(None),
     branch_id: uuid.UUID | None = Query(None),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -289,11 +289,14 @@ async def delete_group(
 async def list_enrollments(
     group_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     rows = await core_service.list_enrollments(
-        session, user=user, organization_id=organization_id, group_id=group_id
+        session, user=user, organization_id=organization_id, group_id=group_id,
+        page=page, per_page=per_page,
     )
     return [EnrollmentOut(**row) for row in rows]
 
