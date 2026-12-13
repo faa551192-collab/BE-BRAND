@@ -12,7 +12,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { LanguageProvider, STRING_TABLES } from '../lib/i18n'
+import { LanguageProvider } from '../lib/i18n'
+import { STRING_TABLES } from '../lib/i18n-tables'
 import {
   egpToPiasters,
   formatFileSize,
