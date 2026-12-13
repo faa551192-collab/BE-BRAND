@@ -5,6 +5,7 @@ import { roleLabel, useLang } from '../lib/i18n'
 import { whatsappUrl } from '../lib/whatsapp'
 import { Card, PageHeader } from '../components/ui'
 import { ChangePasswordForm } from '../components/ChangePasswordForm'
+import { TwoFactorCard } from '../components/TwoFactorCard'
 import { NotificationPreferencesCard } from '../components/GapQuickWins'
 
 /**
@@ -70,6 +71,12 @@ export default function Profile() {
         <ChangePasswordForm />
       </div>
 
+      {/* Launch blocker: 2FA enrollment (renders only for
+          eligible owner/admin/super-admin accounts). */}
+      <div className="mt-4">
+        <TwoFactorCard />
+      </div>
+
       {orgId && (
         <div className="mt-4">
           <NotificationPreferencesCard orgId={orgId} />
@@ -83,7 +90,7 @@ export default function Profile() {
             href={wa}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#25d366] px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+            className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-4 py-2 text-sm font-bold text-white hover:opacity-90 dark:text-[#1e1b33]"
           >
             <MessageCircle className="h-4 w-4" />
             {t.profileContactTeacher}
