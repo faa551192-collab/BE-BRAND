@@ -30,6 +30,7 @@ import {
 import { Button, Card, EmptyState, EnumLabel, ErrorBox, Field, Input, Select, Spinner, Textarea } from './ui'
 import { ConfirmDialog } from './ConfirmDialog'
 import { StudentLinksPanel } from './GapQuickWins'
+import { StudentConsentSection } from './Consent'
 import { fmt, gradeLabel, useLang } from '../lib/i18n'
 import { formatDate, formatMoney } from '../lib/format'
 import { resolvePhotoUrl } from '../lib/phase20a'
@@ -59,11 +60,16 @@ export default function StudentFileDialog({
   studentId,
   studentName,
   photoUrl,
+  canWithdrawConsent = false,
   onClose,
 }: {
   orgId: string
   studentId: string
   studentName: string | null
+  /** Owner/admin may record a guardian withdrawal (backend
+   *  enforces too); passed by callers so this dialog needs no
+   *  AuthProvider of its own. */
+  canWithdrawConsent?: boolean
   /** Phase 20A: the student's photo (relative endpoint) — shown in
    *  the file header when present. */
   photoUrl?: string | null
@@ -608,6 +614,17 @@ export default function StudentFileDialog({
             read-only list; POST/DELETE endpoints had no UI). */}
         <Card className="mt-5 p-4">
           <StudentLinksPanel orgId={orgId} studentId={studentId} />
+        </Card>
+
+        {/* Launch blocker: guardian consent status/history +
+            record in-person consent (absent for roles the backend
+            refuses, e.g. assistants). */}
+        <Card className="mt-5 p-4">
+          <StudentConsentSection
+            orgId={orgId}
+            studentId={studentId}
+            canWithdraw={canWithdrawConsent}
+          />
         </Card>
       </DialogContent>
       <ConfirmDialog
