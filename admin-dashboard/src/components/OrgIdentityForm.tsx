@@ -77,7 +77,7 @@ function LoginThemePreview({
   const { t } = useLang()
   if (theme === 'lamp') {
     return (
-      <div className="relative flex h-28 items-end justify-center overflow-hidden rounded-xl bg-[#0a0a0c]">
+      <div className="relative flex h-28 items-end justify-center overflow-hidden rounded-[2rem] bg-[#f7f1e5]">
         <span
           className="absolute start-1/2 top-0 h-10 w-px bg-zinc-500"
           aria-hidden="true"
@@ -95,9 +95,9 @@ function LoginThemePreview({
   }
   if (theme === 'cinematic') {
     return (
-      <div className="flex h-28 flex-col items-center justify-center overflow-hidden rounded-xl bg-[#0a0a0c]">
-        <span className="text-2xl font-black tracking-tight text-white">
-          BE BRAND<span className="text-[#e8112d]">.</span>
+      <div className="flex h-28 flex-col items-center justify-center overflow-hidden rounded-[2rem] bg-[#f7f1e5]">
+        <span className="text-2xl font-black tracking-tight text-[#1e1b33]">
+          BE BRAND<span className="text-[#49426c]">.</span>
         </span>
         <span className="mt-1 text-xs text-zinc-400">{t.orgLoginThemeCinematic}</span>
       </div>
@@ -238,8 +238,8 @@ export default function OrgIdentityForm({
   const { t } = useLang()
   const saveIdentityM = useUpdateOrgIdentity()
   const [logoUrl, setLogoUrl] = useState(org.logo_url ?? '')
-  const [primary, setPrimary] = useState(org.primary_color ?? '#e8112d')
-  const [accent, setAccent] = useState(org.accent_color ?? '#0a0a0c')
+  const [primary, setPrimary] = useState(org.primary_color ?? '#49426c')
+  const [accent, setAccent] = useState(org.accent_color ?? '#f0c18d')
   const [preset, setPreset] = useState<string>(org.theme_preset ?? 'custom')
   const [welcome, setWelcome] = useState(org.welcome_line ?? '')
   const [signatureUrl, setSignatureUrl] = useState(org.signature_url ?? '')
