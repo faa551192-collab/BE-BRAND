@@ -28,7 +28,7 @@
   --border: #e7dcc8;
   --text: #241f3e;
   --muted: #554e73;
-  --faint: #6f6790;
+  --faint: #655d84;
   --accent: #49426c;
   --accent-strong: #38315a;
   --accent-soft: #e9e4f5;
@@ -36,10 +36,11 @@
   --danger: #c81e1e;
   --danger-strong: #a31212;
   --danger-soft: #fdecec;
+  --danger-soft-text: #a31212;
   --success: #14713c;
   --success-soft: #e4f4e8;
   --success-soft-text: #0f5c2e;
-  --whatsapp: #128c4a;
+  --whatsapp: #0f7a3d; /* white text 5.42:1 (was 4.31) */
   --warning: #9a5b00;
   --warning-soft: #fdeed3;
   --focus-ring: #49426c;
@@ -82,6 +83,7 @@
   --danger: #e8112d;
   --danger-strong: #c40e26;
   --danger-soft: #4a1420;
+  --danger-soft-text: #fda4af; /* on danger-soft 7.86:1 (danger was 3.22) */
   --success: #4ade80;
   --success-soft: #173d28;
   --success-soft-text: #86efac;
@@ -112,6 +114,7 @@
   --color-danger: var(--danger);
   --color-danger-strong: var(--danger-strong);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-soft-text: var(--danger-soft-text);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-success-soft-text: var(--success-soft-text);
@@ -344,11 +347,11 @@ body {
 .student-cinema {
   /* Warm light (owner Dec 13): same cream/peach/purple as staff. */
   --background: #f7f1e5; --surface: #fffdf8; --surface-muted: #f1e7d7;
-  --border: #e7dcc8; --text: #241f3e; --muted: #554e73; --faint: #6f6790;
+  --border: #e7dcc8; --text: #241f3e; --muted: #554e73; --faint: #655d84;
   --accent: #49426c; --accent-strong: #38315a; --accent-soft: #e9e4f5;
   --accent-soft-text: #38315a; --danger: #c81e1e; --danger-strong: #a31212;
-  --danger-soft: #fdecec; --success: #14713c; --success-soft: #e4f4e8;
-  --success-soft-text: #0f5c2e; --whatsapp: #128c4a; --warning: #9a5b00;
+  --danger-soft: #fdecec; --danger-soft-text: #a31212; --success: #14713c; --success-soft: #e4f4e8;
+  --success-soft-text: #0f5c2e; --whatsapp: #0f7a3d; --warning: #9a5b00;
   --warning-soft: #fdeed3; --focus-ring: #49426c;
   --glass-bg: rgba(255,253,248,.88); --glass-border: rgba(73,66,108,.12);
   --glass-shadow: 0 18px 40px -18px rgba(73,66,108,.35);
