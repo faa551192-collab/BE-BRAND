@@ -259,7 +259,7 @@ async def test_log_only_provider_returns_fake_id_and_sends_nothing():
 def test_template_mapping():
     assert (
         template_for_notification_type("absence")
-        == "be_attendance_reminder"
+        == "be_absence_alert"
     )
     assert (
         template_for_notification_type("fee_due")
@@ -269,9 +269,12 @@ def test_template_mapping():
         template_for_notification_type("grade_posted")
         == "be_exam_result"
     )
+    assert (
+        template_for_notification_type("payment_received")
+        == "be_payment_receipt"
+    )
     # Types with no WhatsApp template are never sent.
     assert template_for_notification_type("exam_created") is None
-    assert template_for_notification_type("payment_received") is None
 
 
 # --- Opt-in endpoints ---------------------------------------------------
@@ -475,7 +478,7 @@ async def test_delivery_sends_attendance_reminder(session, client):
     fake = FakeProvider()
     await deliver_notification(session, row.id, provider=fake)
     assert len(fake.sent) == 1
-    assert fake.sent[0]["template"] == "be_attendance_reminder"
+    assert fake.sent[0]["template"] == "be_absence_alert"
     assert fake.sent[0]["params"] == {
         "student_name": "Ahmed Ali",
         "group_name": "Prep 3 — A",
