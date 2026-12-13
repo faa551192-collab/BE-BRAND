@@ -77,6 +77,15 @@ export default function SmartTools() {
   const [groupId, setGroupId] = useState('')
   const [pendingRows, setPendingRows] = useState<ContactRow[]>([])
   const [preview, setPreview] = useState<ContactPreviewRow[] | null>(null)
+  // Grade/group frozen at preview time: the preview was validated
+  // for that grade, so the import must land exactly there even if
+  // the selects change afterwards (they are also disabled while a
+  // preview is open, so what the teacher sees is what imports).
+  const [previewTarget, setPreviewTarget] = useState<{
+    grade: string
+    groupId: string
+  } | null>(null)
+  const readyCount = preview?.filter((r) => r.status === 'ready').length ?? 0
 
   // Scheduled-message form (RHF/Zod, errors in place).
   const msgSchema = useMemo(
@@ -100,16 +109,26 @@ export default function SmartTools() {
 
   const runPreview = (rows: ContactRow[]) => {
     if (!orgId || rows.length === 0) return
+    // Capture the target now — the closure values are the ones the
+    // server validates against, whatever the selects do later.
+    const target = { grade, groupId }
     previewM.mutate(
-      { rows, grade },
+      { rows, grade: target.grade },
       {
         onSuccess: (result) => {
           setPendingRows(rows)
           setPreview(result.rows)
+          setPreviewTarget(target)
         },
         onError: errToast,
       },
     )
+  }
+
+  const clearPreview = () => {
+    setPreview(null)
+    setPendingRows([])
+    setPreviewTarget(null)
   }
 
   const onPickContacts = async () => {
@@ -132,14 +151,17 @@ export default function SmartTools() {
   }
 
   const onImport = () => {
-    if (!orgId || busy) return
+    if (!orgId || busy || !previewTarget || readyCount === 0) return
     importM.mutate(
-      { rows: pendingRows, grade, groupId: groupId || null },
+      {
+        rows: pendingRows,
+        grade: previewTarget.grade,
+        groupId: previewTarget.groupId || null,
+      },
       {
         onSuccess: (result) => {
           toast.success(fmt(t.smartContactsImported, { count: result.created }))
-          setPreview(null)
-          setPendingRows([])
+          clearPreview()
         },
         onError: errToast,
       },
@@ -195,14 +217,22 @@ export default function SmartTools() {
         <p className="mt-1 text-sm text-muted">{t.smartContactsHint}</p>
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t.smartContactsGrade}>
-            <Select value={grade} onChange={(e) => setGrade(e.target.value)}>
+            <Select
+              value={grade}
+              onChange={(e) => setGrade(e.target.value)}
+              disabled={preview !== null || previewM.isPending}
+            >
               <option value="prep1">{t.gradePrep1}</option>
               <option value="prep2">{t.gradePrep2}</option>
               <option value="prep3">{t.gradePrep3}</option>
             </Select>
           </Field>
           <Field label={t.smartContactsGroup}>
-            <Select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            <Select
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+              disabled={preview !== null || previewM.isPending}
+            >
               <option value="">{t.smartContactsNoGroup}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -220,12 +250,15 @@ export default function SmartTools() {
           ) : (
             <p className="text-sm text-muted">{t.smartContactsPickerUnavailable}</p>
           )}
-          <label className="inline-flex min-h-12 cursor-pointer items-center rounded-xl border border-border px-4 py-2 text-sm font-semibold text-text hover:bg-surface-muted">
+          {/* sr-only (not hidden) keeps the input keyboard-focusable;
+              the label shows the focus ring via has-[:focus-visible]. */}
+          <label className="inline-flex min-h-12 cursor-pointer items-center rounded-xl border border-border px-4 py-2 text-sm font-semibold text-text hover:bg-surface-muted has-[:focus-visible]:border-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/40 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
             {t.smartContactsFile}
             <input
               type="file"
               accept=".csv,.vcf,text/csv,text/vcard"
-              className="hidden"
+              className="sr-only"
+              disabled={busy}
               onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
             />
           </label>
@@ -236,11 +269,23 @@ export default function SmartTools() {
           <div className="mt-4">
             <p className="text-sm font-medium text-text">
               {fmt(t.smartContactsPreviewSummary, {
-                ready: preview.filter((r) => r.status === 'ready').length,
+                ready: readyCount,
                 duplicate: preview.filter((r) => r.status === 'duplicate').length,
                 invalid: preview.filter((r) => r.status === 'invalid').length,
               })}
             </p>
+            {previewTarget && (
+              <p className="mt-1 text-sm text-muted">
+                {previewTarget.grade === 'prep2'
+                  ? t.gradePrep2
+                  : previewTarget.grade === 'prep3'
+                    ? t.gradePrep3
+                    : t.gradePrep1}
+                {' · '}
+                {groups.find((g) => g.id === previewTarget.groupId)?.name ??
+                  t.smartContactsNoGroup}
+              </p>
+            )}
             <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-border">
               <table className="w-full text-sm">
                 <tbody>
@@ -268,12 +313,12 @@ export default function SmartTools() {
               </table>
             </div>
             <div className="mt-3 flex gap-2">
-              <Button onClick={onImport} disabled={busy}>
+              <Button onClick={onImport} disabled={busy || readyCount === 0}>
                 {t.smartContactsImportBtn}
               </Button>
               <Button
                 variant="secondary"
-                onClick={() => setPreview(null)}
+                onClick={clearPreview}
                 disabled={busy}
               >
                 {t.cancel}
