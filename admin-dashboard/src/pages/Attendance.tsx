@@ -123,13 +123,14 @@ export default function Attendance() {
 
   // Phase H3: the marking list is virtualized — a group can hold hundreds
   // of students and only the visible rows (plus a small overscan) live in
-  // the DOM. `measureElement` falls back to the 64px estimate when the
-  // browser reports 0 (e.g. jsdom in tests).
+  // the DOM. `measureElement` falls back to the two-line row estimate
+  // (name line + segmented status line) when the browser reports 0
+  // (e.g. jsdom in tests).
   const markingListRef = useRef<HTMLDivElement>(null)
   const rowVirtualizer = useVirtualizer({
     count: visibleEnrollments.length,
     getScrollElement: () => markingListRef.current,
-    estimateSize: () => 64,
+    estimateSize: () => 136,
     overscan: 5,
     initialRect: { width: 800, height: 480 },
     observeElementRect: (instance, cb) => {
@@ -145,7 +146,7 @@ export default function Attendance() {
       ro.observe(el)
       return () => ro.disconnect()
     },
-    measureElement: (el) => el.getBoundingClientRect().height || 64,
+    measureElement: (el) => el.getBoundingClientRect().height || 136,
   })
   const recordsQ = useAttendanceRecords(
     orgId,
@@ -457,7 +458,7 @@ export default function Attendance() {
               <div
                 ref={markingListRef}
                 data-testid="marking-list"
-                className="max-h-[480px] overflow-y-auto"
+                className="max-h-[600px] overflow-y-auto"
               >
                 <div
                   className="relative w-full"
@@ -465,57 +466,74 @@ export default function Attendance() {
                 >
                   {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                     const en = visibleEnrollments[virtualRow.index]
+                    const currentMark = marks[en.student_id] ?? 'present'
                     return (
                       <div
                         key={en.student_id}
                         data-index={virtualRow.index}
                         ref={rowVirtualizer.measureElement}
-                        className="absolute start-0 top-0 flex w-full items-center gap-2 border-b border-border px-4 py-2"
+                        className="absolute start-0 top-0 flex w-full flex-col gap-2 border-b border-border px-4 py-3"
                         style={{ transform: `translateY(${virtualRow.start}px)` }}
                       >
-                        <span className="min-w-0 flex-1 truncate font-medium text-text">
-                          {en.full_name}
-                          {codeMap[en.student_id] ? (
-                            <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
-                              #{codeMap[en.student_id]}
+                        {/* Line 1: the FULL name wraps — never truncated
+                            to make room for the status buttons. */}
+                        <div className="flex items-start gap-2">
+                          <span className="min-w-0 flex-1 break-words font-medium leading-6 text-text">
+                            {en.full_name}
+                            {codeMap[en.student_id] ? (
+                              <span className="ms-2 inline-block rounded-full bg-surface-muted px-2 py-0.5 align-middle text-xs font-semibold text-muted ltr" dir="ltr">
+                                #{codeMap[en.student_id]}
+                              </span>
+                            ) : null}
+                            <span className="ms-2 text-sm font-normal text-muted">
+                              {gradeLabel(t, en.grade_level)}
                             </span>
-                          ) : null}
-                        </span>
-                        <span className="hidden w-20 shrink-0 text-sm text-muted min-[420px]:block">
-                          {gradeLabel(t, en.grade_level)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setQrStudent(en)}
-                          aria-label={`${t.qrCard}: ${en.full_name}`}
-                          title={t.qrCard}
-                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-muted hover:text-text"
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setQrStudent(en)}
+                            aria-label={`${t.qrCard}: ${en.full_name}`}
+                            title={t.qrCard}
+                            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-muted transition hover:text-text active:scale-[0.97]"
+                          >
+                            <QrCode className="h-4 w-4" />
+                          </button>
+                        </div>
+                        {/* Line 2: segmented 3-status control, full
+                            width, >=48px targets, named per student. */}
+                        <div
+                          role="group"
+                          aria-label={`${t.tableStatus}: ${en.full_name}`}
+                          className="flex w-full gap-1 rounded-xl bg-surface-muted p-1"
                         >
-                          <QrCode className="h-4 w-4" />
-                        </button>
-                        <div className="flex shrink-0 gap-1">
                           {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map(
-                            (status) => (
-                              <button
-                                key={status}
-                                type="button"
-                                aria-pressed={marks[en.student_id] === status}
-                                onClick={() =>
-                                  setMarks((m) => ({ ...m, [en.student_id]: status }))
-                                }
-                                className={`min-h-12 rounded-lg px-2.5 text-xs font-semibold transition sm:px-3 ${
-                                  marks[en.student_id] === status
-                                    ? status === 'present'
-                                      ? 'bg-success text-white dark:text-[#1e1b33]'
-                                      : status === 'absent'
-                                        ? 'bg-danger text-white'
-                                        : 'bg-warning text-white dark:text-[#1e1b33]'
-                                    : 'bg-surface-muted text-muted hover:bg-surface-muted'
-                                }`}
-                              >
-                                {STATUS_LABELS[status]}
-                              </button>
-                            ),
+                            (status) => {
+                              const active = currentMark === status
+                              return (
+                                <button
+                                  key={status}
+                                  type="button"
+                                  aria-pressed={active}
+                                  aria-label={`${en.full_name}: ${STATUS_LABELS[status]}`}
+                                  onClick={() =>
+                                    setMarks((m) => ({ ...m, [en.student_id]: status }))
+                                  }
+                                  className={`min-h-12 flex-1 rounded-lg px-2.5 text-sm transition active:scale-[0.97] sm:px-3 ${
+                                    active
+                                      ? `font-extrabold shadow-sm ring-2 ring-inset ring-white/70 ${
+                                          status === 'present'
+                                            ? 'bg-success text-white dark:text-[#1e1b33]'
+                                            : status === 'absent'
+                                              ? 'bg-danger text-white'
+                                              : 'bg-warning text-white dark:text-[#1e1b33]'
+                                        }`
+                                      : 'font-semibold text-muted hover:bg-surface hover:text-text'
+                                  }`}
+                                >
+                                  {STATUS_LABELS[status]}
+                                </button>
+                              )
+                            },
                           )}
                         </div>
                       </div>
