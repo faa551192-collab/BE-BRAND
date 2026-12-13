@@ -692,7 +692,7 @@ export default function Students() {
         </div>
       )}
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -760,6 +760,7 @@ export default function Students() {
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
               placeholder={t.searchByName}
+              aria-label={t.searchByName}
               className="ps-9"
             />
           </div>
@@ -898,7 +899,7 @@ export default function Students() {
                     className="border-b border-border text-start text-muted"
                   >
                     {headerGroup.headers.map((header) => (
-                      <th
+                      <th scope="col"
                         key={header.id}
                         className={`px-3 py-3.5 text-start font-medium sm:px-4 ${
                           ['grade_level', 'branch_id', 'phone', 'parent_phone'].includes(header.column.id)
