@@ -91,6 +91,17 @@ def invoice_out(invoice: SubscriptionInvoice) -> dict:
             invoice.payment_url if invoice.status == "open" else None
         ),
         "description": invoice.description,
+        # Manual rail claim (Dec 13, additive): the org's
+        # Vodafone Cash / InstaPay claim state on this invoice.
+        "claim_method": getattr(invoice, "claim_method", None),
+        "claim_reference": getattr(invoice, "claim_reference", None),
+        "claim_status": getattr(invoice, "claim_status", None),
+        "claim_rejection_reason": getattr(
+            invoice, "claim_rejection_reason", None
+        ),
+        "has_claim_screenshot": bool(
+            getattr(invoice, "claim_screenshot_storage_key", None)
+        ),
         "created_at": invoice.created_at,
         "updated_at": invoice.updated_at,
     }
@@ -548,6 +559,300 @@ async def cancel_subscription(
         )
     await session.commit()
     return await org_subscription_detail(session, organization_id)
+
+
+# --- manual rails for subscription invoices (Dec 13) -----------------------
+# The org OWNER/ADMIN transfers to the PLATFORM's Vodafone Cash /
+# InstaPay (env PLATFORM_*, app/config.py) and submits the
+# reference; a SUPER_ADMIN confirms (settle + renew, provider =
+# the rail) or rejects with a reason. A claim is NOT money: the
+# invoice stays open until confirmation. Card/Paymob checkout is
+# dormant (CARD_PAYMENTS_ENABLED=false, router gate).
+
+async def invoice_payment_methods(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+) -> dict:
+    """Platform destinations + claim state for one invoice.
+    Caller (router) already gated OWNER/ADMIN of the org."""
+    from app import vodafone_cash as vc
+
+    invoice = await get_invoice(
+        session, organization_id=organization_id, invoice_id=invoice_id
+    )
+    return {
+        "invoice_id": invoice.id,
+        "organization_id": invoice.organization_id,
+        "status": invoice.status,
+        "amount_piasters": invoice.amount_piasters,
+        "currency": invoice.currency,
+        "methods": vc.platform_payment_methods(),
+        "claim_method": invoice.claim_method,
+        "claim_reference": invoice.claim_reference,
+        "claim_status": invoice.claim_status,
+        "claim_rejection_reason": invoice.claim_rejection_reason,
+        "has_claim_screenshot": bool(
+            invoice.claim_screenshot_storage_key
+        ),
+    }
+
+
+async def _locked_invoice(session, organization_id, invoice_id):
+    invoice = await get_invoice(
+        session, organization_id=organization_id, invoice_id=invoice_id
+    )
+    await session.execute(
+        select(SubscriptionInvoice)
+        .where(
+            SubscriptionInvoice.id == invoice.id,
+            SubscriptionInvoice.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+    await session.refresh(invoice)
+    return invoice
+
+
+async def submit_invoice_claim(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    method: str,
+    transaction_reference: str,
+    screenshot: tuple[bytes, str] | None = None,
+) -> dict:
+    """Org OWNER/ADMIN (router-gated) submits a manual-rail
+    claim. Invoice open only, one pending claim, one live
+    reference across all invoices."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app import vodafone_cash as vc
+
+    method = vc.validate_method(method)
+    invoice = await _locked_invoice(session, organization_id, invoice_id)
+    if invoice.status != "open":
+        raise ApiError(
+            409,
+            "invoice_not_open",
+            f"Invoice is {invoice.status}; it cannot be paid again.",
+        )
+    if invoice.claim_status == "pending_confirmation":
+        raise ApiError(
+            409,
+            "claim_already_pending",
+            "A payment claim for this invoice is already waiting "
+            "for confirmation.",
+        )
+    configured = {
+        m["method"]: m["configured"]
+        for m in vc.platform_payment_methods()
+    }
+    if not configured.get(method):
+        raise ApiError(
+            409,
+            "payment_method_not_configured",
+            f"{vc.method_label(method)} is not set up yet for "
+            "subscription payments — contact the platform.",
+        )
+    reference = vc.normalize_reference(transaction_reference)
+    duplicate = (
+        await session.execute(
+            select(SubscriptionInvoice.id).where(
+                SubscriptionInvoice.claim_reference == reference,
+                SubscriptionInvoice.claim_status != "rejected",
+                SubscriptionInvoice.id != invoice.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        raise ApiError(
+            409,
+            "duplicate_reference",
+            "This transaction reference was already submitted.",
+        )
+    screenshot_key, screenshot_mime = await vc.store_screenshot(
+        session,
+        organization_id=organization_id,
+        screenshot=screenshot,
+        key_prefix="subscription_claims",
+    )
+    now = datetime.now(timezone.utc)
+    invoice.claim_method = method
+    invoice.claim_reference = reference
+    invoice.claim_status = "pending_confirmation"
+    invoice.claim_screenshot_storage_key = screenshot_key
+    invoice.claim_screenshot_mime_type = screenshot_mime
+    invoice.claim_submitted_by_user_id = user.id
+    invoice.claim_submitted_at = now
+    invoice.claim_reviewed_by_user_id = None
+    invoice.claim_reviewed_at = None
+    invoice.claim_rejection_reason = None
+    await log_audit(
+        session,
+        action="billing.invoice_claim_submitted",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="subscription_invoice",
+        target_id=invoice.id,
+        details={
+            "invoice_number": invoice.invoice_number,
+            "method": method,
+            "amount_piasters": invoice.amount_piasters,
+            "transaction_reference": reference,
+        },
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise ApiError(
+            409,
+            "duplicate_reference",
+            "This transaction reference was already submitted.",
+        )
+    await session.refresh(invoice)
+    return invoice_out(invoice)
+
+
+def _require_super_admin(user: User) -> None:
+    if not user.is_super_admin:
+        raise ApiError(
+            403, "forbidden", "Only a platform admin can do this."
+        )
+
+
+async def _pending_invoice_claim(session, organization_id, invoice_id):
+    invoice = await _locked_invoice(session, organization_id, invoice_id)
+    if invoice.claim_status != "pending_confirmation":
+        raise ApiError(
+            409,
+            "claim_not_pending",
+            "This invoice has no payment claim waiting for "
+            "confirmation.",
+        )
+    return invoice
+
+
+async def confirm_invoice_claim(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+) -> dict:
+    """SUPER_ADMIN confirms the platform received the money:
+    settle + renew with provider = the claim's rail."""
+    _require_super_admin(super_admin)
+    invoice = await _pending_invoice_claim(
+        session, organization_id, invoice_id
+    )
+    method = invoice.claim_method or "vodafone_cash"
+    result = await settle_invoice_paid(
+        session,
+        invoice=invoice,
+        provider=method,
+        gateway_transaction_id=f"{method}-claim:{invoice.id}",
+        actor_user_id=super_admin.id,
+    )
+    invoice.claim_status = "confirmed"
+    invoice.claim_reviewed_by_user_id = super_admin.id
+    invoice.claim_reviewed_at = datetime.now(timezone.utc)
+    invoice.claim_rejection_reason = None
+    await log_audit(
+        session,
+        action="billing.invoice_claim_confirmed",
+        actor_user_id=super_admin.id,
+        organization_id=organization_id,
+        target_type="subscription_invoice",
+        target_id=invoice.id,
+        details={
+            "invoice_number": invoice.invoice_number,
+            "method": method,
+            "amount_piasters": invoice.amount_piasters,
+            "transaction_reference": invoice.claim_reference,
+        },
+    )
+    await session.commit()
+    await session.refresh(invoice)
+    return {**invoice_out(invoice), "settlement": result["status"]}
+
+
+async def reject_invoice_claim(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    reason: str,
+) -> dict:
+    """SUPER_ADMIN rejects with a reason; the invoice stays open
+    and the reference is freed for a corrected resubmission."""
+    _require_super_admin(super_admin)
+    clean = (reason or "").strip()
+    if not clean or len(clean) > 300:
+        raise ApiError(
+            422,
+            "validation_error",
+            "A rejection reason (1-300 characters) is required.",
+        )
+    invoice = await _pending_invoice_claim(
+        session, organization_id, invoice_id
+    )
+    invoice.claim_status = "rejected"
+    invoice.claim_reviewed_by_user_id = super_admin.id
+    invoice.claim_reviewed_at = datetime.now(timezone.utc)
+    invoice.claim_rejection_reason = clean
+    await log_audit(
+        session,
+        action="billing.invoice_claim_rejected",
+        actor_user_id=super_admin.id,
+        organization_id=organization_id,
+        target_type="subscription_invoice",
+        target_id=invoice.id,
+        details={
+            "invoice_number": invoice.invoice_number,
+            "method": invoice.claim_method,
+            "amount_piasters": invoice.amount_piasters,
+            "transaction_reference": invoice.claim_reference,
+            "reason": clean,
+        },
+    )
+    await session.commit()
+    await session.refresh(invoice)
+    return invoice_out(invoice)
+
+
+async def invoice_claim_screenshot(
+    session: AsyncSession,
+    *,
+    super_admin: User,
+    organization_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+) -> tuple[bytes, str]:
+    """Claim screenshot bytes: SUPER_ADMIN only (it can carry
+    the platform destination + amounts)."""
+    from app.storage import get_stored_file
+
+    _require_super_admin(super_admin)
+    invoice = await get_invoice(
+        session, organization_id=organization_id, invoice_id=invoice_id
+    )
+    if not invoice.claim_screenshot_storage_key:
+        raise ApiError(404, "not_found", "This claim has no screenshot.")
+    found = await get_stored_file(
+        session,
+        organization_id=organization_id,
+        storage_key=invoice.claim_screenshot_storage_key,
+        kind="payment_screenshot",
+        mime_type=invoice.claim_screenshot_mime_type,
+    )
+    if found is None:
+        raise ApiError(404, "not_found", "Screenshot not found.")
+    return found
 
 
 async def sweep_lifecycle(
