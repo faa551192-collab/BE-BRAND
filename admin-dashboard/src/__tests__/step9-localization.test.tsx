@@ -96,7 +96,7 @@ async function loginAsOwner() {
 }
 
 describe('hardcoded-Arabic guard', () => {
-  it('has no Arabic literal in the source outside lib/i18n.tsx except the ج.م currency unit', () => {
+  it('has no Arabic literal in the source outside the i18n tables except the ج.م currency unit', () => {
     // Read the page/component/lib sources as raw text (Vite glob) —
     // same pattern as the H2 physical-class guard. Comments are
     // stripped first (Arabic in a code comment is documentation, not
@@ -111,6 +111,9 @@ describe('hardcoded-Arabic guard', () => {
     const offenders: string[] = []
     for (const [path, text] of Object.entries(sources)) {
       if (path.endsWith('lib/i18n.tsx')) continue
+      // Perf pass: string tables split into their own files.
+      if (path.endsWith('lib/strings-ar.ts')) continue
+      if (path.endsWith('lib/strings-en.ts')) continue
       // Phase 23A: lib/dictionary.ts is a data table (EN->AR wordlist),
       // same category as the i18n tables — not hardcoded UI strings.
       if (path.endsWith('lib/dictionary.ts')) continue
