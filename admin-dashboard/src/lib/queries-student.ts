@@ -20,7 +20,7 @@
  * keeps one cache either way instead of crashing outside App.
  */
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { API_URL, api, qs } from './api'
+import { API_URL, api, fetchAllPages, qs } from './api'
 import { queryClient } from './queryClient'
 import {
   createDraft,
@@ -144,7 +144,7 @@ export function useMyOrganizations(orgIds: string[]) {
   )
 }
 
-/** Groups list (per_page=50) — Revision/SmartTools pickers and the
+/** ALL groups — Revision/SmartTools pickers and the
  *  student's own groups. `degrade` mirrors pages that showed an
  *  empty picker instead of an error (SmartTools). */
 export function useOrgGroups(
@@ -153,16 +153,15 @@ export function useOrgGroups(
 ) {
   return useQuery(
     {
-      queryKey: ['groups', orgId, 'per100'],
+      queryKey: ['groups', orgId, 'picker-all'],
       queryFn: async () => {
-        const fetchPage = () =>
-          api<Page<Group>>(
-            `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
+        const fetchAll = () =>
+          fetchAllPages<Group>((page) =>
+            api<Page<Group>>(
+              `/groups${qs({ organization_id: orgId, page, per_page: 50 })}`,
+            ),
           )
-        const page = opts.degrade
-          ? await fetchPage().catch(() => null)
-          : await fetchPage()
-        return page?.items ?? []
+        return opts.degrade ? fetchAll().catch(() => []) : fetchAll()
       },
       enabled: !!orgId,
     },
@@ -205,10 +204,13 @@ function studentSection<T>(
 }
 
 export function useMyAttendance(orgId: string | undefined) {
+  // Full history, not first 50: a term has more sessions than that.
   return studentSection(orgId, undefined, 'attendance', () =>
-    api<Page<AttendanceRecord>>(
-      `/attendance${qs({ organization_id: orgId, per_page: 50 })}`,
-    ).then((p) => p.items),
+    fetchAllPages<AttendanceRecord>((page) =>
+      api<Page<AttendanceRecord>>(
+        `/attendance${qs({ organization_id: orgId, page, per_page: 50 })}`,
+      ),
+    ),
   )
 }
 
@@ -260,10 +262,13 @@ export function useMyAttendanceRate(orgId: string | undefined) {
 }
 
 export function useMyLessons(orgId: string | undefined) {
+  // ALL lessons: capping at 20 hid older lessons mid-term.
   return studentSection(orgId, undefined, 'lessons', () =>
-    api<Page<LearningMaterial>>(
-      `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
-    ).then((p) => p.items),
+    fetchAllPages<LearningMaterial>((page) =>
+      api<Page<LearningMaterial>>(
+        `/learning-materials${qs({ organization_id: orgId, page, per_page: 50 })}`,
+      ),
+    ),
   )
 }
 
@@ -276,9 +281,11 @@ export function useMyFees(
     studentId,
     'fees',
     () =>
-      api<Page<Fee>>(
-        `/fees${qs({ organization_id: orgId, student_id: studentId, per_page: 20 })}`,
-      ).then((p) => p.items),
+      fetchAllPages<Fee>((page) =>
+        api<Page<Fee>>(
+          `/fees${qs({ organization_id: orgId, student_id: studentId, page, per_page: 50 })}`,
+        ),
+      ),
     !!studentId,
   )
 }
@@ -292,9 +299,11 @@ export function useMyPayments(
     studentId,
     'payments',
     () =>
-      api<CollectionHistory>(
-        `/finance/collection-history${qs({ organization_id: orgId, student_id: studentId, per_page: 10 })}`,
-      ).then((p) => p.items),
+      fetchAllPages((page) =>
+        api<CollectionHistory>(
+          `/finance/collection-history${qs({ organization_id: orgId, student_id: studentId, page, per_page: 50 })}`,
+        ),
+      ),
     !!studentId,
   )
 }
@@ -309,10 +318,13 @@ export interface MyHomework {
 export function useMyHomework(orgId: string | undefined) {
   return studentSection(orgId, undefined, 'homework', async (): Promise<MyHomework> => {
     try {
-      const hwPage = await api<Page<Homework>>(
-        `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
+      const hwItems = await fetchAllPages<Homework>((page) =>
+        api<Page<Homework>>(
+          `/homework${qs({ organization_id: orgId, page, per_page: 50 })}`,
+        ),
       )
-      // Parallel, not sequential: 20 serial round-trips on a
+      const hwPage = { items: hwItems }
+      // Parallel, not sequential: serial round-trips on a
       // low-end phone was the student-home bottleneck.
       const entries = await Promise.all(
         hwPage.items.map(async (hw) => {
@@ -339,9 +351,11 @@ export function useMyHomework(orgId: string | undefined) {
 /** My exams (revision quizzes + regular). Degrades to empty. */
 export function useMyExams(orgId: string | undefined) {
   return studentSection(orgId, undefined, 'exams', () =>
-    api<Page<Exam>>(`/exams${qs({ organization_id: orgId, per_page: 20 })}`)
-      .then((p) => p.items)
-      .catch(() => [] as Exam[]),
+    fetchAllPages<Exam>((page) =>
+      api<Page<Exam>>(
+        `/exams${qs({ organization_id: orgId, page, per_page: 50 })}`,
+      ),
+    ).catch(() => [] as Exam[]),
   )
 }
 
@@ -500,9 +514,12 @@ export function useChildHomework(
       queryKey: [...studentKeys.parentHome(orgId), 'homework', childId],
       queryFn: async (): Promise<ChildHomeworkRow[]> => {
         try {
-          const hwPage = await api<Page<Homework>>(
-            `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
+          const hwItems = await fetchAllPages<Homework>((page) =>
+            api<Page<Homework>>(
+              `/homework${qs({ organization_id: orgId, page, per_page: 50 })}`,
+            ),
           )
+          const hwPage = { items: hwItems }
           return Promise.all(
             hwPage.items.map(async (hw): Promise<ChildHomeworkRow> => {
               try {
@@ -838,9 +855,12 @@ export function useWatchLesson(
             `/learning-materials/${materialId}/watch${qs({ organization_id: orgId })}`,
           )
         }
-        const list = await api<Page<LearningMaterial>>(
-          `/learning-materials${qs({ organization_id: orgId, per_page: 20 })}`,
+        const listItems = await fetchAllPages<LearningMaterial>((page) =>
+          api<Page<LearningMaterial>>(
+            `/learning-materials${qs({ organization_id: orgId, page, per_page: 50 })}`,
+          ),
         )
+        const list = { items: listItems }
         let studentName: string | null
         try {
           const me = await api<Student>(
