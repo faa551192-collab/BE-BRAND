@@ -46,6 +46,15 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y ffmpeg
           fi
+      - name: Migration drift check
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          alembic check
+      - name: Dependency audit
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
       - name: Run pytest
         working-directory: backend
         run: python -m pytest -v
@@ -65,6 +74,9 @@ jobs:
       - name: Install dependencies
         working-directory: admin-dashboard
         run: npm ci
+      - name: npm audit
+        working-directory: admin-dashboard
+        run: npm audit --audit-level=high
       - name: Run frontend tests
         working-directory: admin-dashboard
         run: npm run test -- --run
