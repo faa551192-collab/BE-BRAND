@@ -12,14 +12,15 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import ReceiptDialog from '../components/ReceiptDialog'
+import { StudentPicker } from '../components/StudentPicker'
 import {
   VodafoneCashClaimsPanel,
   VodafoneCashSettingsCard,
 } from '../components/VodafoneCash'
 import { useAuth } from '../lib/auth'
-import { apiErrorLabel, feeStatusLabel, fmt, useLang, gradeLabel } from '../lib/i18n'
+import { apiErrorLabel, feeStatusLabel, fmt, useLang } from '../lib/i18n'
 import { egpToPiasters, formatDate, formatMoney, piastersToEgp } from '../lib/format'
-import { useFeePayments, useFees, useStudents } from '../lib/queries'
+import { useFeePayments, useFees } from '../lib/queries'
 import {
   useArrearsTab,
   useCollectionHistoryTab,
@@ -87,7 +88,9 @@ export default function Finance() {
     page,
     per_page: 20,
   })
-  const studentsQ = useStudents(orgId, { page: 1, per_page: 50 })
+  // Fee-form student selection is a server-side search picker
+  // (StudentPicker, per_page 20) — no fetch-all of a 3,000-student
+  // org on page mount.
   const arrearsQ = useArrearsTab(orgId, tab === 'arrears', arrearsPage)
   const historyQ = useCollectionHistoryTab(orgId, histPage, tab === 'history')
   const summaryQ = useMonthlySummaryTab(
@@ -98,7 +101,6 @@ export default function Finance() {
   )
   const paymentsQ = useFeePayments(orgId, selected?.id)
   const fees = feesQ.data ?? null
-  const students = studentsQ.data?.items ?? []
   const arrears = arrearsQ.data ?? null
   const history = historyQ.data ?? null
   const summary = summaryQ.data ?? null
@@ -377,14 +379,15 @@ export default function Finance() {
           <h2 className="mb-4 font-bold text-text">{t.addFeeTitle}</h2>
           <form onSubmit={createFee} noValidate className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label={t.tableStudent} error={feeForm.formState.errors.studentId?.message}>
-              <Select {...feeForm.register('studentId')}>
-                <option value="">{t.pickStudentPlaceholder}</option>
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.full_name} · {gradeLabel(t, s.grade_level)}
-                  </option>
-                ))}
-              </Select>
+              <StudentPicker
+                orgId={orgId}
+                value={feeForm.watch('studentId')}
+                onChange={(id) =>
+                  feeForm.setValue('studentId', id, { shouldValidate: true })
+                }
+                placeholder={t.pickStudentPlaceholder}
+                ariaLabel={t.pickStudentPlaceholder}
+              />
             </Field>
             <Field label={t.amountEgp} error={feeForm.formState.errors.amountEgp?.message}>
               <Input
@@ -596,10 +599,10 @@ export default function Finance() {
                   </thead>
                   <tbody>
                     {arrears.items.map((row) => {
-                      const parentPhone =
-                        row.parent_phone ??
-                        students.find((st) => st.id === row.student_id)?.parent_phone ??
-                        null
+                      // Backend arrears rows carry parent_phone
+                      // (ArrearsRow) — no org-wide student list
+                      // needed just to find a phone number.
+                      const parentPhone = row.parent_phone ?? null
                       const wa = parentPhone
                         ? whatsappUrl(
                             parentPhone,
