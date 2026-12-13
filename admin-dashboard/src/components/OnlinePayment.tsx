@@ -1,5 +1,10 @@
-// Pay-online-by-card entry (Paymob) for one unpaid fee, shown next
-// to the Vodafone Cash button on the student/parent homes.
+// DORMANT (owner decision Dec 13, 2026): card payments disabled —
+// payments are Vodafone Cash + InstaPay only, and this component
+// is no longer rendered anywhere. Kept, not deleted, in case the
+// owner ever re-enables card payment.
+//
+// Pay-online-by-card entry (Paymob) for one unpaid fee, formerly
+// shown next to the Vodafone Cash button on the student/parent homes.
 //
 // Honest states (owner rule: never fake a payment):
 // - idle: tap starts a real backend checkout and opens Paymob's
