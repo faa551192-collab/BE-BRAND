@@ -4,10 +4,29 @@ import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { egpToPiasters, formatDate, formatMoney, formatPercent, piastersToEgp } from '../lib/format'
 import {
+  useInvoicePaymentMethods,
   useOrgPricing,
   useOrgSubscription,
+  useOrgSubscriptionInvoices,
   useSaveOrgPricing,
+  useSubmitInvoicePaymentClaim,
 } from '../lib/queries-admin'
+import type {
+  InvoiceClaim,
+  PaymentMethodKind,
+  SubscriptionInvoice,
+} from '../lib/vodafoneCash'
+import {
+  PaymentMethodClaimForm,
+  paymentMethodKindLabel,
+} from '../components/VodafoneCash'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
 import type { OrgPricing, UsageEntry } from '../lib/types'
 import {
   Button,
@@ -18,6 +37,7 @@ import {
   Input,
   PageHeader,
   Skeleton,
+  Spinner,
   SkeletonRows,
   Stat,
 } from '../components/ui'
@@ -34,7 +54,13 @@ const USAGE_LABELS: Record<string, TranslationKey> = {
 
 function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
   const pct =
-    entry.limit === null ? null : Math.min(100, Math.round((entry.used / entry.limit) * 100))
+    entry.limit === null
+      ? null
+      : entry.limit <= 0
+        ? entry.used > 0
+          ? 100
+          : 0
+        : Math.min(100, Math.round((entry.used / entry.limit) * 100))
   return (
     <div>
       <div className="flex items-center justify-between text-sm">
@@ -44,8 +70,17 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
           {entry.limit !== null && entry.limit > 0 && <> · <bdi>{formatPercent(entry.used / entry.limit)}</bdi></>}
         </span>
       </div>
-      <div className="bb-progress mt-2">
+      <div
+        className="bb-progress mt-2"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct ?? undefined}
+        aria-valuetext={`${entry.used} / ${entry.limit === null ? '∞' : entry.limit}`}
+      >
         <i
+          aria-hidden="true"
           style={{
             width: pct === null ? '8%' : `${pct}%`,
             ...(pct !== null && pct >= 100 ? { background: 'var(--danger)' } : {}),
@@ -60,8 +95,9 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
  * real subscription from the backend — plan, effective status, trial
  * countdown, usage against plan limits — and shows the past-due /
  * suspended warnings the backend enforces. Plan changes are done by
- * the platform admin (see the Platform page); this page never invents
- * a price or a checkout.
+ * the platform admin (see the Platform page); renewal invoices are
+ * paid here by Vodafone Cash / InstaPay claim (Dec 13) — this page
+ * never invents a price or a card checkout.
  *
  * Phase 17 Step 1b: the same page also shows and edits the org's OWN
  * per-grade student prices (GET/PATCH /organizations/{id}/pricing).
@@ -75,8 +111,8 @@ export default function Subscription() {
   const currency = lang === 'ar' ? 'ج.م' : 'EGP'
 
   // Per-section queries: subscription gates the page; pricing is a
-  // separate OWNER/ADMIN-only read whose failure hides only the
-  // pricing card (exactly the old behaviour).
+  // separate OWNER/ADMIN-only read whose failure shows an error +
+  // retry in the pricing card's place, never a silent gap.
   const subQ = useOrgSubscription(orgId)
   const pricingQ = useOrgPricing(orgId)
   const savePricingM = useSaveOrgPricing(orgId)
@@ -157,9 +193,9 @@ export default function Subscription() {
   const statusLabel = subscriptionStatusLabel(t, sub.effective_status)
   const planGrade = sub.plan_grade_level ? gradeLabel(t, sub.plan_grade_level) : undefined
   // Period countdown for paid subscriptions (trial uses the
-  // backend's own trial_days_left). Renewal has no self-serve
-  // checkout endpoint yet — platform admin renews — so the renew
-  // card below is honest guidance, never a fake pay button.
+  // backend's own trial_days_left). Renewal is paid against a
+  // subscription invoice by Vodafone Cash / InstaPay (invoices
+  // section below, Dec 13) — never a card checkout.
   const periodDaysLeft = sub.current_period_end
     ? Math.ceil(
         (new Date(sub.current_period_end).getTime() - Date.now()) / 86_400_000,
@@ -211,9 +247,7 @@ export default function Subscription() {
         )}
         <Stat
           label={t.provider}
-          value={
-            sub.provider === 'paymob' ? t.providerPaymob : paymentMethodLabel(t, sub.provider)
-          }
+          value={paymentMethodLabel(t, sub.provider)}
         />
       </div>
 
@@ -240,6 +274,8 @@ export default function Subscription() {
         )}
       </Card>
 
+      <SubscriptionInvoicesSection orgId={orgId} />
+
       <Card className="mt-6 p-5">
         <h2 className="mb-4 font-bold text-text">{t.usage}</h2>
         <div className="space-y-4">
@@ -260,6 +296,19 @@ export default function Subscription() {
           <div className="mt-4">
             <SkeletonRows rows={3} />
           </div>
+        </Card>
+      )}
+      {pricingQ.isError && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-4 font-bold text-text">{t.orgPricing}</h2>
+          <ErrorBox
+            message={
+              pricingQ.error instanceof Error
+                ? apiErrorLabel(t, pricingQ.error.message)
+                : t.unknownError
+            }
+            onRetry={() => void pricingQ.refetch()}
+          />
         </Card>
       )}
       {pricing && (
@@ -321,5 +370,288 @@ export default function Subscription() {
         </Card>
       )}
     </div>
+  )
+}
+
+/** Invoice status → label. Unknown statuses render a dash, never
+ *  their raw backend code. */
+function invoiceStatusLabel(
+  t: ReturnType<typeof useLang>['t'],
+  status: string,
+): string {
+  switch (status) {
+    case 'paid':
+      return t.statusPaid
+    case 'open':
+    case 'pending':
+    case 'unpaid':
+    case 'due':
+      return t.subInvoiceOpen
+    case 'overdue':
+      return t.subInvoiceOverdue
+    case 'void':
+    case 'cancelled':
+    case 'canceled':
+      return t.subInvoiceVoid
+    default:
+      return '—'
+  }
+}
+
+function invoiceIsPayable(invoice: SubscriptionInvoice): boolean {
+  if (!['open', 'pending', 'unpaid', 'due', 'overdue'].includes(invoice.status))
+    return false
+  // A claim already awaiting platform confirmation blocks a second
+  // submission; a rejected claim may be retried.
+  return invoice.claim_status !== 'pending_confirmation' &&
+    invoice.claim_status !== 'pending'
+}
+
+function claimStatusText(
+  t: ReturnType<typeof useLang>['t'],
+  status: string | null,
+): string {
+  return status === 'pending_confirmation' || status === 'pending'
+    ? t.vcStatusPending
+    : status === 'confirmed'
+      ? t.vcStatusConfirmed
+      : t.vcStatusRejected
+}
+
+/** The org's subscription invoices (Dec 13): list, honest claim
+ *  states, paid receipt info, and a Vodafone Cash / InstaPay pay
+ *  dialog per open invoice. There is no self-serve invoice
+ *  creation flow in the frontend — invoices are issued by the
+ *  platform and appear here. No card button anywhere. */
+function SubscriptionInvoicesSection({ orgId }: { orgId: string }) {
+  const { t, lang } = useLang()
+  const invoicesQ = useOrgSubscriptionInvoices(orgId)
+  const [payInvoice, setPayInvoice] = useState<SubscriptionInvoice | null>(null)
+  const invoices = invoicesQ.data ?? []
+
+  return (
+    <Card className="mt-6 p-5">
+      <h2 className="font-bold text-text">{t.subInvoicesTitle}</h2>
+      <p className="mt-1 text-sm leading-6 text-muted">{t.subInvoicesHint}</p>
+      <div className="mt-4">
+        {invoicesQ.isPending && <SkeletonRows rows={2} />}
+        {invoicesQ.isError && (
+          <ErrorBox
+            message={
+              invoicesQ.error instanceof Error
+                ? apiErrorLabel(t, invoicesQ.error.message)
+                : t.unknownError
+            }
+            onRetry={() => void invoicesQ.refetch()}
+          />
+        )}
+        {!invoicesQ.isPending && !invoicesQ.isError && invoices.length === 0 && (
+          <EmptyState message={t.subInvoicesEmpty} />
+        )}
+        {invoices.length > 0 && (
+          <ul className="divide-y divide-border">
+            {invoices.map((invoice) => (
+              <li key={invoice.id} className="space-y-1 py-3 text-sm">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <span className="font-bold text-text">
+                    {t.subInvoiceNumberLabel}:{' '}
+                    <bdi dir="ltr">{invoice.invoice_number ?? '—'}</bdi>
+                  </span>
+                  <bdi className="font-extrabold text-text">
+                    {formatMoney(invoice.amount_piasters, lang)}
+                  </bdi>
+                  <span className="font-semibold text-muted">
+                    {invoiceStatusLabel(t, invoice.status)}
+                  </span>
+                  {(invoice.due_date || invoice.created_at) && (
+                    <span className="text-muted">
+                      <bdi>
+                        {formatDate(
+                          (invoice.due_date ?? invoice.created_at) as string,
+                          lang,
+                        )}
+                      </bdi>
+                    </span>
+                  )}
+                  {invoiceIsPayable(invoice) && (
+                    <Button
+                      type="button"
+                      className="ms-auto min-h-12"
+                      onClick={() => setPayInvoice(invoice)}
+                    >
+                      {t.subInvoicePay}
+                    </Button>
+                  )}
+                </div>
+                {invoice.status === 'paid' && (
+                  <p className="text-muted">
+                    {t.pmMethodLabel}: {paymentMethodLabel(t, invoice.provider)}
+                    {invoice.receipt_number && (
+                      <>
+                        {' · '}
+                        {t.subReceiptNumber}:{' '}
+                        <bdi dir="ltr">{invoice.receipt_number}</bdi>
+                      </>
+                    )}
+                  </p>
+                )}
+                {invoice.status !== 'paid' && invoice.claim_status && (
+                  <p className="text-muted">
+                    {claimStatusText(t, invoice.claim_status)}
+                    {invoice.claim_method && (
+                      <>
+                        {' · '}
+                        {t.pmMethodLabel}:{' '}
+                        {paymentMethodKindLabel(t, invoice.claim_method)}
+                      </>
+                    )}
+                    {invoice.claim_reference && (
+                      <>
+                        {' · '}
+                        {t.vcReferenceLabel}:{' '}
+                        <bdi dir="ltr">{invoice.claim_reference}</bdi>
+                      </>
+                    )}
+                    {invoice.claim_status === 'rejected' &&
+                      invoice.claim_rejection_reason && (
+                        <>
+                          {' · '}
+                          {t.vcRejectionReason}: {invoice.claim_rejection_reason}
+                        </>
+                      )}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <InvoicePayDialog
+        orgId={orgId}
+        invoice={payInvoice}
+        onClose={() => setPayInvoice(null)}
+      />
+    </Card>
+  )
+}
+
+/** Pay one subscription invoice to the platform destinations. */
+function InvoicePayDialog({
+  orgId,
+  invoice,
+  onClose,
+}: {
+  orgId: string
+  invoice: SubscriptionInvoice | null
+  onClose: () => void
+}) {
+  const { t } = useLang()
+  const methodsQ = useInvoicePaymentMethods(orgId, invoice?.id ?? null)
+  const submitM = useSubmitInvoicePaymentClaim(orgId)
+  const [submitted, setSubmitted] = useState<InvoiceClaim | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setSubmitted(null)
+    setError(null)
+  }, [invoice?.id])
+
+  const view = methodsQ.data ?? null
+  const claim = submitted ?? view?.claim ?? null
+  const claimBlocksForm =
+    claim !== null && claim.status !== 'rejected'
+
+  const submit = async (
+    method: PaymentMethodKind,
+    reference: string,
+    screenshot: File | null,
+  ) => {
+    if (!invoice) return
+    setError(null)
+    try {
+      const result = await submitM.mutateAsync({
+        invoiceId: invoice.id,
+        method,
+        reference,
+        screenshot,
+      })
+      // The claim POST response shape isn't pinned in the contract;
+      // fall back to the just-submitted values as pending rather
+      // than rendering an unknown shape as rejected.
+      setSubmitted(
+        result && typeof result === 'object' && 'status' in result
+          ? result
+          : {
+              method,
+              reference,
+              status: 'pending_confirmation',
+              rejection_reason: null,
+            },
+      )
+      toast.success(t.pmClaimSubmitted)
+    } catch (err) {
+      setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+    }
+  }
+
+  return (
+    <Dialog open={invoice !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t.subInvoicePayTitle}</DialogTitle>
+          <DialogDescription>{t.subInvoicePayDesc}</DialogDescription>
+        </DialogHeader>
+        {error && <ErrorBox message={error} />}
+        {methodsQ.isPending && invoice !== null && <Spinner />}
+        {methodsQ.isError && (
+          <ErrorBox
+            message={
+              methodsQ.error instanceof Error
+                ? apiErrorLabel(t, methodsQ.error.message)
+                : t.unknownError
+            }
+            onRetry={() => void methodsQ.refetch()}
+          />
+        )}
+        {view && claim && (
+          <div className="mb-4 space-y-2 rounded-2xl border border-border bg-surface p-4">
+            <p className="font-bold text-text">
+              {claimStatusText(t, claim.status)}
+            </p>
+            <p className="text-sm text-muted">
+              {t.pmMethodLabel}: {paymentMethodKindLabel(t, claim.method)}
+              {claim.reference && (
+                <>
+                  {' · '}
+                  {t.vcReferenceLabel}: <bdi dir="ltr">{claim.reference}</bdi>
+                </>
+              )}
+            </p>
+            {(claim.status === 'pending_confirmation' ||
+              claim.status === 'pending') && (
+              <p className="text-sm text-muted">{t.subInvoicePendingNote}</p>
+            )}
+            {claim.status === 'rejected' && (
+              <p className="text-sm text-muted">
+                {claim.rejection_reason
+                  ? `${t.vcRejectionReason}: ${claim.rejection_reason} · `
+                  : ''}
+                {t.subInvoiceRejectedNote}
+              </p>
+            )}
+          </div>
+        )}
+        {view && !claimBlocksForm && (
+          <PaymentMethodClaimForm
+            methods={view.methods}
+            amountPiasters={view.amount_piasters}
+            busy={submitM.isPending}
+            onSubmit={(method, reference, screenshot) =>
+              void submit(method, reference, screenshot)
+            }
+          />
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
