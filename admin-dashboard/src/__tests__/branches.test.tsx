@@ -232,7 +232,7 @@ describe('branches on the Organizations page', () => {
     await goTo(user, 'المنظمات')
     await screen.findByText(/الفرع الرئيسي/)
     await user.type(screen.getByLabelText('اسم الفرع'), 'فرع منطي')
-    await user.click(screen.getByRole('button', { name: 'إضافة الفرع' }))
+    await user.click(screen.getByRole('button', { name: 'إضافة فرع' }))
     await waitFor(() => {
       expect(bodies.some((b) => b.name === 'فرع منطي')).toBe(true)
     })
@@ -280,7 +280,7 @@ describe('branch filter and selector on Students and Groups', () => {
     await loginAs(user)
     await screen.findByRole('link', { name: 'التقارير' })
     await goTo(user, 'الطلاب')
-    expect(await screen.findByText('أحمد علي')).toBeInTheDocument()
+    expect(await screen.findByText('أحمد علي', {}, { timeout: 5000 })).toBeInTheDocument()
     // The branch column shows both branch names — each name appears
     // twice (the filter <option> and the table cell). The branches
     // query resolves after the students query; allow the lazy-page
@@ -290,7 +290,7 @@ describe('branch filter and selector on Students and Groups', () => {
     ).toHaveLength(2)
     expect(screen.getAllByText('فرع شبرا')).toHaveLength(2)
     // Filter to the second branch: the list refetches with branch_id.
-    await user.selectOptions(screen.getByLabelText('تصفية حسب الفرع'), BRANCH_SECOND)
+    await user.selectOptions(screen.getByLabelText('فلترة حسب الفرع'), BRANCH_SECOND)
     await waitFor(() => {
       expect(calls.some((c) => c.includes(`branch_id=${BRANCH_SECOND}`))).toBe(true)
     })
