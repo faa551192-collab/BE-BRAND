@@ -31,6 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
 from app.auth import get_current_user
+from app.config import settings
+from app.errors import ApiError
 from app.db import get_session
 from app.jobs import job_session
 from app.models import User
@@ -59,6 +61,28 @@ async def checkout_online(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    # Owner decision Dec 13: payments are ONLY Vodafone Cash +
+    # InstaPay. Card/Paymob checkout is dormant — 503 before any
+    # gateway call. Authorization runs FIRST (same scope as
+    # reading the fee; supervision is status-only) so a stranger
+    # still gets 403/404, never a hint about the rail state.
+    if not settings.card_payments_enabled:
+        fee_out = await core_service.get_fee(
+            session, user=user, organization_id=organization_id,
+            fee_id=fee_id,
+        )
+        if fee_out.get("balance") is None:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to access financial data.",
+            )
+        raise ApiError(
+            503,
+            "card_payments_disabled",
+            "Card payments are disabled — pay by Vodafone Cash "
+            "or InstaPay.",
+        )
     return await core_service.create_online_checkout(
         session,
         user=user,
@@ -129,6 +153,8 @@ class PaymentClaimOut(BaseModel):
     fee_id: uuid.UUID
     student_id: uuid.UUID
     student_name: str | None
+    # vodafone_cash | instapay (Dec 13 manual rails).
+    method: str = "vodafone_cash"
     # None for supervision (Dec 12 payment privacy).
     amount_piasters: int | None
     transaction_reference: str | None
@@ -143,6 +169,15 @@ class PaymentClaimOut(BaseModel):
     fee_balance_piasters: int | None = None
 
 
+class PaymentMethodOut(BaseModel):
+    method: str
+    configured: bool
+    # Owner / student / parent only; None for supervision.
+    destination: str | None
+    link: str | None
+    steps: list[str]
+
+
 class VodafoneCashPayViewOut(BaseModel):
     fee_id: uuid.UUID
     student_id: uuid.UUID
@@ -150,9 +185,51 @@ class VodafoneCashPayViewOut(BaseModel):
     due_date: date | None
     configured: bool
     vodafone_cash_number: str | None
+    # Additive InstaPay fields (Dec 13).
+    instapay_configured: bool = False
+    instapay_handle: str | None = None
+    instapay_link: str | None = None
     amount_due_piasters: int | None
     steps: list[str]
+    methods: list[PaymentMethodOut] = []
     pending_claim: PaymentClaimOut | None
+
+
+class FeePaymentMethodsOut(BaseModel):
+    fee_id: uuid.UUID
+    student_id: uuid.UUID
+    status: str
+    due_date: date | None
+    # None for supervision.
+    amount_due_piasters: int | None
+    methods: list[PaymentMethodOut]
+    pending_claim: PaymentClaimOut | None
+
+
+class PaymentMethodSettingsOut(BaseModel):
+    method: str
+    configured: bool
+    # Owner only; None for supervision / when not configured.
+    destination: str | None
+    link: str | None
+
+
+class PaymentMethodsSettingsOut(BaseModel):
+    vodafone_cash: PaymentMethodSettingsOut
+    instapay: PaymentMethodSettingsOut
+    vodafone_cash_configured: bool
+    instapay_configured: bool
+    # Flat conveniences (owner only; None for supervision).
+    vodafone_cash_number: str | None
+    instapay_handle: str | None
+    instapay_link: str | None
+
+
+class PaymentMethodsSettingsIn(BaseModel):
+    # Absent = leave as-is; explicit null = clear that rail.
+    vodafone_cash_number: str | None = None
+    instapay_handle: str | None = None
+    instapay_link: str | None = None
 
 
 class RejectClaimIn(BaseModel):
@@ -233,6 +310,109 @@ async def submit_vodafone_cash_claim(
         transaction_reference=transaction_reference,
         amount_piasters=amount_piasters,
         screenshot=shot,
+    )
+
+
+@org_vc_router.get(
+    "/{organization_id}/payment-methods",
+    response_model=PaymentMethodsSettingsOut,
+)
+async def get_payment_methods_settings(
+    organization_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Both rails' settings. Owner sees destinations;
+    supervision only configured flags + nulls."""
+    return await vc_service.get_payment_methods_settings(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@org_vc_router.patch(
+    "/{organization_id}/payment-methods",
+    response_model=PaymentMethodsSettingsOut,
+)
+async def set_payment_methods_settings(
+    organization_id: uuid.UUID,
+    payload: PaymentMethodsSettingsIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """OWNER only: set/clear his Vodafone Cash number and/or
+    InstaPay handle/link. Absent field = unchanged."""
+    provided = payload.model_fields_set
+    return await vc_service.set_payment_methods_settings(
+        session,
+        user=user,
+        organization_id=organization_id,
+        vodafone_cash_number=(
+            payload.vodafone_cash_number
+            if "vodafone_cash_number" in provided
+            else vc_service.UNSET
+        ),
+        instapay_handle=(
+            payload.instapay_handle
+            if "instapay_handle" in provided
+            else vc_service.UNSET
+        ),
+        instapay_link=(
+            payload.instapay_link
+            if "instapay_link" in provided
+            else vc_service.UNSET
+        ),
+    )
+
+
+@router.get(
+    "/{fee_id}/payment-methods",
+    response_model=FeePaymentMethodsOut,
+)
+async def fee_payment_methods(
+    fee_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """«ادفع»: Vodafone Cash + InstaPay destinations/steps for
+    one fee (nulls for supervision)."""
+    return await vc_service.payment_methods_pay_view(
+        session, user=user, organization_id=organization_id,
+        fee_id=fee_id,
+    )
+
+
+@router.post(
+    "/{fee_id}/payment-claims",
+    response_model=PaymentClaimOut,
+    status_code=201,
+)
+async def submit_payment_claim(
+    fee_id: uuid.UUID,
+    organization_id: uuid.UUID = Query(...),
+    method: str = Form("vodafone_cash"),
+    transaction_reference: str = Form(...),
+    amount_piasters: int | None = Form(None),
+    screenshot: UploadFile | None = File(None),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Student/parent submits a Vodafone Cash or InstaPay
+    transfer reference (+ optional screenshot). The claim is
+    pending_confirmation — NOT paid."""
+    shot = None
+    if screenshot is not None and screenshot.filename:
+        data = await screenshot.read(2 * 1024 * 1024 + 1)
+        shot = (data, (screenshot.content_type or "").lower())
+    return await vc_service.submit_claim(
+        session,
+        user=user,
+        organization_id=organization_id,
+        fee_id=fee_id,
+        transaction_reference=transaction_reference,
+        amount_piasters=amount_piasters,
+        screenshot=shot,
+        method=method,
     )
 
 
