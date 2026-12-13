@@ -473,7 +473,10 @@ describe('reports page', () => {
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await within(sidebarNav).findByRole('link', { name: 'التقارير' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'التقارير' }))
-    await user.selectOptions(await screen.findByLabelText('اختر طالب'), 's1')
+    // Student selection is a server-side search picker now
+    // (3,000-student scale), not a fetch-all <select>.
+    await user.click(await screen.findByLabelText('اختر طالب'))
+    await user.click(await screen.findByText('أحمد محمد'))
     expect(await screen.findByText('الرسوم')).toBeInTheDocument()
     // Outstanding 50 shows in the summary grid + fee row (bdi-wrapped).
     expect(screen.getAllByText('50 ج.م').length).toBeGreaterThanOrEqual(2)
