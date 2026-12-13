@@ -14,8 +14,9 @@
   before any real message can be sent; the code only references
   their names. ``template_catalog()`` returns the exact name,
   category, language, body and examples to submit to Meta.
-- Manual fallback (إرسال يدوي): while the owner has no WhatsApp
-  Business keys, ``manual_fallback_payload()`` builds a ready
+- Manual fallback (إرسال يدوي): while an organization has not
+  connected its own WhatsApp number, ``manual_fallback_payload()``
+  builds a ready
   wa.me link a staff member taps to send from their own WhatsApp.
   It is NEVER a delivery: the payload says ``not_sent`` until a
   human taps it, it requires recorded opt-in, and it refuses OTP
@@ -28,13 +29,19 @@
   - ``LogOnlyProvider`` (DEV-ONLY, Phase 17 Step 3): writes the
     message to the log and returns a fake delivery id. Used only
     in development, or when ``MESSAGING_ALLOW_LOG_ONLY=true``.
-    In any other environment ``get_provider()`` RAISES
-    ``ProviderMisconfigured`` instead of returning it, and its
+    In any other environment the per-org provider resolver
+    (``app/whatsapp_config.py``) RAISES ``ProviderMisconfigured``
+    instead of returning it for a disconnected org, and its
     ``send`` refuses too — a message must never be recorded as
     delivered when nothing was sent.
-  - ``WhatsAppCloudProvider``: the real Meta API adapter. Used only
-    when ``WHATSAPP_PHONE_NUMBER_ID`` and ``WHATSAPP_ACCESS_TOKEN``
-    are both set in the environment. The token is never logged.
+  - ``WhatsAppCloudProvider``: the real Meta API adapter, built
+    per organization from that org's own connected config
+    (``app/whatsapp_config.py``). OWNER DECISION: WhatsApp sends
+    from EACH TEACHER/org's own number, never from a platform
+    number — there are no platform WhatsApp env keys anymore
+    (the old WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN are
+    removed and setting them sends nothing). The token is never
+    logged and never returned by any endpoint.
 """
 
 import logging
@@ -264,32 +271,35 @@ def manual_fallback_payload(
         "message": message,
         "whatsapp_url": f"https://wa.me/{phone[1:]}?text={quote(message)}",
         "reason": (
-            "WhatsApp Business is not configured yet; a staff member "
-            "must tap the link to send from their own WhatsApp"
+            "This organization's WhatsApp is not connected yet; a "
+            "staff member must tap the link to send from their own "
+            "WhatsApp"
         ),
     }
 
 
 def whatsapp_delivery_status() -> dict[str, Any]:
-    """Honest state of WhatsApp sending, safe to show in the UI:
-    never includes keys, never claims templates are approved
-    (approval is Meta-side and invisible to the code)."""
-    phone_number_id = (settings.whatsapp_phone_number_id or "").strip()
-    access_token = (settings.whatsapp_access_token or "").strip()
-    if phone_number_id and access_token:
-        mode, available = "whatsapp_cloud", True
-    elif phone_number_id or access_token:
-        mode, available = "misconfigured_half_configured", False
-    elif log_only_allowed():
-        mode, available = "log_only_dev", False
-    else:
-        mode, available = "off_no_keys", False
+    """Honest PLATFORM-level state of WhatsApp sending, safe to show
+    in the UI: there is no platform sender anymore (owner decision
+    — each org sends from its own number), so this never claims
+    availability. An org's real state (disconnected / pending /
+    connected / error, its display number, per-WABA template
+    status) comes from GET /organizations/{id}/whatsapp
+    (owner/admin only). Never includes keys, never claims templates
+    are approved (approval is per-WABA in Meta)."""
     return {
-        "available": available,
-        "mode": mode,
+        "available": False,
+        "mode": "per_organization",
+        "sender": "organization",
         "manual_fallback_available": True,
         "templates_must_be_approved_in_meta": True,
         "template_names": sorted(TEMPLATES),
+        "note": (
+            "WhatsApp sends from each organization's own connected "
+            "number, never from a platform number. An organization "
+            "that has not connected WhatsApp cannot auto-send; "
+            "staff use the manual wa.me fallback."
+        ),
     }
 
 
@@ -303,8 +313,9 @@ class ProviderMisconfigured(Exception):
     """No usable messaging provider is configured (Phase 17 Step 3).
 
     Raised LOUDLY — never swallowed — when the app is asked to send
-    a WhatsApp message in a non-dev environment without real
-    WhatsApp credentials and without the explicit log-only flag.
+    a WhatsApp message for an organization whose own WhatsApp is
+    not connected (or whose template is not approved in its WABA)
+    in a non-dev environment without the explicit log-only flag.
     The old behaviour (silently logging the message and recording
     it as "sent" with a fake id) is gone: a message must never be
     reported delivered when nothing was sent."""
@@ -353,9 +364,9 @@ class LogOnlyProvider(NotificationProvider):
             raise ProviderMisconfigured(
                 "LogOnlyProvider is dev-only: refusing to pretend a "
                 "WhatsApp message was sent in environment "
-                f"'{settings.app_environment}'. Configure "
-                "WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_ACCESS_TOKEN, "
-                "or set MESSAGING_ALLOW_LOG_ONLY=true for a staging "
+                f"'{settings.app_environment}'. Connect the "
+                "organization's own WhatsApp number, or set "
+                "MESSAGING_ALLOW_LOG_ONLY=true for a staging "
                 "smoke test — never in production."
             )
         # OTP codes (and any param named like one) are NEVER logged,
@@ -457,49 +468,22 @@ class WhatsAppCloudProvider(NotificationProvider):
         return {"provider_message_id": messages[0]["id"]}
 
 
-def get_provider() -> NotificationProvider:
-    """Pick the provider from the environment. WhatsApp is used only
-    when BOTH the phone number id and the access token are set.
-    Otherwise the log-only provider is used ONLY where
-    ``log_only_allowed()`` says so (development, or the explicit
-    staging flag). In any other environment this RAISES
-    ``ProviderMisconfigured`` — fail loudly, never pretend delivery.
-
-    NOTE: only ONE of the two credentials set is also a loud failure
-    (a half-configured provider would silently fall back before)."""
-    phone_number_id = (settings.whatsapp_phone_number_id or "").strip()
-    access_token = (settings.whatsapp_access_token or "").strip()
-    if phone_number_id and access_token:
-        return WhatsAppCloudProvider(
-            phone_number_id=phone_number_id,
-            access_token=access_token,
-        )
-    if phone_number_id or access_token:
-        raise ProviderMisconfigured(
-            "WhatsApp is half-configured: only one of "
-            "WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN is set. "
-            "Set both, or clear both."
-        )
-    if log_only_allowed():
-        return LogOnlyProvider()
-    raise ProviderMisconfigured(
-        "No WhatsApp provider is configured in environment "
-        f"'{settings.app_environment}' and the log-only provider is "
-        "dev-only. Set WHATSAPP_PHONE_NUMBER_ID + "
-        "WHATSAPP_ACCESS_TOKEN for real sending, or set "
-        "MESSAGING_ALLOW_LOG_ONLY=true for a staging smoke test — "
-        "never in production."
-    )
-
-
 def describe_active_provider() -> str:
-    """One line for the startup log: which messaging provider is
-    active, or why none is. Never raises — a misconfiguration is
-    reported as text here (the loud failure happens at send time)."""
-    try:
-        return get_provider().name
-    except ProviderMisconfigured as exc:
-        return f"MISCONFIGURED: {exc}"
+    """One line for the startup log. There is no single active
+    provider anymore: each organization sends from its own
+    connected WhatsApp number (app/whatsapp_config.py), and an org
+    that has not connected fails loudly at send time (manual wa.me
+    fallback for staff). The log-only fake exists only where
+    ``log_only_allowed()`` says so."""
+    if log_only_allowed():
+        return (
+            "per-organization WhatsApp (log-only fake allowed in "
+            "this environment for orgs not connected)"
+        )
+    return (
+        "per-organization WhatsApp (each org connects its own "
+        "number; no platform sender)"
+    )
 
 
 def template_for_notification_type(notification_type: str) -> str | None:
