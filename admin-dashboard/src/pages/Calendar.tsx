@@ -12,9 +12,9 @@ import {
   useCalendarMonth,
   useCreateDelegation,
   useDelegations,
-  useGroups,
   useOrgMembers,
 } from '../lib/queries'
+import { useGroupsPicker } from '../lib/queries-students'
 
 const TYPE_STYLE: Record<CalendarEvent['type'], string> = {
   session: 'bg-accent-soft text-accent-soft-text',
@@ -131,11 +131,11 @@ function SubstituteSection({ orgId }: { orgId: string }) {
   // I3 slice: each list is its own cached query — one failing endpoint
   // never blanks the others (Step 5 allSettled behaviour, structural).
   const delegationsQuery = useDelegations(orgId)
-  const groupsQuery = useGroups(orgId, { per_page: 50 })
+  const groupsQuery = useGroupsPicker(orgId)
   const membersQuery = useOrgMembers(orgId)
   const createDelegation = useCreateDelegation(orgId)
   const delegations = delegationsQuery.data ?? []
-  const groups = groupsQuery.data?.items ?? []
+  const groups = groupsQuery.data ?? []
   const members = (membersQuery.data ?? []).filter(
     (x) => x.role === 'TEACHER' || x.role === 'ASSISTANT',
   )
