@@ -131,8 +131,8 @@ async def list_tasks(
     organization_id: uuid.UUID = Query(...),
     group_id: uuid.UUID | None = Query(None),
     active_only: bool = Query(False),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -195,8 +195,8 @@ async def submit_task(
 async def list_submissions(
     task_id: uuid.UUID,
     organization_id: uuid.UUID = Query(...),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
