@@ -44,10 +44,12 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
           {entry.limit !== null && entry.limit > 0 && <> · <bdi>{formatPercent(entry.used / entry.limit)}</bdi></>}
         </span>
       </div>
-      <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-muted">
-        <div
-          className={`h-full rounded-full ${pct !== null && pct >= 100 ? 'bg-danger' : 'bg-accent'}`}
-          style={{ width: pct === null ? '8%' : `${pct}%` }}
+      <div className="bb-progress mt-2">
+        <i
+          style={{
+            width: pct === null ? '8%' : `${pct}%`,
+            ...(pct !== null && pct >= 100 ? { background: 'var(--danger)' } : {}),
+          }}
         />
       </div>
     </div>
@@ -160,7 +162,7 @@ export default function Subscription() {
       <PageHeader title={t.mySubscription} subtitle={t.renewHint} />
 
       {sub.effective_status === 'past_due' && (
-        <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+        <div className="mb-4 rounded-2xl border border-warning/30 bg-warning-soft p-4 text-sm text-warning">
           {t.pastDueWarning}
         </div>
       )}
