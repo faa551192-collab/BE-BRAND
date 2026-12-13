@@ -31,6 +31,7 @@ export const routeImporters = {
   profile: () => import('../pages/Profile'),
   inviteRegister: () => import('../pages/InviteRegister'),
   resetPassword: () => import('../pages/ResetPassword'),
+  trialApply: () => import('../pages/TrialApply'),
 } as const
 
 export type RouteChunkKey = keyof typeof routeImporters
