@@ -14,8 +14,9 @@
 - Retry cap: a failed delivery is attempted at most 3 times in
   total, then stays failed with the error kept.
 - Provider honesty: the log-only (fake) provider is dev-only. In
-  any other environment without real WhatsApp credentials, sending
-  FAILS LOUDLY (ProviderMisconfigured) — never recorded as sent.
+  any other environment, an org that has not connected its OWN
+  WhatsApp number FAILS LOUDLY (ProviderMisconfigured) — never
+  recorded as sent, and never sent from a platform number.
 
 All sends here use a fake provider (test-only, injected directly);
 no real Meta call is ever made.
@@ -38,13 +39,15 @@ from app.messaging import (
     ProviderError,
     ProviderMisconfigured,
     describe_active_provider,
-    get_provider,
 )
+from app.models import OrganizationWhatsAppConfig
+from app.whatsapp_config import provider_for_organization
 from app.models import GuardianLink, Student, StudentLink
 from tests.helpers import (
     auth_headers,
     client,  # noqa: F401  (fixture)
     make_member,
+    make_org,
     make_student_via_api,
     make_user,
     org_with_roles,
@@ -110,44 +113,67 @@ def test_normalize_accepts_non_egyptian_e164():
 
 
 def _no_whatsapp(monkeypatch, environment="production", allow_log_only=False):
+    # Per-org WhatsApp: there are no platform env keys to clear —
+    # "no WhatsApp" means the org has not connected its own number.
     monkeypatch.setattr(settings, "app_environment", environment)
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", None)
-    monkeypatch.setattr(settings, "whatsapp_access_token", None)
     monkeypatch.setattr(settings, "messaging_allow_log_only", allow_log_only)
 
 
-def test_get_provider_raises_outside_dev_without_credentials(monkeypatch):
+async def test_provider_raises_outside_dev_when_org_disconnected(
+    session, monkeypatch
+):
     _no_whatsapp(monkeypatch, environment="production")
-    with pytest.raises(ProviderMisconfigured, match="No WhatsApp provider"):
-        get_provider()
+    org = await make_org(session)
+    with pytest.raises(
+        ProviderMisconfigured, match="has not connected its own"
+    ):
+        await provider_for_organization(session, org.id)
+    # No org at all (e.g. super admin): no platform sender exists.
+    with pytest.raises(ProviderMisconfigured):
+        await provider_for_organization(session, None)
 
 
-def test_get_provider_raises_when_half_configured(monkeypatch):
+async def test_provider_raises_when_org_connection_pending(
+    session, monkeypatch
+):
+    # Credentials pasted but never verified with Meta (pending)
+    # must not send — the per-org successor of "half-configured".
     _no_whatsapp(monkeypatch, environment="production")
-    monkeypatch.setattr(
-        settings, "whatsapp_phone_number_id", "12345"
+    org = await make_org(session)
+    session.add(
+        OrganizationWhatsAppConfig(
+            organization_id=org.id, status="pending",
+            phone_number_id="123456789012345",
+        )
     )
-    with pytest.raises(ProviderMisconfigured, match="half-configured"):
-        get_provider()
+    await session.commit()
+    with pytest.raises(ProviderMisconfigured, match="pending"):
+        await provider_for_organization(session, org.id)
 
 
-def test_get_provider_allows_log_only_in_dev(monkeypatch):
+async def test_provider_allows_log_only_in_dev(session, monkeypatch):
     _no_whatsapp(monkeypatch, environment="development")
-    assert isinstance(get_provider(), LogOnlyProvider)
+    org = await make_org(session)
+    provider = await provider_for_organization(session, org.id)
+    assert isinstance(provider, LogOnlyProvider)
 
 
-def test_get_provider_allows_log_only_with_explicit_flag(monkeypatch):
+async def test_provider_allows_log_only_with_explicit_flag(
+    session, monkeypatch
+):
     _no_whatsapp(
         monkeypatch, environment="staging", allow_log_only=True
     )
-    assert isinstance(get_provider(), LogOnlyProvider)
+    provider = await provider_for_organization(session, None)
+    assert isinstance(provider, LogOnlyProvider)
 
 
-def test_describe_active_provider_reports_misconfiguration(monkeypatch):
+def test_describe_active_provider_reports_per_org(monkeypatch):
     _no_whatsapp(monkeypatch, environment="production")
-    assert describe_active_provider().startswith("MISCONFIGURED")
+    assert "per-organization" in describe_active_provider()
+    assert "no platform sender" in describe_active_provider()
     _no_whatsapp(monkeypatch, environment="development")
-    assert describe_active_provider() == "log_only"
+    assert "log-only" in describe_active_provider()
 
 
 async def test_log_only_send_refuses_outside_dev(monkeypatch):
@@ -565,14 +591,14 @@ async def test_misconfigured_provider_fails_loudly_not_sent(
     )
     await _opt_in(session, org, parent.id)
     _no_whatsapp(monkeypatch, environment="production")
-    # No provider injected: production path calls get_provider(),
-    # which must raise — and the delivery must be "failed", never
+    # No provider injected and the org never connected its own
+    # WhatsApp: resolution must raise — delivery "failed", never
     # "sent" with a fake id.
     with pytest.raises(ProviderMisconfigured):
         await deliver_notification(session, row.id)
     delivery = await _delivery(session, row.id)
     assert delivery.status == "failed"
-    assert "No WhatsApp provider" in (delivery.error or "")
+    assert "has not connected its own" in (delivery.error or "")
     assert delivery.provider_message_id is None
 
 
