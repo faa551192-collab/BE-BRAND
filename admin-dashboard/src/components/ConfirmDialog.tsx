@@ -65,14 +65,20 @@ export function ConfirmDialog({
     <Dialog open={open} onOpenChange={(v) => !disabled && onOpenChange(v)}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
+          {/* leading-7: Arabic glyphs clip under leading-none;
+              pe-12 keeps the title clear of the absolute close (X)
+              button at the inline-end edge. */}
+          <DialogTitle className="leading-7 pe-12">{title}</DialogTitle>
+          {description && (
+            <DialogDescription className="leading-6">{description}</DialogDescription>
+          )}
         </DialogHeader>
         {children}
         <div className="flex flex-wrap gap-2.5">
           <Button
             type="button"
             variant={destructive ? 'danger' : 'primary'}
+            loading={disabled}
             disabled={disabled}
             onClick={() => void confirm()}
             className="flex-1"
