@@ -375,14 +375,27 @@ class PaymobGateway(PaymentGateway):
         obj = payload.get("obj")
         if not isinstance(obj, dict):
             return False
+        # A webhook for a DIFFERENT integration of the same merchant
+        # must never settle our intents/invoices (Dec 13 audit). The
+        # integration id is inside the HMAC, so this cannot be forged
+        # into a match; absent field = let HMAC decide (legacy).
+        integration = obj.get("integration_id")
+        if integration is not None and str(integration) != str(
+            self._integration_id
+        ):
+            return False
         expected = paymob_webhook_hmac(obj, self._hmac_secret)
-        return hmac_lib.compare_digest(expected, signature)
+        return hmac_lib.compare_digest(
+            expected, signature.strip().lower()
+        )
 
     def parse_webhook(self, payload: dict) -> dict:
         obj = payload.get("obj")
         if not isinstance(obj, dict):
             raise GatewayError("webhook payload has no 'obj'")
         order = obj.get("order") or {}
+        if isinstance(obj.get("amount_cents"), bool):
+            raise GatewayError("webhook obj has no amount_cents")
         try:
             amount = int(obj.get("amount_cents"))
         except (TypeError, ValueError) as exc:
@@ -394,7 +407,7 @@ class PaymobGateway(PaymentGateway):
             "gateway_order_id": str(order.get("id", "")),
             "gateway_transaction_id": str(transaction_id),
             "amount_piasters": amount,
-            "currency": str(obj.get("currency", "")),
+            "currency": str(obj.get("currency", "")).upper(),
             "success": bool(obj.get("success")),
             "pending": bool(obj.get("pending")),
             "is_refunded": bool(obj.get("is_refunded")),
@@ -420,6 +433,10 @@ class PaymobGateway(PaymentGateway):
         )
         if body is None:
             return None
+        if isinstance(body.get("amount_cents"), bool):
+            raise GatewayError(
+                "Paymob inquiry returned no amount_cents"
+            )
         try:
             amount = int(body.get("amount_cents"))
         except (TypeError, ValueError) as exc:
@@ -431,7 +448,7 @@ class PaymobGateway(PaymentGateway):
             "gateway_order_id": str(order.get("id", "")),
             "gateway_transaction_id": str(body.get("id", "")),
             "amount_piasters": amount,
-            "currency": str(body.get("currency", "")),
+            "currency": str(body.get("currency", "")).upper(),
             "success": bool(body.get("success")),
             "pending": bool(body.get("pending")),
             "is_refunded": bool(body.get("is_refunded")),
