@@ -329,6 +329,9 @@ class Subscription(Base, BaseMixin):
         UniqueConstraint(
             "organization_id", name="uq_subscriptions_organization_id"
         ),
+        UniqueConstraint(
+            "id", "organization_id", name="uq_subscriptions_id_org"
+        ),
         CheckConstraint(
             "status IN ('trial', 'active', 'past_due', 'cancelled', "
             "'suspended')",
@@ -368,6 +371,141 @@ class Subscription(Base, BaseMixin):
     cancelled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Cancel-at-period-end (Dec 13 money audit): True = the org keeps
+    # full access until trial/period end, then effectively cancelled
+    # (computed live in subscriptions.effective_status). A paid
+    # renewal clears it. Immediate cancel sets status='cancelled'.
+    cancel_at_period_end: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
+    )
+
+
+class SubscriptionInvoice(Base, BaseMixin):
+    """One platform-subscription invoice (Dec 13 money audit) — the
+    bill for renewing an organization's SaaS subscription, and, once
+    paid, its receipt (same row, status='paid', paid_at stamped;
+    invoice_number is the receipt number). SEPARATE money from
+    student fees: a fee Payment never pays an invoice and an invoice
+    payment never touches a fee.
+
+    - amount_piasters: INTEGER piasters snapshot at issue time; a
+      later plan reprice never changes an issued invoice.
+    - status: open (payable) -> paid | void. No other transitions;
+      a paid invoice is terminal (refund = manual SUPER_ADMIN
+      decision, never an auto-reversal).
+    - period_start/period_end: the subscription period this invoice
+      buys (set on payment, stacking on a still-live period).
+    - gateway_*: the Paymob checkout for this invoice (order id the
+      webhook routes on, transaction id that settled it,
+      payment_url of the live checkout). Re-asking for checkout on
+      an open invoice returns the SAME url (idempotent).
+    - idempotency_key: caller-supplied creation key (UNIQUE) — a
+      retried create returns the original invoice, never a second
+      bill. Settlement idempotency is gateway_transaction_id
+      (partial UNIQUE) + the webhook_events record.
+    Tenant table: RLS policy + FORCE, in tests/test_rls.py.
+    """
+
+    __tablename__ = "subscription_invoices"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_subscription_invoices_id_org",
+        ),
+        UniqueConstraint(
+            "invoice_number", name="uq_subscription_invoices_number"
+        ),
+        UniqueConstraint(
+            "idempotency_key",
+            name="uq_subscription_invoices_idempotency_key",
+        ),
+        CheckConstraint(
+            "amount_piasters > 0",
+            name="ck_subscription_invoices_amount_positive",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'paid', 'void')",
+            name="ck_subscription_invoices_status",
+        ),
+        ForeignKeyConstraint(
+            ["subscription_id", "organization_id"],
+            ["subscriptions.id", "subscriptions.organization_id"],
+            name="fk_subscription_invoices_subscription",
+        ),
+        Index(
+            "ix_subscription_invoices_org_status",
+            "organization_id", "status",
+        ),
+        Index(
+            "uq_subscription_invoices_gateway_order",
+            "gateway", "gateway_order_id",
+            unique=True,
+            postgresql_where=text("gateway_order_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_subscription_invoices_gateway_transaction",
+            "gateway", "gateway_transaction_id",
+            unique=True,
+            postgresql_where=text(
+                "gateway_transaction_id IS NOT NULL"
+            ),
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    subscription_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, index=True
+    )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("subscription_plans.id"), nullable=True
+    )
+    # Snapshot so a renamed/repriced plan never rewrites history.
+    plan_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    invoice_number: Mapped[str] = mapped_column(Text, nullable=False)
+    amount_piasters: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    currency: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="EGP"
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="open"
+    )
+    # manual / paymob (how it was settled; NULL while open)
+    provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    period_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    paid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    gateway: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gateway_order_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    gateway_transaction_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    payment_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    description: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
 
 
 class User(Base, BaseMixin):
@@ -377,6 +515,13 @@ class User(Base, BaseMixin):
     # unique=True. Passwords are Argon2id hashes (Phase 4) — never plain text.
     email: Mapped[str] = mapped_column(CITEXT, nullable=False, unique=True)
     phone: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
+    # WhatsApp OTP activation: set when the user proves they own
+    # ``phone`` by entering the code sent to it (app/otp.py). NULL =
+    # never verified. Verification never flips ``is_active`` — a
+    # deactivated account stays deactivated.
+    phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(
@@ -2124,6 +2269,12 @@ class PaymentIntent(Base, BaseMixin):
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+    # Caller Idempotency-Key (Dec 13 money audit): a retried checkout
+    # POST returns the original intent/URL instead of minting a
+    # second payable checkout for the same fee. UNIQUE when set.
+    idempotency_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True, unique=True
+    )
     webhook_payload: Mapped[dict | None] = mapped_column(
         JSONB, nullable=True
     )
@@ -2639,3 +2790,106 @@ class GuardianConsent(Base, BaseMixin):
     withdrawn_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+
+
+# --- WhatsApp OTP (forgot password + account activation) -------------------
+# Platform-level tables like password_resets (no organization_id, no
+# RLS): a code belongs to a user account + phone, not to a tenant.
+# The 6-digit code itself is NEVER stored — only an HMAC-SHA256 of
+# it keyed with a server secret (app/otp.py), so a database leak
+# does not reveal live codes and cannot brute-force them offline.
+
+
+class WhatsappOtpCode(Base, CreatedOnlyMixin):
+    """One issued one-time code. Single-use (``consumed_at``),
+    short-lived (``expires_at``, 10 minutes), attempt-capped
+    (``attempts`` — burned at the cap), and superseded by any newer
+    code for the same user+purpose. ``delivery_status`` is honest:
+    pending -> sent only when the provider accepted it; log_only /
+    failed / provider_off never read as delivered."""
+
+    __tablename__ = "whatsapp_otp_codes"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('password_reset', 'account_activation')",
+            name="ck_whatsapp_otp_codes_purpose",
+        ),
+        CheckConstraint(
+            "delivery_status IN ('pending', 'sent', 'failed', "
+            "'log_only', 'provider_off')",
+            name="ck_whatsapp_otp_codes_delivery_status",
+        ),
+        CheckConstraint(
+            "attempts >= 0", name="ck_whatsapp_otp_codes_attempts"
+        ),
+        Index(
+            "ix_whatsapp_otp_codes_user_purpose_created",
+            "user_id",
+            "purpose",
+            "created_at",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    # E.164 destination the code was issued for (normalized).
+    phone_e164: Mapped[str] = mapped_column(Text, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hmac: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    consumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    delivery_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="pending", server_default="pending"
+    )
+    provider_message_id: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+
+
+class WhatsappOtpRequest(Base, CreatedOnlyMixin):
+    """Rate-limit ledger for OTP requests AND failed verifications.
+
+    Rows are written for EVERY request — including unknown numbers
+    and rate-limited ones — so limits are counted in the database
+    (shared across instances, survives restarts), never in process
+    memory, and probing cannot dodge them by rotating accounts.
+    Phone and IP are stored only as HMAC hashes: the ledger must
+    not become a list of probed numbers."""
+
+    __tablename__ = "whatsapp_otp_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('password_reset', 'account_activation')",
+            name="ck_whatsapp_otp_requests_purpose",
+        ),
+        CheckConstraint(
+            "kind IN ('request', 'verify_failed')",
+            name="ck_whatsapp_otp_requests_kind",
+        ),
+        Index(
+            "ix_whatsapp_otp_requests_phone_created",
+            "phone_hash",
+            "purpose",
+            "kind",
+            "created_at",
+        ),
+        Index(
+            "ix_whatsapp_otp_requests_ip_created",
+            "ip_hash",
+            "kind",
+            "created_at",
+        ),
+    )
+
+    phone_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    ip_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
