@@ -8,7 +8,7 @@ membership, never from the request (SEC-AUTHZ-03).
 
 import uuid
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +76,22 @@ class PasswordResetRequest(BaseModel):
     email: str
 
     _email = field_validator("email", mode="after")(_validate_email)
+
+
+class OtpRequest(BaseModel):
+    # WhatsApp number linked to the account, any Egyptian format.
+    phone: str
+
+
+class OtpPasswordResetConfirm(BaseModel):
+    phone: str
+    code: str
+    new_password: str
+
+
+class OtpActivationConfirm(BaseModel):
+    phone: str
+    code: str
 
 
 class PasswordResetConfirm(BaseModel):
@@ -435,6 +451,98 @@ async def password_reset_confirm(
         record_failed_login(ip_key)
         raise ApiError(400, "invalid_token", "Invalid or expired reset token.")
     return {"status": "ok"}
+
+
+# --- WhatsApp OTP: forgot password + account activation -------------------
+# Request endpoints ALWAYS return the same uniform body (account
+# exists / unknown number / rate-limited / WhatsApp keys still
+# pending are indistinguishable) and dispatch happens in a
+# background task after the response, so provider latency cannot
+# enumerate accounts. See app/otp.py for the full security rules.
+
+@router.get("/whatsapp-otp/status")
+async def whatsapp_otp_status():
+    """Honest WhatsApp state for the UI (no keys, no approval
+    claims): available only with real Meta credentials; otherwise
+    the manual wa.me fallback is what staff have."""
+    from app.messaging import whatsapp_delivery_status
+
+    return whatsapp_delivery_status()
+
+
+async def _otp_request(payload, request, background, session, purpose):
+    from app import otp as otp_service
+
+    prepared = await otp_service.prepare_otp(
+        session, phone=payload.phone, purpose=purpose,
+        client_ip=client_ip(request),
+    )
+    if prepared.internal_status == "issued":
+        background.add_task(otp_service.dispatch_otp, prepared)
+    return otp_service.uniform_request_response()
+
+
+@router.post("/otp/password-reset/request")
+async def otp_password_reset_request(
+    payload: OtpRequest,
+    request: Request,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+):
+    return await _otp_request(
+        payload, request, background, session, "password_reset"
+    )
+
+
+@router.post("/otp/password-reset/confirm")
+async def otp_password_reset_confirm(
+    payload: OtpPasswordResetConfirm,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    from app import otp as otp_service
+
+    ok = await otp_service.confirm_password_reset_otp(
+        session, phone=payload.phone, code=payload.code,
+        new_password=payload.new_password,
+        client_ip=client_ip(request),
+    )
+    if not ok:
+        raise ApiError(
+            400, "invalid_code", "Invalid or expired verification code."
+        )
+    return {"status": "ok"}
+
+
+@router.post("/otp/account-activation/request")
+async def otp_account_activation_request(
+    payload: OtpRequest,
+    request: Request,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+):
+    return await _otp_request(
+        payload, request, background, session, "account_activation"
+    )
+
+
+@router.post("/otp/account-activation/confirm")
+async def otp_account_activation_confirm(
+    payload: OtpActivationConfirm,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    from app import otp as otp_service
+
+    ok = await otp_service.confirm_account_activation_otp(
+        session, phone=payload.phone, code=payload.code,
+        client_ip=client_ip(request),
+    )
+    if not ok:
+        raise ApiError(
+            400, "invalid_code", "Invalid or expired verification code."
+        )
+    return {"status": "ok", "phone_verified": True}
 
 
 @router.get("/me", response_model=MeOut)
