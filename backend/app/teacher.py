@@ -1454,12 +1454,17 @@ async def get_public_invite(
     if invite.student_id is not None:
         student = await session.get(Student, invite.student_id)
         student_name = student.full_name if student else None
+    from app.consent import current_consent_payload
+
     return {
         "organization_name": org.name if org else None,
         "group_name": group.name if group else None,
         "grade_level": group.grade_level if group else None,
         "student_name": student_name,
         "expires_at": invite.expires_at,
+        # Launch blocker: the registration page renders the current
+        # guardian-consent text and must send its version back.
+        "consent": current_consent_payload(),
     }
 
 
@@ -1470,6 +1475,12 @@ async def redeem_invite(
     full_name: str,
     phone: str | None = None,
     parent_phone: str | None = None,
+    guardian_name: str | None = None,
+    guardian_phone: str | None = None,
+    relationship: str | None = None,
+    consent_version: str | None = None,
+    consent_accepted: bool = False,
+    whatsapp_opt_in: bool = False,
 ) -> dict:
     """Public redemption (no auth): the student registers their data
     and is auto-enrolled in the invite's group. One-shot — the invite
@@ -1487,6 +1498,17 @@ async def redeem_invite(
     invite = await _load_invite_by_token(session, token)
     await set_org_context(session, invite.organization_id)
     organization_id = invite.organization_id
+    # Launch blocker: no guardian consent, no registration. Checked
+    # after the token (a bad token stays a generic 404) and before
+    # any write, so a refused redemption never burns the invite.
+    from app.consent import validate_grant_inputs
+
+    guardian_name_clean, guardian_phone_clean = validate_grant_inputs(
+        guardian_name=guardian_name,
+        guardian_phone=guardian_phone or parent_phone,
+        consent_version=consent_version,
+        consent_accepted=consent_accepted,
+    )
     group = await load_org_row(
         session, Group, invite.group_id, organization_id
     )
@@ -1551,6 +1573,21 @@ async def redeem_invite(
             )
         )
     invite.used_at = datetime.now(timezone.utc)
+    # Guardian consent in the SAME transaction as the enrollment.
+    from app.consent import record_grant
+
+    if not student.parent_phone:
+        student.parent_phone = guardian_phone_clean
+    await record_grant(
+        session,
+        organization_id=organization_id,
+        student=student,
+        guardian_name=guardian_name_clean,
+        guardian_phone=guardian_phone_clean,
+        relationship=relationship,
+        whatsapp_opt_in=whatsapp_opt_in,
+        source="invite",
+    )
     await log_audit(
         session,
         action="student.invite_redeemed",
