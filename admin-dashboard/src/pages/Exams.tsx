@@ -47,6 +47,7 @@ import {
   Pagination,
   PercentText,
   Select,
+  Skeleton,
   SkeletonRows,
   Spinner,
 } from '../components/ui'
@@ -403,6 +404,22 @@ export default function Exams() {
         </Button>
       </div>
 
+      {examsQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {exams && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.examsCount}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{exams.total}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groups}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.length}</bdi></p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       <Card className="mb-4 p-4">
         <Field label={t.filterByGroup}>
           <Select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value); setPage(1); setSumPage(1) }} className="w-full sm:w-64">
@@ -422,7 +439,7 @@ export default function Exams() {
         </div>
       )}
       {success && (
-        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-text">
           {success}
         </div>
       )}
@@ -773,7 +790,7 @@ export default function Exams() {
                           {q.options.map((opt, oi) => (
                             <li
                               key={oi}
-                              className={oi === q.correct_option ? 'font-semibold text-emerald-600' : 'text-muted'}
+                              className={oi === q.correct_option ? 'font-semibold text-success' : 'text-muted'}
                             >
                               {oi === q.correct_option ? '✓ ' : ''}
                               {opt}
