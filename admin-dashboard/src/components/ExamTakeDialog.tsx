@@ -45,6 +45,8 @@ export default function ExamTakeDialog({
   const [busy, setBusy] = useState(false)
   const [index, setIndex] = useState(0)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
+  const [terminalError, setTerminalError] = useState<string | null>(null)
+  const [expiredOnOpen, setExpiredOnOpen] = useState(false)
   const autoSubmitted = useRef(false)
 
   const load = useCallback(async () => {
@@ -54,6 +56,12 @@ export default function ExamTakeDialog({
       const data = await getExamTake(orgId, examId)
       setTake(data)
       setAnswers(data.previous_answers ?? {})
+      // Capture expiry at load only. If the deadline passes while the
+      // dialog is open, the countdown must still auto-submit normally.
+      setExpiredOnOpen(Boolean(
+        data.deadline_at && data.attempt_status !== 'submitted' && !data.submitted_at &&
+        (data.attempt_status === 'expired' || new Date(data.deadline_at).getTime() <= Date.now()),
+      ))
     } catch (err) {
       setError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     } finally {
@@ -68,9 +76,17 @@ export default function ExamTakeDialog({
   // Phase 23A exam mode: countdown to the SERVER deadline, no
   // navigation away (beforeunload + dialog close blocked), and
   // auto-submit at zero.
-  const timed = Boolean(take?.deadline_at) && !result
+  const deadlineMs = take?.deadline_at ? new Date(take.deadline_at).getTime() : null
+  // A deadline already in the past when the dialog opens is a finished
+  // attempt, not an active exam at 0:00. Do not auto-submit (the server
+  // will reject it) and do not lock the student inside the dialog.
+  const submittedTimed = Boolean(
+    take?.deadline_at && !result &&
+    (take.attempt_status === 'submitted' || take.submitted_at),
+  )
+  const timed = Boolean(deadlineMs !== null && !result && !expiredOnOpen && !submittedTimed && !terminalError)
   useEffect(() => {
-    if (!take?.deadline_at || result) return
+    if (!take?.deadline_at || result || expiredOnOpen || submittedTimed || terminalError) return
     const deadline = new Date(take.deadline_at).getTime()
     const tick = () => setSecondsLeft(Math.max(0, Math.floor((deadline - Date.now()) / 1000)))
     tick()
@@ -81,11 +97,10 @@ export default function ExamTakeDialog({
       window.clearInterval(timer)
       window.removeEventListener('beforeunload', block)
     }
-  }, [take?.deadline_at, result])
+  }, [take?.deadline_at, result, expiredOnOpen, submittedTimed, terminalError])
   useEffect(() => {
     if (secondsLeft === 0 && timed && !autoSubmitted.current) {
       autoSubmitted.current = true
-      toast.info(t.examAutoSubmit)
       void submit(true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -108,10 +123,14 @@ export default function ExamTakeDialog({
         : buildSubmitAnswers(answers)
       const res = await submitExam(orgId, examId, payload)
       setResult(res)
-      toast.success(t.examSubmitted)
+      toast.success(auto ? t.examAutoSubmit : t.examSubmitted)
       onSubmitted?.()
     } catch (err) {
-      setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+      const message = err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
+      setFormError(message)
+      // A failed auto-submit is terminal (expired/already submitted):
+      // unlock the dialog instead of trapping the student at 0:00.
+      if (auto) setTerminalError(message)
     } finally {
       setBusy(false)
     }
@@ -129,7 +148,17 @@ export default function ExamTakeDialog({
         ) : error ? (
           <ErrorBox message={error} onRetry={() => void load()} />
         ) : take ? (
-          result ? (
+          (expiredOnOpen || submittedTimed || terminalError) && !result ? (
+            <div className="space-y-4 text-center" role="alert">
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 font-bold text-amber-900">
+                {terminalError ?? (submittedTimed ? t.examAlreadySubmitted : t.examTimeEnded)}
+              </p>
+              {take.marks !== null && take.marks !== undefined && (
+                <p className="text-3xl font-black text-text ltr" dir="ltr">{take.marks} / {take.total_marks}</p>
+              )}
+              <Button onClick={onClose}>{t.close}</Button>
+            </div>
+          ) : result ? (
             <div className="space-y-3 text-center">
               <h3 className="text-lg font-extrabold text-text">{t.examResult}</h3>
               <p className="text-4xl font-black text-text ltr" dir="ltr">
