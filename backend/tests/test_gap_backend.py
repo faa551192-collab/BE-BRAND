@@ -400,7 +400,7 @@ async def test_totp_enroll_confirm_login_replay_recovery_disable(
     assert r.status_code == 200 and r.json()["enabled"] is False
     assert r.json()["eligible"] is True
 
-    r = await client.post("/api/v1/auth/2fa/enroll", headers=headers)
+    r = await client.post("/api/v1/auth/2fa/enroll", json={"password": STRONG_PASSWORD}, headers=headers)
     assert r.status_code == 200, r.text
     secret = r.json()["secret"]
     assert r.json()["otpauth_uri"].startswith("otpauth://totp/")
@@ -417,7 +417,7 @@ async def test_totp_enroll_confirm_login_replay_recovery_disable(
     assert r.status_code == 200, r.text
 
     # Re-enroll while enabled: 409.
-    r = await client.post("/api/v1/auth/2fa/enroll", headers=headers)
+    r = await client.post("/api/v1/auth/2fa/enroll", json={"password": STRONG_PASSWORD}, headers=headers)
     assert r.status_code == 409, r.text
 
     # Login now stops at the TOTP step: no session cookies.
@@ -475,6 +475,7 @@ async def test_totp_student_not_eligible(client, session):
     await make_member(session, org=org, user=user, role="STUDENT")
     tokens = await login(client, user.email)
     r = await client.post("/api/v1/auth/2fa/enroll",
+                          json={"password": STRONG_PASSWORD},
                           headers=auth_headers(tokens))
     assert r.status_code == 403, r.text
     r = await client.get("/api/v1/auth/2fa/status",
