@@ -144,7 +144,7 @@ export function useMyOrganizations(orgIds: string[]) {
   )
 }
 
-/** Groups list (per_page=100) — Revision/SmartTools pickers and the
+/** Groups list (per_page=50) — Revision/SmartTools pickers and the
  *  student's own groups. `degrade` mirrors pages that showed an
  *  empty picker instead of an error (SmartTools). */
 export function useOrgGroups(
@@ -157,7 +157,7 @@ export function useOrgGroups(
       queryFn: async () => {
         const fetchPage = () =>
           api<Page<Group>>(
-            `/groups${qs({ organization_id: orgId, per_page: 100 })}`,
+            `/groups${qs({ organization_id: orgId, per_page: 50 })}`,
           )
         const page = opts.degrade
           ? await fetchPage().catch(() => null)
@@ -207,7 +207,7 @@ function studentSection<T>(
 export function useMyAttendance(orgId: string | undefined) {
   return studentSection(orgId, undefined, 'attendance', () =>
     api<Page<AttendanceRecord>>(
-      `/attendance${qs({ organization_id: orgId, per_page: 100 })}`,
+      `/attendance${qs({ organization_id: orgId, per_page: 50 })}`,
     ).then((p) => p.items),
   )
 }
@@ -312,17 +312,23 @@ export function useMyHomework(orgId: string | undefined) {
       const hwPage = await api<Page<Homework>>(
         `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
       )
-      const submissions: Record<string, HomeworkSubmission> = {}
-      for (const hw of hwPage.items) {
-        try {
-          const data = await api<Page<HomeworkSubmission>>(
-            `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 1 })}`,
-          )
-          if (data.items.length > 0) submissions[hw.id] = data.items[0]
-        } catch {
-          // One failed homework must not hide the rest.
-        }
-      }
+      // Parallel, not sequential: 20 serial round-trips on a
+      // low-end phone was the student-home bottleneck.
+      const entries = await Promise.all(
+        hwPage.items.map(async (hw) => {
+          try {
+            const data = await api<Page<HomeworkSubmission>>(
+              `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 1 })}`,
+            )
+            return data.items.length > 0 ? ([hw.id, data.items[0]] as const) : null
+          } catch {
+            return null // One failed homework must not hide the rest.
+          }
+        }),
+      )
+      const submissions: Record<string, HomeworkSubmission> = Object.fromEntries(
+        entries.filter((e) => e !== null),
+      )
       return { homework: hwPage.items, submissions }
     } catch {
       return { homework: [], submissions: {} }
@@ -351,15 +357,19 @@ export function useMySpeaking(orgId: string | undefined) {
       const taskPage = await listSpeakingTasks(orgId as string, {
         active_only: true,
       })
-      const submissions: Record<string, SpeakingSubmission> = {}
-      for (const task of taskPage.items) {
-        try {
-          const data = await listSpeakingSubmissions(orgId as string, task.id)
-          if (data.items.length > 0) submissions[task.id] = data.items[0]
-        } catch {
-          // One failed task must not hide the rest.
-        }
-      }
+      const entries = await Promise.all(
+        taskPage.items.map(async (task) => {
+          try {
+            const data = await listSpeakingSubmissions(orgId as string, task.id)
+            return data.items.length > 0 ? ([task.id, data.items[0]] as const) : null
+          } catch {
+            return null // One failed task must not hide the rest.
+          }
+        }),
+      )
+      const submissions: Record<string, SpeakingSubmission> = Object.fromEntries(
+        entries.filter((e) => e !== null),
+      )
       return { tasks: taskPage.items, submissions }
     } catch {
       return { tasks: [], submissions: {} }
@@ -448,7 +458,7 @@ export interface ChildFile {
   file: StudentFile
 }
 
-/** Full history file per linked child (attendance_limit=200). */
+/** Full history file per linked child (attendance_limit=50). */
 export function useChildrenFiles(
   orgId: string | undefined,
   children: Student[] | undefined,
@@ -464,7 +474,7 @@ export function useChildrenFiles(
         Promise.all(
           (children ?? []).map(async (student) => ({
             student,
-            file: await getStudentFile(orgId as string, student.id, 200),
+            file: await getStudentFile(orgId as string, student.id, 50),
           })),
         ),
       enabled: !!orgId && !!children,
@@ -493,21 +503,21 @@ export function useChildHomework(
           const hwPage = await api<Page<Homework>>(
             `/homework${qs({ organization_id: orgId, per_page: 20 })}`,
           )
-          const rows: ChildHomeworkRow[] = []
-          for (const hw of hwPage.items) {
-            try {
-              const subs = await api<Page<HomeworkSubmission>>(
-                `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 100 })}`,
-              )
-              rows.push({
-                hw,
-                sub: subs.items.find((s) => s.student_id === childId) ?? null,
-              })
-            } catch {
-              rows.push({ hw, sub: null })
-            }
-          }
-          return rows
+          return Promise.all(
+            hwPage.items.map(async (hw): Promise<ChildHomeworkRow> => {
+              try {
+                const subs = await api<Page<HomeworkSubmission>>(
+                  `/homework/${hw.id}/submissions${qs({ organization_id: orgId, per_page: 50 })}`,
+                )
+                return {
+                  hw,
+                  sub: subs.items.find((s) => s.student_id === childId) ?? null,
+                }
+              } catch {
+                return { hw, sub: null }
+              }
+            }),
+          )
         } catch {
           return []
         }
@@ -549,22 +559,22 @@ export function useNextSessionEvent(orgId: string | undefined) {
 
 // --- Revision studio -------------------------------------------------------------
 
-export function useRevisionDraftsList(orgId: string | undefined) {
+export function useRevisionDraftsList(orgId: string | undefined, page = 1) {
   return useQuery(
     {
-      queryKey: [...studentKeys.revision(orgId), 'drafts'],
-      queryFn: () => listDrafts(orgId as string),
+      queryKey: [...studentKeys.revision(orgId), 'drafts', page],
+      queryFn: () => listDrafts(orgId as string, undefined, page),
       enabled: !!orgId,
     },
     queryClient,
   )
 }
 
-export function useSpeakingTasksList(orgId: string | undefined) {
+export function useSpeakingTasksList(orgId: string | undefined, page = 1) {
   return useQuery(
     {
-      queryKey: [...studentKeys.revision(orgId), 'speaking-tasks'],
-      queryFn: () => listSpeakingTasks(orgId as string),
+      queryKey: [...studentKeys.revision(orgId), 'speaking-tasks', page],
+      queryFn: () => listSpeakingTasks(orgId as string, { page }),
       enabled: !!orgId,
     },
     queryClient,
@@ -600,14 +610,14 @@ export function useLeaderboardPreview(orgId: string | undefined) {
 export function useSpeakingSubmissions(
   orgId: string | undefined,
   taskId: string | null,
+  page = 1,
 ) {
   return useQuery(
     {
-      queryKey: [...studentKeys.revision(orgId), 'submissions', taskId],
+      queryKey: [...studentKeys.revision(orgId), 'submissions', taskId, page],
       queryFn: () =>
-        listSpeakingSubmissions(orgId as string, taskId as string)
-          .then((p) => p.items)
-          .catch(() => [] as SpeakingSubmission[]),
+        listSpeakingSubmissions(orgId as string, taskId as string, page)
+          .catch(() => ({ items: [] as SpeakingSubmission[], total: 0, page, per_page: 20 })),
       enabled: !!orgId && !!taskId,
     },
     queryClient,
@@ -1058,7 +1068,7 @@ export function useOrgMembersList(orgId: string) {
       queryKey: ['org-members', orgId, 'per100'],
       queryFn: () =>
         api<Page<Member>>(
-          `/organizations/${orgId}/members${qs({ page: 1, per_page: 100 })}`,
+          `/organizations/${orgId}/members${qs({ page: 1, per_page: 50 })}`,
         )
           .then((d) => d.items ?? [])
           .catch(() => [] as Member[]),
