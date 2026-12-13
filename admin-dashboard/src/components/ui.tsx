@@ -65,7 +65,7 @@ export function Card({
   )
 }
 
-const buttonVariants = cva(
+export const buttonVariants = cva(
   // Visual layer: every button is a capsule (owner reference,
   // adapted); primary carries the red glow, staff secondary stays
   // a soft pill with no colored glow (Option B guardrail).
@@ -122,7 +122,7 @@ const badgeVariants = cva(
         accent: 'bg-accent-soft text-accent-soft-text',
         success: 'bg-success-soft text-success-soft-text',
         warning: 'bg-warning-soft text-warning',
-        danger: 'bg-danger-soft text-danger',
+        danger: 'bg-danger-soft text-danger-soft-text',
       },
     },
     defaultVariants: { tone: 'neutral' },
@@ -183,7 +183,7 @@ export function enumLabelText(
           ? t.statusAbsent
           : value === 'late'
             ? t.statusLate
-            : (value ?? '—')
+            : '—'
     case 'draftStatus':
       return value === 'awaiting_generation'
         ? t.draftStatusAwaiting
@@ -193,7 +193,7 @@ export function enumLabelText(
             ? t.draftStatusPublished
             : value === 'draft'
               ? t.draftStatusDraft
-              : (value ?? '—')
+              : '—'
   }
 }
 
@@ -514,7 +514,7 @@ export function EmptyState({
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useLang()
   return (
-    <div role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger">
+    <div role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger-soft-text">
       <p className="font-semibold">{t.error}</p>
       <p className="mt-1 ltr text-left" dir="ltr">
         {message}
@@ -633,4 +633,24 @@ export function Pagination({
       </div>
     </div>
   )
+}
+
+/**
+ * Client pagination for endpoints that still return a bare array
+ * (no page/per_page server-side yet): render 20/page so a big org
+ * never mounts hundreds of rows on a low-end phone. Payload is
+ * still fetch-all — the backend list endpoints named in the audit
+ * report need page/per_page to fix that half.
+ */
+export function useClientPage<T>(items: T[], perPage = 20) {
+  const [page, setPage] = useState(1)
+  const pages = Math.max(1, Math.ceil(items.length / perPage))
+  const safePage = Math.min(page, pages)
+  return {
+    page: safePage,
+    setPage,
+    total: items.length,
+    perPage,
+    pageItems: items.slice((safePage - 1) * perPage, safePage * perPage),
+  }
 }
