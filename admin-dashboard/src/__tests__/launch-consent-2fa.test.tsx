@@ -76,6 +76,9 @@ describe('TwoFactorCard', () => {
         return json({ enabled: confirmed, pending: !confirmed, eligible: true })
       }
       if (url.includes('/auth/2fa/enroll')) {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          password: 'secret-password',
+        })
         return json({
           secret: 'JBSWY3DPEHPK3PXP',
           otpauth_uri: 'otpauth://totp/Be%20Brand:x?secret=JBSWY3DPEHPK3PXP',
@@ -97,9 +100,17 @@ describe('TwoFactorCard', () => {
       return json({}, 404)
     })
     const { container } = wrap(<TwoFactorCard />)
-    await userEvent.click(
-      await screen.findByRole('button', { name: /فعّل التحقق بخطوتين/ }),
+    const enrollBtn = (await screen.findByRole('button', {
+      name: /فعّل التحقق بخطوتين/,
+    })) as HTMLButtonElement
+    // Enroll is gated on the current password.
+    expect(enrollBtn.disabled).toBe(true)
+    await userEvent.type(
+      screen.getByLabelText(/كلمة المرور الحالية/),
+      'secret-password',
     )
+    expect(enrollBtn.disabled).toBe(false)
+    await userEvent.click(enrollBtn)
     // QR + grouped secret + all 8 recovery codes visible.
     expect(container.querySelector('svg')).not.toBeNull()
     expect(screen.getByText(/JBSW Y3DP/)).toBeTruthy()
@@ -115,15 +126,15 @@ describe('TwoFactorCard', () => {
     expect(confirmBtn.disabled).toBe(false)
 
     // Wrong code -> Arabic error in place, still enrolling.
-    await userEvent.type(screen.getByLabelText(/كود التحقق/), '000000')
+    await userEvent.type(screen.getByLabelText(/رمز التحقق/), '000000')
     await userEvent.click(confirmBtn)
-    expect(await screen.findByText(/الكود مش صح/)).toBeTruthy()
+    expect(await screen.findByText(/الرمز غير صحيح أو منتهي الصلاحية/)).toBeTruthy()
 
-    await userEvent.clear(screen.getByLabelText(/كود التحقق/))
-    await userEvent.type(screen.getByLabelText(/كود التحقق/), '123456')
+    await userEvent.clear(screen.getByLabelText(/رمز التحقق/))
+    await userEvent.type(screen.getByLabelText(/رمز التحقق/), '123456')
     await userEvent.click(confirmBtn)
     expect(
-      await screen.findByText(/التحقق بخطوتين شغال على حسابك/),
+      await screen.findByText(/التحقق بخطوتين مفعّل على حسابك/),
     ).toBeTruthy()
     // Recovery codes are gone after enrollment (shown once).
     expect(screen.queryByText('AAAA-0000-BBBB')).toBeNull()
@@ -152,12 +163,12 @@ describe('TwoFactorCard', () => {
       screen.getByLabelText(/كلمة المرور الحالية/),
       'secret-password',
     )
-    await userEvent.type(screen.getByLabelText(/كود التحقق/), '123456')
+    await userEvent.type(screen.getByLabelText(/رمز التحقق/), '123456')
     await userEvent.click(
       screen.getByRole('button', { name: /إيقاف التحقق بخطوتين/ }),
     )
     expect(
-      await screen.findByText(/التحقق بخطوتين مش شغال/),
+      await screen.findByText(/التحقق بخطوتين غير مفعّل/),
     ).toBeTruthy()
     expect(
       fetchMock.mock.calls.some(([u]) => String(u).includes('/2fa/disable')),
@@ -235,11 +246,11 @@ describe('Login 2FA challenge', () => {
     )
     // Code step appears; no session yet.
     expect(await screen.findByText(/خطوة أخيرة: كود التحقق/)).toBeTruthy()
-    await userEvent.type(screen.getByLabelText(/كود التحقق/), '000000')
+    await userEvent.type(screen.getByLabelText(/رمز التحقق/), '000000')
     await userEvent.click(screen.getByRole('button', { name: /تأكيد ودخول/ }))
-    expect(await screen.findByText(/الكود مش صح/)).toBeTruthy()
-    await userEvent.clear(screen.getByLabelText(/كود التحقق/))
-    await userEvent.type(screen.getByLabelText(/كود التحقق/), '123456')
+    expect(await screen.findByText(/الرمز غير صحيح أو منتهي الصلاحية/)).toBeTruthy()
+    await userEvent.clear(screen.getByLabelText(/رمز التحقق/))
+    await userEvent.type(screen.getByLabelText(/رمز التحقق/), '123456')
     await userEvent.click(screen.getByRole('button', { name: /تأكيد ودخول/ }))
     await waitFor(() => expect(signedIn).toBe(true))
   })
@@ -303,21 +314,21 @@ describe('ParentConsentCard', () => {
       return json({}, 404)
     })
     wrap(<ParentConsentCard orgId="org1" />)
-    expect(await screen.findByText(/لسه مفيش موافقة ولي أمر/)).toBeTruthy()
+    expect(await screen.findByText(/لا توجد موافقة ولي أمر بعد/)).toBeTruthy()
     expect(screen.getByText(/أنا ولي أمر الطالب وأوافق/)).toBeTruthy()
 
     // Grant without phone/accept -> in-place Arabic errors, no POST.
     await userEvent.click(screen.getByRole('button', { name: /^أوافق$/ }))
     expect(
-      await screen.findByText(/اكتب رقم موبايل ولي أمر صحيح/),
+      await screen.findByText(/أدخل رقم هاتف صحيحًا لولي الأمر \(11 رقمًا يبدأ بـ 01\)/),
     ).toBeTruthy()
     expect(screen.getByText(/لازم ولي الأمر يوافق/)).toBeTruthy()
 
     await userEvent.type(
-      screen.getByLabelText(/رقم موبايل ولي الأمر/),
+      screen.getByLabelText(/رقم هاتف ولي الأمر/),
       '01055556666',
     )
-    await userEvent.click(screen.getByLabelText(/أنا ولي أمر الطالب، وقرأت/))
+    await userEvent.click(screen.getByLabelText(/أنا ولي أمر الطالب، وقد قرأت/))
     await userEvent.click(screen.getByLabelText(/رسائل واتساب/))
     await userEvent.click(screen.getByRole('button', { name: /^أوافق$/ }))
     expect(await screen.findByText(/الموافقة موجودة/)).toBeTruthy()
@@ -379,7 +390,7 @@ describe('StudentConsentSection', () => {
     wrap(
       <StudentConsentSection orgId="org1" studentId="s1" canWithdraw />,
     )
-    expect(await screen.findByText(/مفيش أي موافقة متسجلة/)).toBeTruthy()
+    expect(await screen.findByText(/لا توجد موافقة مسجلة لهذا الطالب حتى الآن/)).toBeTruthy()
     await userEvent.click(
       screen.getByRole('button', { name: /تسجيل موافقة حضورية/ }),
     )
@@ -388,14 +399,14 @@ describe('StudentConsentSection', () => {
       'فاطمة',
     )
     await userEvent.type(
-      screen.getByLabelText(/رقم موبايل ولي الأمر/),
+      screen.getByLabelText(/رقم هاتف ولي الأمر/),
       '01055556666',
     )
-    await userEvent.click(screen.getByLabelText(/وافق على نص الموافقة/))
+    await userEvent.click(screen.getByLabelText(/وافق ولي الأمر على نص الموافقة الحالي بحضوري/))
     await userEvent.click(
       screen.getByRole('button', { name: /تسجيل موافقة حضورية/ }),
     )
-    expect(await screen.findByText(/سجلها السنتر/)).toBeTruthy()
+    expect(await screen.findByText(/سجّلها السنتر \(موافقة حضورية\)/)).toBeTruthy()
     expect(screen.getAllByText(/الموافقة موجودة/).length).toBeGreaterThan(0)
   })
 
