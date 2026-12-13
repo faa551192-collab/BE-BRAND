@@ -133,7 +133,7 @@ export default function Notifications() {
                     </span>
                   </span>
                   {!n.is_read && (
-                    <span className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-white">
+                    <span className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-white dark:text-[#1e1b33]">
                       {t.unread}
                     </span>
                   )}
