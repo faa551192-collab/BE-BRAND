@@ -78,6 +78,7 @@ import {
   PageHeader,
   Pagination,
   Select,
+  Skeleton,
   SkeletonRows,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -340,7 +341,7 @@ export default function Students() {
               <span>
                 {s.full_name}
                 {s.archived_at ? (
-                  <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  <span className="ms-2 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
                     {t.archivedBadge}
                   </span>
                 ) : null}
@@ -686,7 +687,7 @@ export default function Students() {
         </Card>
       )}
       {importResult && (
-        <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+        <div role="status" className="mb-4 rounded-xl border border-success/30 bg-success-soft px-3 py-2 text-sm text-success-soft-text">
           {importResult}
         </div>
       )}
@@ -702,6 +703,43 @@ export default function Students() {
             onRetry={() => void branchesQ.refetch()}
           />
         </div>
+      )}
+
+      {loading && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
+      {students && (
+        <Card variant="hero" className="animate-fade-up mb-4 p-5">
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.students}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{students.total}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.branchesHeading}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{branches.length}</bdi></p>
+            </div>
+            <div>
+              <p className="text-[13px] font-medium text-muted">{t.groups}</p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.length}</bdi></p>
+            </div>
+          </div>
+          {students.items.length > 0 && (
+            <div className="bb-avatars mt-3" aria-hidden="true">
+              {students.items.slice(0, 5).map((s) => {
+                const photo = resolvePhotoUrl(s.photo_url)
+                return photo ? (
+                  <img key={s.id} src={photo} alt="" className="h-9 w-9 object-cover" />
+                ) : (
+                  <span
+                    key={s.id}
+                    className="flex h-9 w-9 items-center justify-center bg-surface text-sm font-bold text-accent-strong"
+                  >
+                    {s.full_name.trim().charAt(0) || '?'}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+        </Card>
       )}
 
       <Card className="mb-4 p-4">
@@ -1054,6 +1092,7 @@ export default function Students() {
           studentId={fileStudent.id}
           studentName={fileStudent.full_name}
           photoUrl={fileStudent.photo_url ?? null}
+          canWithdrawConsent={canManageOrg}
           onClose={() => setFileStudent(null)}
         />
       )}
@@ -1107,7 +1146,7 @@ export default function Students() {
                         href={url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-12 items-center gap-1 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+                        className="inline-flex min-h-12 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 dark:text-[#1e1b33]"
                       >
                         <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
                       </a>
