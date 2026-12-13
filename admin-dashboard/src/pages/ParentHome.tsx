@@ -62,7 +62,7 @@ function pct(rate: number | null, lang: 'ar' | 'en'): string {
  *
  * Phase 21B: the expanded card now shows the FULL history from day
  * one — all attendance records, all grades, all fees — in one call
- * per child (GET /teacher/students/{id}/file, attendance_limit=200).
+ * per child (GET /teacher/students/{id}/file, attendance_limit=50).
  * Homework still loads lazily below (the file lists only submitted
  * homework, so the full homework list with "not submitted yet" rows
  * still comes from the homework endpoints).
@@ -342,7 +342,7 @@ export default function ParentHome() {
                                       ? 'bg-success-soft text-success-soft-text'
                                       : r.status === 'late'
                                         ? 'bg-warning-soft text-warning'
-                                        : 'bg-danger-soft text-danger'
+                                        : 'bg-danger-soft text-danger-soft-text'
                                   }`}
                                 >
                                   {r.status === 'present'
