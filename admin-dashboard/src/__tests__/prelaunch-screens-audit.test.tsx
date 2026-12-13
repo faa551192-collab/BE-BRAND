@@ -8,7 +8,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { fetchAllBarePages, fetchAllPages } from '../lib/api'
-import { apiErrorLabel, LanguageProvider, STRING_TABLES } from '../lib/i18n'
+import { apiErrorLabel, LanguageProvider } from '../lib/i18n'
+import { STRING_TABLES } from '../lib/i18n-tables'
 import { Pagination } from '../components/ui'
 
 describe('fetchAllPages (200-student org, per_page cap 50)', () => {
