@@ -62,6 +62,7 @@ export default function Finance() {
   const [pendingRefund, setPendingRefund] = useState<{ paymentId: string; amount: number; value: string } | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [histPage, setHistPage] = useState(1)
+  const [arrearsPage, setArrearsPage] = useState(1)
   // Phase 20A: monthly summary (defaults to the current month).
   const now = new Date()
   const [summaryYear, setSummaryYear] = useState(now.getFullYear())
@@ -86,8 +87,8 @@ export default function Finance() {
     page,
     per_page: 20,
   })
-  const studentsQ = useStudents(orgId, { page: 1, per_page: 100 })
-  const arrearsQ = useArrearsTab(orgId, tab === 'arrears')
+  const studentsQ = useStudents(orgId, { page: 1, per_page: 50 })
+  const arrearsQ = useArrearsTab(orgId, tab === 'arrears', arrearsPage)
   const historyQ = useCollectionHistoryTab(orgId, histPage, tab === 'history')
   const summaryQ = useMonthlySummaryTab(
     orgId,
@@ -361,7 +362,7 @@ export default function Finance() {
       )}
 
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -439,13 +440,13 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStudent}</th>
-                      {isOwner && <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.amountLabel}</th>}
-                      {isOwner && <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.totalPaid}</th>}
-                      {isOwner && <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.remaining}</th>}
-                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStatus}</th>
-                      <th className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.dueLabel}</th>
-                      <th className="px-3 py-3.5 text-start font-medium sm:px-4">{t.actions}</th>
+                      <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStudent}</th>
+                      {isOwner && <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.amountLabel}</th>}
+                      {isOwner && <th scope="col" className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.totalPaid}</th>}
+                      {isOwner && <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.remaining}</th>}
+                      <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStatus}</th>
+                      <th scope="col" className="hidden px-4 py-3.5 text-start font-medium md:table-cell">{t.dueLabel}</th>
+                      <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -585,12 +586,12 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
-                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>}
-                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.remaining}</th>}
-                      <th className="px-4 py-3 text-start font-medium">{t.daysOverdue}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.actions}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      {isOwner && <th scope="col" className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
+                      {isOwner && <th scope="col" className="px-4 py-3 text-start font-medium">{t.totalPaid}</th>}
+                      {isOwner && <th scope="col" className="px-4 py-3 text-start font-medium">{t.remaining}</th>}
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.daysOverdue}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -717,6 +718,9 @@ export default function Finance() {
                   </tbody>
                 </table>
               </div>
+              {arrears.total > 20 && (
+                <Pagination page={arrearsPage} perPage={20} total={arrears.total} onPage={setArrearsPage} />
+              )}
             </>
           ) : (
             <EmptyState message={t.noArrears} />
@@ -741,10 +745,10 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
-                      {isOwner && <th className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
-                      <th className="px-4 py-3 text-start font-medium">{t.methodLabel}</th>
-                      <th className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
+                      {isOwner && <th scope="col" className="px-4 py-3 text-start font-medium">{t.amountLabel}</th>}
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.methodLabel}</th>
+                      <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableDate}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -830,11 +834,11 @@ export default function Finance() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border text-start text-muted">
-                          <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
-                          <th className="px-4 py-3 text-start font-medium">{t.collectedThisMonth}</th>
-                          <th className="px-4 py-3 text-start font-medium">{t.expectedCol}</th>
-                          <th className="px-4 py-3 text-start font-medium">{t.collectedCol}</th>
-                          <th className="px-4 py-3 text-start font-medium">{t.remainingCol}</th>
+                          <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                          <th scope="col" className="px-4 py-3 text-start font-medium">{t.collectedThisMonth}</th>
+                          <th scope="col" className="px-4 py-3 text-start font-medium">{t.expectedCol}</th>
+                          <th scope="col" className="px-4 py-3 text-start font-medium">{t.collectedCol}</th>
+                          <th scope="col" className="px-4 py-3 text-start font-medium">{t.remainingCol}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -905,10 +909,10 @@ export default function Finance() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
-                      <th className="px-3 py-2 text-start font-medium">{t.amountLabel}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.methodLabel}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.tableDate}</th>
-                      <th className="px-3 py-2 text-start font-medium">{t.refundCol}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.amountLabel}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.methodLabel}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.tableDate}</th>
+                      <th scope="col" className="px-3 py-2 text-start font-medium">{t.refundCol}</th>
                     </tr>
                   </thead>
                   <tbody>
