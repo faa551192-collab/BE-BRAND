@@ -570,3 +570,27 @@ svg.lucide{transform:scale(.92)}
 .admin-daylight .mb-4,.student-cinema .mb-4{margin-bottom:1.1rem}
 .admin-daylight .mt-6,.student-cinema .mt-6{margin-top:1.4rem}
 main.page-enter{padding-top:1.1rem}
+
+/* Perf pass (low-end Android): backdrop blur over scrolling content
+   is the most expensive paint in the shell — the fixed dock
+   re-blurs on every scroll frame. On coarse pointers (phones/
+   tablets) halve the radius; the glass look survives, the GPU
+   cost drops sharply. Desktop keeps the full 14/16px. */
+@media (pointer: coarse) {
+  .bb-glass {
+    backdrop-filter: blur(8px) saturate(1.2);
+    -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  }
+  .bb-dock {
+    backdrop-filter: blur(8px) saturate(1.2);
+    -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  }
+}
+
+/* Below-fold cards: skip layout/paint until near the viewport.
+   `auto` intrinsic size remembers the real height after first
+   render, so the scrollbar does not jump on revisit. */
+.bb-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
