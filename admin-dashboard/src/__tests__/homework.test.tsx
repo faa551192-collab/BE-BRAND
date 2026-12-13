@@ -341,6 +341,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('homework page (teacher)', () => {
@@ -474,6 +475,9 @@ describe('homework page (student)', () => {
 
 describe('lessons page (teacher)', () => {
   it('lists materials, uploads a video, and deletes one', { timeout: 30000 }, async () => {
+    // Video upload is behind VITE_VIDEO_UPLOAD_ENABLED (default off);
+    // this test proves the kept upload code still works when enabled.
+    vi.stubEnv('VITE_VIDEO_UPLOAD_ENABLED', 'true')
     window.history.pushState({}, '', '/')
     const { calls } = installFetch(ME_TEACHER)
     const user = userEvent.setup()
@@ -528,7 +532,7 @@ describe('lessons page (teacher)', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /فتح صفحة الواجبات/ })).toBeInTheDocument(),
     )
-    expect(screen.getByRole('button', { name: /ارفع درسًا أو اعرض الدروس/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ضيف درسًا أو اعرض الدروس/ })).toBeInTheDocument()
     // The sidebar offers both pages too.
     const nav = screen.getByLabelText('القائمة الرئيسية')
     expect(within(nav).getByText('الواجبات')).toBeInTheDocument()
