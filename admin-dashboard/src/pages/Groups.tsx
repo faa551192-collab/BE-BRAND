@@ -493,7 +493,7 @@ export default function Groups() {
       />
 
       {formError && (
-        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+        <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
           {formError}
         </div>
       )}
@@ -595,12 +595,12 @@ export default function Groups() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
-                  <th className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.gradeCol}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.branchLabel}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tableSchedule}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tablePrice}</th>
-                  <th className="px-4 py-3 text-start font-medium">{t.tableStudentCount}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.gradeCol}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.branchLabel}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableSchedule}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tablePrice}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudentCount}</th>
                 </tr>
               </thead>
               <tbody>
@@ -634,7 +634,7 @@ export default function Groups() {
                     <td className="px-4 py-3 text-muted">
                       {g.capacity != null ? `${g.student_count}/${g.capacity}` : g.student_count}
                       {isGroupFull(g) && (
-                        <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger">
+                        <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger-soft-text">
                           {t.groupFull}
                         </span>
                       )}
