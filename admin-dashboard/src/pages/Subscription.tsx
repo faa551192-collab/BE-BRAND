@@ -167,7 +167,7 @@ export default function Subscription() {
         </div>
       )}
       {['suspended', 'cancelled'].includes(sub.effective_status) && (
-        <div className="mb-4 rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <div className="mb-4 rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger-soft-text">
           {t.suspendedWarning}
         </div>
       )}
