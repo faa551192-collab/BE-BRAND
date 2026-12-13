@@ -180,8 +180,8 @@ describe('whiteLabel helpers', () => {
       accent: '#c9a227',
     })
     expect(orgColors(identity({}))).toEqual({
-      primary: '#e8112d',
-      accent: '#0a0a0c',
+      primary: '#49426c',
+      accent: '#f0c18d',
     })
   })
 
