@@ -315,7 +315,8 @@ describe('phase 20C lessons page (teacher)', () => {
     expect(screen.getAllByText('رابط YouTube').length).toBeGreaterThan(0)
 
     // Create a link lesson: pick YouTube, paste the URL, submit.
-    await user.click(screen.getByRole('button', { name: 'رفع درس' }))
+    // Upload is flag-gated off by default: the header action is link-only.
+    await user.click(screen.getByRole('button', { name: 'إضافة درس' }))
     await user.type(screen.getByLabelText('عنوان الدرس'), 'درس رابط جديد')
     await user.selectOptions(screen.getByLabelText('مصدر الدرس'), 'youtube')
     await user.type(
