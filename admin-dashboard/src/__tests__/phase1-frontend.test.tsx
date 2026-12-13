@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('neutral login (live-evaluation fix)', () => {
-  it('renders a visible Be Brand login: dark scope, red identity, bordered fields', async () => {
+  it('renders a visible Be Brand login: warm light, purple identity, bordered fields', async () => {
     const { container } = render(
       <LanguageProvider>
         <AuthProvider>
@@ -44,26 +44,20 @@ describe('neutral login (live-evaluation fix)', () => {
       </LanguageProvider>,
     )
     const heading = await screen.findByRole('heading', { name: /تسجيل الدخول/ })
-    expect(heading.className).toContain('text-white')
-    // Dark scope so token labels resolve light-on-dark.
-    expect(container.querySelector('.dark')).not.toBeNull()
-    // No off-brand slate anywhere on the neutral login.
+    expect(heading.className).not.toContain('text-white')
+    // Warm-light scope (owner Dec 13): no dark/cinema surfaces.
     expect(container.innerHTML).not.toContain('#334155')
-    expect(container.innerHTML).toContain('#e8112d')
+    expect(container.innerHTML).not.toContain('#141416')
+    expect(container.innerHTML).toContain('rgb(73, 66, 108)')
     // Email + password inputs have a visible border/background.
     const email = container.querySelector('input[type="email"]')
     const password = container.querySelector('input[type="password"]')
     for (const input of [email, password]) {
-      expect(input?.className).toContain('border-white/30')
-      expect(input?.className).toContain('bg-white/10')
+      expect(input?.className).toContain('border')
       expect(input?.className).toContain('min-h-12')
-      // Default surface must not fight the dark field styling.
-      expect(input?.className).not.toContain('bg-surface')
     }
-    // Card is really dark (caller bg wins over bg-surface).
     const card = container.querySelector('.ui-card')
-    expect(card?.className).toContain('bg-[#141416]')
-    expect(card?.className).not.toContain('bg-surface')
+    expect(card?.className).not.toContain('bg-[#141416]')
     // Forgot + language are real tap targets.
     for (const name of [/نسيت كلمة المرور|Forgot/, /English|العربية/]) {
       const btn = screen.getByRole('button', { name })
