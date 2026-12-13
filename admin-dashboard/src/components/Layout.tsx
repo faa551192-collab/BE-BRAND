@@ -242,7 +242,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex min-h-12 items-center gap-3 px-5 py-5">
-        <span className="bb-glow flex h-10 w-10 items-center justify-center rounded-full bg-accent text-lg font-extrabold text-white">
+        <span className="bb-logo-disc flex h-11 w-11 items-center justify-center text-lg font-extrabold text-[#38315a]" style={{background:"#f0c18d"}}>
           B
         </span>
         <span>
