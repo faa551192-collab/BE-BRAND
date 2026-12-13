@@ -48,6 +48,8 @@ from app.routers import speaking as speaking_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
 from app.routers import teacher as teacher_router
+from app.routers import trial_applications as trial_applications_router
+from app.routers import whatsapp as whatsapp_router
 from app.routers import white_label as white_label_router
 # Phase 23B (§23 items 5-7, 9): contacts import, scheduled
 # messages, cheating flags, org Excel export.
@@ -61,17 +63,14 @@ init_sentry(settings.sentry_dsn, settings.sentry_environment)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup log (Phase 17 Step 3): state which messaging provider
-    is active, so a misconfiguration is visible in the logs from the
-    first line — a log-only provider in production must never go
-    unnoticed. A misconfiguration does NOT stop boot (the API still
-    works); WhatsApp sends fail loudly at send time instead."""
-    provider = describe_active_provider()
+    """Startup log: WhatsApp is per-organization (each org sends
+    from its own connected number; no platform sender), and whether
+    the dev-only log-only fake is allowed here — a log-only provider
+    in production must never go unnoticed. This does NOT stop boot
+    (the API still works); a disconnected org's sends fail loudly
+    at send time instead."""
     _log = logging.getLogger("bebrand.startup")
-    if provider.startswith("MISCONFIGURED"):
-        _log.error("messaging provider: %s", provider)
-    else:
-        _log.info("messaging provider: %s", provider)
+    _log.info("messaging provider: %s", describe_active_provider())
     yield
 
 
@@ -185,6 +184,9 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 app.include_router(auth_router.router, prefix="/api/v1")
 app.include_router(organizations_router.router, prefix="/api/v1")
+# Per-org WhatsApp connection (owner/admin; each org sends from
+# its own number, no platform sender).
+app.include_router(whatsapp_router.router, prefix="/api/v1")
 app.include_router(branches_router.router, prefix="/api/v1")
 app.include_router(students_router.router, prefix="/api/v1")
 app.include_router(groups_router.router, prefix="/api/v1")
@@ -218,6 +220,11 @@ app.include_router(reports_router.audit_router, prefix="/api/v1")
 app.include_router(subscriptions_router.router, prefix="/api/v1")
 app.include_router(platform_admin_router.router, prefix="/api/v1")
 app.include_router(platform_admin_router.org_router, prefix="/api/v1")
+# Teacher trial applications (owner decision Dec 13): public apply +
+# status check; SUPER_ADMIN approve/reject queue. The free month is
+# by application only — approval creates org + owner + trial.
+app.include_router(trial_applications_router.public_router, prefix="/api/v1")
+app.include_router(trial_applications_router.admin_router, prefix="/api/v1")
 app.include_router(subscriptions_router.org_router, prefix="/api/v1")
 app.include_router(teacher_router.router, prefix="/api/v1")
 app.include_router(teacher_router.public_router, prefix="/api/v1")
