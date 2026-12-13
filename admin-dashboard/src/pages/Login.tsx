@@ -263,7 +263,7 @@ export default function Login() {
             />
           </Field>
           {error && (
-            <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+            <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
               {error}
             </div>
           )}
@@ -303,7 +303,7 @@ export default function Login() {
         {passwordField(true)}
 
         {error && (
-          <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
             {error}
           </div>
         )}
@@ -551,7 +551,7 @@ export default function Login() {
                   />
                 </Field>
                 {error && (
-                  <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+                  <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
                     {error}
                   </div>
                 )}
@@ -590,7 +590,7 @@ export default function Login() {
               </Field>
               {passwordField(false)}
               {error && (
-                <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+                <div role="alert" className="rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
                   {error}
                 </div>
               )}
