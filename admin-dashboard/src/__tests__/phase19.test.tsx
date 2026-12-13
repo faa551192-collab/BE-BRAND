@@ -191,7 +191,10 @@ describe('i18n parity (Phase 19 keys)', () => {
     'questionOf', 'previousAnswersKept',
   ]
   it('every Phase 19 key exists in Arabic and in English', async () => {
-    const { useLang } = await import('../lib/i18n')
+    const { loadEnStrings, useLang } = await import('../lib/i18n')
+    // English table loads lazily now; preload so the probe reads
+    // the real English table synchronously.
+    await loadEnStrings()
     const Probe = ({ onRead }: { onRead: (t: Record<string, string>) => void }) => {
       const { t } = useLang()
       onRead(t)
