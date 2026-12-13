@@ -273,13 +273,13 @@ export function useReportPickers(
   const students = useQuery({
     queryKey: [...adminKeys.reports(orgId), 'students-picker'],
     queryFn: () =>
-      api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 100 })}`),
+      api<Page<Student>>(`/students${qs({ organization_id: orgId, per_page: 50 })}`),
     enabled: !!orgId && staff,
   })
   const groups = useQuery({
     queryKey: [...adminKeys.reports(orgId), 'groups-picker'],
     queryFn: () =>
-      api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 100 })}`),
+      api<Page<Group>>(`/groups${qs({ organization_id: orgId, per_page: 50 })}`),
     enabled: !!orgId && staff,
   })
   const active = role.isStudent
@@ -353,12 +353,13 @@ export function useAuditLogs(
   orgId: string | undefined,
   action: string,
   enabled: boolean,
+  page = 1,
 ) {
   return useQuery({
-    queryKey: [...adminKeys.reports(orgId), 'audit', action],
+    queryKey: [...adminKeys.reports(orgId), 'audit', action, page],
     queryFn: () =>
       api<Page<AuditLogEntry>>(
-        `/audit-logs${qs({ organization_id: orgId, action: action || null, per_page: 50 })}`,
+        `/audit-logs${qs({ organization_id: orgId, action: action || null, page, per_page: 20 })}`,
       ),
     enabled: !!orgId && enabled,
     placeholderData: keepPreviousData,
@@ -433,14 +434,16 @@ export function usePlatformStars(enabled: boolean) {
   )
 }
 
-export function usePlatformTickets(enabled: boolean) {
+export function usePlatformTickets(enabled: boolean, page = 1) {
   return useQuery({
-    ...platformSection<{ items: SupportTicket[]; total: number }>(
-      'tickets',
-      '/platform/support/tickets?per_page=20',
-      enabled,
-    ),
-    select: (d: { items: SupportTicket[]; total: number }) => d.items,
+    queryKey: [...adminKeys.platform, 'tickets', page] as const,
+    queryFn: () =>
+      api<{ items: SupportTicket[]; total: number }>(
+        `/platform/support/tickets${qs({ page, per_page: 20 })}`,
+      ),
+    enabled,
+    retry: false,
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -470,17 +473,16 @@ export function usePlatformSystemHealth(enabled: boolean) {
   )
 }
 
-export function usePlatformAudit(action: string, enabled: boolean) {
+export function usePlatformAudit(action: string, enabled: boolean, page = 1) {
   return useQuery({
-    queryKey: [...adminKeys.platform, 'audit-logs', action],
+    queryKey: [...adminKeys.platform, 'audit-logs', action, page],
     queryFn: () =>
       api<{ items: PlatformAuditLogRow[]; total: number }>(
-        `/platform/audit-logs${qs({ action: action || null, per_page: 20 })}`,
+        `/platform/audit-logs${qs({ action: action || null, page, per_page: 20 })}`,
       ),
     enabled,
     retry: false,
     placeholderData: keepPreviousData,
-    select: (d: { items: PlatformAuditLogRow[]; total: number }) => d.items,
   })
 }
 
