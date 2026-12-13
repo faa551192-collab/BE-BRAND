@@ -210,7 +210,7 @@ describe('optimistic mark-all-read', () => {
     await openNotifications(user)
     // Two unread chips (one per item) + the unread filter button.
     expect(screen.getAllByText('غير مقروءة')).toHaveLength(3)
-    await user.click(screen.getByRole('button', { name: /تعليم الكل كمقروء/ }))
+    await user.click(screen.getByRole('button', { name: /تحديد الكل كمقروء/ }))
     // The POST is still pending — the chips must already be gone.
     await waitFor(() => {
       expect(screen.queryAllByText('غير مقروءة')).toHaveLength(1)
@@ -230,7 +230,7 @@ describe('optimistic mark-all-read', () => {
     await loginAs(user, 'owner@example.com')
     await openNotifications(user)
     expect(screen.getAllByText('غير مقروءة')).toHaveLength(3)
-    await user.click(screen.getByRole('button', { name: /تعليم الكل كمقروء/ }))
+    await user.click(screen.getByRole('button', { name: /تحديد الكل كمقروء/ }))
     await waitFor(() => {
       expect(screen.queryAllByText('غير مقروءة')).toHaveLength(1)
     })
