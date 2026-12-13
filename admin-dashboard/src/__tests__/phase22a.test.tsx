@@ -398,26 +398,26 @@ describe('platform command center (Phase 22A)', () => {
     // Unified formatPercent (Intl ar-EG) renders whole percents
     // with bidi marks around the % sign: '100\u200e%\u200e'.
     expect(screen.getAllByText('الدخل الشهري المتكرر').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('360 ج.م').length).toBeGreaterThan(0)
-    expect(screen.getByText('100\u200e%\u200e')).toBeInTheDocument()
+    expect((await screen.findAllByText('360 ج.م')).length).toBeGreaterThan(0)
+    expect(await screen.findByText('100\u200e%\u200e')).toBeInTheDocument()
     // Top payers (assert presence, not uniqueness).
     expect(screen.getAllByText('مركز الأمل').length).toBeGreaterThan(0)
 
     // Org health: live 75, dead 10.
     expect(screen.getByText('صحة المنظمات')).toBeInTheDocument()
-    expect(screen.getByText('حية')).toBeInTheDocument()
-    expect(screen.getByText('ميتة')).toBeInTheDocument()
+    expect(screen.getByText('مفعّلة')).toBeInTheDocument()
+    expect(screen.getByText('خاملة')).toBeInTheDocument()
     expect(screen.getAllByText('75').length).toBeGreaterThan(0)
 
     // Churn: past-due reason + suggested renewal reminder (the
     // reason string also appears in the status filter options).
     expect(screen.getAllByText('متأخر الدفع').length).toBeGreaterThan(0)
-    expect(screen.getByText('أرسل تذكير بالتجديد')).toBeInTheDocument()
+    expect(screen.getByText('إرسال تذكير بالتجديد')).toBeInTheDocument()
 
     // Funnel stages + star teacher.
-    expect(screen.getByText('قمع دخول المدرسين الجدد')).toBeInTheDocument()
+    expect(screen.getByText('مراحل انضمام المدرسين الجدد')).toBeInTheDocument()
     expect(screen.getByText('مصطفى رأفت')).toBeInTheDocument()
-    expect(screen.getByText('رادار النجوم (أنشط المدرسين)')).toBeInTheDocument()
+    expect(screen.getByText('المدرّسون الأكثر نشاطًا')).toBeInTheDocument()
   })
 
   it('renders support inbox, grants, abuse flags, announcements, system health and audit log', async () => {
@@ -432,13 +432,15 @@ describe('platform command center (Phase 22A)', () => {
     expect(screen.getAllByText('أدمن المنصة').length).toBeGreaterThan(0)
     expect(screen.getByText('كشف إساءة الاستخدام')).toBeInTheDocument()
     expect(screen.getByText('Buy now http://spam.com cheap')).toBeInTheDocument()
-    expect(screen.getByText('اسم مشبوه')).toBeInTheDocument()
+    expect(screen.getByText('اسم يحتاج مراجعة')).toBeInTheDocument()
     expect(screen.getByText('صيانة الليلة')).toBeInTheDocument()
     expect(screen.getByText('صحة النظام')).toBeInTheDocument()
     expect(screen.getByText('export_org')).toBeInTheDocument()
     expect(screen.getByText('disk full (test)')).toBeInTheDocument()
     expect(screen.getByText('سجل التدقيق الكامل')).toBeInTheDocument()
-    expect(screen.getByText('org_warned')).toBeInTheDocument()
+    // Backend emits action "org_warned"; its Arabic label is
+    // تحذير منظمة (not the raw code, not a generic fallback).
+    expect(screen.getByText('تحذير منظمة')).toBeInTheDocument()
   })
 
   it('creates a support ticket with the right payload', async () => {
@@ -448,7 +450,7 @@ describe('platform command center (Phase 22A)', () => {
     await loginAsSuperAdmin(user)
     await screen.findByText('صندوق طلبات الدعم')
 
-    await user.click(screen.getByRole('button', { name: 'طلب دعم جديد' }))
+    await user.click(screen.getByRole('button', { name: 'إنشاء طلب دعم' }))
     await user.selectOptions(screen.getAllByLabelText('المنظمة')[0], ORG_ID)
     await user.type(screen.getByLabelText('الموضوع'), 'مشكلة في الدفع')
     await user.click(screen.getByRole('button', { name: 'حفظ' }))
@@ -475,12 +477,12 @@ describe('platform command center (Phase 22A)', () => {
     // is the control card's.
     await user.selectOptions(screen.getAllByLabelText('المنظمة')[0], ORG_ID)
     await user.type(screen.getByLabelText('سبب التحذير / الإيقاف'), 'رسائل مزعجة')
-    await user.click(screen.getByRole('button', { name: 'تحذير' }))
+    await user.click(screen.getByRole('button', { name: 'إرسال تحذير' }))
     // Step 5: warn/suspend now needs an explicit confirm step that
     // names the org and the reason before anything is sent.
-    expect(await screen.findByText(/متأكد؟ سيتم تحذير منظمة/)).toBeInTheDocument()
+    expect(await screen.findByText(/تأكيد إرسال تحذير إلى «مركز النور»؟ السبب: رسائل مزعجة/)).toBeInTheDocument()
     expect(screen.getByText(/رسائل مزعجة/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'تأكيد التحذير' }))
+    await user.click(screen.getByRole('button', { name: 'تأكيد' }))
     await waitFor(() => {
       expect(
         calls.some(
@@ -501,15 +503,15 @@ describe('platform command center (Phase 22A)', () => {
     await screen.findByText('الإعلانات لكل المنظمات')
 
     await user.click(screen.getByRole('button', { name: 'إعلان جديد' }))
-    await user.type(screen.getByLabelText('العنوان'), 'تحديث مهم')
-    await user.type(screen.getByLabelText('النص'), 'اقرأ التفاصيل')
+    await user.type(screen.getByLabelText('عنوان الإعلان'), 'تحديث مهم')
+    await user.type(screen.getByLabelText('نص الإعلان'), 'اقرأ التفاصيل')
     // Step 5: publishing to ALL orgs needs an explicit confirm step.
     await user.click(screen.getByRole('button', { name: 'نشر لكل المنظمات' }))
     expect(
-      await screen.findByText(/الإعلان ده هيوصل لكل المنظمات/),
+      await screen.findByText(/هل أنت متأكد؟ سيصل هذا الإعلان إلى كل المنظمات على المنصة./),
     ).toBeInTheDocument()
     await user.click(
-      screen.getByRole('button', { name: 'تأكيد النشر لكل المنظمات' }),
+      screen.getByRole('button', { name: 'نشر لكل المنظمات' }),
     )
     await waitFor(() => {
       expect(
@@ -521,7 +523,7 @@ describe('platform command center (Phase 22A)', () => {
         ),
       ).toBe(true)
     })
-    await user.click(screen.getByRole('button', { name: 'سحب' }))
+    await user.click(screen.getByRole('button', { name: 'سحب الإعلان' }))
     await waitFor(() => {
       expect(
         calls.some(
@@ -543,7 +545,7 @@ describe('platform command center (Phase 22A)', () => {
 
     // Open the org edit card (loads subscription + pricing).
     await user.click(screen.getByRole('button', { name: 'تعديل' }))
-    const priceInput = await screen.findByLabelText('سعر أولى إعدادي (جنيه)')
+    const priceInput = await screen.findByLabelText('رسوم أولى إعدادي (جنيه)')
     expect(priceInput).toBeInTheDocument()
     await user.type(priceInput, '200')
     // The pricing save has its own label ('حفظ الأسعار'), distinct
@@ -571,7 +573,7 @@ describe('platform command center (Phase 22A)', () => {
     await waitFor(() => {
       expect(document.documentElement.dir).toBe('ltr')
     })
-    expect(screen.getByText('Money')).toBeInTheDocument()
+    expect(screen.getByText('Finance')).toBeInTheDocument()
     expect(screen.getByText('Organization health')).toBeInTheDocument()
     expect(screen.getByText('Support inbox')).toBeInTheDocument()
     expect(screen.getByText('Abuse detection')).toBeInTheDocument()
