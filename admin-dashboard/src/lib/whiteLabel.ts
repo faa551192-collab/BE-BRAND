@@ -114,8 +114,8 @@ export function orgColors(identity: PublicIdentity | null | undefined): {
   accent: string
 } {
   return {
-    primary: identity?.primary_color ?? '#e8112d',
-    accent: identity?.accent_color ?? '#0a0a0c',
+    primary: identity?.primary_color ?? '#49426c',
+    accent: identity?.accent_color ?? '#f0c18d',
   }
 }
 
