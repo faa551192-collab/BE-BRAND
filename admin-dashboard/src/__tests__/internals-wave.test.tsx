@@ -402,6 +402,11 @@ const INVITE = {
   grade_level: 'prep2',
   student_name: null,
   expires_at: null,
+  consent: {
+    version: '2026-12-13-v1',
+    text_ar: 'أنا ولي أمر الطالب وأوافق على حفظ بياناته.',
+    text_en: 'I am the guardian and I agree.',
+  },
 }
 
 describe('InviteRegister', () => {
@@ -419,7 +424,13 @@ describe('InviteRegister', () => {
         expect(body).toEqual({
           full_name: 'أحمد محمد',
           phone: '01012345678',
-          parent_phone: null,
+          parent_phone: '01055556666',
+          guardian_name: 'فاطمة محمد',
+          guardian_phone: '01055556666',
+          relationship: null,
+          consent_version: '2026-12-13-v1',
+          consent_accepted: true,
+          whatsapp_opt_in: false,
         })
         return new Response(
           JSON.stringify({
@@ -445,6 +456,15 @@ describe('InviteRegister', () => {
 
     await userEvent.type(screen.getByLabelText(/اسمك بالكامل/), 'أحمد محمد')
     await userEvent.type(screen.getByLabelText(/رقم موبايلك/), '01012345678')
+    await userEvent.type(
+      screen.getByLabelText(/رقم موبايل ولي الأمر/),
+      '01055556666',
+    )
+    await userEvent.type(
+      screen.getByLabelText(/اسم ولي الأمر بالكامل/),
+      'فاطمة محمد',
+    )
+    await userEvent.click(screen.getByLabelText(/أنا ولي أمر الطالب/))
     await userEvent.click(
       screen.getByRole('button', { name: /سجّلني في المجموعة/ }),
     )
