@@ -18,7 +18,7 @@ import {
 
 const TYPE_STYLE: Record<CalendarEvent['type'], string> = {
   session: 'bg-accent-soft text-accent-soft-text',
-  exam: 'bg-danger-soft text-danger',
+  exam: 'bg-danger-soft text-danger-soft-text',
   homework: 'bg-warning-soft text-warning',
   fee: 'bg-success-soft text-success-soft-text',
 }
@@ -131,7 +131,7 @@ function SubstituteSection({ orgId }: { orgId: string }) {
   // I3 slice: each list is its own cached query — one failing endpoint
   // never blanks the others (Step 5 allSettled behaviour, structural).
   const delegationsQuery = useDelegations(orgId)
-  const groupsQuery = useGroups(orgId, { per_page: 100 })
+  const groupsQuery = useGroups(orgId, { per_page: 50 })
   const membersQuery = useOrgMembers(orgId)
   const createDelegation = useCreateDelegation(orgId)
   const delegations = delegationsQuery.data ?? []
