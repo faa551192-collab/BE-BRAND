@@ -115,14 +115,25 @@ async def register_user(
         raise ApiError(422, "validation_error", error)
 
     if caller is None:
+        # First-run journey: self-registration is closed by design
+        # (only the first SUPER_ADMIN bootstraps). Say so plainly —
+        # a bare "Authentication required." left a stranger teacher
+        # with no idea what to do next. Same message whether or not
+        # a super admin already exists (no bootstrap-state leak).
+        closed = ApiError(
+            401,
+            "unauthorized",
+            "Self-registration is closed. Ask the platform admin "
+            "to create your organization.",
+        )
         if (
             not is_super_admin
             or organization_id is not None
             or role is not None
         ):
-            raise ApiError(401, "unauthorized", "Authentication required.")
+            raise closed
         if await super_admin_exists(session):
-            raise ApiError(401, "unauthorized", "Authentication required.")
+            raise closed
     elif caller.is_super_admin:
         # Phase 15 (RLS): a platform caller works under the platform
         # sentinel until an organization is selected below.
@@ -164,6 +175,15 @@ async def register_user(
                 "forbidden",
                 "You do not have permission to create users in this "
                 "organization.",
+            )
+        if (
+            role == "ORGANIZATION_OWNER"
+            and membership.role != "ORGANIZATION_OWNER"
+        ):
+            raise ApiError(
+                403,
+                "forbidden",
+                "Only the organization owner can grant the owner role.",
             )
 
     if organization_id is not None:
