@@ -113,6 +113,8 @@ TENANT_TABLES = [
     "payment_claims",
     # Launch blocker: guardian consent rows are tenant rows.
     "guardian_consents",
+    # Dec 13 money audit: subscription invoices/receipts.
+    "subscription_invoices",
 ]
 
 
