@@ -5366,6 +5366,7 @@ async def get_exam_take(
     # created earlier without a deadline (e.g. submit-first) gains
     # one from its original start, never from a later re-open.
     deadline_at = None
+    attempt = None
     if student_id is not None:
         attempt = (
             await session.execute(
@@ -5444,6 +5445,24 @@ async def get_exam_take(
                 if exam.total_marks > 0
                 else None
             )
+    # Explicit attempt state: an expired or already-submitted timed
+    # attempt must never be presented as an active exam. The old
+    # response only carried a past deadline_at, so the client showed
+    # 0:00, tried an impossible auto-submit, and locked the dialog.
+    _submitted_at = attempt.submitted_at if attempt is not None else None
+    if _submitted_at is not None and _submitted_at.tzinfo is None:
+        _submitted_at = _submitted_at.replace(tzinfo=timezone.utc)
+    _deadline = deadline_at
+    if _deadline is not None and _deadline.tzinfo is None:
+        _deadline = _deadline.replace(tzinfo=timezone.utc)
+    if _submitted_at is not None:
+        attempt_status = "submitted"
+    elif _deadline is not None and datetime.now(timezone.utc) >= _deadline:
+        attempt_status = "expired"
+    elif attempt is not None:
+        attempt_status = "active"
+    else:
+        attempt_status = "not_started"
     return {
         "exam_id": exam.id,
         "title": exam.title,
@@ -5455,7 +5474,9 @@ async def get_exam_take(
         ],
         "time_limit_minutes": exam.time_limit_minutes,
         "deadline_at": deadline_at,
-        "submitted": bool(previous_answers),
+        "attempt_status": attempt_status,
+        "submitted_at": _submitted_at,
+        "submitted": bool(previous_answers) or _submitted_at is not None,
         "previous_answers": previous_answers,
         "marks": marks,
         "percentage": percentage,
