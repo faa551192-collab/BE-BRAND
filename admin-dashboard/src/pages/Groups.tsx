@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import PrintSheetDialog from '../components/PrintSheetDialog'
+import { DataTable } from '../components/DataTable'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import { StudentPicker } from '../components/StudentPicker'
 import { useAuth } from '../lib/auth'
@@ -542,7 +543,7 @@ export default function Groups() {
       {groupsQ.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
       {groups && groups.items.length > 0 && (
         <Card variant="hero" className="animate-fade-up mb-4 p-5">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <div>
               <p className="text-[13px] font-medium text-muted">{t.groups}</p>
               <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{groups.total}</bdi></p>
@@ -553,7 +554,7 @@ export default function Groups() {
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.groupFull}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{groups.items.filter((g) => isGroupFull(g)).length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-on-danger"><bdi>{groups.items.filter((g) => isGroupFull(g)).length}</bdi></p>
             </div>
           </div>
         </Card>
@@ -571,7 +572,7 @@ export default function Groups() {
               setFilterBranch(e.target.value)
               setPage(1)
             }}
-            className="w-52"
+            className="min-w-0 flex-1 sm:w-52 sm:flex-none"
           >
             <option value="">{t.allBranches}</option>
             {(branches?.items ?? []).map((b) => (
@@ -602,8 +603,7 @@ export default function Groups() {
         />
       ) : groups && groups.items.length > 0 ? (
         <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <DataTable label={t.groups} minWidthClassName="min-w-[40rem]">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
                   <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
@@ -621,7 +621,7 @@ export default function Groups() {
                     className="cursor-pointer border-b border-border hover:bg-surface-muted"
                     onClick={() => openDetail(g)}
                   >
-                    <td className="px-4 py-3 font-medium text-text">{g.name}</td>
+                    <td className="min-w-[10rem] break-words px-4 py-3 font-medium text-text">{g.name}</td>
                     <td className="px-4 py-3 text-muted">{gradeLabel(t, g.grade_level)}</td>
                     <td className="px-4 py-3 text-muted">
                       {(() => { const n = (branches?.items ?? []).find((b) => b.id === g.branch_id)?.name; return !n ? '—' : n === 'Main' || n === 'Main branch' ? t.mainBranch : n })()}
@@ -653,8 +653,7 @@ export default function Groups() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           <Pagination page={page} perPage={20} total={groups.total} onPage={setPage} />
         </Card>
       ) : (
@@ -670,7 +669,7 @@ export default function Groups() {
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
-              <DialogTitle>{selected.name}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{selected.name}</DialogTitle>
             </DialogHeader>
             <form onSubmit={form.handleSubmit(updateGroup)} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <GroupFormFields
@@ -749,8 +748,8 @@ export default function Groups() {
                 </div>
                 <ul className="space-y-1 text-sm">
                   {rosterPager.pageItems.map((en) => (
-                    <li key={en.student_id} className="flex items-center justify-between py-1">
-                      <span className="text-text">
+                    <li key={en.student_id} className="flex items-center justify-between gap-2 py-1">
+                      <span className="min-w-0 break-words text-text">
                         {en.full_name} · {gradeLabel(t, en.grade_level)}
                       </span>
                       {canManageStudents && (
@@ -826,7 +825,7 @@ export default function Groups() {
                       <ul className="mt-3 space-y-1 text-sm">
                         {[...bulkIds].map((id) => (
                           <li key={id} className="flex min-h-12 items-center justify-between gap-2 py-1">
-                            <span className="text-text">{bulkNames[id] ?? id}</span>
+                            <span className="min-w-0 break-words text-text">{bulkNames[id] ?? id}</span>
                             <Button
                               variant="ghost"
                               type="button"
@@ -877,9 +876,9 @@ export default function Groups() {
               <div className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-3 font-semibold text-text">{t.groupSummaryTitle}</h3>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl bg-surface-muted p-3">
+                  <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.attendanceRate}</p>
-                    <p className="text-lg font-bold text-text">
+                    <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg">
                       <PercentText
                         rate={
                           summary.attendance_rate_pct == null
@@ -892,9 +891,9 @@ export default function Groups() {
                       {summary.present} ✓ · {summary.absent} ✗ · {summary.late} ◷
                     </p>
                   </div>
-                  <div className="rounded-xl bg-surface-muted p-3">
+                  <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.averageGrade}</p>
-                    <p className="text-lg font-bold text-text">
+                    <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg">
                       <PercentText
                         rate={
                           summary.average_percentage == null
@@ -909,18 +908,18 @@ export default function Groups() {
                   </div>
                   {summary.money ? (
                     <>
-                      <div className="rounded-xl bg-surface-muted p-3">
+                      <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.collectedCol}</p>
-                        <p className="text-lg font-bold text-text">
+                        <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg">
                           <MoneyText value={formatMoney(summary.money.collected_piasters, lang)} />
                         </p>
                         <p className="text-xs text-faint">
                           {t.expectedCol}: <MoneyText value={formatMoney(summary.money.expected_piasters, lang)} />
                         </p>
                       </div>
-                      <div className="rounded-xl bg-surface-muted p-3">
+                      <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                         <p className="text-xs text-muted">{t.remainingCol}</p>
-                        <p className="text-lg font-bold text-text">
+                        <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg">
                           <MoneyText value={formatMoney(summary.money.remaining_piasters, lang)} />
                         </p>
                         <p className="text-xs text-faint">
@@ -941,9 +940,9 @@ export default function Groups() {
                       <>
                       <ul className="space-y-1 text-sm">
                         {moneyPager.pageItems.map((row) => (
-                          <li key={row.student_id} className="flex items-center justify-between py-1">
-                            <span className="text-text">{row.full_name ?? '—'}</span>
-                            <span className={(row.remaining ?? 0) > 0 || row.status === 'unpaid' || row.status === 'partial' ? 'font-medium text-danger' : 'text-muted'}>
+                          <li key={row.student_id} className="flex items-center justify-between gap-2 py-1">
+                            <span className="min-w-0 break-words text-text">{row.full_name ?? '—'}</span>
+                            <span className={`shrink-0 ps-2 text-end ${(row.remaining ?? 0) > 0 || row.status === 'unpaid' || row.status === 'partial' ? 'font-medium text-danger' : 'text-muted'}`}>
                               {/* Phase 21B: a student with no fees at
                                   all is NOT "paid" — and a fully
                                   waived student shows as waived, not
