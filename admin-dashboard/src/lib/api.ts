@@ -349,6 +349,15 @@ export interface LoginResult {
   challenge_token?: string
 }
 
+export function loginPayload(identifier: string, password: string) {
+  const normalized = identifier.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+  // Compatibility during rolling deploys: new API reads identifier;
+  // older API required email. Send the same value under its legacy key.
+  return normalized.includes('@')
+    ? { identifier: normalized, email: normalized, password }
+    : { identifier: normalized, phone: normalized, email: normalized, password }
+}
+
 export async function login(
   identifier: string,
   password: string,
@@ -357,7 +366,7 @@ export async function login(
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify(loginPayload(identifier, password)),
   })
   const data: unknown = await res.json().catch(() => null)
   if (!res.ok) throw readError(data, res.status)

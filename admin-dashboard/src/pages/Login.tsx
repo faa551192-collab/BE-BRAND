@@ -70,7 +70,7 @@ export default function Login() {
     () =>
       z.object({
         email: z.string().trim().min(1, t.fieldRequired).refine(
-          (v) => v.includes('@') || /^[+0-9\s-]{10,}$/.test(v),
+          (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^[+0-9٠-٩\s-]{10,}$/.test(v),
           t.loginIdentifierInvalid,
         ),
         password: z.string().min(1, t.fieldRequired),
@@ -309,10 +309,10 @@ export default function Login() {
         </form>
       ) : (
       <form onSubmit={submit} className="space-y-5">
-        <Field label={t.loginPhone} hint={t.loginPhoneHint} error={errors.email?.message}>
+        <Field label={t.loginIdentifier} hint={t.loginIdentifierHint} error={errors.email?.message}>
           <Input
-            type="tel" inputMode="tel" dir="ltr" placeholder="01012345678"
-            autoComplete="tel"
+            type="text" inputMode="text" dir="ltr" placeholder="01012345678"
+            autoComplete="username"
             required
             className="ltr text-left"
             {...register('email')}
@@ -614,10 +614,10 @@ export default function Login() {
               </form>
             ) : (
             <form onSubmit={submit} className="space-y-4">
-              <Field label={t.loginPhone} hint={t.loginPhoneHint} error={errors.email?.message}>
+              <Field label={t.loginIdentifier} hint={t.loginIdentifierHint} error={errors.email?.message}>
                 <Input
-                  type="tel" inputMode="tel" dir="ltr" placeholder="01012345678"
-                  autoComplete="tel"
+                  type="text" inputMode="text" dir="ltr" placeholder="01012345678"
+                  autoComplete="username"
                   required
                   className="ltr text-left"
                   {...register('email')}
