@@ -13,6 +13,7 @@ import {
 } from './ui/dialog'
 import { Button, ErrorBox, Spinner } from './ui'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
+import { cn } from '../lib/utils'
 import {
   allQuestionsAnswered,
   buildSubmitAnswers,
@@ -67,7 +68,7 @@ export default function ExamTakeDialog({
     } finally {
       setLoading(false)
     }
-  }, [orgId, examId])
+  }, [orgId, examId, t])
 
   useEffect(() => {
     void load()
@@ -150,7 +151,7 @@ export default function ExamTakeDialog({
         ) : take ? (
           (expiredOnOpen || submittedTimed || terminalError) && !result ? (
             <div className="space-y-4 text-center" role="alert">
-              <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 font-bold text-amber-900">
+              <p className="rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 font-bold text-warning">
                 {terminalError ?? (submittedTimed ? t.examAlreadySubmitted : t.examTimeEnded)}
               </p>
               {take.marks !== null && take.marks !== undefined && (
@@ -174,12 +175,12 @@ export default function ExamTakeDialog({
           ) : (
             <div className="space-y-5">
               {take.submitted && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <p className="rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
                   {take.submitted ? t.alreadySubmitted : t.previousAnswersKept}
                 </p>
               )}
               {timed && secondsLeft !== null && (
-                <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-800" role="timer">
+                <p className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-bold text-danger-soft-text" role="timer">
                   {t.examTimeLeft}: <span dir="ltr">{Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</span>
                   {' · '}{t.examNoLeave}
                 </p>
@@ -204,13 +205,21 @@ export default function ExamTakeDialog({
                       <div className="h-2.5 overflow-hidden rounded-full bg-surface-muted" role="progressbar" aria-valuenow={answered} aria-valuemax={take.questions.length}>
                         <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${take.questions.length ? (answered / take.questions.length) * 100 : 0}%` }} />
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {take.questions.map((x, xi) => (
-                          <button key={x.id} type="button" onClick={() => setIndex(xi)} aria-label={fmt(t.questionOf, { n: xi + 1, total: take.questions.length })} aria-current={xi === index}
-                            className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold transition ${xi === index ? 'bg-accent text-white' : answers[x.id] !== undefined ? 'bg-success-soft text-success-soft-text' : 'bg-surface-muted text-muted'}`} dir="ltr">
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {take.questions.map((x, xi) => {
+                          const answeredQ = answers[x.id] !== undefined
+                          return (
+                          <button key={x.id} type="button" onClick={() => setIndex(xi)}
+                            aria-label={`${fmt(t.questionOf, { n: xi + 1, total: take.questions.length })} — ${answeredQ ? t.questionAnswered : t.questionUnanswered}`}
+                            aria-current={xi === index}
+                            className={cn('relative flex h-12 w-12 items-center justify-center rounded-full text-sm font-extrabold transition', xi === index ? 'bg-accent text-on-accent' : answeredQ ? 'bg-success-soft text-success-soft-text' : 'border border-border-strong bg-surface text-muted')} dir="ltr">
                             {xi + 1}
+                            {!answeredQ && xi !== index && (
+                              <span aria-hidden="true" className="absolute bottom-1.5 h-1.5 w-1.5 rounded-full bg-warning" />
+                            )}
                           </button>
-                        ))}
+                          )
+                        })}
                       </div>
                     </div>
                     {/* One focused question. dir="auto": English questions
@@ -223,11 +232,11 @@ export default function ExamTakeDialog({
                         {q.options.map((opt, oi) => {
                           const selected = answers[q.id] === oi
                           return (
-                            <label key={oi} dir="auto" className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 text-start text-base font-semibold transition ${selected ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface text-text hover:border-accent/50'}`}>
+                            <label key={oi} dir="auto" className={cn('flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 text-start text-base font-semibold transition', selected ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface text-text hover:border-accent/50')}>
                               <input type="radio" name={`take-${q.id}`} checked={selected}
                                 onChange={() => setAnswers((a) => ({ ...a, [q.id]: oi }))}
-                                className="h-5 w-5 shrink-0 accent-[#49426c]" />
-                              <span dir="ltr" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected ? 'bg-accent text-white' : 'bg-surface-muted text-muted'}`}>{String.fromCharCode(65 + oi)}</span>
+                                className="h-5 w-5 shrink-0 accent-accent" />
+                              <span dir="ltr" className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black', selected ? 'bg-accent text-on-accent' : 'bg-surface-muted text-muted')}>{String.fromCharCode(65 + oi)}</span>
                               <span dir="auto" className="min-w-0">{opt}</span>
                             </label>
                           )
