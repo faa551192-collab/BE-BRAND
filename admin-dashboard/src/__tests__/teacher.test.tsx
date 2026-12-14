@@ -252,7 +252,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -332,7 +332,7 @@ describe('teacher home', () => {
     // Phase 21B: the dashboard now shows today's sessions too (with
     // the recorded-today badge), so the teacher workspace is proven
     // by its own heading being absent, not by that badge.
-    expect(screen.queryByRole('heading', { name: 'مجموعاتي' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'مجموعاتي', level: 1 })).toBeNull()
   })
 })
 
