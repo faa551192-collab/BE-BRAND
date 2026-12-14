@@ -395,18 +395,69 @@ export function loginPayload(identifier: string, password: string) {
     : { identifier: normalized, phone: normalized, password }
 }
 
+/** True when a 422 is the stale-API "email: Field required": the
+ *  deployed schema still requires the legacy email key, so the
+ *  clean phone payload (no email key) is refused before auth. */
+function isEmailRequiredError(err: ApiError): boolean {
+  if (err.status !== 422) return false
+  if (err.message.includes('email: Field required')) return true
+  return (
+    Array.isArray(err.details) &&
+    err.details.some((item) => {
+      if (!item || typeof item !== 'object') return false
+      const { loc, type } = item as { loc?: unknown; type?: unknown }
+      return (
+        type === 'missing' &&
+        Array.isArray(loc) &&
+        loc[loc.length - 1] === 'email'
+      )
+    })
+  )
+}
+
 export async function login(
   identifier: string,
   password: string,
 ): Promise<LoginResult> {
-  const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(loginPayload(identifier, password)),
-  })
-  const data: unknown = await res.json().catch(() => null)
-  if (!res.ok) throw readError(data, res.status)
+  const attempt = async (payload: Record<string, string | undefined>) => {
+    const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data: unknown = await res.json().catch(() => null)
+    if (!res.ok) throw readError(data, res.status)
+    return data
+  }
+  const payload = loginPayload(identifier, password)
+  let data: unknown
+  try {
+    data = await attempt(payload)
+  } catch (err) {
+    // Split deploy guard (live after the 28-file batch): frontend
+    // shipped the phone payload but the live API still requires
+    // the legacy `email` key, so phone login died on "email: Field
+    // required". Retry ONCE with email carrying the phone number —
+    // the phone-aware authenticate() resolves it as a phone. Only
+    // this exact 422 retries; a 401/429/etc. surfaces untouched.
+    // If the retry also 422s (that API validates email format too),
+    // surface the original error, not the format complaint.
+    if (
+      !(err instanceof ApiError) ||
+      !isEmailRequiredError(err) ||
+      !('phone' in payload) ||
+      !payload.phone
+    ) {
+      throw err
+    }
+    try {
+      data = await attempt({ ...payload, email: payload.phone })
+    } catch (retryErr) {
+      if (retryErr instanceof ApiError && retryErr.status === 422) throw err
+      throw retryErr
+    }
+  }
   // Login rotates the CSRF cookie (set_auth_cookies mints a fresh
   // token), so any in-memory token from before login is now stale.
   // Drop it and re-sync from /auth/csrf; if that fetch fails the

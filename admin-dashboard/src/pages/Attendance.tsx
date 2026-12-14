@@ -417,9 +417,16 @@ export default function Attendance() {
         </Card>
       )}
 
-      {tab === 'record' && mode === 'manual' && (
+      {/* No group selected yet (groups loading / failed / none):
+          the roster query is disabled, and a disabled query stays
+          isPending forever — rendering this card then left a loading
+          skeleton under the groups error/empty state. The picker
+          card above already shows that state; the roster card (and
+          its isLoading skeleton, i.e. actually fetching) appears
+          only once a group is chosen. */}
+      {tab === 'record' && mode === 'manual' && groupId && (
         <Card>
-          {enrollmentsQ.isPending ? (
+          {enrollmentsQ.isLoading ? (
             <div className="p-4">
               <SkeletonRows rows={4} />
             </div>
@@ -555,7 +562,7 @@ export default function Attendance() {
 
       {tab === 'list' && (
         <Card>
-          {recordsQ.isPending ? (
+          {recordsQ.isLoading ? (
             <div className="p-4">
               <SkeletonRows rows={4} />
             </div>
@@ -618,7 +625,7 @@ export default function Attendance() {
 
       {tab === 'summary' && (
         <Card>
-          {summaryQ.isPending ? (
+          {summaryQ.isLoading ? (
             <div className="p-4">
               <SkeletonRows rows={4} />
             </div>

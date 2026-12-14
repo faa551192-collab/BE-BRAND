@@ -19,11 +19,11 @@ from app.auth import get_current_user, require_super_admin
 from app.config import settings
 from app.cookies import (
     REFRESH_COOKIE,
+    clear_auth_cookies,
     ensure_csrf,
     new_csrf_token,
     set_auth_cookies,
     set_csrf_cookie,
-    clear_auth_cookies,
 )
 from app.db import get_session
 from app.errors import ApiError
@@ -48,21 +48,31 @@ def _validate_email(value: str) -> str:
 
 
 class RegisterRequest(BaseModel):
-    email: str
+    # Phone-first (owner Dec 13); email optional legacy.
+    phone: str | None = None
+    email: str | None = None
     password: str
     full_name: str
     organization_id: uuid.UUID | None = None
     role: str | None = None
     is_super_admin: bool = False
 
-    _email = field_validator("email", mode="after")(_validate_email)
+    @field_validator("email", mode="after")
+    @classmethod
+    def _check_email(cls, value: str | None) -> str | None:
+        return _validate_email(value) if value else None
 
 
 class LoginRequest(BaseModel):
-    email: str
+    # Primary: phone number. `email`/`phone` accepted for old clients.
+    identifier: str | None = None
+    phone: str | None = None
+    email: str | None = None
     password: str
 
-    _email = field_validator("email", mode="after")(_validate_email)
+    @property
+    def login_identifier(self) -> str:
+        return (self.identifier or self.phone or self.email or "").strip()
 
 
 class RefreshRequest(BaseModel):
@@ -114,7 +124,8 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    email: str
+    email: str | None = None
+    phone: str | None = None
     full_name: str
     is_super_admin: bool
 
@@ -137,7 +148,8 @@ class MembershipOut(BaseModel):
 
 class MeOut(BaseModel):
     id: uuid.UUID
-    email: str
+    email: str | None = None
+    phone: str | None = None
     full_name: str
     is_super_admin: bool
     memberships: list[MembershipOut]
@@ -216,6 +228,7 @@ async def register(
     user = await auth_service.register_user(
         session,
         email=payload.email,
+        phone=payload.phone,
         password=payload.password,
         full_name=payload.full_name,
         caller=caller,
@@ -234,7 +247,11 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_session),
 ):
-    email_key = f"email:{payload.email.strip().lower()}"
+    from app.contacts import normalize_phone
+
+    _ident = payload.login_identifier
+    _norm = normalize_phone(_ident) if "@" not in _ident else None
+    email_key = f"account:{_norm or _ident.lower()}"
     ip_key = f"ip:{client_ip(request)}"
     locked_by_account = is_login_locked(
         email_key, max_failures=settings.login_max_failures_per_account
@@ -259,12 +276,13 @@ async def login(
             429, "rate_limited", "Too many failed attempts. Try again later."
         )
     user = await auth_service.authenticate(
-        session, email=payload.email, password=payload.password
+        session, identifier=payload.login_identifier,
+        password=payload.password,
     )
     if user is None:
         record_failed_login(email_key)
         record_failed_login(ip_key)
-        raise ApiError(401, "unauthorized", "Invalid email or password.")
+        raise ApiError(401, "unauthorized", "Invalid phone number or password.")
     # Clear only the ACCOUNT counter. Clearing the IP counter on
     # success let a credential-stuffing attacker with one valid
     # account reset the per-IP limit between batches of guesses.
@@ -582,6 +600,7 @@ async def me(
     return MeOut(
         id=user.id,
         email=user.email,
+        phone=user.phone,
         full_name=user.full_name,
         is_super_admin=user.is_super_admin,
         memberships=membership_out,

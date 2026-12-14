@@ -256,6 +256,7 @@ export const arStrings = {
   validationTooBig: '{field}: لازم تكون القيمة {max} أو أصغر.',
   fieldName: 'الاسم',
   fieldTitle: 'العنوان',
+  fieldGeneric: 'الحقل',
   unexpectedError: 'حدث خطأ غير متوقع. حاول مرة أخرى، وإذا استمرت المشكلة تواصل مع الدعم.',
   serverError: 'حصلت مشكلة عندنا ({status}) — جرّب تاني بعد شوية',
   sessionExpired: 'انتهت الجلسة — سجّل الدخول من جديد',

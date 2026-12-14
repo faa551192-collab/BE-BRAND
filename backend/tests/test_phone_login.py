@@ -106,3 +106,20 @@ async def test_frontend_phone_payload_shape_accepted(client, session):
         },
     )
     assert response.status_code == 200, response.text
+
+
+async def test_legacy_retry_payload_shape_accepted(client, session):
+    """Frontend split-deploy retry: identifier+phone+email(=phone)
+    must also log in on the current API (identifier wins, the legacy
+    email key carries no format validation on LoginRequest)."""
+    await _phone_user(session, phone="+201077776666")
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "identifier": "01077776666",
+            "phone": "01077776666",
+            "email": "01077776666",
+            "password": STRONG_PASSWORD,
+        },
+    )
+    assert response.status_code == 200, response.text

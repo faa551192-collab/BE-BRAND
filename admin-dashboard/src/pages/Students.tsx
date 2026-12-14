@@ -908,7 +908,7 @@ export default function Students() {
         <Card className="p-4">
           <SkeletonRows rows={5} />
         </Card>
-      ) : errorMessage ? (
+      ) : errorMessage && !students ? (
         <ErrorBox message={errorMessage} onRetry={() => void refetch()} />
       ) : students && students.items.length > 0 ? (
         <Card>

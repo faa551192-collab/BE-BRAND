@@ -142,7 +142,31 @@ export function useDeleteStudent(orgId: string | undefined) {
       api(`/students/${studentId}${qs({ organization_id: orgId })}`, {
         method: 'DELETE',
       }),
-    onSuccess: () => invalidateStudentsFamily(qc, orgId),
+    onSuccess: async (_data, studentId) => {
+      // Drop the row from every cached students page NOW, then
+      // invalidate for server truth. Invalidation alone left the
+      // deleted student on screen until the background refetch
+      // landed — on a slow connection (or a failed refetch, or a
+      // pre-delete list fetch resolving late) that read as "still
+      // there until I refresh". Cancelling first stops an in-flight
+      // pre-delete fetch from writing the stale page back.
+      await qc.cancelQueries({ queryKey: ['students', orgId] })
+      qc.setQueriesData<Page<Student>>(
+        { queryKey: ['students', orgId] },
+        (old) => {
+          // Only Page<Student> entries (list / picker-search);
+          // group-codes is a map, roster-search is {ids, codes}.
+          if (!old || !Array.isArray(old.items)) return old
+          if (!old.items.some((s) => s.id === studentId)) return old
+          return {
+            ...old,
+            items: old.items.filter((s) => s.id !== studentId),
+            total: Math.max(0, old.total - 1),
+          }
+        },
+      )
+      invalidateStudentsFamily(qc, orgId)
+    },
   })
 }
 

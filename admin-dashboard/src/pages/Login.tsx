@@ -245,7 +245,7 @@ export default function Login() {
     <Card variant="glass" className="animate-fade-up relative w-full max-w-md p-6 sm:p-8">
       {header}
       {totpChallenge ? (
-        <form
+        <form noValidate
           onSubmit={(e) => {
             e.preventDefault()
             void submitTotp()
@@ -299,7 +299,7 @@ export default function Login() {
           </button>
         </form>
       ) : (
-      <form onSubmit={submit} className="space-y-5">
+      <form noValidate onSubmit={submit} className="space-y-5">
         <Field label={t.loginIdentifier} hint={t.loginIdentifierHint} error={errors.email?.message}>
           <Input
             type="text" inputMode="text" dir="ltr" placeholder="01012345678"
@@ -547,7 +547,7 @@ export default function Login() {
               </p>
             </div>
             {totpChallenge ? (
-              <form
+              <form noValidate
                 onSubmit={(e) => {
                   e.preventDefault()
                   void submitTotp()
@@ -604,7 +604,7 @@ export default function Login() {
                 </button>
               </form>
             ) : (
-            <form onSubmit={submit} className="space-y-4">
+            <form noValidate onSubmit={submit} className="space-y-4">
               <Field label={t.loginIdentifier} hint={t.loginIdentifierHint} error={errors.email?.message}>
                 <Input
                   type="text" inputMode="text" dir="ltr" placeholder="01012345678"

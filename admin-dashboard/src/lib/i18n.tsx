@@ -445,6 +445,8 @@ export function apiErrorLabel(
     | 'validationTooBig'
     | 'fieldName'
     | 'fieldTitle'
+    | 'fieldGeneric'
+    | 'organization'
     | 'fullNameLabel'
     | 'email'
     | 'password'
@@ -480,6 +482,7 @@ export function apiErrorLabel(
       due_date: t.dueDate,
       grade_level: t.gradeLevelLabel,
       group_id: t.groupSingular,
+      organization_id: t.organization,
       branch_id: t.branchLabel,
       capacity: t.groupCapacity,
       price: t.groupPrice,
@@ -489,7 +492,13 @@ export function apiErrorLabel(
     const shown = message.split('; ').map((part) => {
       const match = /^([a-z][a-z0-9_]*): (.+)$/.exec(part)
       if (!match) return null
-      const field = fieldLabels[match[1]] ?? match[1].replace(/_/g, ' ')
+      // Unmapped field: English UI keeps the API's field name, but
+      // the Arabic UI must never show raw English ("student ids:
+      // الحقل ده مطلوب") — fall back to the generic Arabic label.
+      const arabicUi = /[\u0600-\u06FF]/.test(t.unknownError)
+      const field =
+        fieldLabels[match[1]] ??
+        (arabicUi ? t.fieldGeneric : match[1].replace(/_/g, ' '))
       const reason = match[2]
       const atLeast = /at least (\d+) character/.exec(reason)
       const atMost = /at most (\d+) character/.exec(reason)
@@ -502,7 +511,7 @@ export function apiErrorLabel(
       if (less) return fmt(t.validationTooBig, { field, max: less[1] })
       // English UI keeps the API's exact reason; Arabic UI gets
       // the translated field-specific line (never raw English).
-      if (!/[\u0600-\u06FF]/.test(t.unknownError)) return `${field}: ${reason}`
+      if (!arabicUi) return `${field}: ${reason}`
       return fmt(t.validationInvalid, { field })
     })
     if (shown.every((part) => part !== null)) return shown.join(' ')

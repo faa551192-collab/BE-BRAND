@@ -255,6 +255,7 @@ export const enStrings = {
   validationTooBig: '{field}: must be {max} or smaller.',
   fieldName: 'Name',
   fieldTitle: 'Title',
+  fieldGeneric: 'Field',
   unexpectedError: 'An unexpected error occurred. Please try again, and contact support if it keeps happening.',
   serverError: 'Something went wrong on our side ({status}) — please try again in a moment',
   sessionExpired: 'Your session expired — please sign in again',
