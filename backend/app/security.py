@@ -15,7 +15,7 @@ Plain-text passwords and raw tokens are never stored or logged here.
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
@@ -108,7 +108,7 @@ def create_access_token(
     *, user_id: str, expires_delta: timedelta | None = None
 ) -> str:
     """Short-lived JWT access token (SEC-AUTH-02)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     exp = now + (
         expires_delta
         if expires_delta is not None
@@ -156,9 +156,13 @@ def new_refresh_token() -> tuple[str, str]:
 
 
 # --- Login rate limiting / temporary lockout (SEC-AUTH-04) ---------------
-# In-memory per-identifier failure timestamps. A lockout is temporary and
-# never reveals whether the account exists (the endpoint returns the same
-# generic 401/429 either way).
+# Per-identifier failure timestamps, counted in Redis so every API
+# instance shares one lockout (app/rate_limit_store.py), with the
+# in-memory dict below as the honest fallback while Redis is down.
+# A lockout is temporary and never reveals whether the account exists
+# (the endpoint returns the same generic 401/429 either way).
+
+from app import rate_limit_store as _rl_store
 
 _login_failures: dict[str, list[datetime]] = {}
 # Hard cap on tracked identifiers: probing many unique emails/IPs
@@ -201,7 +205,12 @@ def _prune_all_login_failures(now: datetime) -> None:
 
 
 def record_failed_login(identifier: str) -> None:
-    now = datetime.now(timezone.utc)
+    if _rl_store.record(
+        "login", identifier,
+        window_seconds=settings.login_lockout_minutes * 60,
+    ):
+        return
+    now = datetime.now(UTC)
     if identifier not in _login_failures:
         if len(_login_failures) >= _MAX_TRACKED_IDENTIFIERS:
             _prune_all_login_failures(now)
@@ -211,27 +220,38 @@ def record_failed_login(identifier: str) -> None:
 
 
 def is_login_locked(identifier: str, *, max_failures: int) -> bool:
-    failures = _prune(identifier, datetime.now(timezone.utc))
+    counted = _rl_store.count(
+        "login", identifier,
+        window_seconds=settings.login_lockout_minutes * 60,
+    )
+    if counted is not None:
+        return counted >= max_failures
+    failures = _prune(identifier, datetime.now(UTC))
     return len(failures) >= max_failures
 
 
 def clear_failed_logins(identifier: str) -> None:
+    # Clear both stores: failures recorded during a Redis outage live
+    # in memory, the rest in Redis — a successful login must reset
+    # whichever one counted them.
+    _rl_store.clear("login", identifier)
     _login_failures.pop(identifier, None)
 
 
 def reset_login_attempts() -> None:
     """Test helper: clear all recorded login failures."""
     _login_failures.clear()
+    _rl_store.reset("login")
 
 
 # --- Expensive-operation rate limiting (Phase 15, D-02 / SEC-API-05) -----
 # Login is rate-limited above; import, export, reports, audit-log reads
 # and video upload had no limit. This is a single-process, per-user
 # fixed-window guard (60 calls / 60 seconds per operation). It does NOT
-# replace the login limiter and is NOT a distributed limiter — a
-# multi-instance deployment needs a shared store (Redis) in a later
-# phase. ``reset_operation_rate_limits()`` exists so the test suite can
-# clear the buckets between tests.
+# replace the login limiter. Counters live in Redis (shared across
+# instances) with the in-memory buckets below as fallback while Redis
+# is down. ``reset_operation_rate_limits()`` exists so the test suite
+# can clear the buckets between tests.
 
 import threading
 import time as _time
@@ -247,6 +267,19 @@ _OPERATION_WINDOW_SECONDS = 60
 def check_operation_rate_limit(operation: str, user_id: str) -> None:
     """Raise ApiError(429) when the caller is over the per-operation
     limit; otherwise record the call."""
+    retry_after = _rl_store.hit(
+        "operation", f"{operation}:{user_id}",
+        limit=_OPERATION_LIMIT, window_seconds=_OPERATION_WINDOW_SECONDS,
+    )
+    if retry_after is not None and retry_after >= 0:
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many requests. Please try again shortly.",
+        )
+    if retry_after is None:
+        return
+    # retry_after == -1: Redis unavailable — in-memory fallback below.
     now = _time.monotonic()
     key = (operation, user_id)
     with _operation_lock:
@@ -272,6 +305,7 @@ def reset_operation_rate_limits() -> None:
     """Test helper: clear all operation rate-limit buckets."""
     with _operation_lock:
         _operation_buckets.clear()
+    _rl_store.reset("operation")
 
 
 # --- General API rate limiting (Phase C / SEC-API-05) ----------------------
@@ -280,9 +314,10 @@ def reset_operation_rate_limits() -> None:
 # for every API request, so one client cannot flood the whole API.
 # Default 600 requests / 60 seconds per IP. /health and /health/db are
 # exempt — a health check must never be rate-limited. Like the other
-# limiters here this is single-process only; a multi-instance deployment
-# needs a shared store (Redis, Phase D). ``reset_api_rate_limits()``
-# exists so the test suite can clear the buckets between tests.
+# limiters here counters live in Redis (shared across instances) with
+# the in-memory buckets below as fallback while Redis is down.
+# ``reset_api_rate_limits()`` exists so the test suite can clear the
+# buckets between tests.
 
 _api_buckets: dict[str, list[float]] = {}
 _api_lock = threading.Lock()
@@ -291,6 +326,14 @@ _api_lock = threading.Lock()
 def check_api_rate_limit(ip: str) -> int | None:
     """Return seconds to wait (Retry-After) when ``ip`` is over the
     general API limit, otherwise record the call and return None."""
+    shared = _rl_store.hit(
+        "api", ip,
+        limit=int(settings.api_rate_limit_per_minute),
+        window_seconds=float(settings.api_rate_limit_window_seconds),
+    )
+    if shared is None or shared >= 0:
+        return shared
+    # shared == -1: Redis unavailable — in-memory fallback below.
     now = _time.monotonic()
     window = float(settings.api_rate_limit_window_seconds)
     limit = int(settings.api_rate_limit_per_minute)
@@ -317,3 +360,4 @@ def reset_api_rate_limits() -> None:
     """Test helper: clear all general API rate-limit buckets."""
     with _api_lock:
         _api_buckets.clear()
+    _rl_store.reset("api")
