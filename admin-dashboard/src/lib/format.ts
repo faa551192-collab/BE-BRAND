@@ -83,6 +83,24 @@ export function formatPercent(
   }).format(rate)
 }
 
+/** Percent points from the API (85 = 85%) -> the 0-1 rate
+ * formatPercent/PercentText expect. Keeps the /100 conversion in
+ * this file (the grep gate bans manual piasters/percent math
+ * elsewhere). */
+export function rateFromPercentPoints(
+  pct: number | null | undefined,
+): number | null {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return null
+  return pct / 100
+}
+
+/** Share of a max as a CSS width percent (0-100), for trend bars
+ * whose values are piasters — the *100 stays in this file too. */
+export function widthPercentOfMax(value: number, max: number): number {
+  if (!max || max <= 0) return 0
+  return (value / max) * 100
+}
+
 /** Bytes -> human size like "1.5 MB" (Latin digits in ar, matching
  *  money/phones). Replaces the 1024-loops in Lessons/Homework/
  *  WatchLesson/StudentHome. */
