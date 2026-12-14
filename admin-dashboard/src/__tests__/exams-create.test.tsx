@@ -243,7 +243,7 @@ describe('manual exam creation (owner bug Dec 11)', () => {
     await user.selectOptions(screen.getByLabelText(/كيف سيؤدي الطلاب الامتحان؟/), 'mcq')
     expect(await screen.findByText(/يخوضه الطلاب داخل التطبيق/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('نص السؤال'), 'I ___ to school')
-    const options = screen.getAllByPlaceholderText(/^الخيار \d+$/)
+    const options = screen.getAllByPlaceholderText(/^الخيار \u2068\d+\u2069$/)
     await user.type(options[0], 'go')
     await user.type(options[1], 'goes')
     await user.click(screen.getByRole('button', { name: /حفظ الامتحان/ }))
