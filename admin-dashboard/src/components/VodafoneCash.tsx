@@ -19,6 +19,7 @@ import {
 import { Button, Card, EmptyState, ErrorBox, Field, Input, Spinner } from './ui'
 import { API_URL } from '../lib/api'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
+import { cn } from '../lib/utils'
 import { formatEgp } from '../lib/types'
 import {
   confirmPaymentClaim,
@@ -155,11 +156,13 @@ export function PaymentMethodClaimForm({
             return (
               <label
                 key={option.method}
-                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border p-3 ${
+                className={cn(
+                  'flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border p-3',
                   checked
                     ? 'border-accent bg-accent-soft'
-                    : 'border-border bg-surface'
-                } ${option.configured ? '' : 'cursor-not-allowed opacity-60'}`}
+                    : 'border-border bg-surface',
+                  !option.configured && 'cursor-not-allowed opacity-60',
+                )}
               >
                 <input
                   type="radio"
@@ -224,7 +227,7 @@ export function PaymentMethodClaimForm({
             href={current.link}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
+            className="inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-bold text-on-accent transition hover:bg-accent-strong"
           >
             <ExternalLink className="h-4 w-4" /> {t.pmOpenInstapay}
           </a>
