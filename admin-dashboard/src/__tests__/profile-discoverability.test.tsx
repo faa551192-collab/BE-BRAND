@@ -14,6 +14,7 @@ import { useCommandPaletteItems } from '../components/CommandPalette'
 import { AuthProvider } from '../lib/auth'
 import { LanguageProvider } from '../lib/i18n'
 import { ThemeProvider } from '../lib/theme'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Me, Role } from '../lib/types'
 
 const ORG_ID = '11111111-1111-1111-1111-111111111111'
@@ -56,7 +57,11 @@ function PaletteProbe() {
 
 function renderShell(me: Me) {
   installFetch(me)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return render(
+    <QueryClientProvider client={queryClient}>
     <ThemeProvider>
       <LanguageProvider>
         <AuthProvider>
@@ -67,7 +72,8 @@ function renderShell(me: Me) {
           </MemoryRouter>
         </AuthProvider>
       </LanguageProvider>
-    </ThemeProvider>,
+    </ThemeProvider>
+    </QueryClientProvider>,
   )
 }
 
