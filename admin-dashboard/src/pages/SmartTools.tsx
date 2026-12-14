@@ -45,10 +45,12 @@ import {
   PageHeader,
   Pagination,
   Select,
+  SkeletonRows,
   Spinner,
   Textarea,
   useClientPage,
 } from '../components/ui'
+import { DataTable } from '../components/DataTable'
 
 export default function SmartTools() {
   const { org, isOwner } = useAuth()
@@ -286,13 +288,12 @@ export default function SmartTools() {
                   t.smartContactsNoGroup}
               </p>
             )}
-            <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-border">
-              <table className="w-full text-sm">
+            <DataTable label={t.smartContactsTitle} minWidthClassName="min-w-[28rem]" maxHeightClassName="max-h-64" className="mt-2 rounded-xl border border-border">
                 <tbody>
                   {preview.map((row) => (
                     <tr key={row.index} className="border-b border-border last:border-0">
-                      <td className="px-3 py-2 font-medium text-text">{row.full_name}</td>
-                      <td className="px-3 py-2 text-muted" dir="ltr">
+                      <td className="break-words px-3 py-2 font-medium text-text">{row.full_name}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-muted" dir="ltr">
                         {row.phone ?? '—'}
                       </td>
                       <td className="px-3 py-2">
@@ -310,9 +311,8 @@ export default function SmartTools() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-            <div className="mt-3 flex gap-2">
+            </DataTable>
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button onClick={onImport} disabled={busy || readyCount === 0}>
                 {t.smartContactsImportBtn}
               </Button>
@@ -381,7 +381,7 @@ export default function SmartTools() {
 
         <div className="mt-5 space-y-3">
           {messagesQ.isPending ? (
-            <Spinner />
+            <SkeletonRows rows={2} />
           ) : messagesQ.isError ? (
             <ErrorBox message={t.unknownError} onRetry={() => void messagesQ.refetch()} />
           ) : messages.length === 0 ? (
@@ -394,19 +394,19 @@ export default function SmartTools() {
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold text-text">{m.title}</p>
-                    <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{m.body}</p>
+                    <p className="break-words font-semibold text-text">{m.title}</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted [overflow-wrap:anywhere]">{m.body}</p>
                     <p className="mt-1 text-xs text-muted">
-                      {formatDateTime(m.send_at, lang)} · {statusLabel(m.status)}
+                      <bdi>{formatDateTime(m.send_at, lang)}</bdi> · {statusLabel(m.status)}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex shrink-0 flex-wrap gap-2">
                     {m.wa_link && m.status !== 'sent' && m.status !== 'cancelled' && (
                       <a
                         href={m.wa_link}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-12 items-center rounded-full bg-whatsapp px-3 py-2 text-sm font-semibold text-white hover:opacity-90 dark:text-[#1e1b33]"
+                        className="inline-flex min-h-12 items-center rounded-full bg-whatsapp px-3 py-2 text-sm font-semibold text-on-whatsapp hover:opacity-90"
                       >
                         {t.smartSendWhatsapp}
                       </a>
