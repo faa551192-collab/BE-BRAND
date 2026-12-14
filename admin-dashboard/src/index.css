@@ -796,3 +796,124 @@ textarea {
 /* Ghost buttons in a hero hover onto a light surface-muted fill;
    their hero-muted ink would vanish there too. */
 .bb-hero .ui-button.bg-transparent:hover { color: var(--text); }
+
+/*
+ * Role identities (owner-approved Dec 15, charter §3): one BE BRAND
+ * DNA (white base, deep purple, peach ticket, Alexandria/Outfit,
+ * capsules, >=48px targets), six stable role worlds. The shell
+ * (Layout) carries .role-id-* from the CURRENT membership role;
+ * tokens below recolor/re-shape every screen, card, hero, dock and
+ * nav inside it. Org white-label name/logo render inside the role
+ * world unchanged. Light values are scoped :root:not(.dark) so the
+ * staff dark toggle keeps its deep-purple tokens; student/parent
+ * stay pinned light by .student-cinema as before.
+ */
+.bb-role-signature { background: var(--accent-soft); color: var(--accent-soft-text); }
+.bb-role-dot { background: var(--peach); box-shadow: 0 0 0 2px var(--surface); }
+[class*="role-id-"] .bb-dock { background: var(--role-dock, #190019); border-color: var(--role-dock, #190019); }
+[class*="role-id-"] .ui-card { border-radius: var(--radius-card); box-shadow: var(--role-card-shadow, none); }
+[class*="role-id-"] .bb-hero { border-radius: var(--radius-card); }
+
+/* Owner — command room: deep purple owns the hero, peach ticket
+   once, black dock frame, big decisive numbers. */
+:root:not(.dark) .role-id-owner {
+  --background:#f8f4fb; --surface-muted:#f3e8f0; --border:#e8d7e2;
+  --accent:#2b124c; --accent-soft:#efe4f7; --accent-soft-text:#2b124c;
+  --hero-bg:#2b124c; --role-dock:#190019; --radius-card:1.75rem;
+  --role-card-shadow:0 14px 30px -22px rgba(43,18,76,.55);
+}
+
+/* Teacher — living board: lavender field, active violet, wavy
+   ribbon hero linking the day's lessons, capsule search. */
+:root:not(.dark) .role-id-teacher {
+  --background:#f5f2ff; --surface-muted:#e9e2fb; --border:#ddd2f5;
+  --border-strong:#4a2a7a; --muted:#4b3a6b; --faint:#5d4a7d;
+  --accent:#4a2a7a; --accent-strong:#2b124c; --accent-soft:#e9e2fb;
+  --accent-soft-text:#3b1d66; --focus-ring:#4a2a7a;
+  --hero-bg:#3b1d66; --role-dock:#2b124c; --radius-card:2rem;
+  --role-card-shadow:0 14px 30px -22px rgba(74,42,122,.55);
+}
+.role-id-owner .bb-hero { box-shadow:inset 0 -6px 0 var(--peach),0 22px 44px -20px rgba(25,0,25,.55); }
+.role-id-teacher .bb-hero {
+  box-shadow:inset 0 -6px 0 var(--pastel-lavender),0 22px 44px -20px rgba(74,42,122,.5);
+  background:
+    radial-gradient(90% 140% at 90% -30%, rgba(223,182,178,.55), transparent 55%),
+    radial-gradient(70% 120% at 0% 120%, rgba(201,168,200,.5), transparent 60%),
+    linear-gradient(135deg,#3b1d66,var(--hero-bg) 45%,#7a55b8);
+}
+
+/* Student — hero journey: purple-to-peach gradient hero, giant
+   type, circles and segmented progress (reward moments only). */
+:root:not(.dark) .role-id-student {
+  --background:#fff7f2; --surface-muted:#fdeee6; --border:#f3d9cf;
+  --border-strong:#5b21b6; --muted:#5b3a5e; --faint:#6d4a63;
+  --accent:#5b21b6; --accent-strong:#3b1d66; --accent-soft:#efe4fb;
+  --accent-soft-text:#4c1d95; --focus-ring:#5b21b6;
+  --hero-bg:#4c1d95; --role-dock:#2b124c; --radius-card:2.25rem;
+  --role-card-shadow:0 16px 34px -22px rgba(91,33,182,.5);
+}
+.role-id-student .bb-hero {
+  background:linear-gradient(135deg,#2b124c 0%,#5b21b6 55%,#b45a6d 100%);
+}
+.role-id-student main h1 { font-size:1.75rem; line-height:2.3rem; font-weight:900; }
+.role-id-student .bb-progress > i { background:linear-gradient(90deg,#5b21b6,#dfb6b2); }
+
+/* Parent — calm notebook: warm peach field, larger calmer text,
+   simple timeline rhythm, one clear confirmation. */
+:root:not(.dark) .role-id-parent {
+  --background:#fff8f3; --surface-muted:#fbeadd; --border:#f0d8c8;
+  --border-strong:#8a3b2e; --muted:#6b4038; --faint:#7a4a3f;
+  --accent:#8a3b2e; --accent-strong:#6d2a20; --accent-soft:#fbeadd;
+  --accent-soft-text:#6d2a20; --focus-ring:#8a3b2e;
+  --hero-bg:#7c3428; --hero-muted:#fbe4d8; --role-dock:#3d1d16;
+  --radius-card:1.5rem; --role-card-shadow:0 12px 26px -20px rgba(138,59,46,.5);
+}
+.role-id-parent { line-height:1.8; }
+.role-id-parent main { font-size:1.03rem; }
+.role-id-parent .bb-hero {
+  background:linear-gradient(135deg,#5f271c,var(--hero-bg) 60%,#a0522d);
+}
+
+/* Assistant — done list: task green inside the BE BRAND frame,
+   queue circles, instant completion, payment STATUS only. */
+:root:not(.dark) .role-id-assistant {
+  --background:#f3f8f3; --surface-muted:#e2f0e4; --border:#cfe3d2;
+  --border-strong:#14532d; --muted:#33513d; --faint:#40634c;
+  --accent:#14532d; --accent-strong:#0f4023; --accent-soft:#e2f0e4;
+  --accent-soft-text:#14532d; --focus-ring:#14532d;
+  --hero-bg:#14532d; --hero-muted:#d9f2df; --role-dock:#0f2e1a;
+  --radius-card:1.25rem; --role-card-shadow:0 10px 24px -20px rgba(20,83,45,.55);
+}
+.role-id-assistant .bb-hero {
+  background:linear-gradient(135deg,#0f4023,var(--hero-bg) 60%,#1d6b3c);
+}
+
+/* Admin/supervisor — precise control room: black/white mono,
+   calmer corners, clear tables; never dressed as the owner. */
+:root:not(.dark) .role-id-admin {
+  --background:#f4f4f5; --surface-muted:#e7e7ea; --border:#d4d4d8;
+  --border-strong:#111827; --text:#111827; --muted:#3f3f46; --faint:#52525b;
+  --accent:#111827; --accent-strong:#000000; --accent-soft:#e7e7ea;
+  --accent-soft-text:#111827; --focus-ring:#111827;
+  --hero-bg:#111827; --hero-muted:#e7e7ea; --role-dock:#000000;
+  --radius-card:.9rem; --radius-control:.9rem;
+  --role-card-shadow:0 8px 20px -18px rgba(17,24,39,.6);
+}
+.role-id-admin .bb-hero { background:linear-gradient(135deg,#000,var(--hero-bg) 65%,#27272a); }
+.role-id-admin .bb-dock a.bb-nav-active { background:#ffffff; color:#111827; }
+
+/* Platform/support context: visibly not an owned org — dashed
+   signature, black frame, peach outline on the hero. */
+:root:not(.dark) .role-id-platform {
+  --background:#f7f4f8; --accent:#190019; --accent-soft:#f3e8f0;
+  --accent-soft-text:#190019; --hero-bg:#190019; --role-dock:#190019;
+  --radius-card:1.25rem;
+}
+.role-id-platform .bb-role-signature { outline:2px dashed var(--peach); outline-offset:1px; }
+.role-id-platform .bb-hero { outline:2px dashed rgba(223,182,178,.7); outline-offset:-6px; }
+
+/* Dark toggle (staff): keep deep-purple tokens, role signature and
+   dock/hero tint still tell the worlds apart. */
+.dark .role-id-teacher { --role-dock:#1d0b38; }
+.dark .role-id-assistant { --role-dock:#0a2413; --accent-soft:#173d28; --accent-soft-text:#86efac; }
+.dark .role-id-admin { --role-dock:#000000; --accent-soft:#27272a; --accent-soft-text:#f4f4f5; }

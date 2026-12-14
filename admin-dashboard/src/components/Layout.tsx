@@ -6,6 +6,7 @@ import { fmt, preloadEnStrings, roleLabel, useLang } from '../lib/i18n'
 import { OrgMark } from './OrgIdentityMark'
 import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import { useTheme } from '../lib/theme'
+import { roleIdentity } from '../lib/roleIdentity'
 // Perf pass: shell widgets that are not first paint load lazily —
 // the command palette (only on Ctrl+K / search tap), the support
 // button (SmartWidgets also carries the bundled dictionary), and
@@ -307,6 +308,10 @@ const SidebarContent = memo(function SidebarContent({
             <span title={subtitle} className="block text-xs leading-snug text-muted [overflow-wrap:anywhere]">
               {subtitle}
             </span>
+            <span className="bb-role-signature mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold leading-4">
+              <span aria-hidden="true" className="bb-role-dot h-2 w-2 shrink-0 rounded-full" />
+              {t[roleIdentity(role, ctx.isSuperAdmin).labelKey]}
+            </span>
           </span>
         </Link>
         {onClose && (
@@ -474,7 +479,7 @@ function PageTransition({ children }: { children: ReactNode }) {
 export default function Layout({ children }: { children?: ReactNode }) {
   const { t, toggle, switching: langSwitching } = useLang()
   const { resolved, toggle: toggleTheme } = useTheme()
-  const { user, org, setOrg, logout, isStudent, isParent, isTeacher, isSuperAdmin } = useAuth()
+  const { user, org, role, setOrg, logout, isStudent, isParent, isTeacher, isSuperAdmin } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuClosing, setMenuClosing] = useState(false)
@@ -582,6 +587,9 @@ export default function Layout({ children }: { children?: ReactNode }) {
   // Both are the same warm-light cream/peach/purple system; the
   // student scope pins light tokens even if the dark toggle is on.
   const cinema = isStudent || isParent
+  // Role identity (charter §3): distinct stable world per role,
+  // applied on the shell so every screen/nav/card inherits it.
+  const identity = roleIdentity(role, isSuperAdmin)
 
   // Step 5: browser-tab title follows the role (was «لوحة تحكم
   // الأدمن» for student/parent/sysadmin too, from index.html).
@@ -607,7 +615,14 @@ export default function Layout({ children }: { children?: ReactNode }) {
   }, [t, isStudent, isParent, isTeacher, isSuperAdmin, org, titleIdentity])
 
   return (
-    <div className={cn('flex min-h-screen overflow-x-clip bg-background', cinema ? 'student-cinema' : 'admin-daylight')}>
+    <div
+      data-role-identity={identity.key}
+      className={cn(
+        'flex min-h-screen overflow-x-clip bg-background',
+        cinema ? 'student-cinema' : 'admin-daylight',
+        identity.className,
+      )}
+    >
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
