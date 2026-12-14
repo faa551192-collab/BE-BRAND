@@ -274,6 +274,32 @@ function installFetch(
     if (url.includes('/finance/arrears')) {
       return jsonResponse({ items: [], total: 0, total_outstanding: 0, page: 1, per_page: 20 })
     }
+    if (url.includes('/teacher/hub')) {
+      return jsonResponse({
+        business: {
+          expected_piasters: 0,
+          collected_piasters: 0,
+          remaining_piasters: 0,
+          paid_students: 0,
+          unpaid_students: 0,
+          per_group: [],
+          top_unpaid: [],
+        },
+        today_sessions: [],
+        unscheduled_groups: [],
+        alerts: { late_payers: [], many_absences: [] },
+        needs_follow_up: [],
+        pending_homework: { count: 0, items: [] },
+        week_summary: {
+          week_start: '2026-12-05',
+          week_end: '2026-12-11',
+          sessions: 0,
+          attendance_rate_pct: null,
+          collected_piasters: 0,
+        },
+        assistants: [],
+      })
+    }
     if (url.includes('/fees')) return jsonResponse(EMPTY_PAGE)
     if (url.includes('/students')) return jsonResponse(EMPTY_PAGE)
     return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
@@ -283,7 +309,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -437,7 +463,7 @@ describe('org subscription page', () => {
     render(<App />)
     await loginAs(user, 'owner@example.com')
     expect(await screen.findByText(
-        'باقتك التجريبية هتنتهي خلال 2 أيام — تواصل مع إدارة المنصة لتفعيل اشتراكك.',
+        /باقتك التجريبية هتنتهي خلال \u20682\u2069 \u2068أيام\u2069 — تواصل مع إدارة المنصة لتفعيل اشتراكك\./,
       )).toBeInTheDocument()
   })
 
