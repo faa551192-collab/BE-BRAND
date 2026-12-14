@@ -279,7 +279,7 @@ function installFetch(me: typeof ME_TEACHER | typeof ME_STUDENT) {
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -423,7 +423,7 @@ describe('phase 20C watch page (student)', () => {
     await waitFor(() =>
       expect(screen.getByText('نسبة المشاهدة')).toBeInTheDocument(),
     )
-    expect(screen.getByText(/شاهدت 30 ثانية/)).toBeInTheDocument()
+    expect(screen.getByText(/شاهدت \u206830\u2069 ثانية/)).toBeInTheDocument()
   })
 
   it('renders the protected upload player with a signed watch URL', async () => {
