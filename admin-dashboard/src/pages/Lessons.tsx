@@ -17,6 +17,7 @@ import {
 } from '../lib/queries-finance'
 import { toast } from 'sonner'
 import { DictionaryText } from '../components/SmartWidgets' // Phase 23A
+import { DataTable } from '../components/DataTable'
 import type { LearningMaterial } from '../lib/types'
 import {
   Badge,
@@ -244,7 +245,7 @@ export default function Lessons() {
             {sourceType === 'upload' ? (
               <Field label={t.videoFile}>
                 <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-text hover:bg-surface-muted">
-                  {file ? file.name : t.importChooseFile}
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{file ? file.name : t.importChooseFile}</span>
                   <input
                     type="file"
                     accept="video/*"
@@ -264,7 +265,7 @@ export default function Lessons() {
                 />
               </Field>
             )}
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <Button
                 type="submit"
                 disabled={
@@ -309,8 +310,7 @@ export default function Lessons() {
         <ErrorBox message={listError} onRetry={() => void materialsQ.refetch()} />
       ) : materials && materials.items.length > 0 ? (
         <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <DataTable label={t.lessons} minWidthClassName="min-w-[36rem]">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
                   <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableLesson}</th>
@@ -323,7 +323,7 @@ export default function Lessons() {
               <tbody>
                 {materials.items.map((m) => (
                   <tr key={m.id} className="border-b border-border">
-                    <td className="px-4 py-3 font-medium text-text">
+                    <td className="min-w-[10rem] break-words px-4 py-3 font-medium text-text">
                       <DictionaryText text={m.title} />
                       <span className="mt-1 block">
                         <Badge>
@@ -347,7 +347,7 @@ export default function Lessons() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <Link
                           to={`/watch/${m.id}`}
                           className="inline-flex min-h-12 items-center gap-1 text-sm font-semibold text-text underline-offset-4 hover:underline"
@@ -368,8 +368,7 @@ export default function Lessons() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           <Pagination page={page} perPage={20} total={materials.total} onPage={setPage} />
         </Card>
       ) : (
