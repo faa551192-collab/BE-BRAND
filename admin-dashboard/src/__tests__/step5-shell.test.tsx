@@ -76,14 +76,14 @@ describe('i18n mapping helpers (step 5)', () => {
     expect(planNameLabel(t, 'starter')).toBe('باقة البداية')
     expect(paymentMethodLabel(t, 'manual')).toBe('دفع يدوي')
     expect(paymentMethodLabel(t, 'cash')).toBe('نقدي')
-    expect(displayTextLabel(t, 'quiz1')).toBe('اختبار قصير 1')
+    expect(displayTextLabel(t, 'quiz1')).toBe('اختبار قصير \u20681\u2069')
     expect(displayTextLabel(t, 'Demo Lesson')).toBe('درس تجريبي')
     expect(displayTextLabel(t, 'Revision month fee')).toBe('رسوم شهر المراجعة')
   })
 
   it('translates English backend errors, never leaks them raw in Arabic', () => {
     expect(apiErrorLabel(t, 'Invalid email or password.')).toBe(
-      'البريد الإلكتروني أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
+      'رقم التليفون أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
     )
     expect(
       apiErrorLabel(t, 'This student has no code yet. Assign a code first.'),
@@ -172,7 +172,7 @@ describe('parent landing regression (step 5)', () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByLabelText(/البريد الإلكتروني/), 'parent@example.com')
+    await user.type(await screen.findByLabelText(/رقم التليفون/), '01012345678')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Parent home (empty-children state), never a permission error.
@@ -190,7 +190,12 @@ describe('parent landing regression (step 5)', () => {
     expect(within(nav).getByText('حسابي')).toBeInTheDocument()
     expect(screen.getByText('ولي أمر')).toBeInTheDocument()
     expect(screen.queryByText('PARENT')).toBeNull()
-    expect(screen.getByText('تابع تقدم أولادك في Be Brand')).toBeInTheDocument()
+    // Identity-leak fix (Dec 14): the shell subtitle names the
+    // parent's OWN org (مركز النور in this fixture), never Be Brand.
+    expect(
+      screen.getByText(/تابع تقدم أولادك في.*مركز النور/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/تابع تقدم أولادك في Be Brand/)).toBeNull()
     expect(screen.queryByText('لوحة تحكم الإدارة')).toBeNull()
   })
 
@@ -198,7 +203,7 @@ describe('parent landing regression (step 5)', () => {
     installFetch({ loginOk: false })
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByLabelText(/البريد الإلكتروني/), 'parent@example.com')
+    await user.type(await screen.findByLabelText(/رقم التليفون/), '01012345678')
     const password = screen.getByLabelText('كلمة المرور')
     await user.type(password, 'wrong-pass')
     expect(password).toHaveAttribute('type', 'password')
@@ -207,7 +212,7 @@ describe('parent landing regression (step 5)', () => {
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     expect(
       await screen.findByText(
-        'البريد الإلكتروني أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
+        'رقم التليفون أو كلمة المرور غير صحيحين. تأكد وحاول مرة أخرى.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Invalid email or password/)).toBeNull()
