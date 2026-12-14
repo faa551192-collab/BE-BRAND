@@ -36,7 +36,7 @@ function systemIsDark(): boolean {
   return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches
+    (window.matchMedia('(prefers-color-scheme: dark)')?.matches ?? false)
   )
 }
 
@@ -61,6 +61,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (theme !== 'system') return
     if (typeof window.matchMedia !== 'function') return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    if (!mq) return
     const onChange = () => {
       document.documentElement.classList.toggle('dark', mq.matches)
     }
