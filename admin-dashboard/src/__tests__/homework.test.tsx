@@ -329,7 +329,7 @@ function installFetch(me: typeof ME_TEACHER | typeof ME_STUDENT) {
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -385,7 +385,7 @@ describe('homework page (teacher)', () => {
     // (exactly two states); notify-parent beside the missing one.
     await user.click(screen.getByRole('button', { name: /التسليمات والتصحيح/ }))
     await waitFor(() => expect(screen.getByText(/سارة علي/)).toBeInTheDocument())
-    expect(screen.getByText(/لم يسلّموا 1/)).toBeInTheDocument()
+    expect(screen.getByText(/لم يسلّموا \u20681\u2069/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /أحمد علي/ }))
     await waitFor(() => expect(screen.getByText('إجابتي هنا.')).toBeInTheDocument())
     expect(screen.getByText('page1.jpg')).toBeInTheDocument()
