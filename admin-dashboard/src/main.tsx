@@ -8,7 +8,17 @@ import './index.css'
 // vite-plugin-pwa at build time). `immediate: true` = register as soon
 // as the app loads, not after the first idle moment. In dev and in
 // Vitest this module is a no-op — the worker only exists in the build.
-registerSW({ immediate: true })
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    void updateSW(true)
+  },
+  onRegisteredSW(_url, registration) {
+    if (!registration) return
+    void registration.update()
+    window.setInterval(() => void registration.update(), 60_000)
+  },
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

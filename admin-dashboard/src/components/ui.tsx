@@ -73,10 +73,10 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bb-glow bg-accent text-white hover:bg-accent-strong dark:text-[#1e1b33]',
+        primary: 'bb-glow bg-accent text-on-accent hover:bg-accent-strong',
         secondary:
           'bb-chip border border-border bg-surface text-text hover:bg-surface-muted',
-        danger: 'bb-glow bg-danger text-white hover:bg-danger-strong',
+        danger: 'bb-glow bg-danger text-on-danger hover:bg-danger-strong',
         ghost: 'bg-transparent text-muted hover:bg-surface-muted',
       },
       size: {
@@ -280,7 +280,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         ref={ref}
         {...props}
         className={cn(
-          'ui-input bb-pill-input min-h-12 w-full border border-border bg-surface px-5 py-2.5 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20',
+          'ui-input bb-pill-input min-h-12 w-full border border-border-strong bg-surface px-5 py-2.5 text-[16px] leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20',
           props.className,
         )}
       />
@@ -295,7 +295,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
         ref={ref}
         {...props}
         className={cn(
-          'ui-input bb-pill-input min-h-12 w-full border border-border bg-surface px-5 py-2.5 text-base leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
+          'ui-input bb-pill-input min-h-12 w-full border border-border-strong bg-surface px-5 py-2.5 text-[16px] leading-6 text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
           props.className,
         )}
       />
@@ -312,7 +312,7 @@ export const Textarea = forwardRef<
       ref={ref}
       {...props}
       className={cn(
-        'ui-input min-h-12 w-full rounded-3xl border border-border bg-surface px-5 py-3 text-base leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
+        'ui-input min-h-12 w-full rounded-3xl border border-border-strong bg-surface px-5 py-3 text-[16px] leading-6 text-text outline-none placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger',
         props.className,
       )}
     />
@@ -360,7 +360,7 @@ export function Field({
       <span className="ui-field-label mb-2 block text-sm font-semibold leading-6 text-text">
         {label}
         {required && (
-          <span className="ms-1.5 text-xs font-medium text-danger">
+          <span className="ms-1.5 text-xs font-medium text-danger-text">
             * {t.fieldRequired}
           </span>
         )}
@@ -375,7 +375,7 @@ export function Field({
         <span
           id={errorId}
           role="alert"
-          className="mt-1.5 block text-sm font-medium leading-6 text-danger"
+          className="mt-1.5 block text-sm font-medium leading-6 text-danger-text"
         >
           {error}
         </span>
@@ -435,6 +435,28 @@ export function PageSkeleton() {
             announcement for the whole page placeholder. */}
         <SkeletonRows rows={4} />
       </div>
+    </div>
+  )
+}
+
+/**
+ * HomeSkeleton (Phase D): hero-shaped placeholder for the student /
+ * parent homes — same silhouette as the loaded page (peach hero,
+ * next-session strip, stat cards) so the layout does not jump when
+ * data lands on a slow connection, instead of a bare full spinner.
+ */
+export function HomeSkeleton() {
+  const { t } = useLang()
+  return (
+    <div role="status" aria-busy="true" aria-label={t.loading} data-testid="home-skeleton">
+      <Skeleton className="h-52 w-full rounded-[2rem] sm:h-60" />
+      <Skeleton className="mt-6 h-20 w-full rounded-[2rem]" />
+      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4" aria-hidden="true">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-28 w-full rounded-[2rem]" />
+        ))}
+      </div>
+      <span className="sr-only">{t.loading}</span>
     </div>
   )
 }
@@ -560,7 +582,7 @@ export function PageHeader({
   actions?: ReactNode
 }) {
   return (
-    <div className="mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+    <div className="bb-hero mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-5 sm:p-6">
       <div className="min-w-0">
         <span className="bb-stat-bar mb-2.5 block h-1.5 w-10" aria-hidden="true" />
         <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
