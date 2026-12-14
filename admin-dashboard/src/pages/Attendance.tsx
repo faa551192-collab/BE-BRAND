@@ -19,6 +19,7 @@ import {
 import type { ScanResult } from '../lib/phase19'
 import { pendingAttendance, queueAttendance } from '../lib/offlineQueue' // Phase 23A
 import QrScanner from '../components/QrScanner'
+import { DataTable } from '../components/DataTable'
 import QrCardDialog from '../components/QrCardDialog'
 import QrCardsPrintDialog from '../components/QrCardsPrintDialog'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -281,11 +282,12 @@ export default function Attendance() {
     <div>
       <PageHeader title={t.attendance} subtitle={t.attendanceSubtitle} />
 
-      <div className="mb-4 flex gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         {tabs.map((t) => (
           <Button
             key={t.id}
             variant={tab === t.id ? 'primary' : 'secondary'}
+            className="flex-1 px-3 sm:flex-none"
             onClick={() => setTab(t.id)}
           >
             {t.label}
@@ -295,18 +297,18 @@ export default function Attendance() {
 
       {tab === 'record' && enrollments.length > 0 && (
         <Card variant="hero" className="animate-fade-up mb-4 p-5">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <div>
               <p className="text-[13px] font-medium text-muted">{t.tableStudentCount}</p>
               <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{enrollments.length}</bdi></p>
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.statusPresent}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{enrollments.filter((en) => (marks[en.student_id] ?? 'present') === 'present').length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-on-success"><bdi>{enrollments.filter((en) => (marks[en.student_id] ?? 'present') === 'present').length}</bdi></p>
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.statusAbsent}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{enrollments.filter((en) => marks[en.student_id] === 'absent').length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-on-danger"><bdi>{enrollments.filter((en) => marks[en.student_id] === 'absent').length}</bdi></p>
             </div>
           </div>
         </Card>
@@ -325,7 +327,7 @@ export default function Attendance() {
         ) : (
         <>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label={t.groupSingular}>
+          <Field label={t.groupSingular} className="min-w-0 flex-1 sm:flex-none">
             <Select value={groupId} onChange={(e) => { setGroupId(e.target.value); setRecPage(1); setSumPage(1) }} className="w-full sm:w-56">
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -335,7 +337,7 @@ export default function Attendance() {
             </Select>
           </Field>
           {tab === 'record' && (
-            <Field label={t.sessionDate}>
+            <Field label={t.sessionDate} className="min-w-0 flex-1 sm:flex-none">
               <Input
                 type="date"
                 value={sessionDate}
@@ -396,11 +398,11 @@ export default function Attendance() {
                 {scanHistory.map((s) => (
                   <li
                     key={s.record.id}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 ${
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 ${
                       s.already_recorded ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success-soft-text'
                     }`}
                   >
-                    <span className="font-medium">
+                    <span className="min-w-0 break-words font-medium">
                       {s.full_name}
                       {s.code ? <span className="ms-2 ltr" dir="ltr">#{s.code}</span> : null}
                     </span>
@@ -522,10 +524,10 @@ export default function Attendance() {
                                     active
                                       ? `font-extrabold shadow-sm ring-2 ring-inset ring-white/70 ${
                                           status === 'present'
-                                            ? 'bg-success text-white dark:text-[#1e1b33]'
+                                            ? 'bg-success text-on-success'
                                             : status === 'absent'
-                                              ? 'bg-danger text-white'
-                                              : 'bg-warning text-white dark:text-[#1e1b33]'
+                                              ? 'bg-danger text-on-danger'
+                                              : 'bg-warning text-on-warning'
                                         }`
                                       : 'font-semibold text-muted hover:bg-surface hover:text-text'
                                   }`}
@@ -568,8 +570,7 @@ export default function Attendance() {
             </div>
           ) : records && records.items.length > 0 ? (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.recordsTab} minWidthClassName="min-w-[36rem]">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
@@ -608,8 +609,7 @@ export default function Attendance() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={recPage} perPage={20} total={records.total} onPage={setRecPage} />
             </>
           ) : (
@@ -633,8 +633,7 @@ export default function Attendance() {
             </div>
           ) : summary && summary.items.length > 0 ? (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.summaryTab} minWidthClassName="min-w-[36rem]">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
@@ -659,8 +658,7 @@ export default function Attendance() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={sumPage} perPage={20} total={summary.total} onPage={setSumPage} />
             </>
           ) : (
