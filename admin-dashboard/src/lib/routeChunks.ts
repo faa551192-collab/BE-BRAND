@@ -7,7 +7,6 @@
  * navigation will surface any error through the error boundary.
  */
 export const routeImporters = {
-  dashboard: () => import('../pages/Dashboard'),
   teacherHome: () => import('../pages/TeacherHome'),
   studentHome: () => import('../pages/StudentHome'),
   parentHome: () => import('../pages/ParentHome'),
@@ -41,7 +40,7 @@ const prefetched = new Set<string>()
 /** Prefetch the chunk for a nav path ('/students' → Students). */
 export function prefetchRoute(path: string): void {
   const raw = path.replace(/^\//, '').split('/')[0]
-  const key = (raw === 'watch' ? 'watchLesson' : raw === 'teacher' ? 'teacherHome' : raw) as RouteChunkKey
+  const key = (raw === 'watch' ? 'watchLesson' : raw) as RouteChunkKey
   if (!key || prefetched.has(key) || !(key in routeImporters)) return
   prefetched.add(key)
   void routeImporters[key]().catch(() => {
