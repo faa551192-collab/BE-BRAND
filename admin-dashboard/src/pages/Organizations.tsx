@@ -17,6 +17,7 @@ import {
   useUpdateBranch,
 } from '../lib/queries-admin'
 import OrgIdentityForm from '../components/OrgIdentityForm'
+import { DataTable } from '../components/DataTable'
 import { WhatsAppSettingsCard } from '../components/WhatsAppSettingsCard'
 import {
   Button,
@@ -80,7 +81,7 @@ export default function Organizations() {
 
   // Zod schemas (messages from i18n).
   const required = z.string().trim().min(1, t.fieldRequired)
-  const email = required.email(t.invalidEmail)
+  const email = required.refine((v) => /^[+0-9\s-]{10,}$/.test(v), t.loginIdentifierInvalid)
   const password = z.string().min(10, t.passwordTooShort)
 
   const createOrgForm = useForm({
@@ -88,12 +89,12 @@ export default function Organizations() {
       z.object({
         name: required,
         slug: required,
-        owner_email: email,
+        owner_phone: email,
         owner_password: password,
         owner_full_name: required,
       }),
     ),
-    defaultValues: { name: '', slug: '', owner_email: '', owner_password: '', owner_full_name: '' },
+    defaultValues: { name: '', slug: '', owner_phone: '', owner_password: '', owner_full_name: '' },
   })
   const addMemberForm = useForm({
     resolver: zodResolver(
@@ -129,7 +130,7 @@ export default function Organizations() {
     setFormError(null)
     try {
       await addMemberM.mutateAsync({
-        email: values.email,
+        phone: values.email,
         password: values.password,
         full_name: values.full_name || undefined,
         role: values.role,
@@ -223,8 +224,8 @@ export default function Organizations() {
             <Field label={t.slugEnglish} error={createOrgForm.formState.errors.slug?.message}>
               <Input {...createOrgForm.register('slug')} dir="ltr" className="ltr text-left" />
             </Field>
-            <Field label={t.orgOwnerEmail} error={createOrgForm.formState.errors.owner_email?.message}>
-              <Input type="email" {...createOrgForm.register('owner_email')} dir="ltr" className="ltr text-left" />
+            <Field label={t.loginPhone} error={createOrgForm.formState.errors.owner_phone?.message}>
+              <Input type="tel" inputMode="tel" placeholder="01012345678" {...createOrgForm.register('owner_phone')} dir="ltr" className="ltr text-left" />
             </Field>
             <Field label={t.orgOwnerName} error={createOrgForm.formState.errors.owner_full_name?.message}>
               <Input {...createOrgForm.register('owner_full_name')} />
@@ -236,7 +237,7 @@ export default function Organizations() {
               <Button type="submit" disabled={busy}>{t.createOrgBtn}</Button>
             </div>
           </form>
-          {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
+          {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
         </Card>
       )}
 
@@ -249,14 +250,14 @@ export default function Organizations() {
       {orgData && (
         <>
           <Card variant="hero" className="animate-fade-up mb-6 p-5">
-            <h2 className="text-lg font-bold text-text">{orgData.name}</h2>
+            <h2 className="break-words text-lg font-bold text-text">{orgData.name}</h2>
             <div className="mt-2 grid grid-cols-1 gap-2 text-sm text-muted sm:grid-cols-3">
               <p>
                 {t.planSlug}: <span className="ltr font-mono" dir="ltr">{orgData.slug}</span>
               </p>
               <p>{t.phone}: {orgData.phone ? <bdi dir="ltr">{orgData.phone}</bdi> : '—'}</p>
               <p>{t.subscription}: {subscriptionStatusLabel(t, orgData.subscription_status)}</p>
-              <p className="sm:col-span-3">{t.address}: {orgData.address ?? '—'}</p>
+              <p className="break-words sm:col-span-3">{t.address}: {orgData.address ?? '—'}</p>
             </div>
           </Card>
 
@@ -292,7 +293,7 @@ export default function Organizations() {
                     key={b.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-sm"
                   >
-                    <span className="font-medium text-text">
+                    <span className="min-w-0 break-words font-medium text-text">
                       {b.name === 'Main' || b.name === 'Main branch' ? t.mainBranch : b.name}
                       {b.is_default && (
                         <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
@@ -305,12 +306,12 @@ export default function Organizations() {
                         </span>
                       )}
                     </span>
-                    <span className="text-muted">
+                    <span className="min-w-0 break-words text-muted">
                       {b.address ?? '—'}
                       {b.phone ? <> · <bdi dir="ltr">{b.phone}</bdi></> : ''}
                     </span>
                     {canManageOrg && (
-                      <span className="flex gap-2">
+                      <span className="flex flex-wrap gap-2">
                         {!b.is_default && b.is_active && (
                           <Button variant="secondary" onClick={() => void setDefaultBranch(b.id)}>
                             {t.setDefault}
@@ -349,7 +350,7 @@ export default function Organizations() {
                 </Button>
               </form>
             )}
-            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
+            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
           </Card>
 
           <Card className="p-5">
@@ -360,22 +361,21 @@ export default function Organizations() {
               <ErrorBox message={membersQ.error instanceof Error ? apiErrorLabel(t, membersQ.error.message) : t.unknownError} onRetry={() => void membersQ.refetch()} />
             ) : members && members.items.length > 0 ? (
               <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+                <DataTable label={t.membersHeading} minWidthClassName="min-w-[640px]">
                     <thead>
                       <tr className="border-b border-border text-start text-muted">
-                        <th scope="col" className="py-2 text-start font-medium">{t.nameHeader}</th>
-                        <th scope="col" className="py-2 text-start font-medium">{t.email}</th>
-                        <th scope="col" className="py-2 text-start font-medium">{t.roleHeader}</th>
+                        <th scope="col" className="py-2 pe-3 text-start font-medium">{t.nameHeader}</th>
+                        <th scope="col" className="py-2 pe-3 text-start font-medium">{t.email}</th>
+                        <th scope="col" className="py-2 pe-3 text-start font-medium">{t.roleHeader}</th>
                         <th scope="col" className="py-2 text-start font-medium">{t.actions}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {members.items.map((m) => (
                         <tr key={m.user_id} className="border-b border-border">
-                          <td className="py-2 font-medium text-text">{m.full_name}</td>
-                          <td className="py-2 ltr text-left" dir="ltr">
-                            {m.email}
+                          <td className="break-words py-2 pe-3 font-medium text-text">{m.full_name}</td>
+                          <td className="break-all py-2 pe-3 ltr text-left" dir="ltr">
+                            {m.phone ?? m.email ?? '—'}
                           </td>
                           <td className="py-2">
                             {canManageOrg ? (
@@ -405,8 +405,7 @@ export default function Organizations() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
-                </div>
+                </DataTable>
                 <Pagination page={page} perPage={20} total={members.total} onPage={setPage} />
               </>
             ) : (
@@ -417,8 +416,8 @@ export default function Organizations() {
               <form onSubmit={addMember} noValidate className="mt-6 border-t border-border pt-4">
                 <h3 className="mb-3 font-semibold text-text">{t.addMemberHeading}</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label={t.email} error={addMemberForm.formState.errors.email?.message}>
-                    <Input type="email" {...addMemberForm.register('email')} dir="ltr" className="ltr text-left" />
+                  <Field label={t.loginPhone} error={addMemberForm.formState.errors.email?.message}>
+                    <Input type="tel" inputMode="tel" placeholder="01012345678" {...addMemberForm.register('email')} dir="ltr" className="ltr text-left" />
                   </Field>
                   <Field label={t.passwordLabel} error={addMemberForm.formState.errors.password?.message}>
                     <Input type="password" {...addMemberForm.register('password')} dir="ltr" className="ltr text-left" />
@@ -441,7 +440,7 @@ export default function Organizations() {
                 </Button>
               </form>
             )}
-            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger">{formError}</p>}
+            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
           </Card>
         </>
       )}
