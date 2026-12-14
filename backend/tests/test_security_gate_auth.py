@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import jwt as pyjwt
 from sqlalchemy import select, update
@@ -32,13 +32,13 @@ from app.models import PasswordReset, RefreshToken, User
 from app.security import hash_token
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
     make_user,
     tokens_from_response,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 WRONG = "definitely-wrong-password"
@@ -314,7 +314,7 @@ async def test_refresh_reuse_of_expired_rotated_token_revokes_family(
         update(RefreshToken)
         .where(RefreshToken.token_hash == hash_token(tokens["refresh_token"]))
         .values(
-            expires_at=datetime.now(timezone.utc) - timedelta(days=1)
+            expires_at=datetime.now(UTC) - timedelta(days=1)
         )
     )
     await session.commit()
@@ -402,7 +402,7 @@ async def test_jwt_alg_none_tampered_and_wrong_secret_rejected(
     user = await make_user(session, email=email)
     victim = await make_user(session, email=unique_email("jwt-victim"))
     tokens = await login(client, email)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(victim.id),
         "type": "access",
@@ -451,7 +451,7 @@ async def test_jwt_without_exp_rejected_even_if_signed(client, session):
         {
             "sub": str(user.id),
             "type": "access",
-            "iat": datetime.now(timezone.utc),
+            "iat": datetime.now(UTC),
         },
         settings.jwt_secret_key,
         algorithm="HS256",
@@ -524,6 +524,17 @@ CSRF_EXEMPT = {
     ("POST", "/api/v1/auth/password-reset/confirm"),
     ("POST", "/api/v1/invites/{token}/redeem"),
     ("POST", "/api/v1/payments/webhooks/paymob"),
+    # WhatsApp OTP flows: authorized by the one-time code in the body,
+    # uniform response + rate limits; no ambient cookie auth.
+    ("POST", "/api/v1/auth/otp/password-reset/request"),
+    ("POST", "/api/v1/auth/otp/password-reset/confirm"),
+    ("POST", "/api/v1/auth/otp/account-activation/request"),
+    ("POST", "/api/v1/auth/otp/account-activation/confirm"),
+    # Public trial application + status lookup by one-time tracking code.
+    ("POST", "/api/v1/trial-applications"),
+    ("POST", "/api/v1/trial-applications/status"),
+    # Meta webhook: authorized by X-Hub-Signature-256, not a cookie.
+    ("POST", "/api/v1/whatsapp/webhook"),
 }
 # Protected by hand instead of the dependency: register resolves an
 # optional BEARER caller (cookie-only callers are ignored, so no

@@ -321,11 +321,10 @@ export interface MyHomework {
   submissions: Record<string, HomeworkSubmission>
 }
 
-/** My homework + my submission per homework. Degrades to an empty
- *  section on failure (never an error page for the whole home). */
+/** My homework + my submission per homework. Errors surface to the
+ *  section ErrorBox — a server failure must not look like 'no homework'. */
 export function useMyHomework(orgId: string | undefined) {
   return useStudentSection(orgId, undefined, 'homework', async (): Promise<MyHomework> => {
-    try {
       const hwItems = await fetchAllPages<Homework>((page) =>
         api<Page<Homework>>(
           `/homework${qs({ organization_id: orgId, page, per_page: 50 })}`,
@@ -350,20 +349,17 @@ export function useMyHomework(orgId: string | undefined) {
         entries.filter((e) => e !== null),
       )
       return { homework: hwPage.items, submissions }
-    } catch {
-      return { homework: [], submissions: {} }
-    }
   })
 }
 
-/** My exams (revision quizzes + regular). Degrades to empty. */
+/** My exams (revision quizzes + regular). Errors surface. */
 export function useMyExams(orgId: string | undefined) {
   return useStudentSection(orgId, undefined, 'exams', () =>
     fetchAllPages<Exam>((page) =>
       api<Page<Exam>>(
         `/exams${qs({ organization_id: orgId, page, per_page: 50 })}`,
       ),
-    ).catch(() => [] as Exam[]),
+    ),
   )
 }
 
@@ -372,10 +368,9 @@ export interface MySpeaking {
   submissions: Record<string, SpeakingSubmission>
 }
 
-/** My active speaking tasks + my submission per task. Degrades empty. */
+/** My active speaking tasks + my submission per task. Errors surface. */
 export function useMySpeaking(orgId: string | undefined) {
   return useStudentSection(orgId, undefined, 'speaking', async (): Promise<MySpeaking> => {
-    try {
       const taskPage = await listSpeakingTasks(orgId as string, {
         active_only: true,
       })
@@ -393,9 +388,6 @@ export function useMySpeaking(orgId: string | undefined) {
         entries.filter((e) => e !== null),
       )
       return { tasks: taskPage.items, submissions }
-    } catch {
-      return { tasks: [], submissions: {} }
-    }
   })
 }
 
@@ -969,8 +961,7 @@ export function useUnreadCount(orgId: string | undefined) {
         api<{ unread_count: number }>(
           `/notifications/unread-count${qs({ organization_id: orgId })}`,
         )
-          .then((d) => d.unread_count)
-          .catch(() => 0),
+          .then((d) => d.unread_count),
       enabled: !!orgId,
       refetchInterval: 60_000,
     },
@@ -990,8 +981,7 @@ export function useBellNotifications(
         api<Page<NotificationItem>>(
           `/notifications${qs({ organization_id: orgId, per_page: 10 })}`,
         )
-          .then((p) => p.items)
-          .catch(() => [] as NotificationItem[]),
+          .then((p) => p.items),
       enabled: !!orgId && open,
       // Mark-read/mark-all invalidate the bell family, so a short
       // stale window is safe and stops a refetch on every open.

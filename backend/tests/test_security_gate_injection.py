@@ -23,11 +23,11 @@ from app.models import PaymentIntent
 from app.payment_gateways import GatewayError, LogOnlyGateway
 from app.phase23b import _excel_cell
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -283,3 +283,25 @@ def test_frontend_serve_config_carries_security_headers():
         (REPO / "admin-dashboard" / "vercel.json").read_text(encoding="utf-8")
     )
     assert "headers" in vercel
+
+
+def test_production_refuses_messaging_log_only_and_insecure_cookie():
+    with pytest.raises(Exception):
+        Settings(
+            _env_file=None,
+            app_environment="production",
+            jwt_secret_key="x" * 48,
+            messaging_allow_log_only=True,
+        )
+    with pytest.raises(Exception):
+        Settings(
+            _env_file=None,
+            app_environment="production",
+            jwt_secret_key="x" * 48,
+            cookie_secure=False,
+        )
+
+
+def test_unknown_app_environment_refused():
+    with pytest.raises(Exception):
+        Settings(_env_file=None, app_environment="prod")

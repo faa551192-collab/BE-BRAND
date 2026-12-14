@@ -159,13 +159,13 @@ describe('dark mode (design tokens)', () => {
     expect(localStorage.getItem('be-brand-theme')).toBe('light')
   })
 
-  it('follows the OS dark preference when nothing is saved', async () => {
+  it('defaults to white identity even when the OS prefers dark (owner Dec 14)', async () => {
     mockMatchMedia(true)
     installFetch()
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user)
-    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 
   it('stays light when the OS prefers light', async () => {

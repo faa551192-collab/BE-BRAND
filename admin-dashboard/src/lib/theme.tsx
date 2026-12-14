@@ -43,9 +43,7 @@ function systemIsDark(): boolean {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem(THEME_KEY)
-    return saved === 'light' || saved === 'dark' || saved === 'system'
-      ? saved
-      : 'system'
+    return saved === 'dark' ? 'dark' : 'light'
   })
 
   const resolved: 'light' | 'dark' =

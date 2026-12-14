@@ -21,6 +21,7 @@ from app.errors import ApiError
 from app.models import User
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_org,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -141,10 +141,12 @@ async def test_error_envelope_shapes(client):
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
 
-    # Validation error -> 422 envelope with field details.
+    # Validation error -> 422 envelope with field details. (A malformed
+    # identifier is deliberately a uniform 401 since phone-first login,
+    # so validation is exercised with a missing password instead.)
     response = await client.post(
         "/api/v1/auth/login",
-        json={"email": "not-an-email", "password": "whatever-password"},
+        json={"identifier": "01012345678"},
     )
     assert response.status_code == 422
     error = response.json()["error"]

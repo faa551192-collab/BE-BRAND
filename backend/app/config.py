@@ -368,6 +368,17 @@ class Settings(BaseSettings):
     # TOTP secrets — set this in production to decouple them).
     totp_encryption_secret: str | None = None
 
+    @field_validator("app_environment", mode="before")
+    @classmethod
+    def _normalize_app_environment(cls, value):
+        env = str(value or "development").strip().lower()
+        if env not in ("development", "staging", "production", "test"):
+            raise ValueError(
+                "APP_ENVIRONMENT must be development, staging, "
+                "production, or test."
+            )
+        return env
+
     @model_validator(mode="after")
     def _production_guard(self):
         # QA Dec 13: the guard below only fires when APP_ENVIRONMENT
@@ -410,6 +421,14 @@ class Settings(BaseSettings):
             if self.payments_allow_log_only:
                 raise ValueError(
                     "PAYMENTS_ALLOW_LOG_ONLY must never be set in production."
+                )
+            if self.messaging_allow_log_only:
+                raise ValueError(
+                    "MESSAGING_ALLOW_LOG_ONLY must never be set in production."
+                )
+            if self.cookie_secure is False:
+                raise ValueError(
+                    "COOKIE_SECURE must not be false in production."
                 )
         return self
 

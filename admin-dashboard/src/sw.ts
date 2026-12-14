@@ -20,10 +20,12 @@ const SHELL_CACHE = 'be-brand-shell-v2'
 self.addEventListener('fetch', (event: any) => {
   if (event.request.mode !== 'navigate') return
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((res: Response) => {
-        const copy = res.clone()
-        void caches.open(SHELL_CACHE).then((c: Cache) => c.put('/index.html', copy))
+        if (res.ok && (res.headers.get('content-type') ?? '').includes('text/html')) {
+          const copy = res.clone()
+          void caches.open(SHELL_CACHE).then((c: Cache) => c.put('/index.html', copy))
+        }
         return res
       })
       .catch(async () => {

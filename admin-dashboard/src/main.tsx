@@ -13,6 +13,12 @@ const updateSW = registerSW({
   onNeedRefresh() {
     void updateSW(true)
   },
+  onNeedReload() {
+    window.location.reload()
+  },
+  onRegisterError(error) {
+    console.error('Service worker registration failed', error)
+  },
   onRegisteredSW(_url, registration) {
     if (!registration) return
     void registration.update()

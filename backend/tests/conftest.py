@@ -12,8 +12,9 @@ import asyncio
 import os
 
 import pytest
-from alembic import command
 from alembic.config import Config
+
+from alembic import command
 
 
 def _load_env_file(path: str = ".env") -> None:
@@ -50,8 +51,21 @@ os.environ["VIDEO_UPLOAD_ENABLED"] = "true"
 # tests/test_vodafone_instapay.py, which monkeypatches it off.
 os.environ["CARD_PAYMENTS_ENABLED"] = "true"
 _test_url = os.environ.get("TEST_DATABASE_URL")
-if _test_url:
-    os.environ["DATABASE_URL"] = _test_url
+if not _test_url:
+    raise RuntimeError(
+        "TEST_DATABASE_URL is required: the test suite drops and "
+        "recreates every table, so it must never run against a "
+        "development or production DATABASE_URL."
+    )
+from urllib.parse import urlparse as _urlparse
+
+_test_db_name = (_urlparse(_test_url).path or "").lstrip("/").lower()
+if "test" not in _test_db_name:
+    raise RuntimeError(
+        "TEST_DATABASE_URL must point at a database whose name "
+        "contains 'test' (the suite drops all tables)."
+    )
+os.environ["DATABASE_URL"] = _test_url
 
 from app.config import settings  # noqa: E402
 
