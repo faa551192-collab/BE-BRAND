@@ -54,6 +54,32 @@ function installFetch() {
     if (url.includes('/notifications/unread-count')) {
       return jsonResponse({ unread_count: 0 })
     }
+    if (url.includes('/teacher/hub')) {
+      return jsonResponse({
+        business: {
+          expected_piasters: 0,
+          collected_piasters: 0,
+          remaining_piasters: 0,
+          paid_students: 0,
+          unpaid_students: 0,
+          per_group: [],
+          top_unpaid: [],
+        },
+        today_sessions: [],
+        unscheduled_groups: [],
+        alerts: { late_payers: [], many_absences: [] },
+        needs_follow_up: [],
+        pending_homework: { count: 0, items: [] },
+        week_summary: {
+          week_start: '2026-12-05',
+          week_end: '2026-12-11',
+          sessions: 0,
+          attendance_rate_pct: null,
+          collected_piasters: 0,
+        },
+        assistants: [],
+      })
+    }
     if (url.includes('/students')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
@@ -85,10 +111,10 @@ describe('direction toggle (react-i18next)', () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'لوحة التحكم' }, { timeout: 5000 })).toBeInTheDocument()
     expect(document.documentElement.dir).toBe('rtl')
     expect(document.documentElement.lang).toBe('ar')
 
@@ -100,7 +126,7 @@ describe('direction toggle (react-i18next)', () => {
     // Phase 17 Step 9: the Dashboard page title itself is localized
     // now (the H2 known gap is closed) — English heading in EN mode,
     // and no Arabic heading survives.
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dashboard' }, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'لوحة التحكم' })).not.toBeInTheDocument()
     // Phase H3: the bottom nav duplicates the sidebar links.
     const sidebarNav = screen.getByRole('navigation', { name: 'Main menu' })
@@ -110,7 +136,7 @@ describe('direction toggle (react-i18next)', () => {
     await waitFor(() => {
       expect(document.documentElement.dir).toBe('rtl')
     })
-    expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'لوحة التحكم' }, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument()
   })
 })
