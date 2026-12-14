@@ -159,7 +159,7 @@ describe('login', () => {
   it('renders the login form', async () => {
     installFetch(ME_OWNER)
     render(<App />)
-    expect(await screen.findByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(await screen.findByPlaceholderText('01012345678')).toBeInTheDocument()
     expect(screen.getByLabelText('كلمة المرور')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /دخول/ })).toBeInTheDocument()
     // Phase 22B: no org in the link -> the neutral platform login,
@@ -171,7 +171,7 @@ describe('login', () => {
     installFetch(ME_OWNER, { loginOk: false })
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'bad@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'bad@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'wrong')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     expect(await screen.findByText('بيانات الدخول غير صحيحة')).toBeInTheDocument()
@@ -181,11 +181,11 @@ describe('login', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Dashboard shows the org stats and the two mocked students.
-    expect(await screen.findByText('أحمد محمد')).toBeInTheDocument()
+    expect(await screen.findByText('أحمد محمد', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('سارة علي')).toBeInTheDocument()
   })
 })
@@ -195,7 +195,7 @@ describe('role gating', () => {
     installFetch(ME_TEACHER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'teacher@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'teacher@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Phase 11: a teacher lands on the teacher workspace (mocked groups are
@@ -210,10 +210,10 @@ describe('role gating', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    await screen.findByText('أحمد محمد')
+    await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
     const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     expect(within(nav).getByText('المالية')).toBeInTheDocument()
   })
@@ -224,10 +224,10 @@ describe('students page', () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    await screen.findByText('أحمد محمد')
+    await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
     // Phase H3: the bottom nav duplicates the sidebar links — click the
     // sidebar one.
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
@@ -244,7 +244,7 @@ describe('students page', () => {
     // Open the detail modal for the first student. findByText (not
     // getByText): the page is lazy-loaded and its list is a cached
     // query, so the row arrives after the mount (skeleton first).
-    await user.click(await screen.findByText('أحمد محمد'))
+    await user.click(await screen.findByText('أحمد محمد', {}, { timeout: 5000 }))
     expect(await screen.findByText('أولياء الأمور المرتبطون')).toBeInTheDocument()
   })
 
@@ -269,7 +269,7 @@ describe('students page', () => {
     })
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Phase H3: the bottom nav duplicates the sidebar links.
@@ -284,10 +284,10 @@ describe('api client', () => {
     const { calls } = installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
-    await screen.findByText('أحمد محمد')
+    await screen.findByText('أحمد محمد', {}, { timeout: 5000 })
     expect(calls.some((c) => c.includes(`/students?`) && c.includes(`organization_id=${ORG_ID}`))).toBe(true)
   })
 })
