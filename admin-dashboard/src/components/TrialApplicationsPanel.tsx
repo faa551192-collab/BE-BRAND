@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { ApiError } from '../lib/api'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { formatDateTime } from '../lib/format'
+import { cn } from '../lib/utils'
 import {
   useApproveTrialApplication,
   useRejectTrialApplication,
@@ -196,11 +197,12 @@ export function TrialApplicationsPanel({
             type="button"
             aria-pressed={filter === f.value}
             onClick={() => setFilter(f.value)}
-            className={`min-h-12 rounded-full border px-4 text-sm font-bold transition ${
+            className={cn(
+              'min-h-12 rounded-full border px-4 text-sm font-bold transition',
               filter === f.value
-                ? 'border-accent bg-accent text-white'
-                : 'border-border bg-surface text-text'
-            }`}
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-border bg-surface text-text',
+            )}
           >
             {t[f.key]}
           </button>
