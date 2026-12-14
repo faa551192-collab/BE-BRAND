@@ -28,6 +28,7 @@ import {
   useSubmitExamResults,
 } from '../lib/queries-finance'
 import McqEditor from '../components/McqEditor'
+import { DataTable } from '../components/DataTable'
 import { StudentPicker } from '../components/StudentPicker'
 import CheatingFlagsPanel from '../components/CheatingFlagsPanel' // Phase 23B
 import {
@@ -408,11 +409,11 @@ export default function Exams() {
         }
       />
 
-      <div className="mb-4 flex gap-2">
-        <Button variant={tab === 'list' ? 'primary' : 'secondary'} onClick={() => setTab('list')}>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Button variant={tab === 'list' ? 'primary' : 'secondary'} className="flex-1 px-3 sm:flex-none" onClick={() => setTab('list')}>
           {t.examsCount}
         </Button>
-        <Button variant={tab === 'summary' ? 'primary' : 'secondary'} onClick={() => setTab('summary')}>
+        <Button variant={tab === 'summary' ? 'primary' : 'secondary'} className="flex-1 px-3 sm:flex-none" onClick={() => setTab('summary')}>
           {t.gradesSummaryTab}
         </Button>
       </div>
@@ -461,8 +462,8 @@ export default function Exams() {
         <Card className="mb-4 scroll-mt-24 p-5">
           <div ref={createFormRef} className="scroll-mt-24" />
           <h2 className="mb-4 font-bold text-text">{t.addExamTitle}</h2>
-          <form onSubmit={createExam} noValidate className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="col-span-2">
+          <form onSubmit={createExam} noValidate className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="sm:col-span-2">
               <Field label={t.examTitle}>
                 <Input
                   {...titleField}
@@ -493,10 +494,10 @@ export default function Exams() {
                 className="ltr text-left"
               />
             </Field>
-            <p className="col-span-2 -mt-1 text-xs text-muted lg:col-span-4">
+            <p className="sm:col-span-2 -mt-1 text-xs text-muted lg:col-span-4">
               {t.examDateHint}
             </p>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
             <Field label={t.groupOrGeneral}>
               <Select {...examForm.register('groupId')}>
                 {isTeacherOnly ? (
@@ -512,7 +513,7 @@ export default function Exams() {
               </Select>
             </Field>
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
             <Field label={t.examMode}>
               <Select {...examForm.register('mode')} className="sm:col-span-2">
                 <option value="manual">{t.examModeManual}</option>
@@ -522,23 +523,23 @@ export default function Exams() {
             </Field>
             </div>
             {examMode === 'manual' && (
-              <p className="col-span-2 text-xs text-muted lg:col-span-4">
+              <p className="sm:col-span-2 text-xs text-muted lg:col-span-4">
                 {t.examModeManualHint}
               </p>
             )}
             {examMode === 'mcq' && (
-              <p className="col-span-2 text-xs text-muted lg:col-span-4">
+              <p className="sm:col-span-2 text-xs text-muted lg:col-span-4">
                 {t.examModeMcqHint}
               </p>
             )}
             {isTeacherOnly && selectableGroups.length === 0 && (
-              <p className="col-span-2 text-xs font-semibold text-danger lg:col-span-4">
+              <p className="sm:col-span-2 text-xs font-semibold text-danger lg:col-span-4">
                 {t.examNoOwnGroup}
               </p>
             )}
             {/* Phase 21C: regular exam or revision quiz — same
                 builder, the kind only decides the student's view. */}
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
             <Field label={t.examKind}>
               <Select {...examForm.register('kind')} className="sm:col-span-2">
                 <option value="exam">{t.examKindExam}</option>
@@ -547,7 +548,7 @@ export default function Exams() {
             </Field>
             </div>
             {examMode === 'forms' && (
-              <div className="col-span-2 lg:col-span-4">
+              <div className="sm:col-span-2 lg:col-span-4">
                 <Field label={t.formsUrlLabel}>
                   <Input
                     type="url"
@@ -561,7 +562,7 @@ export default function Exams() {
               </div>
             )}
             {examMode === 'mcq' && (
-              <div className="col-span-2 lg:col-span-4">
+              <div className="sm:col-span-2 lg:col-span-4">
                 <h3 className="mb-2 font-semibold text-text">{t.mcqQuestions}</h3>
                 <McqEditor value={mcqQuestions} onChange={setMcqQuestions} />
               </div>
@@ -569,12 +570,12 @@ export default function Exams() {
             {formError && (
               <div
                 role="alert"
-                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger-soft-text col-span-2 lg:col-span-4"
+                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger-soft-text sm:col-span-2 lg:col-span-4"
               >
                 {formError}
               </div>
             )}
-            <div className="sticky bottom-20 col-span-2 flex items-end gap-2 bg-surface py-2 lg:bottom-4 lg:col-span-4">
+            <div className="sticky bottom-20 sm:col-span-2 flex items-end gap-2 bg-surface py-2 lg:bottom-4 lg:col-span-4">
               <Button type="submit" disabled={saving}>
                 {t.saveExam}
               </Button>
@@ -594,8 +595,7 @@ export default function Exams() {
             <ErrorBox message={errorOf(examsQ) as string} onRetry={() => void examsQ.refetch()} />
           ) : exams && exams.items.length > 0 ? (
             <Card>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.exams} minWidthClassName="min-w-[36rem]">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableExam}</th>
@@ -612,7 +612,7 @@ export default function Exams() {
                         className="cursor-pointer border-b border-border hover:bg-surface-muted"
                         onClick={() => openExam(ex)}
                       >
-                        <td className="px-4 py-3 font-medium text-text">
+                        <td className="min-w-[10rem] break-words px-4 py-3 font-medium text-text">
                           {ex.title}
                           {/* Phase 21C: revision quizzes carry their
                               own badge so the teacher sees at a
@@ -639,8 +639,7 @@ export default function Exams() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={page} perPage={20} total={exams.total} onPage={setPage} />
             </Card>
           ) : (
@@ -662,8 +661,7 @@ export default function Exams() {
             <ErrorBox message={errorOf(summaryQ) as string} onRetry={() => void summaryQ.refetch()} />
           ) : summary && summary.items.length > 0 ? (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.summaryTab} minWidthClassName="min-w-[36rem]">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
@@ -692,8 +690,7 @@ export default function Exams() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={sumPage} perPage={20} total={summary.total} onPage={setSumPage} />
             </>
           ) : (
@@ -706,7 +703,7 @@ export default function Exams() {
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
           <DialogContent className="max-w-3xl">
             <DialogHeader>
-              <DialogTitle>{selected.title}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{selected.title}</DialogTitle>
               <DialogDescription>
                 {t.totalMarks}: {selected.total_marks} · {selected.group_name ?? t.generalExam}
               </DialogDescription>
@@ -757,7 +754,7 @@ export default function Exams() {
                 editable until submissions lock them (422). */}
             {selected.mode === 'mcq' && (
               <div className="rounded-xl border border-border p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-semibold text-text">
                     {t.mcqQuestions}
                     {questions ? ` (${questions.questions.length})` : ''}
@@ -798,7 +795,7 @@ export default function Exams() {
                   <ol className="list-decimal space-y-3 ps-5 text-sm">
                     {questions.questions.map((q) => (
                       <li key={q.id}>
-                        <p className="font-medium text-text">{q.question_text}</p>
+                        <p className="font-medium text-text [overflow-wrap:anywhere]">{q.question_text}</p>
                         <ul className="mt-1 space-y-0.5">
                           {q.options.map((opt, oi) => (
                             <li
@@ -827,8 +824,8 @@ export default function Exams() {
             ) : errorOf(resultsQ) ? (
               <ErrorBox message={errorOf(resultsQ) as string} onRetry={() => void resultsQ.refetch()} />
             ) : results && results.items.length > 0 ? (
-              <div className="mb-6 overflow-x-auto">
-                <table className="w-full text-sm">
+              <div className="mb-6">
+                <DataTable label={t.recordedResults} minWidthClassName="min-w-[36rem]" maxHeightClassName="">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-3 py-2 text-start font-medium">{t.tableStudent}</th>
@@ -871,7 +868,7 @@ export default function Exams() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </DataTable>
                 {results.total > 20 && (
                   <Pagination page={resultsPage} perPage={20} total={results.total} onPage={setResultsPage} />
                 )}
@@ -904,7 +901,7 @@ export default function Exams() {
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {marksPager.pageItems.map((en) => (
                     <label key={en.student_id} className="flex items-center gap-2 text-sm">
-                      <span className="w-40 truncate font-medium text-text">
+                      <span className="min-w-0 flex-1 break-words font-medium text-text">
                         {en.full_name}
                       </span>
                       <Input
@@ -918,7 +915,7 @@ export default function Exams() {
                         }
                         placeholder={fmt(t.outOfTotal, { total: selected.total_marks })}
                         dir="ltr"
-                        className="ltr w-28 text-left"
+                        className="ltr w-28 shrink-0 text-left"
                       />
                     </label>
                   ))}
