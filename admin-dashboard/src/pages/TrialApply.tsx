@@ -22,15 +22,15 @@ import {
 import { Button, Card, Field, Input, Textarea } from '../components/ui'
 
 const GRADE_OPTIONS = [
-  { value: 'prep1', ar: 'أولى إعدادي', en: 'Prep 1' },
-  { value: 'prep2', ar: 'تانية إعدادي', en: 'Prep 2' },
-  { value: 'prep3', ar: 'تالتة إعدادي', en: 'Prep 3' },
-  { value: 'primary', ar: 'ابتدائي', en: 'Primary' },
-  { value: 'secondary', ar: 'ثانوي', en: 'Secondary' },
+  { value: 'prep1', labelKey: 'gradePrep1' },
+  { value: 'prep2', labelKey: 'gradePrep2' },
+  { value: 'prep3', labelKey: 'gradePrep3' },
+  { value: 'primary', labelKey: 'gradePrimaryStage' },
+  { value: 'secondary', labelKey: 'gradeSecondaryStage' },
 ] as const
 
 export default function TrialApply() {
-  const { t, lang } = useLang()
+  const { t } = useLang()
   const [form, setForm] = useState({
     full_name: '',
     phone: '',
@@ -83,7 +83,7 @@ export default function TrialApply() {
       const res = await submitTrialApplication({
         full_name: form.full_name.trim(),
         phone: form.phone.trim(),
-        email: form.email.trim(),
+        email: form.email.trim() || null,
         password: form.password,
         subject: form.subject.trim(),
         grades,
@@ -158,17 +158,14 @@ export default function TrialApply() {
               {t.trialSubmittedTitle}
             </h2>
             <p className="mt-1 text-sm text-muted">{t.trialSubmittedHint}</p>
-            <div
-              dir="ltr"
-              className="mt-4 space-y-2 rounded-2xl border border-border bg-surface-muted p-4 text-start text-sm"
-            >
+            <div className="mt-4 space-y-2 rounded-2xl border border-border bg-surface-muted p-4 text-start text-sm">
               <p className="break-all">
                 <span className="font-bold">{t.trialApplicationId}: </span>
-                {submitted.id}
+                <bdi dir="ltr">{submitted.id}</bdi>
               </p>
               <p className="break-all">
                 <span className="font-bold">{t.trialStatusToken}: </span>
-                {submitted.status_token}
+                <bdi dir="ltr">{submitted.status_token}</bdi>
               </p>
             </div>
             <Button className="mt-4 min-h-12 w-full" onClick={copyToken}>
@@ -204,7 +201,6 @@ export default function TrialApply() {
               </div>
               <Field label={t.trialEmail}>
                 <Input
-                  required
                   dir="ltr"
                   type="email"
                   autoComplete="email"
@@ -257,11 +253,11 @@ export default function TrialApply() {
                         onClick={() => toggleGrade(g.value)}
                         className={`min-h-12 rounded-full border px-4 text-sm font-bold transition ${
                           active
-                            ? 'border-accent bg-accent text-white'
+                            ? 'border-accent bg-accent text-on-accent'
                             : 'border-border bg-surface text-text'
                         }`}
                       >
-                        {lang === 'ar' ? g.ar : g.en}
+                        {t[g.labelKey]}
                       </button>
                     )
                   })}
@@ -290,7 +286,7 @@ export default function TrialApply() {
                 onChange={set('website')}
               />
               {error && (
-                <p role="alert" className="text-sm font-bold text-danger">
+                <p role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-bold text-danger-soft-text">
                   {error}
                 </p>
               )}
@@ -326,7 +322,7 @@ export default function TrialApply() {
               />
             </Field>
             {checkError && (
-              <p role="alert" className="text-sm font-bold text-danger">
+              <p role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-bold text-danger-soft-text">
                 {checkError}
               </p>
             )}
@@ -354,7 +350,7 @@ export default function TrialApply() {
                     {t.trialStatusApproved}
                   </p>
                   {status.organization_name && (
-                    <p className="mt-2 font-black">
+                    <p className="mt-2 break-words font-black">
                       {status.organization_name}
                     </p>
                   )}
@@ -369,11 +365,11 @@ export default function TrialApply() {
               {status.status === 'rejected' && (
                 <>
                   <p className="flex items-center gap-2 font-bold">
-                    <XCircle className="h-5 w-5 shrink-0 text-danger" />
+                    <XCircle className="h-5 w-5 shrink-0 text-danger-text" />
                     {t.trialStatusRejected}
                   </p>
                   {status.rejection_reason && (
-                    <p className="mt-2">
+                    <p className="mt-2 break-words">
                       <span className="font-bold">
                         {t.trialRejectionReason}:{' '}
                       </span>
