@@ -56,16 +56,20 @@ export default function McqEditor({
 
           <div className="mt-3 space-y-2">
             {q.options.map((opt, oi) => (
-              <div key={oi} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name={`mcq-correct-${qi}`}
-                  checked={q.correct_option === oi}
-                  onChange={() => update(qi, { correct_option: oi })}
-                  disabled={disabled}
-                  aria-label={`${t.mcqCorrectAnswer}: ${fmt(t.mcqOption, { n: oi + 1 })}`}
-                  className="h-4 w-4 shrink-0 accent-success"
-                />
+              <div key={oi} className="flex items-center gap-1">
+                {/* >=48px tap target: the bare 16px radio was the
+                    hardest tap in the editor on a phone. */}
+                <label className="flex min-h-12 min-w-12 shrink-0 cursor-pointer items-center justify-center">
+                  <input
+                    type="radio"
+                    name={`mcq-correct-${qi}`}
+                    checked={q.correct_option === oi}
+                    onChange={() => update(qi, { correct_option: oi })}
+                    disabled={disabled}
+                    aria-label={`${t.mcqCorrectAnswer}: ${fmt(t.mcqOption, { n: oi + 1 })}`}
+                    className="h-5 w-5 shrink-0 accent-success"
+                  />
+                </label>
                 <Input
                   value={opt}
                   onChange={(e) => {
@@ -79,6 +83,7 @@ export default function McqEditor({
                 <Button
                   type="button"
                   variant="ghost"
+                  className="min-w-12 shrink-0"
                   disabled={disabled || q.options.length <= 2}
                   onClick={() => {
                     const options = q.options.filter((_, i) => i !== oi)

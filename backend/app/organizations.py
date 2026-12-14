@@ -102,8 +102,10 @@ async def _require_manage_access(
         if await super_admin_has_support(
             session, user=user, organization_id=organization_id
         ):
-            # Support grants act with owner-level access for the grant's
-            # duration; the membership returned is synthetic (no row).
+            # Support grants act with ADMIN-level access for the
+            # grant's duration (P0 least privilege: never owner, so
+            # pricing/finance/export owner gates stay closed); the
+            # membership returned is synthetic (no row).
             # Phase 15 (RLS): scope the session to this org so the
             # org/member queries that follow can see its rows.
             from app.rls import set_org_context
@@ -112,7 +114,7 @@ async def _require_manage_access(
             return OrganizationMembership(
                 organization_id=organization_id,
                 user_id=user.id,
-                role="ORGANIZATION_OWNER",
+                role="ADMIN",
             )
         raise ApiError(
             403,
@@ -133,7 +135,8 @@ async def _require_owner_access(
     session: AsyncSession, user: User, organization_id: uuid.UUID
 ) -> OrganizationMembership:
     """ORGANIZATION_OWNER only (Dec 12 payment privacy: pricing is
-    amounts config). SUPER_ADMIN support grant acts as owner."""
+    amounts config). A SUPER_ADMIN support grant resolves to ADMIN,
+    so it is refused here — pricing is finance, not support."""
     membership = await _require_manage_access(session, user, organization_id)
     if membership.role != "ORGANIZATION_OWNER":
         raise ApiError(
@@ -726,3 +729,127 @@ async def remove_member(
         details={"role": membership.role},
     )
     await session.commit()
+
+
+# --- staff-issued password reset (phone-first recovery) -------------------
+# The self-service path is the WhatsApp OTP (app/otp.py), which needs
+# the org's own WhatsApp connected. When it is not (or the student
+# changed numbers), the usable fallback is: an authorized staff member
+# issues a one-time reset LINK and hands it to the account holder
+# (e.g. on WhatsApp manually). The staff member never learns or sets
+# the new password — the holder sets it at /reset-password?token=...
+# (existing confirm endpoint; single-use, <=1h, sessions revoked).
+#
+# Privilege rules (a reset link is account takeover if mis-scoped):
+# - Issuer: a REAL membership as ORGANIZATION_OWNER / ADMIN / TEACHER
+#   in this org. A SUPER_ADMIN support grant does NOT count — support
+#   must never mint credentials for someone else's account.
+# - Target: STUDENT / PARENT member of THIS org, active, never the
+#   issuer themselves, never a super admin.
+# - The password is global, so the target must hold NO staff role
+#   (owner/admin/teacher/assistant) in ANY organization — otherwise a
+#   teacher in org A could take over a teacher account that happens
+#   to be a "parent" in org A. Checked under the platform RLS
+#   sentinel, after the issuer is authorized under the org context.
+# - Deliberately NOT gated by require_writes_allowed: a suspended
+#   subscription must not lock students out of recovery.
+# - Every issuance is audit-logged (actor, org, target, role — never
+#   the token). Issuing burns earlier unused tokens for the target.
+
+_RESET_ISSUER_ROLES = {"ORGANIZATION_OWNER", "ADMIN", "TEACHER"}
+_RESET_TARGET_ROLES = {"STUDENT", "PARENT"}
+
+
+async def issue_member_password_reset(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+) -> dict:
+    """Issue a one-time password-reset link for a student/parent
+    member. Returns {reset_token, reset_path, expires_at, role};
+    the raw token is shown to the issuer exactly once."""
+    # Real membership only: require_org_member does not honor support
+    # grants, so a support session gets the generic 403 here.
+    caller_membership = await require_org_member(
+        session, user.id, organization_id
+    )
+    if caller_membership.role not in _RESET_ISSUER_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission for this organization.",
+        )
+    if target_user_id == user.id:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Use change-password for your own account.",
+        )
+    membership = await _membership_or_404(
+        session, organization_id, target_user_id
+    )
+    if membership.role not in _RESET_TARGET_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Password reset links can only be issued for students "
+            "and parents.",
+        )
+    target = await session.get(User, target_user_id)
+    if target is None or not target.is_active or target.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "Password reset links can only be issued for students "
+            "and parents.",
+        )
+    # Cross-org privilege check (see header): under the platform
+    # sentinel, list every role the target holds anywhere.
+    from app.rls import set_org_context, set_platform_context
+
+    await set_platform_context(session)
+    try:
+        roles = (
+            await session.execute(
+                select(OrganizationMembership.role).where(
+                    OrganizationMembership.user_id == target_user_id
+                )
+            )
+        ).scalars().all()
+    finally:
+        # Restore the org context before minting/auditing, so the
+        # audit row lands under this org's RLS scope.
+        await set_org_context(session, organization_id)
+    if not roles or any(r not in _RESET_TARGET_ROLES for r in roles):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Password reset links can only be issued for students "
+            "and parents.",
+        )
+    from app.auth import mint_password_reset_token
+
+    raw, expires_at = await mint_password_reset_token(
+        session, user=target
+    )
+    await log_audit(
+        session,
+        action="auth.password_reset_issued_by_staff",
+        actor_user_id=user.id,
+        organization_id=organization_id,
+        target_type="user",
+        target_id=target_user_id,
+        details={
+            "role": membership.role,
+            "issuer_role": caller_membership.role,
+        },
+    )
+    await session.commit()
+    return {
+        "reset_token": raw,
+        "reset_path": f"/reset-password?token={raw}",
+        "expires_at": expires_at,
+        "role": membership.role,
+    }

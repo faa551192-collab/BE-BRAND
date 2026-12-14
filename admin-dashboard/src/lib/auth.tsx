@@ -10,12 +10,14 @@ import {
 } from 'react'
 import { Navigate } from 'react-router-dom'
 import {
+  ApiError,
   api,
   login as apiLogin,
   loginTotp as apiLoginTotp,
   logout as apiLogout,
 } from './api'
 import type { Me, Membership, Role } from './types'
+import { apiErrorLabel, useLang } from './i18n'
 
 export interface OrgContext {
   organizationId: string
@@ -26,6 +28,12 @@ export interface OrgContext {
 interface AuthState {
   user: Me | null
   loading: boolean
+  /** Transient /auth/me failure (network/5xx/429): the session may
+   *  still be valid, so this is NOT a logout — ProtectedRoute shows
+   *  a retry screen instead of redirecting to /login. Null when the
+   *  last check succeeded or proved there is no session (401). */
+  authError: string | null
+  retryAuth: () => Promise<Me | null>
   /** The organization currently selected in the dashboard. */
   org: OrgContext | null
   setOrg: (organizationId: string) => void
@@ -94,37 +102,75 @@ function pickDefaultOrg(me: Me): OrgContext | null {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Me | null>(null)
   const [loading, setLoading] = useState(true)
+  const [authError, setAuthError] = useState<string | null>(null)
   const [org, setOrgState] = useState<OrgContext | null>(null)
   // Phase 17 Step 8 (D-03): loadMe is async (it probes /auth/me over
   // the network), so it can resolve after unmount — never setState then.
   const mountedRef = useRef(true)
+  const userRef = useRef<Me | null>(null)
 
   const loadMe = useCallback(async (): Promise<Me | null> => {
     // Phase 17 Step 8 (D-03): no local token to check — the session
     // lives in httpOnly cookies, so just ask the backend who we are.
     // A 401 means no session (the login page shows); the api client
-    // already tried one silent refresh before giving up.
-    try {
-      const me = await api<Me>('/auth/me')
-      if (!mountedRef.current) return me
-      setUser(me)
-      setOrgState((prev) => {
-        if (prev) {
-          const still = me.memberships.find((m) => m.organization_id === prev.organizationId)
-          if (still) return { organizationId: still.organization_id, role: still.role, membership: still }
+    // already tried one silent refresh before giving up. A network
+    // drop / 5xx / 429 proves nothing about the session: retry a
+    // couple of times, then surface authError (retry screen) —
+    // never silently kick a signed-in user to /login.
+    const delays = [400, 900]
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const me = await api<Me>('/auth/me')
+        if (!mountedRef.current) return me
+        userRef.current = me
+        setUser(me)
+        setAuthError(null)
+        setLoading(false)
+        setOrgState((prev) => {
+          if (prev) {
+            const still = me.memberships.find((m) => m.organization_id === prev.organizationId)
+            if (still) return { organizationId: still.organization_id, role: still.role, membership: still }
+          }
+          return pickDefaultOrg(me)
+        })
+        return me
+      } catch (err) {
+        const transient =
+          !(err instanceof ApiError) ||
+          err.status === 0 ||
+          err.status === 429 ||
+          err.status >= 500
+        if (transient && attempt < delays.length) {
+          await new Promise((r) => setTimeout(r, delays[attempt]))
+          if (!mountedRef.current) return userRef.current
+          continue
         }
-        return pickDefaultOrg(me)
-      })
-      return me
-    } catch {
-      if (!mountedRef.current) return null
-      setUser(null)
-      setOrgState(null)
-      return null
+        if (!mountedRef.current) return null
+        setLoading(false)
+        if (transient) {
+          // Keep any already-loaded identity; only the check failed.
+          setAuthError(
+            err instanceof Error ? err.message : 'network',
+          )
+          return userRef.current
+        }
+        userRef.current = null
+        setUser(null)
+        setOrgState(null)
+        setAuthError(null)
+        return null
+      }
+    }
+  }, [])
+
+  const retryAuth = useCallback(async (): Promise<Me | null> => {
+    setLoading(true)
+    try {
+      return await loadMe()
     } finally {
       if (mountedRef.current) setLoading(false)
     }
-  }, [])
+  }, [loadMe])
 
   useEffect(() => {
     mountedRef.current = true
@@ -160,6 +206,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await apiLogout()
+    userRef.current = null
+    setAuthError(null)
     setUser(null)
     setOrgState(null)
     localStorage.removeItem(ORG_KEY)
@@ -181,6 +229,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       user,
       loading,
+      authError,
+      retryAuth,
       org,
       setOrg,
       login,
@@ -206,7 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isParent: role === 'PARENT',
       isSuperAdmin: user?.is_super_admin === true,
     }
-  }, [user, loading, org, setOrg, login, completeTotpLogin, logout])
+  }, [user, loading, authError, retryAuth, org, setOrg, login, completeTotpLogin, logout])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
@@ -219,11 +269,35 @@ export function useAuth(): AuthState {
 
 /** Redirects to /login when there is no authenticated user. */
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, authError, retryAuth } = useAuth()
+  const { t } = useLang()
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <div className="h-10 w-10 animate-spin rounded-full border-4 border-accent/20 border-t-accent" />
+      </div>
+    )
+  }
+  if (!user && authError) {
+    // Transient /auth/me failure: the session may still be valid —
+    // say so and offer retry instead of a silent bounce to /login.
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <div
+          role="alert"
+          className="w-full max-w-md rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger-soft-text"
+        >
+          <p dir="auto" className="text-start font-semibold">
+            {apiErrorLabel(t, authError)}
+          </p>
+          <button
+            type="button"
+            onClick={() => void retryAuth()}
+            className="mt-3 inline-flex min-h-12 items-center justify-center rounded-full border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-text transition hover:bg-surface-muted active:scale-[0.98]"
+          >
+            {t.retry}
+          </button>
+        </div>
       </div>
     )
   }

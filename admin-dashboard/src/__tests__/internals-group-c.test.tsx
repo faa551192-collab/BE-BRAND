@@ -13,6 +13,7 @@ import { api } from '../lib/api'
 import {
   adminKeys,
   useAddMember,
+  useIssueMemberResetLink,
   useOrgMembersPage,
   useOrgPricing,
   useOrgSubscription,
@@ -127,6 +128,20 @@ describe('group C admin hooks', () => {
       body: { phone: '01012345678', password: '12345678', role: 'TEACHER' },
     })
     expect(spy).toHaveBeenCalledWith({ queryKey: adminKeys.orgMembers('org1') })
+  })
+
+  it('issue-reset-link mutation posts to the member endpoint and returns the path', async () => {
+    apiMock.mockResolvedValue({ reset_path: '/reset-password?token=x' })
+    const c = makeClient()
+    const m = renderHook(() => useIssueMemberResetLink('org1'), {
+      wrapper: wrapper(c),
+    })
+    const res = await m.result.current.mutateAsync('u1')
+    expect(apiMock).toHaveBeenCalledWith(
+      '/organizations/org1/members/u1/password-reset-link',
+      { method: 'POST' },
+    )
+    expect(res.reset_path).toBe('/reset-password?token=x')
   })
 
   it('save-pricing mutation writes the cache and invalidates pricing', async () => {

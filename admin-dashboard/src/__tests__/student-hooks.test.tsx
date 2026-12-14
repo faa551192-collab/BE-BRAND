@@ -1,7 +1,8 @@
 /**
- * Group D internals: student/parent/public hooks — per-resource
- * degradation, 404 semantics, cache patching, and the zero-manual-
- * api() gate for the slice's pages/components.
+ * Group D internals: student/parent/public hooks — failures surface
+ * as query errors (never silent empty/0), 404 semantics, cache
+ * patching, and the zero-manual-api() gate for the slice's
+ * pages/components.
  */
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -67,11 +68,15 @@ describe('student home hooks', () => {
     expect(result.current.data?.submissions.h2).toBeUndefined()
   })
 
-  it('homework list failure degrades to empty section, not an error', async () => {
+  it('homework list failure surfaces as error, never a silent empty section', async () => {
     apiMock.mockRejectedValue(new Error('down'))
     const { result } = renderHook(() => useMyHomework('org1'))
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(result.current.data).toEqual({ homework: [], submissions: {} })
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    // StudentHome renders ErrorBox+retry on isError; data must not
+    // masquerade as "no homework".
+    expect(result.current.data).toBeUndefined()
+    expect(result.current.error).toBeInstanceOf(Error)
+    expect((result.current.error as Error).message).toBe('down')
   })
 
   it('hidden leaderboard (403) degrades to null', async () => {
@@ -161,11 +166,12 @@ describe('watch lesson hook', () => {
 })
 
 describe('notifications bell hooks', () => {
-  it('unread count failure hides the badge (0), mark-read invalidates both families', async () => {
+  it('unread count failure surfaces as error (no fake 0), mark-read invalidates both families', async () => {
     apiMock.mockRejectedValue(new Error('down'))
     const count = renderHook(() => useUnreadCount('org1'))
-    await waitFor(() => expect(count.result.current.isSuccess).toBe(true))
-    expect(count.result.current.data).toBe(0)
+    await waitFor(() => expect(count.result.current.isError).toBe(true))
+    expect(count.result.current.data).toBeUndefined()
+    expect(count.result.current.error).toBeInstanceOf(Error)
 
     apiMock.mockReset()
     apiMock.mockResolvedValue(undefined)

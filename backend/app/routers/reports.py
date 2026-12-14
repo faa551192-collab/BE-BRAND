@@ -27,11 +27,11 @@ from app.db import get_session
 from app.errors import ApiError
 from app.jobs import QueueUnavailable, create_job_row, enqueue_job
 from app.models import User
-from app.tenancy import require_org_member
 from app.routers.attendance import AttendanceSummaryRow
 from app.routers.exams import ExamOut, GradeSummaryRow
 from app.routers.finance import FeeOut
 from app.routers.students import StudentOut
+from app.tenancy import require_org_member
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 audit_router = APIRouter(prefix="/audit-logs", tags=["reports"])
@@ -317,6 +317,13 @@ async def export_group_report(
     await core_service._group_access(
         session, user=user, organization_id=organization_id, group=group
     )
+    # P0 export scope: stricter than the read gate above (support
+    # grant / student / parent never export; assistant only an
+    # assigned group inside their assigned function).
+    await core_service.assert_group_report_export_scope(
+        session, user=user, organization_id=organization_id,
+        group_id=group_id,
+    )
     row = await create_job_row(
         session,
         job_name="export_group_report_job",
@@ -333,7 +340,7 @@ async def export_group_report(
             user_id=str(user.id),
             group_id=str(group_id),
         )
-    except QueueUnavailable as exc:
+    except QueueUnavailable:
         await session.delete(row)
         await session.commit()
         raise ApiError(503, "queue_unavailable", "The background queue is unavailable. Try again later.")

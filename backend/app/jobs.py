@@ -838,6 +838,12 @@ async def export_group_report_job(
         user = await _load_user(session, user_uuid)
         if user is None:
             raise ValueError(f"user {user_id} not found")
+        # P0: re-check export scope at run time — a grant/delegation
+        # that expired after queueing must fail closed, not export.
+        await core_service.assert_group_report_export_scope(
+            session, user=user, organization_id=org_uuid,
+            group_id=group_uuid,
+        )
         report = await core_service.group_report(
             session,
             user=user,

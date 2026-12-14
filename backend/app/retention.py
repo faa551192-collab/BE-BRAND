@@ -52,7 +52,7 @@ SURVIVE (student- or org-owned, never group-owned):
 
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -116,7 +116,7 @@ async def _resolve_role(
             from app.rls import set_org_context
 
             await set_org_context(session, organization_id)
-            return "ORGANIZATION_OWNER"
+            return "ADMIN"  # support grant: ADMIN, never owner (P0)
         raise ApiError(
             403, "forbidden",
             "You do not have permission for this organization.",
@@ -133,9 +133,9 @@ def month_key_of(homework: Homework) -> str:
     if homework.due_date is not None:
         d = homework.due_date
     else:
-        created = homework.created_at or datetime.now(timezone.utc)
+        created = homework.created_at or datetime.now(UTC)
         if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
+            created = created.replace(tzinfo=UTC)
         d = created.astimezone(CAIRO).date()
     return f"{d.year:04d}-{d.month:02d}"
 
@@ -145,7 +145,7 @@ def month_key_for_date(d: date) -> str:
 
 
 def current_month_key(now: datetime | None = None) -> str:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return month_key_for_date(now.astimezone(CAIRO).date())
 
 
@@ -156,10 +156,10 @@ def month_bounds(month_key: str):
     year, month = int(month_key[:4]), int(month_key[5:7])
     first = date(year, month, 1)
     nxt = date(year + (month == 12), month % 12 + 1, 1)
-    start = datetime(year, month, 1, tzinfo=CAIRO).astimezone(timezone.utc)
+    start = datetime(year, month, 1, tzinfo=CAIRO).astimezone(UTC)
     end = datetime(
         nxt.year, nxt.month, 1, tzinfo=CAIRO
-    ).astimezone(timezone.utc)
+    ).astimezone(UTC)
     return first, nxt, start, end
 
 
@@ -264,7 +264,7 @@ async def close_homework_month(
             "for this group.",
         )
     await require_writes_allowed(session, organization_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ended = month_key < current_month_key(now)
     closure = await get_closure(
         session,
@@ -346,9 +346,9 @@ async def list_homework_months(
         if due is not None:
             month = month_key_for_date(due)
         else:
-            created = created or datetime.now(timezone.utc)
+            created = created or datetime.now(UTC)
             if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
+                created = created.replace(tzinfo=UTC)
             month = month_key_for_date(created.astimezone(CAIRO).date())
         counts[month] = counts.get(month, 0) + 1
     closures = (
@@ -389,7 +389,7 @@ async def close_elapsed_homework_months(
     returns how many closures were created or archived. Runs under
     the platform RLS context (all orgs), like the other cron sweeps.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     current = current_month_key(now)
     changed = 0
     # Archive manual closures whose month ended.
@@ -431,7 +431,7 @@ async def close_elapsed_homework_months(
         else:
             created = created or now
             if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
+                created = created.replace(tzinfo=UTC)
             month = month_key_for_date(created.astimezone(CAIRO).date())
         if month < current:
             wanted.add((org_id, group_id, month))
@@ -781,7 +781,6 @@ async def delete_group_cascade(
         stored_deleted += before
     counts["stored_files"] = stored_deleted
 
-    group_name = group.name
     await session.delete(group)
     await session.flush()
     counts = {k: v for k, v in counts.items() if v}

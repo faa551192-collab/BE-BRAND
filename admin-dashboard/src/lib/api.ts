@@ -350,7 +350,14 @@ export interface LoginResult {
 }
 
 export function loginPayload(identifier: string, password: string) {
-  const normalized = identifier.trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+  // Arabic-Indic digits (\u0660-\u0669) typed on Arabic keyboards -> ASCII.
+  const normalized = identifier
+    .trim()
+    .replace(/[\u0660-\u0669]/g, (d) =>
+      String(
+        '\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(d),
+      ),
+    )
   // Compatibility during rolling deploys: new API reads identifier;
   // older API required email. Send the same value under its legacy key.
   return normalized.includes('@')

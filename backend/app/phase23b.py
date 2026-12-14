@@ -31,7 +31,7 @@ SUPER_ADMIN support grant), exactly like the rest of the platform.
 import io
 import re
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -405,7 +405,7 @@ async def create_scheduled_message(
         # A naive time from the client is read as Africa/Cairo wall
         # time (the teacher's clock), never as UTC.
         send_at = send_at.replace(tzinfo=CAIRO)
-    if send_at <= datetime.now(timezone.utc):
+    if send_at <= datetime.now(UTC):
         raise ApiError(
             422, "validation_error", "send_at must be in the future."
         )
@@ -539,7 +539,7 @@ async def mark_scheduled_message_sent(session, *, user, organization_id, message
             422, "validation_error", "This message is not waiting to be sent."
         )
     row.status = "sent"
-    row.sent_at = datetime.now(timezone.utc)
+    row.sent_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(row)
     return _scheduled_out(row)
@@ -595,7 +595,7 @@ async def surface_due_scheduled_messages(
     re-run / double job surfaces nothing twice. The caller commits
     via this function. Returns how many messages surfaced.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stmt = select(ScheduledMessage).where(
         ScheduledMessage.status == "scheduled",
         ScheduledMessage.send_at <= now,
@@ -829,6 +829,9 @@ async def export_org_excel(
     """One-tap full org export. Dec 12 payment privacy: OWNER
     only (the workbook carries fee/payment amounts), org-scoped.
     Money: EGP column (piasters/100) next to the raw piasters."""
+    if user.is_super_admin:
+        # P0: a support grant never exports an org (bulk PII+money).
+        raise _forbidden("export the organization data")
     role = await _role(session, user, organization_id)
     if role != "ORGANIZATION_OWNER":
         raise _forbidden("export the organization data")
@@ -1035,7 +1038,7 @@ async def send_pre_session_alerts(
     unique constraint guarantees no duplicate per session+recipient
     however often this runs. Caller commits via this function.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cairo_now = now.astimezone(CAIRO)
     created = 0
     for day_offset in (0, 1):

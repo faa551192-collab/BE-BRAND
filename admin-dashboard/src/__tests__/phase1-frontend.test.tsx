@@ -58,10 +58,13 @@ describe('neutral login (live-evaluation fix)', () => {
     expect(container.innerHTML).not.toContain('#334155')
     expect(container.innerHTML).not.toContain('#141416')
     expect(container.innerHTML).toContain('rgb(43, 18, 76)')
-    // Phone + password inputs have a visible border/background.
-    const phone = container.querySelector('input[type="tel"]')
+    // Identifier (phone OR email, so type=text + autocomplete=
+    // username — a tel input would fight email entry) + password
+    // inputs have a visible border/background.
+    const phone = container.querySelector('input[autocomplete="username"]')
     const password = container.querySelector('input[type="password"]')
     for (const input of [phone, password]) {
+      expect(input).not.toBeNull()
       expect(input?.className).toContain('border')
       expect(input?.className).toContain('min-h-12')
     }

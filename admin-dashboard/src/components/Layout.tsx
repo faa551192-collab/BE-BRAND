@@ -59,8 +59,9 @@ import {
  * Notification bell (Phase 13, migrated to Radix DropdownMenu in H4):
  * unread count badge + a menu with the latest notifications. Each
  * notification is a menu item; marking one read keeps the menu open
- * (onSelect preventDefault). Non-critical: a failed count just hides
- * the badge; the full list lives on /notifications.
+ * (onSelect preventDefault). A failed count hides the badge, but a
+ * failed list shows error+retry in the menu — never a false
+ * "no notifications"; the full list lives on /notifications.
  */
 const NotificationBell = memo(function NotificationBell() {
   const { org } = useAuth()
@@ -71,7 +72,8 @@ const NotificationBell = memo(function NotificationBell() {
   const orgId = org?.organizationId
 
   // Unread count polls every 60s (refetchInterval); a failed count
-  // just hides the badge. Items load when the menu opens.
+  // hides the badge (data undefined, not a fake 0). Items load when
+  // the menu opens and their failure surfaces below.
   const countQ = useUnreadCount(orgId)
   const count = countQ.data ?? 0
   const itemsQ = useBellNotifications(orgId, open)
@@ -122,6 +124,21 @@ const NotificationBell = memo(function NotificationBell() {
         <DropdownMenuSeparator />
         {loading ? (
           <p className="px-4 py-6 text-center text-sm text-faint">{t.loading}</p>
+        ) : itemsQ.isError ? (
+          <div className="px-4 py-4 text-center">
+            <p role="alert" className="text-sm font-medium text-danger-text">
+              {t.unknownError}
+            </p>
+            <button
+              onClick={() => {
+                void itemsQ.refetch()
+                void countQ.refetch()
+              }}
+              className="mt-1 inline-flex min-h-12 items-center px-3 text-sm font-semibold text-accent hover:text-accent-strong"
+            >
+              {t.retry}
+            </button>
+          </div>
         ) : items.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-faint">{t.noNotifications}</p>
         ) : (
@@ -445,7 +462,7 @@ function PageTransition({ children }: { children: ReactNode }) {
 }
 
 export default function Layout({ children }: { children?: ReactNode }) {
-  const { t, toggle } = useLang()
+  const { t, toggle, switching: langSwitching } = useLang()
   const { resolved, toggle: toggleTheme } = useTheme()
   const { user, org, setOrg, logout, isStudent, isParent, isTeacher, isSuperAdmin } = useAuth()
   const navigate = useNavigate()
@@ -708,6 +725,8 @@ export default function Layout({ children }: { children?: ReactNode }) {
             )}
             <button
               onClick={toggle}
+              disabled={langSwitching}
+              aria-busy={langSwitching || undefined}
               onMouseEnter={preloadEnStrings}
               onFocus={preloadEnStrings}
               className="flex min-h-12 min-w-12 shrink-0 items-center justify-center bb-chip rounded-full border border-border bg-surface px-2 py-2 text-sm font-medium text-text hover:bg-surface-muted sm:px-4"

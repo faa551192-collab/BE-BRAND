@@ -449,21 +449,45 @@ async def update_org_identity(
         elif key == "public_links":
             value = _validate_links(value)
         elif key == "vodafone_cash_number":
-            # Owner-only (admin identity editors must not set or
-            # learn the owner's personal number); super admin may.
-            if not user.is_super_admin:
-                from app.tenancy import require_org_member
+            # Finance destination: ORGANIZATION_OWNER only (P0,
+            # Dec 14 2026). Identity editing is platform moderation
+            # for a SUPER_ADMIN, but this field redirects the org's
+            # money, so it is NOT part of that bypass: without an
+            # active support grant a super admin is refused, and
+            # even with one support resolves to ADMIN/supervision
+            # for finance — never owner — so the write stays
+            # owner-only on this surface too. (A super admin who is
+            # genuinely this org's owner member keeps owner rights
+            # through that membership.)
+            from app.tenancy import require_org_member
 
+            is_owner_member = False
+            try:
                 membership = await require_org_member(
                     session, user.id, organization_id
                 )
-                if membership.role != "ORGANIZATION_OWNER":
-                    raise ApiError(
-                        403,
-                        "forbidden",
-                        "Only the organization owner can set the "
-                        "Vodafone Cash number.",
+                is_owner_member = (
+                    membership.role == "ORGANIZATION_OWNER"
+                )
+            except ApiError:
+                if not user.is_super_admin:
+                    raise
+            if not is_owner_member:
+                if user.is_super_admin:
+                    from app.auth import super_admin_has_support
+
+                    # Grant is necessary to touch org data at all;
+                    # it is not sufficient for a finance destination.
+                    await super_admin_has_support(
+                        session, user=user,
+                        organization_id=organization_id,
                     )
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "Only the organization owner can set the "
+                    "Vodafone Cash number.",
+                )
             from app.finance_privacy import normalize_egyptian_mobile
 
             try:

@@ -11,6 +11,7 @@ import {
   useChangeMemberRole,
   useCreateBranch,
   useCreateOrganization,
+  useIssueMemberResetLink,
   useOrgMembersPage,
   useOrganization,
   useRemoveMember,
@@ -53,6 +54,11 @@ export default function Organizations() {
   const [page, setPage] = useState(1)
   const [formError, setFormError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'member' | 'branch'; id: string } | null>(null)
+  // Staff-issued one-time password-reset link (student/parent only,
+  // backend enforces): shown ONCE here to hand over on WhatsApp;
+  // staff never set or see the new password.
+  const [resetLink, setResetLink] = useState<{ name: string; url: string } | null>(null)
+  const [resetBusyId, setResetBusyId] = useState<string | null>(null)
 
   const orgId = org?.organizationId
   const isSuperAdmin = user?.is_super_admin ?? false
@@ -68,6 +74,7 @@ export default function Organizations() {
   const addMemberM = useAddMember(orgId)
   const changeRoleM = useChangeMemberRole(orgId)
   const removeMemberM = useRemoveMember(orgId)
+  const issueResetLinkM = useIssueMemberResetLink(orgId)
   const createBranchM = useCreateBranch(orgId)
   const updateBranchM = useUpdateBranch(orgId)
   const busy =
@@ -151,6 +158,23 @@ export default function Organizations() {
       toast.success(t.roleUpdated)
     } catch (err) {
       onError(err)
+    }
+  }
+
+  const issueResetLink = async (member: { user_id: string; full_name: string }) => {
+    if (!orgId || resetBusyId) return
+    setFormError(null)
+    setResetBusyId(member.user_id)
+    try {
+      const res = await issueResetLinkM.mutateAsync(member.user_id)
+      setResetLink({
+        name: member.full_name,
+        url: `${window.location.origin}${res.reset_path}`,
+      })
+    } catch (err) {
+      onError(err)
+    } finally {
+      setResetBusyId(null)
     }
   }
 
@@ -360,6 +384,31 @@ export default function Organizations() {
 
           <Card className="p-5">
             <h2 className="mb-4 font-bold text-text">{t.membersHeading}</h2>
+            {resetLink && (
+              <div role="status" className="mb-4 rounded-[1.5rem] border border-border bg-surface-muted px-4 py-3 text-sm">
+                <p className="font-bold text-text">
+                  {t.memberResetLinkTitle} — {resetLink.name}
+                </p>
+                <p className="mt-1 text-muted">{t.memberResetLinkHint}</p>
+                <p dir="ltr" className="ltr mt-2 break-all text-left font-mono text-xs text-text">
+                  {resetLink.url}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
+                    className="min-h-12"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(resetLink.url)
+                      toast.success(t.memberResetLinkCopied)
+                    }}
+                  >
+                    {t.copyLink}
+                  </Button>
+                  <Button variant="ghost" className="min-h-12" onClick={() => setResetLink(null)}>
+                    {t.close}
+                  </Button>
+                </div>
+              </div>
+            )}
             {membersQ.isPending ? (
               <SkeletonRows rows={3} />
             ) : membersQ.isError ? (
@@ -401,11 +450,26 @@ export default function Organizations() {
                             )}
                           </td>
                           <td className="py-2">
-                            {canManageOrg && m.user_id !== user?.id && (
-                              <Button variant="danger" onClick={() => setPendingConfirm({ kind: 'member', id: m.user_id })}>
-                                {t.delete}
-                              </Button>
-                            )}
+                            <div className="flex flex-wrap gap-2">
+                              {canManageOrg &&
+                                (m.role === 'STUDENT' || m.role === 'PARENT') && (
+                                  <Button
+                                    variant="ghost"
+                                    className="min-h-12"
+                                    disabled={resetBusyId !== null}
+                                    onClick={() => void issueResetLink(m)}
+                                  >
+                                    {resetBusyId === m.user_id
+                                      ? t.memberResetLinkCreating
+                                      : t.memberResetLinkBtn}
+                                  </Button>
+                                )}
+                              {canManageOrg && m.user_id !== user?.id && (
+                                <Button variant="danger" onClick={() => setPendingConfirm({ kind: 'member', id: m.user_id })}>
+                                  {t.delete}
+                                </Button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}

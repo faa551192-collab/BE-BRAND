@@ -14,13 +14,14 @@ Support mode is recorded in `audit_logs` (D-008): a grant row
 
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
+from app.config import settings
 from app.db import get_session
 from app.errors import ApiError
 from app.models import (
@@ -39,7 +40,6 @@ from app.security import (
     validate_password,
     verify_password,
 )
-from app.config import settings
 
 ORG_ROLES = {
     "ORGANIZATION_OWNER",
@@ -68,6 +68,40 @@ async def _user_by_email(session: AsyncSession, email: str) -> User | None:
     return result.scalar_one_or_none()
 
 
+def phone_variants(phone_e164: str) -> list[str]:
+    """Stored forms users.phone may hold for one number (legacy rows
+    typed in any Egyptian format), so phone login finds the account
+    before the normalization migration has touched it."""
+    variants = {phone_e164, phone_e164[1:]}
+    if phone_e164.startswith("+20") and len(phone_e164) == 13:
+        local = "0" + phone_e164[3:]
+        variants.update({local, "0020" + phone_e164[3:]})
+    return sorted(variants)
+
+
+async def _user_by_phone(session: AsyncSession, phone: str) -> User | None:
+    from app.contacts import normalize_phone
+
+    normalized = normalize_phone(phone)
+    if normalized is None:
+        return None
+    result = await session.execute(
+        select(User).where(User.phone.in_(phone_variants(normalized)))
+    )
+    return result.scalars().first()
+
+
+async def user_by_identifier(
+    session: AsyncSession, identifier: str
+) -> User | None:
+    """Phone-first login lookup; an identifier containing @ is the
+    legacy email login, anything else is a phone number."""
+    identifier = (identifier or "").strip()
+    if "@" in identifier:
+        return await _user_by_email(session, identifier)
+    return await _user_by_phone(session, identifier)
+
+
 async def _membership(
     session: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID
 ) -> OrganizationMembership | None:
@@ -92,7 +126,8 @@ async def super_admin_exists(session: AsyncSession) -> bool:
 async def register_user(
     session: AsyncSession,
     *,
-    email: str,
+    email: str | None = None,
+    phone: str | None = None,
     password: str,
     full_name: str,
     caller: User | None = None,
@@ -203,13 +238,36 @@ async def register_user(
                 "and must be one of: attendance, grades, fees, all.",
             )
 
-    if await _user_by_email(session, email) is not None:
+    email = (email or "").strip() or None
+    from app.contacts import normalize_phone
+
+    normalized_phone = normalize_phone(phone) if phone else None
+    if phone and normalized_phone is None:
+        raise ApiError(
+            422, "validation_error", "A valid mobile number is required."
+        )
+    if email is None and normalized_phone is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "A mobile number (or email) is required.",
+        )
+    if email is not None and await _user_by_email(session, email) is not None:
         raise ApiError(
             409, "conflict", "An account with this email already exists."
         )
+    if normalized_phone is not None and (
+        await _user_by_phone(session, normalized_phone) is not None
+    ):
+        raise ApiError(
+            409,
+            "conflict",
+            "An account with this phone number already exists.",
+        )
 
     user = User(
-        email=email.strip(),
+        email=email,
+        phone=normalized_phone,
         full_name=full_name,
         password_hash=hash_password(password),
         is_super_admin=is_super_admin,
@@ -234,6 +292,7 @@ async def register_user(
         target_id=user.id,
         details={
             "email": user.email,
+            "phone": user.phone,
             "role": role,
             "is_super_admin": is_super_admin,
         },
@@ -246,11 +305,16 @@ async def register_user(
 # --- login / tokens --------------------------------------------------------
 
 async def authenticate(
-    session: AsyncSession, *, email: str, password: str
+    session: AsyncSession,
+    *,
+    password: str,
+    identifier: str | None = None,
+    email: str | None = None,
 ) -> User | None:
     """Return the user on success; None on any failure (no enumeration,
-    SEC-AUTH-05). A dummy verification keeps the timing uniform."""
-    user = await _user_by_email(session, email)
+    SEC-AUTH-05). A dummy verification keeps the timing uniform.
+    Phone number is the primary identifier; email stays as legacy."""
+    user = await user_by_identifier(session, identifier or email or "")
     if user is None:
         verify_password(password, _DUMMY_HASH)
         return None
@@ -269,7 +333,7 @@ async def issue_tokens(session: AsyncSession, *, user: User) -> dict:
     row = RefreshToken(
         user_id=user.id,
         token_hash=token_hash,
-        expires_at=datetime.now(timezone.utc)
+        expires_at=datetime.now(UTC)
         + timedelta(days=settings.refresh_token_expire_days),
     )
     session.add(row)
@@ -307,7 +371,7 @@ async def _revoke_token_family(
             break
         ids.add(prev.id)
         current = prev
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for token_id in ids:
         token = await session.get(RefreshToken, token_id)
         if token is not None and token.revoked_at is None:
@@ -332,7 +396,7 @@ async def refresh_tokens(
         .with_for_update()
     )
     row = result.scalar_one_or_none()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if row is None:
         return None
     # Reuse check FIRST, before revoked/expired: a rotated token
@@ -393,7 +457,7 @@ async def revoke_refresh_token(
     ).scalar_one_or_none()
     if row is None or row.revoked_at is not None:
         return False
-    row.revoked_at = datetime.now(timezone.utc)
+    row.revoked_at = datetime.now(UTC)
     await session.commit()
     return True
 
@@ -408,7 +472,7 @@ async def revoke_all_sessions(session: AsyncSession, *, user_id: uuid.UUID) -> N
             )
         )
     ).scalars().all()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for row in rows:
         row.revoked_at = now
     await session.commit()
@@ -458,7 +522,7 @@ async def change_password(
             )
         )
     ).scalars().all()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     revoked = 0
     for row in rows:
         if keep_hash is not None and row.token_hash == keep_hash:
@@ -492,7 +556,7 @@ TOTP_CHALLENGE_TTL_SECONDS = 300
 def create_totp_challenge(*, user_id: uuid.UUID) -> str:
     import jwt as _jwt
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
         "type": TOTP_CHALLENGE_TYPE,
@@ -525,19 +589,20 @@ def decode_totp_challenge(token: str) -> uuid.UUID | None:
 
 # --- password reset (SEC-AUTH-05, SEC-AUTH-06) ---------------------------
 
-async def request_password_reset(
-    session: AsyncSession, *, email: str
-) -> str | None:
-    """Create a single-use, short-lived reset token. Returns the raw token
-    (to be sent to the registered contact only) or None when no active
-    account exists — the endpoint always answers the same way."""
-    user = await _user_by_email(session, email)
-    if user is None or not user.is_active:
-        return None
-    # Only the newest reset token stays live: issuing a new one
-    # burns every earlier unused token for this account, so spamming
-    # requests cannot stockpile valid tokens.
-    now = datetime.now(timezone.utc)
+async def mint_password_reset_token(
+    session: AsyncSession, *, user: User
+) -> tuple[str, datetime]:
+    """Mint a single-use, short-lived reset token for ``user``.
+
+    Returns (raw_token, expires_at). Only the hash is stored; the raw
+    token is returned ONCE to the caller, who is responsible for
+    delivering it only to the account holder (registered contact, or
+    an authorized staff member handing it over — see
+    organizations.issue_member_password_reset). Issuing burns every
+    earlier unused token, so requests cannot stockpile valid tokens.
+    Flushes but does NOT commit: the caller owns the transaction (so
+    an audit row can land atomically with the token)."""
+    now = datetime.now(UTC)
     stale = (
         await session.execute(
             select(PasswordReset).where(
@@ -549,13 +614,30 @@ async def request_password_reset(
     for old in stale:
         old.used_at = now
     raw = secrets.token_urlsafe(32)
-    row = PasswordReset(
-        user_id=user.id,
-        token_hash=hash_token(raw),
-        expires_at=datetime.now(timezone.utc)
-        + timedelta(minutes=settings.password_reset_expire_minutes),
+    expires_at = now + timedelta(
+        minutes=settings.password_reset_expire_minutes
     )
-    session.add(row)
+    session.add(
+        PasswordReset(
+            user_id=user.id,
+            token_hash=hash_token(raw),
+            expires_at=expires_at,
+        )
+    )
+    await session.flush()
+    return raw, expires_at
+
+
+async def request_password_reset(
+    session: AsyncSession, *, email: str
+) -> str | None:
+    """Create a single-use, short-lived reset token. Returns the raw token
+    (to be sent to the registered contact only) or None when no active
+    account exists — the endpoint always answers the same way."""
+    user = await _user_by_email(session, email)
+    if user is None or not user.is_active:
+        return None
+    raw, _expires_at = await mint_password_reset_token(session, user=user)
     await session.commit()
     return raw
 
@@ -576,7 +658,7 @@ async def confirm_password_reset(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if row is None or row.used_at is not None or row.expires_at < now:
         return False
     user = await session.get(User, row.user_id)
@@ -631,7 +713,7 @@ async def grant_support(
     org = await session.get(Organization, organization_id)
     if org is None:
         raise ApiError(404, "not_found", "Organization not found.")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ends_at = now + timedelta(minutes=duration_minutes)
     await log_audit(
         session,
@@ -722,8 +804,8 @@ async def is_support_active(
         return False
     end = datetime.fromisoformat(ends_at)
     if end.tzinfo is None:
-        end = end.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) < end
+        end = end.replace(tzinfo=UTC)
+    return datetime.now(UTC) < end
 
 
 async def support_status(
@@ -760,8 +842,8 @@ async def support_status(
         if ends_at:
             end = datetime.fromisoformat(ends_at)
             if end.tzinfo is None:
-                end = end.replace(tzinfo=timezone.utc)
-            active = datetime.now(timezone.utc) < end
+                end = end.replace(tzinfo=UTC)
+            active = datetime.now(UTC) < end
             granted_by = row.actor_user_id
     return {
         "organization_id": organization_id,

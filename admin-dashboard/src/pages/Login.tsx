@@ -10,6 +10,7 @@ import { ApiError } from '../lib/api'
 import { loadLastRoute } from '../lib/phase23a' // Phase 23A
 import { whatsappUrl } from '../lib/whatsapp'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
+import ForgotPasswordPanel from '../components/ForgotPasswordPanel'
 import {
   ensureContrast,
   logoSrc,
@@ -39,7 +40,7 @@ import { useLoginIdentity } from '../lib/queries-student'
  * purple surfaces; white-label logic is unchanged.
  */
 export default function Login() {
-  const { t, toggle: toggleLang } = useLang()
+  const { t, toggle: toggleLang, switching: langSwitching } = useLang()
   const { resolved: resolvedTheme } = useTheme()
   const { login, completeTotpLogin } = useAuth()
   const navigate = useNavigate()
@@ -70,7 +71,7 @@ export default function Login() {
     () =>
       z.object({
         email: z.string().trim().min(1, t.fieldRequired).refine(
-          (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^[+0-9٠-٩\s-]{10,}$/.test(v),
+          (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^[+0-9\u0660-\u0669\s-]{10,}$/.test(v),
           t.loginIdentifierInvalid,
         ),
         password: z.string().min(1, t.fieldRequired),
@@ -178,11 +179,11 @@ export default function Login() {
     </Field>
   )
 
-  // Step 5: forgot-password + language row. HONEST interim flow:
-  // WhatsApp-OTP reset is roadmap step 7 (needs WhatsApp Business
-  // API), so we do NOT fake a reset — the user messages the teacher/
-  // org on WhatsApp (org phone from the login identity when the
-  // link carries an org) and gets a new password from them.
+  // Forgot-password + language row: real WhatsApp-OTP recovery
+  // (ForgotPasswordPanel -> /auth/otp/password-reset/*, uniform
+  // no-enumeration responses), with the teacher/center wa.me link
+  // kept as the fallback when the org's WhatsApp is not connected
+  // (staff can then issue a one-time reset link).
   const forgotRow = (dark: boolean) => {
     const orgPhone = identity?.organization?.phone
     const wa = whatsappUrl(orgPhone, t.forgotPassword)
@@ -202,6 +203,8 @@ export default function Login() {
           <button
             type="button"
             onClick={toggleLang}
+            disabled={langSwitching}
+            aria-busy={langSwitching || undefined}
             className={`inline-flex min-h-12 items-center px-1 text-sm font-semibold underline-offset-4 hover:underline ${
               dark ? 'text-text' : 'text-text'
             }`}
@@ -225,19 +228,7 @@ export default function Login() {
                 : 'border-border bg-surface-muted text-text'
             }`}
           >
-            <p>{t.forgotPasswordHint}</p>
-            {wa ? (
-              <a
-                href={wa}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1 inline-flex min-h-12 items-center font-bold text-whatsapp underline-offset-4 hover:underline"
-              >
-                {t.forgotPasswordWhatsapp}
-              </a>
-            ) : (
-              <p className="mt-1">{t.forgotPasswordNoNumber}</p>
-            )}
+            <ForgotPasswordPanel whatsappHref={wa} />
           </div>
         )}
       </div>

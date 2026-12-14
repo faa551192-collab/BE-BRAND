@@ -113,7 +113,7 @@ export default function Calendar() {
         : events === null ? <Spinner />
         : (
           <>
-          <div className="grid grid-cols-7 gap-1" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+          <div className="grid grid-cols-7 gap-0.5" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
             {[t.weekday0, t.weekday1, t.weekday2, t.weekday3, t.weekday4, t.weekday5, t.weekday6].map(
               (name) => (
                 <p key={name} className="truncate pb-1 text-center text-[11px] font-bold text-muted sm:text-xs">

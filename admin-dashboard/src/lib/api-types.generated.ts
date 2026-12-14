@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — DO NOT EDIT BY HAND.
  *
- * Source: backend FastAPI OpenAPI schema (227 paths, 279 schemas),
+ * Source: backend FastAPI OpenAPI schema (228 paths, 280 schemas),
  * generated offline by scripts/generate-api-types.mjs.
  * Regenerate after any backend contract change:
  *   cd admin-dashboard && npm run generate:api-types
@@ -2056,6 +2056,31 @@ export interface paths {
          * @description Phase 18: change an assistant's ONE job (OWNER/ADMIN only).
          */
         patch: operations["change_member_job_api_v1_organizations__organization_id__members__user_id__job_patch"];
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/members/{user_id}/password-reset-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Member Password Reset Link
+         * @description Owner/admin/teacher issues a one-time reset link for a
+         *     student/parent member (phone-first recovery fallback when the
+         *     WhatsApp OTP cannot reach them). Staff never set or see the new
+         *     password. See organizations.issue_member_password_reset for the
+         *     privilege rules (no support-grant minting, no staff targets,
+         *     no cross-org staff accounts).
+         */
+        post: operations["issue_member_password_reset_link_api_v1_organizations__organization_id__members__user_id__password_reset_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/organizations/{organization_id}/payment-methods": {
@@ -6601,6 +6626,17 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+        };
+        /** MemberPasswordResetOut */
+        MemberPasswordResetOut: {
+            /** Expires At */
+            expires_at: string;
+            /** Reset Path */
+            reset_path: string;
+            /** Reset Token */
+            reset_token: string;
+            /** Role */
+            role: string;
         };
         /** MembersPage */
         MembersPage: {
@@ -13638,6 +13674,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_member_password_reset_link_api_v1_organizations__organization_id__members__user_id__password_reset_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPasswordResetOut"];
                 };
             };
             /** @description Validation Error */

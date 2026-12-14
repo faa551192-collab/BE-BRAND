@@ -12,9 +12,9 @@
  * Permission behaviour is unchanged: endpoints, params and bodies
  * mirror exactly what the pages called before; the backend still
  * enforces every gate (Platform stays SUPER_ADMIN-only in the page
- * AND on the server). Optional sections that 403 for some roles
- * (org pricing, platform command-center sections) surface as query
- * errors the page renders as "section hidden", as before.
+ * AND on the server). A failed platform section surfaces as a query
+ * error the page renders in place (title + retry) — never a
+ * silently vanished card or a false "empty" list.
  */
 import {
   keepPreviousData,
@@ -22,7 +22,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { api, fetchAllPages, qs } from './api'
+import { ApiError, api, fetchAllPages, qs } from './api'
 import {
   getInvoicePaymentMethods,
   listSubscriptionInvoices,
@@ -153,6 +153,20 @@ export function useRemoveMember(orgId: string | undefined) {
       api(`/organizations/${orgId}/members/${userId}`, { method: 'DELETE' }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: adminKeys.orgMembers(orgId) }),
+  })
+}
+
+/** Staff-issued one-time password-reset link for a student/parent
+ *  member (backend enforces role + org scope). Returns only the
+ *  reset path — staff never set or see the new password. No cache
+ *  invalidation: issuing a link changes no cached list. */
+export function useIssueMemberResetLink(orgId: string | undefined) {
+  return useMutation({
+    mutationFn: (userId: string) =>
+      api<{ reset_path: string }>(
+        `/organizations/${orgId}/members/${userId}/password-reset-link`,
+        { method: 'POST' },
+      ),
   })
 }
 
@@ -456,16 +470,29 @@ export function useAuditLogs(
 
 // --- Platform (SUPER_ADMIN) ------------------------------------------------
 // Core three (stats/orgs/plans) gate the page; every command-center
-// section is its own query and hides on error, replacing the old
-// Promise.allSettled monolith. `enabled` carries the page's
-// isSuperAdmin gate so a non-admin never fires these requests.
+// section is its own query with its own loading/error surface,
+// replacing the old Promise.allSettled monolith. `enabled` carries
+// the page's isSuperAdmin gate so a non-admin never fires these
+// requests. Transient failures (network/429/5xx) retry once — a
+// single dropped request must not blank a section; a real 4xx
+// surfaces immediately.
+
+function retryTransientOnce(failureCount: number, error: unknown): boolean {
+  return (
+    failureCount < 1 &&
+    (!(error instanceof ApiError) ||
+      error.status === 0 ||
+      error.status === 429 ||
+      error.status >= 500)
+  )
+}
 
 function platformSection<T>(name: string, path: string, enabled: boolean) {
   return {
     queryKey: [...adminKeys.platform, name] as const,
     queryFn: () => api<T>(path),
     enabled,
-    retry: false,
+    retry: retryTransientOnce,
   }
 }
 
@@ -574,7 +601,7 @@ export function usePlatformTickets(enabled: boolean, page = 1) {
         `/platform/support/tickets${qs({ page, per_page: 20 })}`,
       ),
     enabled,
-    retry: false,
+    retry: retryTransientOnce,
     placeholderData: keepPreviousData,
   })
 }
@@ -613,7 +640,7 @@ export function usePlatformAudit(action: string, enabled: boolean, page = 1) {
         `/platform/audit-logs${qs({ action: action || null, page, per_page: 20 })}`,
       ),
     enabled,
-    retry: false,
+    retry: retryTransientOnce,
     placeholderData: keepPreviousData,
   })
 }

@@ -159,6 +159,55 @@ function fmtDate(value: string | null | undefined, lang: string): string {
   return formatDate(value, lang === 'en' ? 'en' : 'ar')
 }
 
+interface SectionQuery {
+  isPending: boolean
+  isError: boolean
+  error: unknown
+  data?: unknown
+  refetch: () => unknown
+}
+
+/**
+ * One platform section's loading/error surface. A failed section
+ * must SAY it failed (title + retry) — the old behaviour hid the
+ * card entirely, so a dead endpoint looked like "no data" and the
+ * super admin had no way to retry short of reloading the page.
+ * With stale data present the content below still renders and this
+ * is just the error strip above it.
+ */
+function SectionState({ title, query, bare = false }: { title: string; query: SectionQuery; bare?: boolean }) {
+  const { t } = useLang()
+  if (query.isError) {
+    const message =
+      query.error instanceof Error
+        ? apiErrorLabel(t, query.error.message)
+        : t.unknownError
+    if (query.data !== undefined || bare) {
+      return (
+        <div className={bare ? 'mb-3' : 'mt-6'}>
+          <ErrorBox message={message} onRetry={() => void query.refetch()} />
+        </div>
+      )
+    }
+    return (
+      <Card className="mt-6 p-5">
+        <h2 className="mb-3 font-bold text-text">{title}</h2>
+        <ErrorBox message={message} onRetry={() => void query.refetch()} />
+      </Card>
+    )
+  }
+  if (query.isPending && query.data === undefined) {
+    if (bare) return <SkeletonRows rows={2} />
+    return (
+      <Card className="mt-6 p-5">
+        <h2 className="mb-3 font-bold text-text">{title}</h2>
+        <SkeletonRows rows={2} />
+      </Card>
+    )
+  }
+  return null
+}
+
 /** Phase 14: the platform admin page (SUPER_ADMIN only). Real data from
  * the backend — platform stats, every organization's subscription,
  * plan management. Changing a plan or a subscription status calls the
@@ -205,7 +254,8 @@ export default function Platform() {
   // platform request and sees the same header-only screen; the
   // backend enforces SUPER_ADMIN on every endpoint regardless.
   // Core three (stats/orgs/plans) gate the page; each
-  // command-center section hides on its own error.
+  // command-center section shows its own loading/error surface
+  // (SectionState) instead of silently vanishing.
   const statsQ = usePlatformStats(isSuperAdmin)
   const orgsQ = usePlatformOrgs({ status: statusFilter, search, page }, isSuperAdmin)
   const plansQ = usePlatformPlans(isSuperAdmin)
@@ -231,20 +281,20 @@ export default function Platform() {
   const stats = statsQ.data ?? null
   const orgs = orgsQ.data ?? null
   const plans = plansQ.data ?? []
-  const money = moneyQ.isError ? null : (moneyQ.data ?? null)
-  const paymentConfig = paymentConfigQ.isError ? null : (paymentConfigQ.data ?? null)
-  const pendingClaims = pendingClaimsQ.isError ? [] : (pendingClaimsQ.data ?? [])
-  const orgHealth = orgHealthQ.isError ? null : (orgHealthQ.data ?? null)
-  const churn = churnQ.isError ? null : (churnQ.data ?? null)
-  const funnel = funnelQ.isError ? null : (funnelQ.data ?? null)
-  const stars = starsQ.isError ? null : (starsQ.data ?? null)
-  const tickets = ticketsQ.isError ? null : (ticketsQ.data?.items ?? null)
+  const money = moneyQ.data ?? null
+  const paymentConfig = paymentConfigQ.data ?? null
+  const pendingClaims = pendingClaimsQ.data ?? []
+  const orgHealth = orgHealthQ.data ?? null
+  const churn = churnQ.data ?? null
+  const funnel = funnelQ.data ?? null
+  const stars = starsQ.data ?? null
+  const tickets = ticketsQ.data?.items ?? null
   const ticketsTotal = ticketsQ.data?.total ?? 0
-  const grants = grantsQ.isError ? null : (grantsQ.data ?? null)
-  const abuse = abuseQ.isError ? null : (abuseQ.data ?? null)
-  const announcements = announcementsQ.isError ? null : (announcementsQ.data ?? null)
-  const systemHealth = systemHealthQ.isError ? null : (systemHealthQ.data ?? null)
-  const auditRows = auditQ.isError ? null : (auditQ.data?.items ?? null)
+  const grants = grantsQ.data ?? null
+  const abuse = abuseQ.data ?? null
+  const announcements = announcementsQ.data ?? null
+  const systemHealth = systemHealthQ.data ?? null
+  const auditRows = auditQ.data?.items ?? null
   const auditTotal = auditQ.data?.total ?? 0
   // Bare-array sections (no server page yet): render 20/page.
   const healthPager = useClientPage(orgHealth ?? [])
@@ -628,6 +678,7 @@ export default function Platform() {
     <div>
       <PageHeader title={t.platform} subtitle={t.platformStats} />
 
+      <SectionState title={t.platformStats} query={statsQ} bare />
       {stats && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label={t.totalOrganizations} value={String(stats.total_organizations)} />
@@ -642,9 +693,16 @@ export default function Platform() {
       )}
 
 
-      {paymentConfig && (
+      {(paymentConfig ||
+        paymentConfigQ.isPending ||
+        paymentConfigQ.isError ||
+        pendingClaimsQ.isError ||
+        pendingClaims.length > 0) && (
         <Card className="mt-6 p-5">
           <h2 className="mb-1 font-bold text-text">{t.payConfigTitle}</h2>
+          <SectionState title={t.payConfigTitle} query={paymentConfigQ} bare />
+          {paymentConfig && (
+            <>
           <p className="mb-3 text-sm leading-6 text-muted">{t.payConfigHint}</p>
           <p className="mb-4 font-bold text-text">
             {paymentConfig.ready_to_collect ? t.payConfigReady : t.payConfigNotReady}
@@ -688,9 +746,18 @@ export default function Platform() {
           {!paymentConfig.card_payments_enabled && (
             <p className="mt-3 text-sm text-muted">{t.payConfigCardOff}</p>
           )}
+            </>
+          )}
           <h3 className="mb-2 mt-6 font-bold text-text">{t.payClaimsTitle}</h3>
           {claimError && <ErrorBox message={claimError} />}
-          {pendingClaims.length === 0 ? (
+          {pendingClaimsQ.isError && pendingClaimsQ.data === undefined ? (
+            <ErrorBox
+              message={errLabel(pendingClaimsQ.error)}
+              onRetry={() => void pendingClaimsQ.refetch()}
+            />
+          ) : pendingClaimsQ.isPending ? (
+            <SkeletonRows rows={2} />
+          ) : pendingClaims.length === 0 ? (
             <p className="text-sm text-muted">{t.payClaimsEmpty}</p>
           ) : (
             <ul className="space-y-3">
@@ -768,6 +835,9 @@ export default function Platform() {
         </Card>
       )}
 
+      {orgsQ.isError && orgsQ.data !== undefined && (
+        <SectionState title={t.organizations} query={orgsQ} />
+      )}
       <Card className="mt-6 p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <h2 className="font-bold text-text">{t.organizations}</h2>
@@ -864,6 +934,9 @@ export default function Platform() {
             {t.subscriptionFor} — {editing.name}
           </h2>
           {saveError && <ErrorBox message={saveError} />}
+          {editSubQ.isPending && (
+            <SkeletonRows rows={2} />
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t.changePlan}>
               <Select value={editPlanId} onChange={(e) => setEditPlanId(e.target.value)}>
@@ -885,7 +958,7 @@ export default function Platform() {
             </Field>
           </div>
           <div className="mt-4 flex gap-2">
-            <Button onClick={() => void saveEdit()} disabled={saving}>
+            <Button onClick={() => void saveEdit()} disabled={saving || editSubQ.isPending || editSubQ.isError}>
               {t.save}
             </Button>
             <Button variant="secondary" onClick={() => setEditing(null)}>
@@ -896,6 +969,13 @@ export default function Platform() {
             <h3 className="mb-1 font-bold text-text">{t.customPricing}</h3>
             <p className="mb-4 text-sm text-muted">{t.clearOverrideHint}</p>
             {pricingError && <ErrorBox message={pricingError} />}
+            {editPricingQ.isError && (
+              <ErrorBox
+                message={errLabel(editPricingQ.error)}
+                onRetry={() => void editPricingQ.refetch()}
+              />
+            )}
+            {editPricingQ.isPending && <SkeletonRows rows={2} />}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label={t.pricePrep1Egp}>
                 <Input
@@ -935,7 +1015,7 @@ export default function Platform() {
               </p>
             )}
             <div className="mt-4">
-              <Button variant="secondary" onClick={() => void savePricing()}>
+              <Button variant="secondary" disabled={busy || editPricingQ.isPending || editPricingQ.isError} onClick={() => void savePricing()}>
                 {t.savePricing}
               </Button>
             </div>
@@ -943,6 +1023,9 @@ export default function Platform() {
         </Card>
       )}
 
+      {plansQ.isError && plansQ.data !== undefined && (
+        <SectionState title={t.plans} query={plansQ} />
+      )}
       <Card className="mt-6 p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-bold text-text">{t.plans}</h2>
@@ -1089,8 +1172,10 @@ export default function Platform() {
       </Card>
 
       {/* Phase 22A — Super Admin command center. Every section below
-          renders only when its endpoint answered; a failed section
-          stays hidden instead of breaking the page. */}
+          is independent: a failed section shows its own error +
+          retry (SectionState) instead of breaking — or silently
+          vanishing from — the page. */}
+      <SectionState title={t.money} query={moneyQ} />
       {money && (
         <Card className="mt-6 p-5">
           <h2 className="mb-1 font-bold text-text">{t.money}</h2>
@@ -1158,6 +1243,7 @@ export default function Platform() {
         </Card>
       )}
 
+      <SectionState title={t.orgHealth} query={orgHealthQ} />
       {orgHealth && (
         <Card className="mt-6 p-5">
           <h2 className="mb-1 font-bold text-text">{t.orgHealth}</h2>
@@ -1198,10 +1284,11 @@ export default function Platform() {
         </Card>
       )}
 
-      {churn && funnel && (
+      {(churn || funnel || churnQ.isPending || churnQ.isError || funnelQ.isPending || funnelQ.isError) && (
         <Card className="mt-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.churnPrediction}</h2>
-          {churn.length > 0 ? (
+          <SectionState title={t.churnPrediction} query={churnQ} bare />
+          {churn && churn.length > 0 ? (
             <>
               <DataTable label={t.churnPrediction} minWidthClassName="min-w-[640px]">
                 <thead>
@@ -1233,22 +1320,30 @@ export default function Platform() {
                 <Pagination page={churnPager.page} perPage={churnPager.perPage} total={churnPager.total} onPage={churnPager.setPage} />
               )}
             </>
-          ) : (
+          ) : churn ? (
             <EmptyState message={t.noAtRisk} />
+          ) : null}
+          {(funnel || funnelQ.isPending || funnelQ.isError) && (
+            <>
+              <h3 className="mb-2 mt-6 font-bold text-text">{t.onboardingFunnel}</h3>
+              <SectionState title={t.onboardingFunnel} query={funnelQ} bare />
+              {funnel && (
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                {Object.entries(FUNNEL_STAGE_LABEL).map(([stage, key]) => (
+                  <Stat
+                    key={stage}
+                    label={t[key]}
+                    value={String(funnel.stages[stage] ?? 0)}
+                  />
+                ))}
+              </div>
+              )}
+            </>
           )}
-          <h3 className="mb-2 mt-6 font-bold text-text">{t.onboardingFunnel}</h3>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {Object.entries(FUNNEL_STAGE_LABEL).map(([stage, key]) => (
-              <Stat
-                key={stage}
-                label={t[key]}
-                value={String(funnel.stages[stage] ?? 0)}
-              />
-            ))}
-          </div>
         </Card>
       )}
 
+      <SectionState title={t.starTeachers} query={starsQ} />
       {stars && (
         <Card className="mt-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.starTeachers}</h2>
@@ -1291,6 +1386,7 @@ export default function Platform() {
           by identity (Dec 13) before the support inbox. */}
       <TrialApplicationsPanel enabled={isSuperAdmin} />
 
+      <SectionState title={t.supportInbox} query={ticketsQ} />
       {tickets !== null && (
         <Card className="mt-6 p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1380,35 +1476,53 @@ export default function Platform() {
           ) : (
             <EmptyState message={t.noTickets} />
           )}
-          <h3 className="mb-1 mt-6 font-bold text-text">{t.supportGrants}</h3>
-          <p className="mb-2 text-sm text-muted">{t.supportGrantHint}</p>
-          {grants && grants.length > 0 ? (
-            <ul className="space-y-1 text-sm text-muted">
-              {grantsPager.pageItems.map((g) => (
-                <li key={`${g.organization_id}-${g.granted_by}`} className="break-words">
-                  {g.organization_name} — {t.grantedBy} {g.granted_by_name} — {t.supportEndsAt}{' '}
-                  {g.ends_at ? fmtDate(g.ends_at, lang) : ''}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted">{t.noGrants}</p>
-          )}
-          {grantsPager.total > grantsPager.perPage && (
-            <Pagination page={grantsPager.page} perPage={grantsPager.perPage} total={grantsPager.total} onPage={grantsPager.setPage} />
-          )}
-          {/* Gap wave: grant/revoke/status UI for /auth/support/*
-              (previously grants were list-only). */}
-          <SupportGrantPanel
-            organizations={(orgs?.items ?? []).map((o) => ({
-              organization_id: o.organization_id,
-              name: o.name,
-            }))}
-            onChanged={() => void invalidatePlatform()}
-          />
         </Card>
       )}
 
+      {/* Support grants are their own card: a tickets failure must
+          not hide active support access (or the grant/revoke UI). */}
+      <Card className="mt-6 p-5">
+        <h2 className="mb-1 font-bold text-text">{t.supportGrants}</h2>
+        <p className="mb-2 text-sm text-muted">{t.supportGrantHint}</p>
+        {grantsQ.isError && grantsQ.data === undefined ? (
+          <ErrorBox
+            message={errLabel(grantsQ.error)}
+            onRetry={() => void grantsQ.refetch()}
+          />
+        ) : grantsQ.isPending ? (
+          <SkeletonRows rows={2} />
+        ) : grants && grants.length > 0 ? (
+          <ul className="space-y-1 text-sm text-muted">
+            {grantsPager.pageItems.map((g) => (
+              <li key={`${g.organization_id}-${g.granted_by}`} className="break-words">
+                {g.organization_name} — {t.grantedBy} {g.granted_by_name} — {t.supportEndsAt}{' '}
+                {g.ends_at ? fmtDate(g.ends_at, lang) : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted">{t.noGrants}</p>
+        )}
+        {grantsPager.total > grantsPager.perPage && (
+          <Pagination page={grantsPager.page} perPage={grantsPager.perPage} total={grantsPager.total} onPage={grantsPager.setPage} />
+        )}
+        {/* Gap wave: grant/revoke/status UI for /auth/support/*
+            (previously grants were list-only). Hidden while the
+            grants read is pending/failed: granting support access
+            blind, without seeing active grants, is unsafe — the
+            error + retry above is the way back. */}
+        {grants && (
+        <SupportGrantPanel
+          organizations={(orgs?.items ?? []).map((o) => ({
+            organization_id: o.organization_id,
+            name: o.name,
+          }))}
+          onChanged={() => void invalidatePlatform()}
+        />
+        )}
+      </Card>
+
+      <SectionState title={t.abuseDetection} query={abuseQ} />
       {abuse && (
         <Card className="mt-6 p-5">
           <h2 className="mb-1 font-bold text-text">{t.abuseDetection}</h2>
@@ -1506,6 +1620,7 @@ export default function Platform() {
         </Card>
       )}
 
+      <SectionState title={t.announcements} query={announcementsQ} />
       {announcements !== null && (
         <Card className="mt-6 p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1588,6 +1703,7 @@ export default function Platform() {
         </Card>
       )}
 
+      <SectionState title={t.systemHealth} query={systemHealthQ} />
       {systemHealth && (
         <Card className="mt-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.systemHealth}</h2>
@@ -1625,6 +1741,7 @@ export default function Platform() {
         </Card>
       )}
 
+      <SectionState title={t.auditLogFull} query={auditQ} />
       {auditRows !== null && (
         <Card className="mt-6 p-5">
           <div className="mb-4 flex flex-wrap items-center gap-3">

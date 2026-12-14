@@ -33,7 +33,10 @@ evaluated for assistants):
   changes (the matrix grants assistants student reads, enrollment
   management and attendance; with no assistant-group link the only
   workable reading is org scope). Assistants may NOT create/update/
-  delete students or groups, and may NOT import/export.
+  delete students or groups, and may NOT import. Export is narrower
+  than reads (P0, Dec 14 2026): an assistant exports only students
+  in their assigned groups (groups they teach or an active substitute
+  delegation) and only with an assigned assistant_job.
 - STUDENT-role users cannot read student records in Phase 6: the schema
   has no user↔student link, so "own record" cannot be resolved. Student
   self-service is Phase 12. (PARENT reads work through guardian_links.)
@@ -171,7 +174,12 @@ async def _resolve_role(
     """The caller's effective role in this organization.
 
     SUPER_ADMIN with an active, time-limited support grant acts as
-    ORGANIZATION_OWNER (RBAC rule 5). Anyone without a membership (and
+    ADMIN (RBAC rule 5; P0 least privilege, Dec 14 2026) — never as
+    ORGANIZATION_OWNER. Support is supervision for finance (status
+    only, amounts/destinations redacted, no money writes — see
+    _finance_scope) and may not export; owner-only surfaces
+    (aggregates, waivers, pricing, destinations, org export) stay
+    owner-only even during a grant. Anyone without a membership (and
     without support) gets a generic 403 — whether the org exists or not.
     """
     if user.is_super_admin:
@@ -186,7 +194,7 @@ async def _resolve_role(
             from app.rls import set_org_context
 
             await set_org_context(session, organization_id)
-            return "ORGANIZATION_OWNER"
+            return "ADMIN"
         raise ApiError(
             403,
             "forbidden",
@@ -3190,9 +3198,17 @@ async def export_students_csv(
     grade_level: str | None = None,
     group_id: uuid.UUID | None = None,
 ) -> str:
-    """CSV export of the caller's visible students (same role scoping and
-    filters as the list endpoint). OWNER/ADMIN, TEACHER (own groups),
-    ASSISTANT (org scope); PARENT sees only their children."""
+    """CSV export of the caller's visible students. OWNER/ADMIN
+    (org scope), TEACHER (own groups), ASSISTANT (assigned groups
+    + assigned job only, P0 Dec 14 2026 — never an org-wide dump);
+    PARENT sees only their children. A SUPER_ADMIN support grant
+    may not export at all."""
+    if user.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to export students.",
+        )
     role = await _resolve_role(session, user, organization_id)
     if role == "STUDENT":
         raise ApiError(
@@ -3231,6 +3247,30 @@ async def export_students_csv(
         if not allowed:
             return "full_name,phone,parent_phone,grade_level,notes\r\n"
         stmt = stmt.where(Student.id.in_(allowed))
+    elif role == "ASSISTANT":
+        # P0: assigned function AND assigned groups only. Assigned
+        # groups = groups this assistant teaches or holds an active
+        # substitute delegation for (_teacher_group_ids); there is
+        # no other assistant<->group assignment in the schema, so
+        # anything else fails closed instead of dumping the org.
+        job = await _assistant_job(session, organization_id, user.id)
+        assigned_groups = await _teacher_group_ids(
+            session, organization_id, user.id
+        )
+        if job is None or not assigned_groups:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to export students.",
+            )
+        if group_id is not None and group_id not in assigned_groups:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You do not have permission to export students.",
+            )
+        allowed = await _teacher_student_ids(session, organization_id, user.id)
+        stmt = stmt.where(Student.id.in_(allowed))
     elif role == "PARENT":
         allowed = await _parent_student_ids(session, organization_id, user.id)
         if not allowed:
@@ -3260,6 +3300,45 @@ async def export_students_csv(
             ]
         )
     return buf.getvalue()
+
+
+async def assert_group_report_export_scope(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> None:
+    """Export gate for the group report (P0, Dec 14 2026), stricter
+    than the group READ gate (`_group_access`): exporting is bulk
+    extraction, so a SUPER_ADMIN support grant may not export, a
+    STUDENT/PARENT may not export, and an ASSISTANT may export only
+    an assigned group (taught / active delegation) whose report is
+    inside their assigned function (attendance/grades/all — the
+    report carries attendance + grades, so a fees-only assistant is
+    refused). OWNER/ADMIN and the group's TEACHER pass here; the
+    caller still runs `_group_access` for the teacher-own check.
+    Called when queueing AND again in the worker, so a delegation
+    or grant expiring between queue and run fails closed."""
+    if user.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to export this report.",
+        )
+    role = await _resolve_role(session, user, organization_id)
+    if role in _MANAGE_ROLES or role == "TEACHER":
+        return
+    if role == "ASSISTANT":
+        job = await _assistant_job(session, organization_id, user.id)
+        assigned = await _teacher_group_ids(session, organization_id, user.id)
+        if job in ("attendance", "grades", "all") and group_id in assigned:
+            return
+    raise ApiError(
+        403,
+        "forbidden",
+        "You do not have permission to export this report.",
+    )
 
 
 # --- attendance (Phase 7) --------------------------------------------------
@@ -7969,7 +8048,15 @@ async def _finance_scope(
     the amount, but the system never shows them totals/balances).
     Returns the caller's role. Reads use `_finance_read_scope`;
     money decisions (waive, aggregates, exports) use
-    `_owner_only_scope`."""
+    `_owner_only_scope`. A SUPER_ADMIN support grant is refused
+    outright (P0): support troubleshoots, it never creates fees or
+    records payments in someone else's org."""
+    if user.is_super_admin:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to access financial data.",
+        )
     role = await _resolve_role(session, user, organization_id)
     if role in _MANAGE_ROLES:
         return role
@@ -12421,7 +12508,7 @@ async def list_audit_logs(
     """Audit trail for one organization (GET /audit-logs, API spec §2
     Reports & audit). OWNER/ADMIN of the org, or a SUPER_ADMIN with an
     active time-limited support grant (RBAC rule 5 — `_resolve_role`
-    maps that to OWNER). Platform-wide audit (all orgs) is NOT here:
+    maps that to ADMIN, never owner). Platform-wide audit (all orgs) is NOT here:
     the spec's SUPER_ADMIN-platform scope needs a separate platform
     endpoint and is a later addition."""
     role = await _resolve_role(session, user, organization_id)

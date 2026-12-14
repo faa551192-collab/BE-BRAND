@@ -9,14 +9,13 @@
  *     -> 422 validation_error when the password breaks the policy
  *        (at least 10 characters, not a common password).
  *
- * Honest scope: the backend mints reset tokens
- * (POST /auth/password-reset/request) but delivery (WhatsApp OTP /
- * email) is NOT wired yet — roadmap step 7 — so the login page
- * still sends people to their teacher on WhatsApp instead of
- * promising a link. This page is the landing spot the moment
- * delivery lands; until then it only works with a token the
- * platform team hands out, and says so plainly when the link is
- * missing/invalid instead of faking a flow.
+ * Who lands here: a student/parent whose owner/admin/teacher
+ * issued them a one-time reset link (POST /organizations/{id}/
+ * members/{user_id}/password-reset-link, handed over on WhatsApp)
+ * — the fallback when the WhatsApp OTP on the login page cannot
+ * reach them (org WhatsApp not connected / number changed).
+ * Self-service recovery is the OTP panel on the login page.
+ * See docs/PASSWORD_RECOVERY_AND_RLS.md.
  */
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'

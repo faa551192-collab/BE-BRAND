@@ -9,10 +9,11 @@
  * Pages keep the `useLang()` API (`t`, `lang`, `dir`, `toggle`)
  * unchanged. Switching to English loads the table first, then
  * flips — no Arabic flash in LTR. A saved-English cold start
- * renders nothing until the (small, same-origin) chunk arrives,
- * then renders in English; if that load fails (offline, chunk
- * not cached) it falls back to Arabic instead of stranding the
- * user on a blank page.
+ * renders Arabic (RTL) immediately while the chunk loads, then
+ * flips — never a blank page, however slow the chunk is; if that
+ * load fails (offline, chunk not cached) it stays in Arabic and
+ * says so with a toast instead of failing silently. A failed
+ * manual switch likewise toasts and stays in Arabic.
  */
 import {
   createContext,
@@ -22,6 +23,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { toast } from 'sonner'
 import { arStrings } from './strings-ar'
 import type { enStrings } from './strings-en'
 
@@ -61,6 +63,9 @@ interface LangState {
   dir: 'rtl' | 'ltr'
   t: Strings
   toggle: () => void
+  /** True while the English chunk is loading after a switch tap —
+   *  language buttons disable + aria-busy instead of looking dead. */
+  switching: boolean
 }
 
 const LangContext = createContext<LangState | null>(null)
@@ -140,17 +145,26 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return saved === 'en' ? 'en' : 'ar'
   })
   const [enReady, setEnReady] = useState(() => enCache !== null)
+  const [switching, setSwitching] = useState(false)
 
-  const dir = lang === 'ar' ? 'rtl' : 'ltr'
+  // English is only *active* once its table is in hand. Until then
+  // the UI renders Arabic RTL (never blank, never Arabic-in-LTR);
+  // `lang` still reports the requested/saved language.
+  const enActive = lang === 'en' && enReady && enCache !== null
+  const dir = enActive ? 'ltr' : 'rtl'
 
   useEffect(() => {
-    document.documentElement.lang = lang
+    document.documentElement.lang = enActive ? 'en' : 'ar'
     document.documentElement.dir = dir
-    localStorage.setItem(LANG_KEY, lang)
-  }, [lang, dir])
+  }, [enActive, dir])
 
-  // Saved-English cold start: load the table, then render (gate
-  // below). On failure fall back to Arabic rather than blank.
+  useEffect(() => {
+    localStorage.setItem(LANG_KEY, lang)
+  }, [lang])
+
+  // Saved-English cold start: load the table in the background
+  // (Arabic renders meanwhile, gate-free). On failure fall back
+  // to Arabic and say so — a silent language flip is a bug report.
   useEffect(() => {
     if (lang !== 'en' || enCache) return
     let cancelled = false
@@ -159,7 +173,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setEnReady(true)
       })
       .catch(() => {
-        if (!cancelled) setLang('ar')
+        if (!cancelled) {
+          setLang('ar')
+          toast.error(arStrings.unknownError)
+        }
       })
     return () => {
       cancelled = true
@@ -170,26 +187,32 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     () => ({
       lang,
       dir,
-      t: lang === 'en' && enReady && enCache ? enCache : arStrings,
+      t: enActive && enCache ? enCache : arStrings,
+      switching,
       toggle: () => {
+        if (switching) return
         if (lang === 'en') {
           setLang('ar')
           return
         }
         // Load first, then flip: no Arabic-in-LTR flash. If the
-        // chunk cannot load (offline), stay in Arabic.
+        // chunk cannot load (offline), stay in Arabic AND tell the
+        // user — the old silent catch made the button look dead.
+        setSwitching(true)
         loadEnStrings()
           .then(() => {
             setEnReady(true)
             setLang('en')
           })
-          .catch(() => {})
+          .catch(() => {
+            toast.error(arStrings.unknownError)
+          })
+          .finally(() => setSwitching(false))
       },
     }),
-    [lang, dir, enReady],
+    [lang, dir, enActive, switching],
   )
 
-  if (lang === 'en' && !enCache) return null
   return <LangContext.Provider value={value}>{children}</LangContext.Provider>
 }
 

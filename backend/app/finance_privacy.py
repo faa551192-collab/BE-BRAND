@@ -14,9 +14,9 @@ amount keys travel as ``None`` for supervision, never merely hidden
 by the UI. ``None`` (not 0) is deliberate: 0 would be a lie about
 the amount, and the frontend renders ``None`` as "hidden".
 
-Super-admin support grants resolve to ORGANIZATION_OWNER before
-this module is consulted (core._resolve_role), so they keep the
-existing time-limited owner-level access.
+Super-admin support grants resolve to ADMIN before this module is
+consulted (core._resolve_role, P0 Dec 14 2026), so support is
+supervision here: status only, never amounts or destinations.
 """
 
 # Roles that supervise payment status but never see money.

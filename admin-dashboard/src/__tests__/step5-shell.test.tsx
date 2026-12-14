@@ -216,10 +216,13 @@ describe('parent landing regression (step 5)', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Invalid email or password/)).toBeNull()
-    // Forgot-password: honest interim flow, no fake reset.
+    // Forgot-password: real WhatsApp-OTP recovery panel (phone ->
+    // code -> new password), not the old "not available yet" note.
     await user.click(screen.getByRole('button', { name: 'نسيت كلمة المرور؟' }))
-    expect(await screen.findByText(
-        'إعادة تعيين كلمة المرور عبر واتساب غير مفعّلة بعد. تواصل مع المدرّس أو إدارة المركز عبر واتساب لطلب كلمة مرور جديدة.',
-      )).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', {
+        name: 'ابعت كود التحقق على واتساب',
+      }),
+    ).toBeInTheDocument()
   })
 })
