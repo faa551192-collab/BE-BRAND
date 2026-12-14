@@ -258,7 +258,7 @@ describe('UploadField', () => {
       'blob:preview',
     )
     report!(40)
-    expect(await screen.findByText(/40%/)).toBeTruthy()
+    await vi.waitFor(()=>expect(container.textContent?.replace(/[\u2068\u2069]/g,'')).toContain('40%'))
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe(
       '40',
     )
@@ -308,7 +308,7 @@ describe('UploadField', () => {
         ],
       },
     })
-    expect(await screen.findByText(/الملف أكبر من الحد المسموح \(1 KB\)\. اختر ملفًا أصغر\./)).toBeTruthy()
+    expect(await screen.findByText(/الملف أكبر من الحد المسموح \(\u20681 KB\u2069\)\. اختر ملفًا أصغر\./)).toBeTruthy()
     expect(screen.getByText(/نوع هذا الملف غير مدعوم هنا\. جرّب صيغة أخرى\./)).toBeTruthy()
     expect(onUpload).not.toHaveBeenCalled()
   })
