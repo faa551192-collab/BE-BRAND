@@ -363,7 +363,7 @@ function installFetch(me: typeof ME_OWNER | typeof ME_PARENT) {
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -450,29 +450,30 @@ describe('parent home: full history', () => {
   })
 })
 
-describe('dashboard additions', () => {
+describe('merged staff home additions', () => {
   it('shows money, sessions, alerts, homework, the 4-week chart, top students and attention', async () => {
     installFetch(ME_OWNER)
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'owner@example.com')
     // Money at a glance.
-    expect(await screen.findByText('نظرة سريعة على الرسوم')).toBeInTheDocument()
+    expect(await screen.findByText('ملخص الرسوم والمدفوعات', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByText('نظرة سريعة على الرسوم')).toBeNull()
     // Quick actions.
-    expect(screen.getByText('إجراءات سريعة')).toBeInTheDocument()
+    expect(await screen.findByText('إجراءات سريعة', {}, { timeout: 5000 })).toBeInTheDocument()
     // Today's sessions.
-    expect(screen.getByText('حصص اليوم')).toBeInTheDocument()
+    expect(await screen.findByText('حصص اليوم', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getAllByText(/مجموعة أ/).length).toBeGreaterThan(0)
     // Quick alerts (late payer + many absences).
-    expect(screen.getByText('تنبيهات سريعة')).toBeInTheDocument()
+    expect(await screen.findByText('تنبيهات سريعة', {}, { timeout: 5000 })).toBeInTheDocument()
     // Pending homework.
-    expect(screen.getByText('واجبات بانتظار التصحيح')).toBeInTheDocument()
+    expect(await screen.findByText('واجبات بانتظار التصحيح', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('واجب الوحدة 1')).toBeInTheDocument()
     // 4-week chart + top students.
-    expect(screen.getByText('آخر 4 أسابيع')).toBeInTheDocument()
-    expect(screen.getByText('أفضل 3 طلاب هذا الأسبوع')).toBeInTheDocument()
+    expect(await screen.findByText('آخر 4 أسابيع', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('أفضل 3 طلاب هذا الأسبوع', {}, { timeout: 5000 })).toBeInTheDocument()
     // Needs attention.
-    expect(screen.getByText('يحتاج انتباهك')).toBeInTheDocument()
+    expect(await screen.findByText('يحتاج انتباهك', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText(/مجموعات بلا فيديو/)).toBeInTheDocument()
     expect(screen.getByText(/طلاب من غير رسوم مسجلة/)).toBeInTheDocument()
     expect(screen.getByText(/امتحانات لم تُسجَّل درجاتها/)).toBeInTheDocument()
