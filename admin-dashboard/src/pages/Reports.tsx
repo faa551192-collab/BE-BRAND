@@ -8,6 +8,7 @@ import type {
   StudentReport,
 } from '../lib/types'
 import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Pagination, Select, Skeleton, SkeletonRows, Spinner, useClientPage } from '../components/ui'
+import { DataTable } from '../components/DataTable'
 import { apiErrorLabel, displayTextLabel, feeStatusLabel, fmt, gradeLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import {
@@ -136,34 +137,30 @@ export default function Reports() {
   return (
     <div>
       <PageHeader title={t.reports} />
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Button variant={tab === 'student' ? 'primary' : 'secondary'} onClick={() => setTab('student')}>
+      {!isStudent && !isParent && (
+      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label={t.reports}>
+        <Button aria-pressed={tab === 'student'} variant={tab === 'student' ? 'primary' : 'secondary'} onClick={() => setTab('student')}>
           <GraduationCap className="h-4 w-4" /> {t.studentReport}
         </Button>
-        {!isStudent && !isParent && (
-          <Button variant={tab === 'group' ? 'primary' : 'secondary'} onClick={() => setTab('group')}>
-            <Users className="h-4 w-4" /> {t.groupReport}
-          </Button>
-        )}
-        {!isStudent && !isParent && (
-          <Button variant={tab === 'compare' ? 'primary' : 'secondary'} onClick={() => setTab('compare')}>
-            <Scale className="h-4 w-4" /> {t.compareTab}
-          </Button>
-        )}
-        {!isStudent && !isParent && (
-          <Button variant={tab === 'at-risk' ? 'primary' : 'secondary'} onClick={() => setTab('at-risk')}>
-            <TriangleAlert className="h-4 w-4" /> {t.atRiskTab}
-          </Button>
-        )}
+        <Button aria-pressed={tab === 'group'} variant={tab === 'group' ? 'primary' : 'secondary'} onClick={() => setTab('group')}>
+          <Users className="h-4 w-4" /> {t.groupReport}
+        </Button>
+        <Button aria-pressed={tab === 'compare'} variant={tab === 'compare' ? 'primary' : 'secondary'} onClick={() => setTab('compare')}>
+          <Scale className="h-4 w-4" /> {t.compareTab}
+        </Button>
+        <Button aria-pressed={tab === 'at-risk'} variant={tab === 'at-risk' ? 'primary' : 'secondary'} onClick={() => setTab('at-risk')}>
+          <TriangleAlert className="h-4 w-4" /> {t.atRiskTab}
+        </Button>
         {canManageOrg && (
-          <Button variant={tab === 'audit' ? 'primary' : 'secondary'} onClick={() => setTab('audit')}>
+          <Button aria-pressed={tab === 'audit'} variant={tab === 'audit' ? 'primary' : 'secondary'} onClick={() => setTab('audit')}>
             <ScrollText className="h-4 w-4" /> {t.auditLog}
           </Button>
         )}
       </div>
+      )}
 
       {pickers.isPending && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
-      {!pickers.isPending && (
+      {!pickers.isPending && tab !== 'audit' && (
         <Card variant="hero" className="animate-fade-up mb-4 p-5">
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -262,7 +259,7 @@ export default function Reports() {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <FileText className="h-5 w-5 text-muted" />
             <h2 className="font-bold text-text">
-              {t.auditLog} · {auditTotal}
+              {t.auditLog} · <bdi dir="ltr">{auditTotal}</bdi>
             </h2>
             <input
               value={actionFilter}
@@ -327,7 +324,7 @@ function StudentReportView({
         </Button>
       </div>
       <Card className="p-5">
-        <h2 className="text-lg font-extrabold text-text">{report.student.full_name}</h2>
+        <h2 className="break-words text-lg font-extrabold text-text">{report.student.full_name}</h2>
         <p className="text-sm text-muted">
           {gradeLabel(t, report.student.grade_level)} · {report.groups.map((gr) => gr.name).join(t.listSeparator) || '—'}
         </p>
@@ -360,12 +357,6 @@ function StudentReportView({
             {/* Step 5: «رسومي/المتبقي عليّ» is the student's own
                 voice — admin/parent views get neutral wording. */}
             <h3 className="font-bold text-text">{isStudent ? t.myFees : t.fees}</h3>
-            {(report.finance.total_fees ?? 0) > 0 && (
-              <span className="ms-auto rounded-full bg-danger-soft px-3 py-1 text-xs font-bold text-danger-soft-text">
-                {isStudent ? t.totalBalance : t.feesRemainingLabel}:{' '}
-                <bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi>
-              </span>
-            )}
           </div>
           {/* Step 5: zero fees said «رسومي: مدفوع» — a contradiction.
               No fees recorded = say exactly that. */}
@@ -374,7 +365,7 @@ function StudentReportView({
           ) : (
             <>
           {report.finance.total_fees != null && (
-          <div className="mb-3 grid grid-cols-3 gap-3 text-center text-sm">
+          <div className="mb-3 grid grid-cols-3 gap-2 text-center text-sm [&>div]:min-w-0 [&_p]:break-words">
             <div>
               <p className="font-bold text-text"><bdi>{formatMoney(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
@@ -384,28 +375,26 @@ function StudentReportView({
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-danger"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
+              <p className="font-bold text-danger-soft-text"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{isStudent ? t.totalBalance : t.feesRemainingLabel}</p>
             </div>
           </div>
           )}
           <ul className="divide-y divide-border">
             {report.finance.fees.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="text-text">
-                  {f.description ? displayTextLabel(t, f.description) : t.feeFallback}
-                  {f.due_date ? ` · ${formatDate(f.due_date, lang)}` : ''}
+              <li key={f.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-text">
+                    {f.description ? displayTextLabel(t, f.description) : t.feeFallback}
+                  </span>
+                  {f.due_date && <span className="block text-xs text-muted">{formatDate(f.due_date, lang)}</span>}
                 </span>
-                <span className="font-bold text-text">
-                  {f.amount == null ? (
-                    feeStatusLabel(t, f.status)
-                  ) : (
-                    <>
-                      <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.totalPaid}{' '}
-                      <bdi>{formatMoney(f.paid, lang)}</bdi> ·{' '}
-                      {isStudent ? t.totalBalance : t.feesRemainingLabel}{' '}
-                      <bdi>{formatMoney(f.balance, lang)}</bdi>
-                    </>
+                <span className="flex shrink-0 items-center gap-2">
+                  <Badge tone={(f.balance ?? 0) > 0 ? 'danger' : 'success'}>{feeStatusLabel(t, f.status)}</Badge>
+                  {f.amount != null && (
+                    <span className="font-bold tabular-nums text-text" dir="ltr">
+                      <bdi>{formatMoney((f.balance ?? 0) > 0 ? f.balance : f.amount, lang)}</bdi>
+                    </span>
                   )}
                 </span>
               </li>
@@ -423,9 +412,9 @@ function StudentReportView({
         ) : (
           <ul className="space-y-2">
             {g.exams.map((e) => (
-              <li key={e.exam_id} className="flex items-center justify-between text-sm">
-                <span className="text-text">{e.title}</span>
-                <span className="font-bold text-text ltr" dir="ltr">
+              <li key={e.exam_id} className="flex items-center justify-between gap-2 text-sm">
+                <span className="min-w-0 break-words text-text">{e.title}</span>
+                <span className="shrink-0 font-bold text-text ltr" dir="ltr">
                   {e.marks} / {e.total_marks}
                   {e.percentage !== null ? ` · ${formatPercent(e.percentage / 100, lang)}` : ''}
                 </span>
@@ -443,12 +432,12 @@ function GroupReportView({ report }: { report: GroupReport }) {
   return (
     <div className="space-y-4">
       <Card className="p-5">
-        <h2 className="text-lg font-extrabold text-text">{report.group.name}</h2>
+        <h2 className="break-words text-lg font-extrabold text-text">{report.group.name}</h2>
         <p className="text-sm text-muted">
           {gradeLabel(t, report.group.grade_level)} · {fmt(report.group.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: report.group.student_count })}
         </p>
         {report.finance && (
-          <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm">
+          <div className="mt-3 grid grid-cols-3 gap-3 text-center text-sm [&>div]:min-w-0 [&_p]:break-words">
             <div>
               <p className="font-bold text-text"><bdi>{formatMoney(report.finance.total_fees, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalFees}</p>
@@ -458,7 +447,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
               <p className="text-xs text-muted">{t.totalPaid}</p>
             </div>
             <div>
-              <p className="font-bold text-danger"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
+              <p className="font-bold text-danger-soft-text"><bdi>{formatMoney(report.finance.total_outstanding, lang)}</bdi></p>
               <p className="text-xs text-muted">{t.totalBalance}</p>
             </div>
           </div>
@@ -473,7 +462,7 @@ function GroupReportView({ report }: { report: GroupReport }) {
           <ul className="divide-y divide-border">
             {report.roster.map((row) => (
               <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="font-medium text-text">{row.full_name}</span>
+                <span className="min-w-0 break-words font-medium text-text">{row.full_name}</span>
                 <span className="text-muted">
                   {t.attendanceLabel} {formatPercent(row.attendance_rate, lang)} · {t.averageLabel}{' '}
                   {row.average_percentage === null ? '—' : formatPercent(row.average_percentage / 100, lang)}
@@ -491,9 +480,9 @@ function GroupReportView({ report }: { report: GroupReport }) {
         ) : (
           <ul className="divide-y divide-border">
             {report.exams.map((e) => (
-              <li key={e.id} className="flex items-center justify-between py-2 text-sm">
-                <span className="text-text">{e.title}</span>
-                <span className="font-bold text-text ltr" dir="ltr">{e.total_marks}</span>
+              <li key={e.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 break-words text-text">{e.title}</span>
+                <span className="shrink-0 font-bold text-text ltr" dir="ltr">{e.total_marks}</span>
               </li>
             ))}
           </ul>
@@ -522,8 +511,7 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
   }
   return (
     <Card className="p-5">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+      <DataTable label={t.compareTab} minWidthClassName="min-w-[600px]">
           <thead>
             <tr className="border-b border-border text-start text-muted">
               <th scope="col" className="py-2 pe-2 text-start font-medium">{t.tableGroup}</th>
@@ -543,26 +531,25 @@ function CompareView({ rows }: { rows: GroupCompareRow[] | null }) {
                     {fmt(row.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: row.student_count })}
                   </span>
                 </td>
-                <td className="py-2 pe-2 text-text ltr" dir="ltr">
+                <td className="whitespace-nowrap py-2 pe-2 tabular-nums text-text ltr" dir="ltr">
                   {row.attendance_rate_pct === null ? '—' : formatPercent(row.attendance_rate_pct / 100, lang)}
                 </td>
-                <td className="py-2 pe-2 text-text ltr" dir="ltr">
+                <td className="whitespace-nowrap py-2 pe-2 tabular-nums text-text ltr" dir="ltr">
                   {row.average_percentage === null ? '—' : formatPercent(row.average_percentage / 100, lang)}
                 </td>
-                <td className="px-3 py-3 text-muted">
+                <td className="whitespace-nowrap py-2 pe-2 tabular-nums text-muted">
                   {row.finance ? <bdi>{formatMoney(row.finance.total_fees, lang)}</bdi> : '—'}
                 </td>
-                <td className="px-3 py-3 font-medium text-success-soft-text">
+                <td className="whitespace-nowrap py-2 pe-2 font-medium tabular-nums text-success-soft-text">
                   {row.finance ? <bdi>{formatMoney(row.finance.total_paid, lang)}</bdi> : '—'}
                 </td>
-                <td className="px-3 py-3 font-medium text-danger">
+                <td className="py-2 pe-2 font-medium tabular-nums text-danger-soft-text">
                   {row.finance ? <bdi>{formatMoney(row.finance.total_outstanding, lang)}</bdi> : '—'}
                 </td>
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
       {pager.total > pager.perPage && (
         <Pagination page={pager.page} perPage={pager.perPage} total={pager.total} onPage={pager.setPage} />
       )}
@@ -592,7 +579,7 @@ function AtRiskView({ rows }: { rows: AtRiskStudent[] | null }) {
         {pager.pageItems.map((row) => (
           <li key={row.student_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
             <span>
-              <span className="font-medium text-text">{row.full_name ?? '—'}</span>
+              <span className="break-words font-medium text-text">{row.full_name ?? '—'}</span>
               <span className="text-muted"> · {gradeLabel(t, row.grade_level)}</span>
             </span>
             <span className="flex flex-wrap gap-1.5">
