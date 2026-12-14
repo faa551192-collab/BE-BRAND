@@ -49,6 +49,7 @@ import {
 const loadStudentFileDialog = () => import('../components/StudentFileDialog')
 const loadPrintSheetDialog = () => import('../components/PrintSheetDialog')
 const StudentFileDialog = lazy(loadStudentFileDialog)
+const OwnerAdminOverview = lazy(() => import('../components/OwnerAdminOverview'))
 const PrintSheetDialog = lazy(loadPrintSheetDialog)
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
@@ -111,8 +112,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-3">
-      <div>
-        <p className="font-medium text-text">
+      <div className="min-w-0 flex-1">
+        <p className="break-words font-medium text-text">
           {sessionTime(s) && (
             <span className="me-2 text-sm font-semibold text-accent ltr" dir="ltr">
               {sessionTime(s)}
@@ -124,7 +125,7 @@ const SessionRow = memo(function SessionRow({
           {fmt(s.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: s.student_count })}
         </p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {s.recorded ? (
           <span className="flex items-center gap-1 rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success-soft-text">
             <CheckCircle2 className="h-4 w-4" /> {t.recordedToday}
@@ -171,7 +172,7 @@ const StudentNameButton = memo(function StudentNameButton({
 }) {
   return (
     <button
-      className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline"
+      className="inline-flex min-h-12 min-w-0 items-center break-words text-start font-medium text-text underline-offset-4 hover:underline"
       onMouseEnter={() => void loadStudentFileDialog()}
       onFocus={() => void loadStudentFileDialog()}
       onTouchStart={() => void loadStudentFileDialog()}
@@ -179,7 +180,7 @@ const StudentNameButton = memo(function StudentNameButton({
     >
       {name ?? '—'}
       {code ? (
-        <span className="ms-2 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
+        <span className="ms-2 shrink-0 whitespace-nowrap rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-muted ltr" dir="ltr">
           #{code}
         </span>
       ) : null}
@@ -259,7 +260,7 @@ export default function TeacherHome() {
     return (
       <div>
         <PageHeader title={t.teacherHome} subtitle={fmt(t.teacherSubtitle, { name: user?.full_name ?? '' })} />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
@@ -277,7 +278,7 @@ export default function TeacherHome() {
       />
     )
 
-  const title = isAssistant ? t.groups : t.teacherHome
+  const title = isAssistant ? t.groups : canManageOrg ? t.dashboard : t.teacherHome
   const subtitle = fmt(isAssistant ? t.assistantSubtitle : t.teacherSubtitle, { name: user?.full_name ?? '' })
   const business = hub.business
 
@@ -371,7 +372,7 @@ export default function TeacherHome() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat label={t.myGroupsLabel} value={String(groups.length)} />
         <Stat label={t.myStudentsStat} value={String(totalStudents)} />
         <Stat label={t.examsCount} value={exams ? String(exams.total) : '—'} />
@@ -398,13 +399,13 @@ export default function TeacherHome() {
             </div>
             <div>
               <p className="text-sm text-muted">{t.collectedMoney}</p>
-              <p className="mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-2xl font-bold text-white dark:text-[#1e1b33]">
+              <p className="mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-2xl font-bold text-on-success">
                 <bdi>{formatMoney(business.collected_piasters, lang)}</bdi>
               </p>
             </div>
             <div>
               <p className="text-sm text-muted">{t.remainingMoney}</p>
-              <p className="mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-2xl font-bold text-white">
+              <p className="mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-2xl font-bold text-on-danger">
                 <bdi>{formatMoney(business.remaining_piasters, lang)}</bdi>
               </p>
             </div>
@@ -416,7 +417,7 @@ export default function TeacherHome() {
           </p>
           {business.per_group.length > 0 && (
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[35rem] text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 pe-2 text-start font-medium">{t.groups}</th>
@@ -462,7 +463,7 @@ export default function TeacherHome() {
               {business.top_unpaid.map((u) => (
                 <li key={u.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                   <StudentNameButton id={u.student_id} name={u.full_name} code={u.code} onOpen={openFile} />
-                  <span className="text-muted">
+                  <span className="shrink-0 ps-2 text-end text-muted">
                     <bdi>{formatMoney(u.balance_piasters, lang)}</bdi>
                     {u.due_date ? ` · ${fmt(t.dueOn, { date: formatDate(u.due_date, lang) })}` : ''}
                     {u.days_overdue !== null && u.days_overdue !== undefined && u.days_overdue > 0
@@ -476,6 +477,12 @@ export default function TeacherHome() {
             <EmptyState message={t.noUnpaid} />
           )}
         </Card>
+      )}
+
+      {canManageOrg && (
+        <Suspense fallback={null}>
+          <OwnerAdminOverview />
+        </Suspense>
       )}
 
       {groups.length === 0 ? (
@@ -509,9 +516,9 @@ export default function TeacherHome() {
         <>
           {/* Today's sessions, in time order (the backend sorts). */}
           <Card className="mt-6 p-5">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="font-bold text-text">{t.todaySessionsTitle}</h2>
-              <Link to="/attendance" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
+              <Link to="/attendance" className="inline-flex min-h-12 shrink-0 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                 {t.attendancePageLink}
               </Link>
             </div>
@@ -556,7 +563,7 @@ export default function TeacherHome() {
                   {hub.alerts.late_payers.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                       <StudentNameButton id={a.student_id} name={a.full_name} code={a.code} onOpen={openFile} />
-                      <span className="text-muted">
+                      <span className="shrink-0 ps-2 text-end text-muted">
                         {a.balance_piasters !== undefined && <bdi>{formatMoney(a.balance_piasters, lang)}</bdi>}
                         {a.days_overdue !== undefined && a.days_overdue > 0
                           ? ` · ${fmt(t.overdueByDays, { days: a.days_overdue })}`
@@ -574,7 +581,7 @@ export default function TeacherHome() {
                   {hub.alerts.many_absences.map((a) => (
                     <li key={a.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                       <StudentNameButton id={a.student_id} name={a.full_name} code={a.code} onOpen={openFile} />
-                      <span className="text-muted">
+                      <span className="shrink-0 ps-2 text-end text-muted">
                         {a.absences_30d !== undefined && fmt(t.absences30d, { count: a.absences_30d })}
                       </span>
                     </li>
@@ -593,7 +600,7 @@ export default function TeacherHome() {
                   {hub.needs_follow_up.map((f) => (
                     <li key={f.student_id} className="flex items-center justify-between gap-2 py-2 text-sm">
                       <StudentNameButton id={f.student_id} name={f.full_name} code={f.code} onOpen={openFile} />
-                      <span className="text-muted">
+                      <span className="min-w-0 ps-2 text-end text-muted [overflow-wrap:anywhere]">
                         {f.group_name ? `${f.group_name} · ` : ''}
                         {f.reason === 'absences_3_consecutive' ? t.followUpAbsences : t.followUpLatePayment}
                         {f.detail ? ` — ${f.detail}` : ''}
@@ -610,9 +617,9 @@ export default function TeacherHome() {
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Pending homework */}
             <Card className="p-5">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-bold text-text">{t.pendingHomeworkTitle}</h2>
-                <Link to="/homework" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
+                <Link to="/homework" className="inline-flex min-h-12 shrink-0 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.openHomeworkPage}
                 </Link>
               </div>
@@ -620,13 +627,13 @@ export default function TeacherHome() {
                 <ul className="divide-y divide-border">
                   {hub.pending_homework.items.map((item) => (
                     <li key={item.homework_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <Link to="/homework" className="inline-flex min-h-12 items-center hover:underline">
+                      <Link to="/homework" className="inline-flex min-h-12 min-w-0 items-center break-words hover:underline">
                         <span className="font-medium text-text">{item.title}</span>
                         {item.group_name ? (
                           <span className="text-muted"> · {item.group_name}</span>
                         ) : null}
                       </Link>
-                      <span className="text-muted">
+                      <span className="shrink-0 ps-2 text-end text-muted">
                         {fmt(t.pendingHomeworkCount, { count: item.ungraded_count })}
                         {item.due_date ? ` · ${formatDate(item.due_date, lang)}` : ''}
                       </span>
@@ -645,7 +652,7 @@ export default function TeacherHome() {
                 {formatDate(hub.week_summary.week_start, lang)} –{' '}
                 {formatDate(hub.week_summary.week_end, lang)}
               </p>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <div>
                   <p className="text-sm text-muted">{t.weekSessions}</p>
                   <p className="text-2xl font-bold text-text ltr" dir="ltr">
@@ -667,7 +674,7 @@ export default function TeacherHome() {
                 {hub.week_summary.collected_piasters !== null && (
                   <div>
                     <p className="text-sm text-muted">{t.weekCollected}</p>
-                    <p className="text-2xl font-bold text-text ltr" dir="ltr">
+                    <p className="break-words text-2xl font-bold tabular-nums text-text">
                       <bdi>{formatMoney(hub.week_summary.collected_piasters, lang)}</bdi>
                     </p>
                   </div>
@@ -684,12 +691,12 @@ export default function TeacherHome() {
                 <ul className="mb-4 divide-y divide-border">
                   {hub.assistants.map((a) => (
                     <li key={a.user_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                      <span>
+                      <span className="min-w-0 break-words">
                         <span className="font-medium text-text">{a.full_name}</span>
                         {' · '}
-                        <span className="text-muted ltr" dir="ltr">{a.email}</span>
+                        <span className="text-muted ltr [overflow-wrap:anywhere]" dir="ltr">{a.email}</span>
                       </span>
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         <span className="rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold text-muted">
                           {jobLabel(a.assistant_job)}
                         </span>
@@ -697,7 +704,7 @@ export default function TeacherHome() {
                           value={a.assistant_job ?? ''}
                           disabled={changeJobMutation.isPending}
                           onChange={(e) => void changeAssistantJob(a.user_id, e.target.value as AssistantJob)}
-                          className="w-40"
+                          className="w-36 sm:w-40"
                           aria-label={`${t.assistantJobLabel} — ${a.full_name}`}
                         >
                           {JOB_OPTIONS.map((job) => (
@@ -773,17 +780,17 @@ export default function TeacherHome() {
 
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card className="p-5 bb-cv">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-bold text-text">{t.myGroupsLabel}</h2>
-                <Link to="/groups" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
+                <Link to="/groups" className="inline-flex min-h-12 shrink-0 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.viewAll}
                 </Link>
               </div>
               <ul className="divide-y divide-border">
                 {groups.map((g) => (
-                  <li key={g.group_id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                    <span>
-                      <Link to="/groups" className="inline-flex min-h-12 items-center text-start font-medium text-text underline-offset-4 hover:underline">
+                  <li key={g.group_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <span className="min-w-0 break-words">
+                      <Link to="/groups" className="inline-flex min-h-12 min-w-0 items-center break-words text-start font-medium text-text underline-offset-4 hover:underline">
                         {g.name}
                       </Link>
                       <span className="text-muted">
@@ -792,7 +799,7 @@ export default function TeacherHome() {
                         {fmt(g.student_count === 1 ? t.studentCountOne : t.studentCountOther, { count: g.student_count })}
                       </span>
                     </span>
-                    <span className="flex gap-1">
+                    <span className="flex shrink-0 flex-wrap gap-1">
                       <Button
                         variant="secondary"
                         onClick={() => setPrintGroup({ id: g.group_id, name: g.name })}
@@ -817,9 +824,9 @@ export default function TeacherHome() {
             </Card>
 
             <Card className="p-5 bb-cv">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-bold text-text">{t.latestExamsTitle}</h2>
-                <Link to="/exams" className="inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
+                <Link to="/exams" className="inline-flex min-h-12 shrink-0 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
                   {t.enterGradesLink}
                 </Link>
               </div>
@@ -833,9 +840,9 @@ export default function TeacherHome() {
               ) : exams && exams.items.length > 0 ? (
                 <ul className="divide-y divide-border">
                   {exams.items.map((ex) => (
-                    <li key={ex.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                      <span className="font-medium text-text">{ex.title}</span>
-                      <span className="flex items-center gap-2">
+                    <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                      <span className="min-w-0 break-words font-medium text-text">{ex.title}</span>
+                      <span className="flex flex-wrap items-center gap-2">
                         <span className="text-muted">
                           {ex.group_name ?? t.general} · {fmt(ex.total_marks === 1 ? t.marksCountOne : t.marksCountOther, { marks: ex.total_marks })}
                         </span>
@@ -866,7 +873,7 @@ export default function TeacherHome() {
         <Dialog open onOpenChange={(v) => !v && setShowAddStudent(false)}>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle>{t.addStudentTitle}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{t.addStudentTitle}</DialogTitle>
             </DialogHeader>
             <form
               onSubmit={studentForm.handleSubmit(createStudent)}
