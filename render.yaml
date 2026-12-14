@@ -15,6 +15,22 @@
 #   3. Seed the hosted DB with the demo data (deploy/seed_hosted.py),
 #      then open https://be-brand-web.onrender.com and log in.
 #
+# WORKER WARNING (Phase A launch gap C3 — read before deploying):
+#   This blueprint defines NO worker service and NO Redis. The API
+#   only ENQUEUES background jobs (imports, notifications, scheduled
+#   messages); backend/worker.py (arq) must run as its own process
+#   with REDIS_URL set, or jobs are queued and NEVER executed.
+#   Render has no free worker tier, so a worker here is a paid
+#   service — deliberately NOT added silently; a commented template
+#   is at the bottom of this file. On the actual Railway deployment
+#   follow docs/RAILWAY_WORKER_REDIS.md (second service from
+#   backend/, start command `python -m worker`, same env vars as
+#   the API plus REDIS_URL). Rate-limit counters also live in that
+#   Redis (shared across instances; in-memory fallback while it is
+#   unreachable) — do not scale the API past one instance without
+#   it. Verify after deploy: enqueue a job (e.g. a scheduled
+#   message) and confirm the worker logs execute it.
+#
 # FREE-TIER LIMITS (honest, not hidden):
 #   - Web service sleeps after 15 min without traffic; the first request
 #     after sleep takes ~30-60 s to wake. Later requests are fast.
@@ -30,6 +46,7 @@ services:
     runtime: python
     plan: free
     rootDir: backend
+    # Production deps only (requirements-dev.txt is CI/local only).
     buildCommand: pip install -r requirements.txt
     # Migrations run before each deploy; the deploy stops if they fail.
     preDeployCommand: alembic upgrade head
@@ -63,6 +80,12 @@ services:
         value: "true"
       - key: TRUST_PROXY_HEADERS
         value: "true"
+      # Rate limits count in Redis when REDIS_URL points at a real
+      # Redis (shared across instances), else per-instance memory
+      # fallback (logged). Set REDIS_URL from the Redis service
+      # below if/when it is created; until then auto = memory here.
+      - key: RATE_LIMIT_BACKEND
+        value: auto
 
   - type: static
     name: be-brand-web
@@ -84,3 +107,36 @@ databases:
     plan: free
     databaseName: bebrand
     user: bebrand
+
+# --- OPTIONAL, PAID, NOT CREATED BY DEFAULT -------------------------
+# Uncommenting this block bills the owner (Render worker + Key Value
+# have no free tier). Owner approval first; Railway is the live
+# deployment — see docs/RAILWAY_WORKER_REDIS.md before using this.
+#
+#  - type: worker
+#    name: be-brand-worker
+#    runtime: python
+#    plan: starter
+#    rootDir: backend
+#    buildCommand: pip install -r requirements.txt
+#    startCommand: python -m worker
+#    envVars:
+#      - key: PYTHON_VERSION
+#        value: 3.12.0
+#      - key: DATABASE_URL
+#        fromDatabase:
+#          name: be-brand-db
+#          property: connectionString
+#      - key: REDIS_URL
+#        fromService:
+#          name: be-brand-redis
+#          type: keyvalue
+#          property: connectionString
+#      # JWT_SECRET_KEY and the rest: copy the API service values.
+#
+#  - type: keyvalue
+#    name: be-brand-redis
+#    plan: starter
+#    ipAllowList: []  # internal only
+# And on be-brand-api add REDIS_URL (fromService, as above) plus
+# RATE_LIMIT_BACKEND=redis.
