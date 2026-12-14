@@ -319,7 +319,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -345,7 +345,7 @@ describe('student home', () => {
     // file pays the lazy-route cold load, so allow more than the
     // default find timeout (same exact text).
     expect(
-      await screen.findByText(/أهلاً يا أحمد/, {}, { timeout: 8000 }),
+      await screen.findByText(/أهلاً يا \u2068أحمد\u2069/, {}, { timeout: 8000 }),
     ).toBeInTheDocument()
     // Streak: 2026-12-08 + 2026-12-07 present, 2026-12-06 absent → 2 days.
     // Stat count-up animation: wait for the exact final value.
@@ -356,7 +356,7 @@ describe('student home', () => {
     expect(screen.getAllByText(/67\u200e?%\u200e?/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/85\u200e?%\u200e?/).length).toBeGreaterThan(0)
     // My group and its lesson.
-    expect(screen.getByText('مجموعة أ')).toBeInTheDocument()
+    expect(screen.getAllByText('مجموعة أ').length).toBeGreaterThan(0)
     expect(screen.getByText('شرح الوحدة الأولى')).toBeInTheDocument()
     // Latest result: 8.5 / 10 · 85%.
     expect(screen.getByText(/8.5 \/ 10/)).toBeInTheDocument()
@@ -388,7 +388,7 @@ describe('student home', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    await screen.findByText(/أهلاً يا أحمد/)
+    await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)
     await user.click(screen.getByRole('link', { name: /شاهد الدرس/ }))
     const video = await screen.findByTestId('lesson-video')
     // The <video> src is the signed stream URL resolved against the API.
@@ -410,8 +410,8 @@ describe('student home', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    await screen.findByText(/أهلاً يا أحمد/)
-    await user.click(screen.getByRole('link', { name: /شاهد الدرس: شرح الوحدة الأولى/ }))
+    await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)
+    await user.click(screen.getByRole('link', { name: /شاهد الدرس: \u2068شرح الوحدة الأولى\u2069/ }))
     const next = await screen.findByRole('link', { name: /الدرس التالي/ })
     expect(next).toHaveAttribute('href', '/watch/m2')
     expect(next).toHaveTextContent('شرح الوحدة الثانية')
@@ -426,16 +426,12 @@ describe('parent home', () => {
     await loginAs(user, 'parent@example.com')
     expect(await screen.findByRole('heading', { name: 'أولادي' })).toBeInTheDocument()
     expect(screen.getByText('أحمد محمد')).toBeInTheDocument()
-    // The % sits in a <bdi> inside the chip (formatPercent adds bidi
-    // marks), so match the chip span by its text content sans marks.
-    const chip = (label: string) =>
-      screen.getByText(
-        (_content, el) =>
-          el?.tagName === 'SPAN' &&
-          el.textContent?.replace(/[\u200e\u200f]/g, '').trim() === label,
-      )
-    expect(chip('الحضور 67%')).toBeInTheDocument()
-    expect(chip('المتوسط 85%')).toBeInTheDocument()
+    // Phase D hierarchy: attendance/grades are labelled bars with
+    // the percent beside the label (numbers once, not chips).
+    expect(screen.getByText('الحضور')).toBeInTheDocument()
+    expect(screen.getAllByText(/67\u200e?%\u200e?/).length).toBeGreaterThan(0)
+    expect(screen.getByText('الدرجات')).toBeInTheDocument()
+    expect(screen.getAllByText(/85\u200e?%\u200e?/).length).toBeGreaterThan(0)
     // Expand the child card to see recent results and attendance.
     await user.click(screen.getByRole('button', { name: /أحمد محمد/ }))
     expect(screen.getByText(/8.5 \/ 10/)).toBeInTheDocument()
@@ -459,9 +455,12 @@ describe('student/parent navigation', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    await screen.findByText(/أهلاً يا أحمد/)
+    await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)
     const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
-    expect(within(nav).getByText('صفحتي')).toBeInTheDocument()
+    expect(within(nav).getByText('نظرة عامة')).toBeInTheDocument()
+    expect(within(nav).getByText('دروسي')).toBeInTheDocument()
+    expect(within(nav).getByText('امتحاناتي')).toBeInTheDocument()
+    expect(within(nav).getByText('رسومي')).toBeInTheDocument()
     // Phase 13: students see their own report, but nothing else.
     expect(within(nav).getByText('التقارير')).toBeInTheDocument()
     expect(within(nav).queryByText('الطلاب')).toBeNull()
@@ -494,7 +493,7 @@ describe('student/parent landing', () => {
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    expect(await screen.findByText(/أهلاً يا أحمد/)).toBeInTheDocument()
+    expect(await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'لوحة التحكم' })).toBeNull()
   })
 })
