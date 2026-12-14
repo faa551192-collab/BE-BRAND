@@ -371,7 +371,7 @@ function installFetch() {
 }
 
 async function loginAsSuperAdmin(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), 'admin@platform.example')
+  await user.type(await screen.findByPlaceholderText('01012345678'), 'admin@platform.example')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -480,7 +480,7 @@ describe('platform command center (Phase 22A)', () => {
     await user.click(screen.getByRole('button', { name: 'إرسال تحذير' }))
     // Step 5: warn/suspend now needs an explicit confirm step that
     // names the org and the reason before anything is sent.
-    expect(await screen.findByText(/تأكيد إرسال تحذير إلى «مركز النور»؟ السبب: رسائل مزعجة/)).toBeInTheDocument()
+    expect(await screen.findByText(/تأكيد إرسال تحذير إلى «\u2068مركز النور\u2069»؟ السبب: \u2068رسائل مزعجة\u2069/)).toBeInTheDocument()
     expect(screen.getByText(/رسائل مزعجة/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'تأكيد' }))
     await waitFor(() => {
@@ -521,9 +521,12 @@ describe('platform command center (Phase 22A)', () => {
             c.includes('/platform/announcements') &&
             c.includes('"title":"تحديث مهم"'),
         ),
+        calls.join('\n'),
       ).toBe(true)
     })
-    await user.click(screen.getByRole('button', { name: 'سحب الإعلان' }))
+    const retractBtn = screen.getByRole('button', { name: 'سحب الإعلان' })
+    await waitFor(() => expect(retractBtn).not.toBeDisabled())
+    await user.click(retractBtn)
     await waitFor(() => {
       expect(
         calls.some(
