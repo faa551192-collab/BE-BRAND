@@ -153,7 +153,7 @@ const HEADER_ALIASES: Record<string, keyof ContactRow> = {
  * name, phone, parent_phone, code. */
 export function parseCsvContacts(text: string): ContactRow[] {
   const lines = text
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .filter((l) => l.trim())
   if (lines.length === 0) return []

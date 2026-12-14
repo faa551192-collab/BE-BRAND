@@ -138,7 +138,7 @@ function installFetch() {
 }
 
 async function loginAsSuperAdmin(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), 'admin@platform.example')
+  await user.type(await screen.findByPlaceholderText('01012345678'), 'admin@platform.example')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }

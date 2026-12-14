@@ -11,7 +11,7 @@ export interface TrialApplicationRow {
   id: string
   full_name: string
   phone: string
-  email: string
+  email: string | null
   subject: string
   grades: string[]
   area: string
@@ -47,7 +47,7 @@ export interface TrialStatus {
 export interface SubmitTrialApplication {
   full_name: string
   phone: string
-  email: string
+  email: string | null
   password: string
   subject: string
   grades: string[]

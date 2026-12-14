@@ -14,6 +14,12 @@ import { Button, EmptyState, ErrorBox, Spinner } from './ui'
 import { apiErrorLabel, fmt, useLang } from '../lib/i18n'
 import { safeQrSvg } from '../lib/qrSvg'
 import { useQrCards } from '../lib/queries-components'
+import { OrgMark } from './OrgIdentityMark'
+import {
+  orgHeroIdentity,
+  orgNameOrNeutral,
+  useCurrentOrgIdentity,
+} from '../lib/whiteLabel'
 
 export default function QrCardsPrintDialog({
   orgId,
@@ -28,6 +34,14 @@ export default function QrCardsPrintDialog({
 }) {
   const { t } = useLang()
   const cardsQ = useQrCards(orgId, groupId)
+  // Identity-leak fix (Dec 14): bulk cards wear the current org's
+  // identity like the single card always did — brand org keeps its
+  // exact BE BRAND header, another org prints its own name/logo.
+  const { identity } = useCurrentOrgIdentity(orgId)
+  const hero = orgHeroIdentity(identity)
+  const orgName = hero.isBrandOrg
+    ? hero.watermarkWord
+    : orgNameOrNeutral(identity, t.orgFallbackName)
   const cards = cardsQ.data?.cards ?? []
   const skipped = cardsQ.data?.skipped ?? 0
   const loading = cardsQ.isPending
@@ -64,7 +78,10 @@ export default function QrCardsPrintDialog({
                   key={qr.student_id}
                   className="qr-card mx-auto w-fit rounded-2xl border border-border bg-white p-6 text-center text-black"
                 >
-                  <p className="text-sm font-bold tracking-wide text-black">BE BRAND</p>
+                  <div className="flex items-center justify-center gap-2">
+                    <OrgMark identity={identity} variant="logo" className="h-8 w-8 text-sm" />
+                    <p className="max-w-full truncate text-sm font-bold tracking-wide text-black">{orgName}</p>
+                  </div>
                   <p className="mt-1 text-xl font-extrabold text-black">{qr.full_name}</p>
                   <p className="text-sm text-black/70">{groupName}</p>
                   <div

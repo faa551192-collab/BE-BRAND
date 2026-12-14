@@ -413,7 +413,7 @@ export function apiErrorLabel(
   if (message.startsWith('Exam time has ended')) return t.examTimeEnded
   if (message.startsWith('This timed exam was already submitted')) return t.examAlreadySubmitted
   if (message.startsWith('Open the exam first')) return t.examNotStarted
-  if (message.startsWith('Invalid email or password')) return t.invalidCredentials
+  if (message.startsWith('Invalid email or password') || message.startsWith('Invalid phone number or password')) return t.invalidCredentials
   if (message.startsWith('This student has no code yet')) return t.studentNoCodeYet
   if (message.startsWith('You do not have permission')) return t.noPermissionOrg
   if (message.startsWith('Video file is missing')) return t.videoMissing

@@ -161,7 +161,6 @@ async function measure(page, label) {
   const m = await page.evaluate(() => {
     const de = document.documentElement
     const header = document.querySelector('header')
-    const bottomNav = document.querySelector('nav[aria-label], nav.fixed.bottom-0')
     const nav = [...document.querySelectorAll('nav')].find((n) =>
       n.className.includes('bottom-0'),
     )

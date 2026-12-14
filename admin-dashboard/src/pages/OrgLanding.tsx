@@ -24,17 +24,26 @@ import { gradeLabel, useLang } from '../lib/i18n'
 import { formatMoney } from '../lib/format'
 import { usePublicOrg } from '../lib/queries-student'
 import { whatsappUrl } from '../lib/whatsapp'
-import { logoSrc, orgColors } from '../lib/whiteLabel'
+import {
+  ensureContrast,
+  logoSrc,
+  orgColors,
+  readableTextOn,
+  safeExternalHref,
+} from '../lib/whiteLabel'
+import { useTheme } from '../lib/theme'
+import { BACKGROUND_HEX, PEACH_HEX, SURFACE_HEX } from '../lib/tokenColors'
 import { Card, ErrorBox, Spinner } from '../components/ui'
 
 export default function OrgLanding() {
   const { t, lang } = useLang()
+  const { resolved: resolvedTheme } = useTheme()
   const { slug } = useParams<{ slug: string }>()
   const { data, isPending, isError, refetch } = usePublicOrg(slug)
 
   if (isPending) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex min-h-dvh items-center justify-center bg-background">
         <Spinner />
       </div>
     )
@@ -43,15 +52,17 @@ export default function OrgLanding() {
   if (isError) {
     // Never leak the raw (English) fetch error to a parent/student.
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <ErrorBox message={t.unknownError} onRetry={() => void refetch()} />
+      <div className="flex min-h-dvh items-center justify-center bg-background px-4">
+        <div className="w-full max-w-md">
+          <ErrorBox message={t.unknownError} onRetry={() => void refetch()} />
+        </div>
       </div>
     )
   }
 
   if (!data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 text-center">
         <h1 className="text-xl font-bold text-text">{t.orgLandingNotFound}</h1>
         <Link to="/login" className="mt-4 inline-flex min-h-12 items-center text-sm font-semibold text-text underline-offset-4 hover:underline">
           {t.loginTitle}
@@ -72,6 +83,28 @@ export default function OrgLanding() {
       )
     : null
 
+  // Owner-typed links: unsafe schemes (javascript:) never render.
+  const safeLinks = {
+    whatsapp: safeExternalHref(links.whatsapp),
+    facebook: safeExternalHref(links.facebook),
+    youtube: safeExternalHref(links.youtube),
+    telegram: safeExternalHref(links.telegram),
+    location: safeExternalHref(links.location),
+  }
+  const iconColor = ensureContrast(
+    colors.primary,
+    resolvedTheme === 'dark' ? SURFACE_HEX.dark : SURFACE_HEX.light,
+    3,
+  )
+  const hasLinks = Boolean(
+    safeLinks.whatsapp ||
+      safeLinks.facebook ||
+      safeLinks.youtube ||
+      safeLinks.telegram ||
+      bookPhone ||
+      links.location ||
+      org.address,
+  )
   const linkButton = (
     href: string,
     label: string,
@@ -84,13 +117,15 @@ export default function OrgLanding() {
       {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
       className="bb-chip flex min-h-12 items-center gap-3 rounded-full border border-border bg-surface px-5 py-3 text-sm font-medium text-text shadow-sm transition hover:border-accent"
     >
-      <span style={{ color: colors.primary }}>{icon}</span>
-      {label}
+      <span className="shrink-0" style={{ color: iconColor }}>
+        {icon}
+      </span>
+      <span className="min-w-0 break-words">{label}</span>
     </a>
   )
 
   return (
-    <div className="min-h-screen bg-background px-4 py-10">
+    <div className="min-h-dvh bg-background px-4 py-10">
       <div className="mx-auto w-full max-w-xl">
         {/* Header: peach hero, logo on a light disc, name in the
             org's own color (white label). */}
@@ -105,21 +140,24 @@ export default function OrgLanding() {
             </span>
           ) : (
             <span
-              className="mx-auto flex h-24 w-24 items-center justify-center rounded-full text-4xl font-black text-white shadow"
-              style={{ backgroundColor: colors.primary }}
+              className="mx-auto flex h-24 w-24 items-center justify-center rounded-full text-4xl font-black shadow"
+              style={{
+                backgroundColor: colors.primary,
+                color: readableTextOn(colors.primary),
+              }}
               aria-hidden="true"
             >
               {org.name.trim().charAt(0)}
             </span>
           )}
           <h1
-            className="mt-4 text-3xl font-black tracking-tight"
-            style={{ color: colors.primary }}
+            className="mt-4 break-words text-3xl font-black tracking-tight"
+            style={{ color: ensureContrast(colors.primary, PEACH_HEX) }}
           >
             {org.name}
           </h1>
           {org.welcome_line && (
-            <p className="mt-2 text-base text-muted">{org.welcome_line}</p>
+            <p className="mt-2 break-words text-base text-muted">{org.welcome_line}</p>
           )}
           <div
             className="mx-auto mt-4 h-1 w-24 rounded"
@@ -129,15 +167,16 @@ export default function OrgLanding() {
         </div>
 
         {/* Links */}
+        {hasLinks && (
         <div className="mt-8 space-y-2">
-          {links.whatsapp &&
-            linkButton(links.whatsapp, t.orgLinkWhatsapp, <MessageCircle className="h-5 w-5" />)}
-          {links.facebook &&
-            linkButton(links.facebook, t.orgLinkFacebook, <Facebook className="h-5 w-5" />)}
-          {links.youtube &&
-            linkButton(links.youtube, t.orgLinkYoutube, <Youtube className="h-5 w-5" />)}
-          {links.telegram &&
-            linkButton(links.telegram, t.orgLinkTelegram, <Send className="h-5 w-5" />)}
+          {safeLinks.whatsapp &&
+            linkButton(safeLinks.whatsapp, t.orgLinkWhatsapp, <MessageCircle className="h-5 w-5" />)}
+          {safeLinks.facebook &&
+            linkButton(safeLinks.facebook, t.orgLinkFacebook, <Facebook className="h-5 w-5" />)}
+          {safeLinks.youtube &&
+            linkButton(safeLinks.youtube, t.orgLinkYoutube, <Youtube className="h-5 w-5" />)}
+          {safeLinks.telegram &&
+            linkButton(safeLinks.telegram, t.orgLinkTelegram, <Send className="h-5 w-5" />)}
           {bookPhone &&
             linkButton(
               `tel:${bookPhone.replace(/[\s-]/g, '')}`,
@@ -146,25 +185,26 @@ export default function OrgLanding() {
               false,
             )}
           {links.location &&
-            (links.location.startsWith('http')
-              ? linkButton(links.location, t.orgLinkLocation, <MapPin className="h-5 w-5" />)
+            (safeLinks.location
+              ? linkButton(safeLinks.location, t.orgLinkLocation, <MapPin className="h-5 w-5" />)
               : (
                 <div className="flex min-h-12 items-center gap-3 rounded-[1.5rem] border border-border bg-surface px-5 py-3 text-sm text-text shadow-sm">
-                  <span style={{ color: colors.primary }}>
+                  <span className="shrink-0" style={{ color: iconColor }}>
                     <MapPin className="h-5 w-5" />
                   </span>
-                  {links.location}
+                  <span className="min-w-0 break-words">{links.location}</span>
                 </div>
               ))}
           {org.address && !links.location && (
             <div className="flex min-h-12 items-center gap-3 rounded-[1.5rem] border border-border bg-surface px-5 py-3 text-sm text-text shadow-sm">
-              <span style={{ color: colors.primary }}>
+              <span className="shrink-0" style={{ color: iconColor }}>
                 <MapPin className="h-5 w-5" />
               </span>
-              {org.address}
+              <span className="min-w-0 break-words">{org.address}</span>
             </div>
           )}
         </div>
+        )}
 
         {/* Groups + prices */}
         <Card className="mt-8 p-5">
@@ -178,13 +218,21 @@ export default function OrgLanding() {
                   key={g.id}
                   className="flex min-h-12 items-center justify-between gap-3 rounded-[1.5rem] border border-border bg-background/60 px-4 py-3 text-sm"
                 >
-                  <span className="font-medium text-text">
+                  <span className="min-w-0 break-words font-medium text-text">
                     {g.name}
                     <span className="ms-2 text-muted">
                       {gradeLabel(t, g.grade_level)}
                     </span>
                   </span>
-                  <span className="font-bold" style={{ color: colors.primary }}>
+                  <span
+                    className="shrink-0 text-end font-bold"
+                    style={{
+                      color: ensureContrast(
+                        colors.primary,
+                        resolvedTheme === 'dark' ? BACKGROUND_HEX.dark : BACKGROUND_HEX.light,
+                      ),
+                    }}
+                  >
                     {g.price_piasters === null
                       ? t.orgLandingPriceOnRequest
                       : g.price_piasters === 0
@@ -204,8 +252,11 @@ export default function OrgLanding() {
               href={bookUrl}
               target="_blank"
               rel="noreferrer"
-              className="bb-capsule bb-glow flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-base font-extrabold text-white shadow-lg"
-              style={{ backgroundColor: colors.primary }}
+              className="bb-capsule bb-glow flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-base font-extrabold shadow-lg"
+              style={{
+                backgroundColor: colors.primary,
+                color: readableTextOn(colors.primary),
+              }}
             >
               <MessageCircle className="h-5 w-5" /> {t.orgLandingBook}
             </a>

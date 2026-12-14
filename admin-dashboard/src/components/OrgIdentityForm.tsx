@@ -24,10 +24,13 @@ import {
 import { apiErrorLabel, useLang, type TranslationKey } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 import {
+  DEFAULT_ORG_COLORS,
   THEME_PRESETS,
   THEME_PRESET_IDS,
   landingUrl,
   logoSrc,
+  normalizeHex,
+  readableTextOn,
   type ThemePresetId,
 } from '../lib/whiteLabel'
 import {
@@ -75,19 +78,25 @@ function LoginThemePreview({
   logo: string | null
 }) {
   const { t } = useLang()
+  // Owner-typed primary: normalize before it fills anything, and
+  // pick the initial's text color by real contrast (a peach/gold
+  // primary with hardcoded white text was ~1.6:1 — invisible).
+  const primaryFill = normalizeHex(primary) ?? DEFAULT_ORG_COLORS.primary
   if (theme === 'lamp') {
     return (
-      <div className="relative flex h-28 items-end justify-center overflow-hidden rounded-[2rem] bg-[#f7f1e5]">
+      <div className="relative flex h-28 items-end justify-center overflow-hidden rounded-[2rem] bg-background">
         <span
-          className="absolute start-1/2 top-0 h-10 w-px bg-zinc-500"
+          className="absolute start-1/2 top-0 h-10 w-px bg-faint"
           aria-hidden="true"
         />
+        {/* Lit-bulb art uses the lamp tokens (same art as the login
+            lamp preview), not raw amber. */}
         <span
-          className="absolute start-1/2 top-10 h-4 w-4 -translate-x-1/2 rounded-full bg-amber-300 shadow-[0_0_18px_6px_rgba(252,211,77,0.7)]"
+          className="absolute start-1/2 top-10 h-4 w-4 -translate-x-1/2 rounded-full bg-lamp-on shadow-[0_0_18px_6px_var(--lamp-on)]"
           aria-hidden="true"
         />
-        <span className="mb-3 flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-xs text-zinc-200">
-          <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+        <span className="mb-3 flex items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-xs text-text">
+          <Lightbulb className="h-3.5 w-3.5 text-lamp-icon" />
           {t.orgLoginThemeLamp}
         </span>
       </div>
@@ -95,11 +104,11 @@ function LoginThemePreview({
   }
   if (theme === 'cinematic') {
     return (
-      <div className="flex h-28 flex-col items-center justify-center overflow-hidden rounded-[2rem] bg-[#f7f1e5]">
-        <span className="text-2xl font-black tracking-tight text-[#1e1b33]">
-          BE BRAND<span className="text-[#49426c]">.</span>
+      <div className="flex h-28 flex-col items-center justify-center overflow-hidden rounded-[2rem] bg-background">
+        <span className="text-2xl font-black tracking-tight text-text">
+          BE BRAND<span className="text-accent">.</span>
         </span>
-        <span className="mt-1 text-xs text-zinc-400">{t.orgLoginThemeCinematic}</span>
+        <span className="mt-1 text-xs text-faint">{t.orgLoginThemeCinematic}</span>
       </div>
     )
   }
@@ -113,8 +122,11 @@ function LoginThemePreview({
         />
       ) : (
         <span
-          className="flex h-10 w-10 items-center justify-center rounded-full text-lg font-black text-white"
-          style={{ backgroundColor: primary }}
+          className="flex h-10 w-10 items-center justify-center rounded-full text-lg font-black"
+          style={{
+            backgroundColor: primaryFill,
+            color: readableTextOn(primaryFill),
+          }}
           aria-hidden="true"
         >
           {name.trim().charAt(0) || 'B'}
@@ -123,7 +135,7 @@ function LoginThemePreview({
       <span className="mt-2 text-sm font-bold text-text">{name}</span>
       <span
         className="mt-2 h-2 w-24 rounded-full"
-        style={{ backgroundColor: primary }}
+        style={{ backgroundColor: primaryFill }}
         aria-hidden="true"
       />
     </div>
@@ -238,8 +250,12 @@ export default function OrgIdentityForm({
   const { t } = useLang()
   const saveIdentityM = useUpdateOrgIdentity()
   const [logoUrl, setLogoUrl] = useState(org.logo_url ?? '')
-  const [primary, setPrimary] = useState(org.primary_color ?? '#49426c')
-  const [accent, setAccent] = useState(org.accent_color ?? '#f0c18d')
+  const [primary, setPrimary] = useState(
+    org.primary_color ?? DEFAULT_ORG_COLORS.primary,
+  )
+  const [accent, setAccent] = useState(
+    org.accent_color ?? DEFAULT_ORG_COLORS.accent,
+  )
   const [preset, setPreset] = useState<string>(org.theme_preset ?? 'custom')
   const [welcome, setWelcome] = useState(org.welcome_line ?? '')
   const [signatureUrl, setSignatureUrl] = useState(org.signature_url ?? '')

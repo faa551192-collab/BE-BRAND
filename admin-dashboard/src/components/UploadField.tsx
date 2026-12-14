@@ -378,7 +378,7 @@ export function UploadField({
                 <button
                   type="button"
                   onClick={() => void runUpload(item)}
-                  className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-sm font-bold text-white hover:bg-accent-strong"
+                  className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-sm font-bold text-on-accent hover:bg-accent-strong"
                 >
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   {t.uploadRetry}

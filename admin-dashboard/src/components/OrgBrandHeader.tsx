@@ -2,26 +2,37 @@
  * Branded print header (Phase 22B, white label) — the shared
  * header for the printable grade card, receipt, and student QR
  * card: the org's logo (or its initial), its name in its own
- * primary color, and a colored rule underneath. Falls back to
- * "Be Brand" when no identity is loaded yet, so a print never
- * renders blank.
+ * primary color, and a colored rule underneath. Falls back to the
+ * caller's neutral name when no identity is loaded yet, so a print
+ * never renders blank — and never wears the platform brand as
+ * another teacher's identity (Dec 14 leak fix).
  *
  * The signature block is the teacher's signature on certificates /
  * grade cards: the signature image (hosted link) or the printed
  * name, or nothing when the org never set one.
  */
-import { logoSrc, orgColors, type PublicIdentity } from '../lib/whiteLabel'
+import {
+  ensureContrast,
+  logoSrc,
+  orgColors,
+  readableTextOn,
+  type PublicIdentity,
+} from '../lib/whiteLabel'
+import { SURFACE_HEX } from '../lib/tokenColors'
 
 export function OrgBrandHeader({
   identity,
   subtitle,
+  fallbackName,
 }: {
   identity: PublicIdentity | null | undefined
   subtitle: string
+  /** Neutral stand-in (t.orgFallbackName) while identity loads. */
+  fallbackName: string
 }) {
   const colors = orgColors(identity)
   const src = logoSrc(identity?.logo_url)
-  const name = identity?.name ?? 'Be Brand'
+  const name = identity?.name ?? fallbackName
   return (
     <div>
       <div className="flex items-center gap-3">
@@ -36,15 +47,23 @@ export function OrgBrandHeader({
         ) : (
           <span className="bb-logo-disc h-14 w-14 shrink-0 p-1" aria-hidden="true">
             <span
-              className="flex h-full w-full items-center justify-center rounded-full text-xl font-black text-white"
-              style={{ backgroundColor: colors.primary }}
+              className="flex h-full w-full items-center justify-center rounded-full text-xl font-black"
+              style={{
+                backgroundColor: colors.primary,
+                color: readableTextOn(colors.primary),
+              }}
             >
               {name.trim().charAt(0) || 'B'}
             </span>
           </span>
         )}
         <div>
-          <h2 className="text-lg font-bold" style={{ color: colors.primary }}>
+          <h2
+            className="text-lg font-bold"
+            style={{
+              color: ensureContrast(colors.primary, SURFACE_HEX.light),
+            }}
+          >
             {name}
           </h2>
           <p className="text-sm text-muted">{subtitle}</p>

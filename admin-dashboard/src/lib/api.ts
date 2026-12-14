@@ -41,6 +41,38 @@ export class ApiError extends Error {
   }
 }
 
+/** Hard ceiling for one API request (Phase A launch gap C8): on a
+ *  weak Egyptian mobile connection a hung request must fail with a
+ *  clear Arabic message instead of spinning forever. Uploads use
+ *  XHR (progress) and are not capped here — large files on slow
+ *  links legitimately take longer. */
+export const API_TIMEOUT_MS = 20_000
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs: number = API_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } catch (err) {
+    // Our own abort (timeout) and a dropped connection both surface
+    // as the same user-facing Arabic network error; callers already
+    // render ApiError messages, so no raw English TypeError leaks.
+    if (
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      err instanceof TypeError
+    ) {
+      throw new ApiError(0, 'timeout', translateOutsideReact('networkTimeout'))
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function readError(body: unknown, status: number): ApiError {
   if (body && typeof body === 'object' && 'error' in body) {
     const err = (body as { error: { code?: string; message?: string } }).error
@@ -77,7 +109,7 @@ export function getCsrfToken(): string | null {
  *  real request below surfaces the error. */
 async function fetchCsrfToken(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' })
+    const res = await fetchWithTimeout(`${API_URL}/auth/csrf`, { credentials: 'include' })
     const data: unknown = await res.json().catch(() => null)
     const token =
       data && typeof data === 'object' && 'csrf_token' in data
@@ -115,7 +147,7 @@ async function refreshSession(): Promise<boolean> {
   const attempt = async (csrf: string | null) => {
     const headers: Record<string, string> = {}
     if (csrf) headers['X-CSRF-Token'] = csrf
-    return fetch(`${API_URL}/auth/refresh`, {
+    return fetchWithTimeout(`${API_URL}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers,
@@ -167,7 +199,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     body = JSON.stringify(options.body)
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetchWithTimeout(`${API_URL}${path}`, {
     method,
     headers,
     body,
@@ -194,7 +226,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       try {
         data = await res.json()
       } catch {
-        data = null
+        // Non-JSON 403 body: data stays null, no CSRF retry.
       }
       let code: string | undefined
       if (data && typeof data === 'object' && 'error' in data) {
@@ -247,7 +279,10 @@ export function qs(params: Record<string, string | number | boolean | null | und
  * silently truncated at 2,000. Remaining pages load with bounded
  * concurrency (6) so a long own-history never bursts 59 parallel
  * requests at a low-end phone / free-tier backend. maxPages is a
- * runaway guard (120×50=6,000), not a product limit.
+ * runaway guard (120×50=6,000), not a product limit. Phase A (C7):
+ * hitting the guard THROWS a clear Arabic error — silently
+ * returning a partial list in a school system is worse than
+ * failing loudly and telling the user to search/narrow instead.
  */
 export async function fetchAllPages<T>(
   fetchPage: (page: number) => Promise<{ items: T[]; total: number }>,
@@ -255,7 +290,14 @@ export async function fetchAllPages<T>(
 ): Promise<T[]> {
   const first = await fetchPage(1)
   const pageSize = first.items.length || 50
-  const pages = Math.min(maxPages, Math.ceil(first.total / pageSize))
+  if (first.total > maxPages * pageSize) {
+    throw new ApiError(
+      0,
+      'list_too_large',
+      fmt(translateOutsideReact('listTooLarge'), { total: first.total }),
+    )
+  }
+  const pages = Math.ceil(first.total / pageSize)
   if (pages <= 1) return first.items
   const rest: { items: T[] }[] = new Array(pages - 1)
   let next = 2
@@ -284,9 +326,16 @@ export async function fetchAllBarePages<T>(
   for (let page = 1; page <= maxPages; page += 1) {
     const items = await fetchPage(page)
     out.push(...items)
-    if (items.length < pageSize) break
+    if (items.length < pageSize) return out
   }
-  return out
+  // Every allowed page came back full: there may be more rows we
+  // did not load. Throw (Phase A C7) instead of silently returning
+  // a truncated roster.
+  throw new ApiError(
+    0,
+    'list_too_large',
+    fmt(translateOutsideReact('listTooLarge'), { total: out.length }),
+  )
 }
 
 /** Login against the real backend. The session arrives as httpOnly
@@ -301,14 +350,14 @@ export interface LoginResult {
 }
 
 export async function login(
-  email: string,
+  identifier: string,
   password: string,
 ): Promise<LoginResult> {
-  const res = await fetch(`${API_URL}/auth/login`, {
+  const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier, password }),
   })
   const data: unknown = await res.json().catch(() => null)
   if (!res.ok) throw readError(data, res.status)
@@ -328,7 +377,7 @@ export async function loginTotp(
   challengeToken: string,
   code: string,
 ): Promise<LoginResult> {
-  const res = await fetch(`${API_URL}/auth/login/totp`, {
+  const res = await fetchWithTimeout(`${API_URL}/auth/login/totp`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -347,7 +396,7 @@ export async function logout(): Promise<void> {
   const headers: Record<string, string> = {}
   if (csrf) headers['X-CSRF-Token'] = csrf
   try {
-    await fetch(`${API_URL}/auth/logout`, {
+    await fetchWithTimeout(`${API_URL}/auth/logout`, {
       method: 'POST',
       credentials: 'include',
       headers,
@@ -448,7 +497,7 @@ export async function uploadWithProgress<T>(
         try {
           data = xhr.responseText ? JSON.parse(xhr.responseText) : null
         } catch {
-          data = null
+          // Non-JSON body: data stays null, no CSRF retry.
         }
         if (xhr.status === 403 && !options._csrfRetried) {
           const code =

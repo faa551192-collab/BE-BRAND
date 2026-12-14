@@ -15,14 +15,15 @@ export interface ParentReportTextParams {
   averagePct: number | null
   balanceText: string
   /** Phase 22B: the message goes out under the org's own name
-   *  (the {org} slot in the template); 'Be Brand' when unknown. */
+   *  (the {org} slot in the template); the neutral fallback name
+   *  when unknown — never the platform brand (Dec 14 leak fix). */
   orgName?: string
 }
 
 /** One short line the parent can read at a glance in WhatsApp. */
 export function buildParentReportText(
   params: ParentReportTextParams,
-  t: StringsSubset<'parentReportMsg'>,
+  t: StringsSubset<'parentReportMsg' | 'orgFallbackName'>,
 ): string {
   const attendance =
     params.attendancePct === null ? '—' : String(params.attendancePct)
@@ -33,5 +34,5 @@ export function buildParentReportText(
     .replace('{attendance}', attendance)
     .replace('{average}', average)
     .replace('{balance}', params.balanceText)
-    .replace('{org}', params.orgName ?? 'Be Brand')
+    .replace('{org}', params.orgName ?? t.orgFallbackName)
 }

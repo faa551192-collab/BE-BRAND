@@ -119,7 +119,7 @@ describe('axe accessibility', () => {
   it('login page has no serious or critical violations', async () => {
     installFetch()
     render(<App />)
-    await screen.findByPlaceholderText('name@example.com')
+    await screen.findByPlaceholderText('01012345678')
     const results = await axe.run(document.body, {
       rules: { 'color-contrast': { enabled: false } },
     })
@@ -131,7 +131,7 @@ describe('axe accessibility', () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     await screen.findByRole('link', { name: 'التقارير' })

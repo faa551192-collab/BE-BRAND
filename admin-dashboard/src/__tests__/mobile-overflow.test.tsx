@@ -71,7 +71,7 @@ function installFetch() {
 }
 
 async function loginAsSuperAdmin(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), 'admin@platform.example')
+  await user.type(await screen.findByPlaceholderText('01012345678'), 'admin@platform.example')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -117,7 +117,7 @@ describe('mobile header / bottom nav overflow', () => {
     expect(actions!.className).toContain('min-w-0')
   })
 
-  it('bottom nav for a super admin shows only the platform (step 5)', async () => {
+  it('bottom nav for a super admin shows platform + account only (phase 1)', async () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
@@ -125,9 +125,11 @@ describe('mobile header / bottom nav overflow', () => {
     await screen.findByText('إحصائيات المنصة')
     const bottomNav = screen.getByRole('navigation', { name: 'التنقل السريع' })
     expect(bottomNav).toBeInTheDocument()
-    // Step 5: super admin has no org — teacher destinations are
-    // hidden instead of dead-ending.
-    expect(bottomNav.textContent).toContain('المنصة')
+    // Super admin has no org — teacher destinations are hidden
+    // instead of dead-ending; phase 1 added حسابي so the dock is
+    // never a single stretched item.
+    expect(bottomNav.textContent).toContain('منصة')
+    expect(bottomNav.textContent).toContain('حسابي')
     expect(bottomNav.textContent).not.toContain('الامتحانات')
     // Labels can truncate instead of forcing the row wider.
     const labels = bottomNav.querySelectorAll('span')
@@ -137,7 +139,7 @@ describe('mobile header / bottom nav overflow', () => {
     })
   })
 
-  it('bottom nav shows only Platform in English for a super admin (step 5)', async () => {
+  it('bottom nav shows Platform + Account in English for a super admin (phase 1)', async () => {
     installFetch()
     const user = userEvent.setup()
     render(<App />)
@@ -149,6 +151,7 @@ describe('mobile header / bottom nav overflow', () => {
     })
     const bottomNav = screen.getByRole('navigation', { name: 'Quick navigation' })
     expect(bottomNav.textContent).toContain('Platform')
+    expect(bottomNav.textContent).toContain('Account')
     expect(bottomNav.textContent).not.toContain('Exams')
   })
 })

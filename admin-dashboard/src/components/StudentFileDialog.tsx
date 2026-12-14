@@ -110,7 +110,7 @@ export default function StudentFileDialog({
     } finally {
       setLoading(false)
     }
-  }, [orgId, studentId])
+  }, [orgId, studentId, t])
 
   useEffect(() => {
     void load()
@@ -232,7 +232,7 @@ export default function StudentFileDialog({
 
   const student = file?.student
   const parentWa = student ? whatsappUrl(student.parent_phone) : null
-  const inviteUrl = invite ? new URL(invite.url, window.location.origin).toString() : null
+  const inviteUrl = invite?.url ? new URL(invite.url, window.location.origin).toString() : null
   const inviteText = inviteUrl
     ? `${student?.full_name ?? studentName ?? ''} — ${t.inviteTitle}: ${inviteUrl}`
     : ''

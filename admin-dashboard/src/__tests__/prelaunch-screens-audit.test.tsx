@@ -5,9 +5,9 @@
  * - English backend errors never reach the Arabic UI raw;
  * - Pagination never shows a page past the last page.
  */
-import { render, screen } from '@testing-library/react'
+import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { fetchAllBarePages, fetchAllPages } from '../lib/api'
+import { ApiError, api, fetchAllBarePages, fetchAllPages } from '../lib/api'
 import { apiErrorLabel, LanguageProvider } from '../lib/i18n'
 import { STRING_TABLES } from '../lib/i18n-tables'
 import { Pagination } from '../components/ui'
@@ -30,6 +30,18 @@ describe('fetchAllPages (200-student org, per_page cap 50)', () => {
     expect(await fetchAllPages(fetchPage)).toEqual([1, 2])
     expect(fetchPage).toHaveBeenCalledTimes(1)
   })
+
+  it('throws instead of silently truncating past the page guard', async () => {
+    const fetchPage = vi.fn(async () => ({
+      items: Array.from({ length: 50 }, (_, i) => i),
+      total: 6001,
+    }))
+    await expect(fetchAllPages(fetchPage)).rejects.toMatchObject({
+      code: 'list_too_large',
+    })
+    // Only page 1 was needed to know the list is too large.
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('fetchAllBarePages (group enrollments roster)', () => {
@@ -40,6 +52,42 @@ describe('fetchAllBarePages (group enrollments roster)', () => {
     const items = await fetchAllBarePages(fetchPage)
     expect(items).toHaveLength(109)
     expect(fetchPage).toHaveBeenCalledTimes(3)
+  })
+
+  it('throws instead of silently truncating at the page guard', async () => {
+    const fetchPage = vi.fn(async (page: number) =>
+      Array.from({ length: 50 }, (_, i) => `${page}-${i}`),
+    )
+    await expect(fetchAllBarePages(fetchPage, 50, 3)).rejects.toMatchObject({
+      code: 'list_too_large',
+    })
+    expect(fetchPage).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('api timeout (Phase A C8)', () => {
+  it('aborts a hung request with an Arabic ApiError', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            )
+          }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const pending = api('/students')
+      const assertion = expect(pending).rejects.toBeInstanceOf(ApiError)
+      await vi.advanceTimersByTimeAsync(20_000)
+      await assertion
+      await expect(pending).rejects.toMatchObject({ code: 'timeout' })
+      expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -71,6 +119,6 @@ describe('Pagination past-the-end guard', () => {
         <Pagination page={10} perPage={20} total={167} onPage={() => {}} />
       </LanguageProvider>,
     )
-    expect(screen.getByText(/صفحة 9 من 9/)).toBeInTheDocument()
+    expect(document.body.textContent?.replace(/[\u2068\u2069]/g,'')).toContain('صفحة 9 من 9')
   })
 })

@@ -66,7 +66,7 @@ export function SupportButton({ orgId }: { orgId: string }) {
   return (
     <>
       <button type="button" aria-label={t.support} onClick={() => setOpen(true)}
-        className="fixed bottom-24 end-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-border bg-surface/95 text-muted shadow-md hover:text-text lg:bottom-6">
+        className="fixed bottom-28 end-3 z-30 flex h-12 w-12 opacity-90 items-center justify-center rounded-full border border-border bg-surface/95 text-muted shadow-md hover:text-text lg:bottom-6">
         <HelpCircle className="h-6 w-6" />
       </button>
       <Dialog open={open} onOpenChange={setOpen}>

@@ -13,9 +13,15 @@ import {
   useNextSessionEvent,
   useOrganization,
 } from '../lib/queries-student'
-import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { Button, Card, EmptyState, ErrorBox, HomeSkeleton, PageHeader } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 import { ParentConsentCard } from '../components/Consent'
+import { OrgMark } from '../components/OrgIdentityMark'
+import {
+  identityFromOrg,
+  orgHeroIdentity,
+  orgNameOrNeutral,
+} from '../lib/whiteLabel'
 
 interface ChildGrade {
   id: string
@@ -128,6 +134,12 @@ export default function ParentHome() {
   )
   const nextEvent = nextEventQ.data ?? null
   const orgPhone = orgQ.data?.phone ?? null
+  // Identity-leak fix (Dec 14): hero wears the CURRENT org's
+  // identity (one source, lib/whiteLabel) — brand org unchanged,
+  // another org's parent sees their own teacher, never Mostafa.
+  const identity = identityFromOrg(orgQ.data)
+  const hero = orgHeroIdentity(identity)
+  const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
   const loading = !!orgId && (childrenQ.isPending || (!!childrenQ.data && filesQ.isPending))
   const loadError = childrenQ.isError
     ? childrenQ.error
@@ -153,37 +165,36 @@ export default function ParentHome() {
     )
   }
 
-  if (loading) return <Spinner />
+  if (loading) return <HomeSkeleton />
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />
 
   return (
     <div className="space-y-6">
       {/* Warm hero: peach card, teacher photo on a light disc */}
       <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
-        <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[84px] leading-none sm:text-[120px]" aria-hidden="true">
-          BE BRAND
-        </span>
-        <div className="relative flex flex-wrap items-center gap-5">
-          <span className="bb-logo-disc h-20 w-20 shrink-0 p-1 sm:h-24 sm:w-24">
-            <img
-              src="/brand/teacher.jpg"
-              alt={t.teacherName}
-              className="h-full w-full rounded-full object-cover"
-            />
+        {hero.watermarkWord && (
+          <span className="cinema-word absolute -bottom-4 start-0 max-w-full truncate whitespace-nowrap text-[84px] leading-none sm:text-[120px]" aria-hidden="true">
+            {hero.watermarkWord}
           </span>
+        )}
+        <div className="relative flex flex-wrap items-center gap-5">
+          <OrgMark
+            identity={identity}
+            className="h-20 w-20 p-1 text-3xl sm:h-24 sm:w-24"
+          />
           <div className="min-w-0">
-            <h1 className="text-4xl font-black leading-none text-text sm:text-5xl">
+            <h1 className="text-4xl font-black leading-[1.15] text-text sm:text-5xl">
               {t.parentHome}<span className="text-accent" aria-hidden="true">.</span>
             </h1>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
-              {fmt(t.parentSubtitle, { name: user?.full_name ?? '' })}
+              {fmt(t.parentSubtitle, { name: user?.full_name ?? '', org: orgName })}
             </p>
             {children.length > 0 && (
               <div className="bb-avatars mt-4" aria-hidden="true">
                 {children.map((child) => (
                   <span
                     key={child.student.id}
-                    className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-white"
+                    className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-on-accent"
                   >
                     {child.student.full_name.trim().charAt(0)}
                   </span>
@@ -205,7 +216,7 @@ export default function ParentHome() {
           <h2 className="text-lg font-extrabold text-text">
             {t.nextSessionTitle}
           </h2>
-          <p className="text-sm text-muted">
+          <p className="break-words text-sm text-muted">
             {nextEvent
               ? `${nextEvent.title} · ${new Date(`${nextEvent.date}T00:00:00`).toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { weekday: 'long' })} ${formatDate(nextEvent.date, lang)}${nextEvent.start_time ? ` · ${nextEvent.start_time.slice(0, 5)}` : ''}`
               : t.noScheduleYetParent}
@@ -226,6 +237,7 @@ export default function ParentHome() {
             const open = expanded === child.student.id
             const attPct =
               child.attendanceRate === null ? 0 : Math.round(child.attendanceRate * 100)
+            const firstUnpaidFee = child.fees.find((f) => f.status !== 'paid')
             return (
               <Card
                 key={child.student.id}
@@ -238,24 +250,16 @@ export default function ParentHome() {
                   onClick={() => setExpanded(open ? null : child.student.id)}
                   className="flex min-h-12 w-full flex-wrap items-center gap-4 p-5 text-start transition hover:bg-surface-muted sm:p-6"
                 >
-                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-xl font-black text-white ring-2 ring-accent/40">
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-xl font-black text-on-accent ring-2 ring-accent/40">
                     {child.student.full_name.trim().charAt(0)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xl font-extrabold text-text">
+                    <span className="block truncate text-xl font-extrabold text-text" title={child.student.full_name}>
                       {child.student.full_name}
                     </span>
                     <span className="mt-0.5 block text-xs font-medium text-muted">
                       {gradeLabel(t, child.student.grade_level)}
                     </span>
-                  </span>
-                  <span className="bb-chip flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-2 text-xs font-bold text-success-soft-text">
-                    <CalendarCheck className="h-4 w-4" />
-                    {t.attendanceLabel} <bdi>{pct(child.attendanceRate, lang)}</bdi>
-                  </span>
-                  <span className="bb-chip flex items-center gap-2 rounded-full bg-warning-soft px-3.5 py-2 text-xs font-bold text-warning">
-                    <GraduationCap className="h-4 w-4" />
-                    {t.averageLabel} <bdi dir="ltr">{formatPercent(child.average === null ? null : child.average / 100, lang)}</bdi>
                   </span>
                   <span className="bb-chip flex items-center gap-2 rounded-full bg-accent-soft px-3.5 py-2 text-xs font-bold text-accent-soft-text">
                     <Wallet className="h-4 w-4" />
@@ -286,6 +290,19 @@ export default function ParentHome() {
                   </div>
                 </div>
 
+                {child.feesBalance > 0 && firstUnpaidFee && (
+                  <div className="flex px-5 pb-5 pt-3 sm:px-6">
+                    <button
+                      type="button"
+                      className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-extrabold text-on-accent transition hover:bg-accent-strong"
+                      onClick={() => setPayFeeId(firstUnpaidFee.id)}
+                    >
+                      <Wallet className="h-4 w-4" aria-hidden="true" />
+                      {t.payNow}
+                    </button>
+                  </div>
+                )}
+
                 {open && (
                   <div className="mt-4 border-t border-border p-5 sm:p-6">
                     <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -295,7 +312,7 @@ export default function ParentHome() {
                           {fmt(child.examsTaken === 1 ? t.allGradesOne : t.allGradesOther, { count: child.examsTaken })}
                         </h3>
                         {child.results.length === 0 ? (
-                          <p className="text-sm text-faint">{t.noGradesYetShort}</p>
+                          <p className="text-sm text-muted">{t.noGradesYetShort}</p>
                         ) : (
                           <ul className="space-y-2.5">
                             {child.results.map((r) => (
@@ -324,7 +341,7 @@ export default function ParentHome() {
                           {fmt(t.allAttendance, { present: child.present, total: child.total })}
                         </h3>
                         {child.records.length === 0 ? (
-                          <p className="text-sm text-faint">{t.noAttendanceYetShort}</p>
+                          <p className="text-sm text-muted">{t.noAttendanceYetShort}</p>
                         ) : (
                           <ul className="space-y-2.5">
                             {child.records.map((r) => (
@@ -363,9 +380,11 @@ export default function ParentHome() {
                         {fmt(t.childHomeworkTitle, { name: child.student.full_name })}
                       </h3>
                       {childHomeworkQ.isPending ? (
-                        <p className="text-sm text-faint">{t.loading}</p>
+                        <p role="status" className="text-sm text-muted">{t.loading}</p>
+                      ) : childHomeworkQ.isError ? (
+                        <ErrorBox message={childHomeworkQ.error instanceof Error ? apiErrorLabel(t, childHomeworkQ.error.message) : t.unknownError} onRetry={() => void childHomeworkQ.refetch()} />
                       ) : (childHomeworkQ.data ?? []).length === 0 ? (
-                        <p className="text-sm text-faint">{t.noHomeworkShort}</p>
+                        <p className="text-sm text-muted">{t.noHomeworkShort}</p>
                       ) : (
                         <ul className="space-y-2.5">
                           {(childHomeworkQ.data ?? []).map(({ hw, sub }) => (
@@ -403,7 +422,7 @@ export default function ParentHome() {
                         {fmt(t.childFeesTitle, { name: child.student.full_name, amount: formatMoney(child.feesBalance, lang) })}
                       </h3>
                       {child.fees.length === 0 ? (
-                        <p className="text-sm text-faint">{t.noFeesShort}</p>
+                        <p className="text-sm text-muted">{t.noFeesShort}</p>
                       ) : (
                         <ul className="space-y-2.5">
                           {child.fees.map((f) => (
@@ -415,14 +434,14 @@ export default function ParentHome() {
                                 {f.description ? displayTextLabel(t, f.description) : t.feeFallback}
                                 {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                               </span>
-                              <span className="shrink-0 font-bold text-text">
+                              <span className="min-w-0 break-words font-bold text-text">
                                 <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatMoney(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatMoney(f.balance, lang)}</bdi>
                               </span>
                               {f.status !== 'paid' && (
                                 <span className="flex flex-wrap items-start gap-2">
                                   <button
                                     type="button"
-                                    className="bb-capsule bb-glow inline-flex min-h-12 items-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
+                                    className="bb-capsule bb-glow inline-flex min-h-12 items-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-on-accent transition hover:bg-accent-strong"
                                     onClick={() => setPayFeeId(f.id)}
                                   >
                                     {t.vcPayTitle}
@@ -455,7 +474,7 @@ export default function ParentHome() {
                                 }
                                 target="_blank"
                                 rel="noreferrer"
-                                className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-white transition hover:brightness-95"
+                                className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-on-whatsapp transition hover:brightness-95"
                               >
                                 {t.payViaWhatsapp}
                               </a>

@@ -10,7 +10,15 @@ import { ApiError } from '../lib/api'
 import { loadLastRoute } from '../lib/phase23a' // Phase 23A
 import { whatsappUrl } from '../lib/whatsapp'
 import { Button, Card, Field, Input, Spinner } from '../components/ui'
-import { logoSrc, orgColors, resolveLoginTheme } from '../lib/whiteLabel'
+import {
+  ensureContrast,
+  logoSrc,
+  orgColors,
+  readableTextOn,
+  resolveLoginTheme,
+} from '../lib/whiteLabel'
+import { useTheme } from '../lib/theme'
+import { ACCENT_HEX, SURFACE_HEX } from '../lib/tokenColors'
 import { useLoginIdentity } from '../lib/queries-student'
 
 /**
@@ -32,6 +40,7 @@ import { useLoginIdentity } from '../lib/queries-student'
  */
 export default function Login() {
   const { t, toggle: toggleLang } = useLang()
+  const { resolved: resolvedTheme } = useTheme()
   const { login, completeTotpLogin } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -60,7 +69,10 @@ export default function Login() {
   const schema = useMemo(
     () =>
       z.object({
-        email: z.string().trim().min(1, t.fieldRequired).email(t.loginEmailInvalid),
+        email: z.string().trim().min(1, t.fieldRequired).refine(
+          (v) => v.includes('@') || /^[+0-9\s-]{10,}$/.test(v),
+          t.loginIdentifierInvalid,
+        ),
         password: z.string().min(1, t.fieldRequired),
       }),
     [t],
@@ -277,8 +289,8 @@ export default function Login() {
           )}
           <Button
             type="submit"
-            className="w-full text-base font-extrabold text-white shadow-lg"
-            style={{ backgroundColor: accent }}
+            className="w-full text-base font-extrabold shadow-lg"
+            style={{ backgroundColor: accent, color: readableTextOn(accent) }}
             disabled={busy}
           >
             {busy ? t.loggingIn : t.twoFactorLoginBtn}
@@ -297,13 +309,11 @@ export default function Login() {
         </form>
       ) : (
       <form onSubmit={submit} className="space-y-5">
-        <Field label={t.email} error={errors.email?.message}>
+        <Field label={t.loginPhone} hint={t.loginPhoneHint} error={errors.email?.message}>
           <Input
-            type="email"
-            placeholder="name@example.com"
-            autoComplete="email"
+            type="tel" inputMode="tel" dir="ltr" placeholder="01012345678"
+            autoComplete="tel"
             required
-            dir="ltr"
             className="ltr text-left"
             {...register('email')}
           />
@@ -318,8 +328,8 @@ export default function Login() {
 
         <Button
           type="submit"
-          className="w-full text-base font-extrabold text-white shadow-lg"
-          style={{ backgroundColor: accent }}
+          className="w-full text-base font-extrabold shadow-lg"
+          style={{ backgroundColor: accent, color: readableTextOn(accent) }}
           disabled={busy}
         >
           <LogIn className="h-4 w-4" />
@@ -339,7 +349,7 @@ export default function Login() {
   // Still resolving ?org=… — never flash the wrong identity.
   if (identity === undefined) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex min-h-dvh items-center justify-center bg-background">
         <Spinner />
       </div>
     )
@@ -350,7 +360,7 @@ export default function Login() {
 
   if (theme === 'cinematic') {
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
+      <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-4 py-10">
         <span
           className="cinema-word absolute top-6 start-0 whitespace-nowrap text-[96px] leading-none sm:text-[150px]"
           aria-hidden="true"
@@ -374,7 +384,7 @@ export default function Login() {
               {org?.welcome_line || t.loginWelcomeSubtitle}
             </p>
           </div>,
-          '#49426c',
+          ACCENT_HEX,
           <p className="mt-6 text-center text-xs text-faint">
             {t.teacherTagline}
           </p>,
@@ -388,11 +398,16 @@ export default function Login() {
     const src = logoSrc(org?.logo_url)
     return (
       <div
-        className="relative flex min-h-screen flex-col items-center overflow-hidden px-4 transition-colors duration-700"
+        className="relative flex min-h-dvh flex-col items-center overflow-hidden px-4 transition-colors duration-700"
         style={{
-          background: lampOn
-            ? 'radial-gradient(ellipse 90% 55% at 50% 0%, rgba(240,193,141,0.75), transparent 65%), #f7f1e5'
-            : '#f1e7d7',
+          background:
+            resolvedTheme === 'dark'
+              ? lampOn
+                ? 'radial-gradient(ellipse 90% 55% at 50% 0%, color-mix(in srgb, var(--peach) 45%, transparent), transparent 65%), var(--background)'
+                : 'var(--lamp-dark-off)'
+              : lampOn
+                ? 'radial-gradient(ellipse 90% 55% at 50% 0%, color-mix(in srgb, var(--peach) 75%, transparent), transparent 65%), var(--background)'
+                : 'var(--surface-muted)',
         }}
       >
         {/* The hanging lamp: cord, bulb, and a pull cord beside it.
@@ -404,15 +419,15 @@ export default function Login() {
           <span
             className="relative -mt-1 flex h-12 w-12 items-center justify-center rounded-full transition-all duration-500"
             style={{
-              backgroundColor: lampOn ? '#fde68a' : '#e7dcc8',
+              backgroundColor: lampOn ? 'var(--lamp-on)' : 'var(--border)',
               boxShadow: lampOn
-                ? '0 0 60px 24px rgba(240,193,141,0.8)'
+                ? '0 0 60px 24px color-mix(in srgb, var(--peach) 80%, transparent)'
                 : 'none',
             }}
             aria-hidden="true"
           >
             <Lightbulb
-              className={`h-6 w-6 ${lampOn ? 'text-amber-900' : 'text-faint'}`}
+              className={`h-6 w-6 ${lampOn ? 'text-lamp-icon' : 'text-faint'}`}
             />
           </span>
           <button
@@ -461,15 +476,18 @@ export default function Login() {
                   </span>
                 ) : (
                   <span
-                    className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black text-white"
-                    style={{ backgroundColor: colors.primary }}
+                    className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black"
+                    style={{
+                      backgroundColor: colors.primary,
+                      color: readableTextOn(colors.primary),
+                    }}
                     aria-hidden="true"
                   >
                     {(org?.name ?? 'B').trim().charAt(0)}
                   </span>
                 )}
-                <h1 className="mt-5 text-2xl font-black tracking-tight text-text">
-                  {org?.name ?? t.appName}
+                <h1 className="mt-5 break-words text-2xl font-black tracking-tight text-text">
+                  {org?.name ?? t.orgFallbackName}
                 </h1>
                 <p className="mt-1.5 text-sm text-muted">
                   {org?.welcome_line || t.orgLoginOrgHint.replace('{org}', org?.name ?? '')}
@@ -492,7 +510,7 @@ export default function Login() {
     const colors = orgColors(org)
     const src = logoSrc(org.logo_url)
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
+      <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-4 py-10">
         <div
           className="pointer-events-none absolute -top-24 start-1/4 h-80 w-80 rounded-full opacity-20 blur-3xl"
           style={{ backgroundColor: colors.primary }}
@@ -511,16 +529,24 @@ export default function Login() {
                 </span>
               ) : (
                 <span
-                  className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black text-white"
-                  style={{ backgroundColor: colors.primary }}
+                  className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-3xl font-black"
+                  style={{
+                    backgroundColor: colors.primary,
+                    color: readableTextOn(colors.primary),
+                  }}
                   aria-hidden="true"
                 >
                   {org.name.trim().charAt(0)}
                 </span>
               )}
               <h1
-                className="mt-5 text-3xl font-black tracking-tight"
-                style={{ color: colors.primary }}
+                className="mt-5 break-words text-3xl font-black tracking-tight"
+                style={{
+                  color: ensureContrast(
+                    colors.primary,
+                    resolvedTheme === 'dark' ? SURFACE_HEX.dark : SURFACE_HEX.light,
+                  ),
+                }}
               >
                 {org.name}
               </h1>
@@ -565,8 +591,11 @@ export default function Login() {
                 )}
                 <Button
                   type="submit"
-                  className="w-full text-base font-extrabold text-white shadow-lg"
-                  style={{ backgroundColor: colors.primary }}
+                  className="w-full text-base font-extrabold shadow-lg"
+                  style={{
+                    backgroundColor: colors.primary,
+                    color: readableTextOn(colors.primary),
+                  }}
                   disabled={busy}
                 >
                   {busy ? t.loggingIn : t.twoFactorLoginBtn}
@@ -585,13 +614,11 @@ export default function Login() {
               </form>
             ) : (
             <form onSubmit={submit} className="space-y-4">
-              <Field label={t.email} error={errors.email?.message}>
+              <Field label={t.loginPhone} hint={t.loginPhoneHint} error={errors.email?.message}>
                 <Input
-                  type="email"
-                  placeholder="name@example.com"
-                  autoComplete="email"
+                  type="tel" inputMode="tel" dir="ltr" placeholder="01012345678"
+                  autoComplete="tel"
                   required
-                  dir="ltr"
                   className="ltr text-left"
                   {...register('email')}
                 />
@@ -604,8 +631,11 @@ export default function Login() {
               )}
               <Button
                 type="submit"
-                className="w-full text-base font-extrabold text-white shadow-lg"
-                style={{ backgroundColor: colors.primary }}
+                className="w-full text-base font-extrabold shadow-lg"
+                style={{
+                  backgroundColor: colors.primary,
+                  color: readableTextOn(colors.primary),
+                }}
                 disabled={busy}
               >
                 <LogIn className="h-4 w-4" />
@@ -626,13 +656,13 @@ export default function Login() {
   // Neutral platform login — no org in the link (or unknown slug).
   // Warm-light platform identity (cream/peach/purple).
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
+    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-background px-4 py-10">
       {/* No BE BRAND wordmark here: generic entry stays neutral
           (white-label rule) — warm platform identity only. */}
       {formCard(
         <div className="mb-6 text-center">
           <span
-            className="bb-glow mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-accent text-2xl font-black text-white"
+            className="bb-glow mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-accent text-2xl font-black text-on-accent"
             aria-hidden="true"
           >
             BE
@@ -644,7 +674,7 @@ export default function Login() {
             {t.loginWelcomeSubtitle}
           </p>
         </div>,
-        '#49426c',
+        ACCENT_HEX,
         poweredBy,
       )}
     </div>

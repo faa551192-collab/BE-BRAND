@@ -75,10 +75,13 @@ export default function Notifications() {
     )
   if (isError)
     return (
-      <ErrorBox
-        message={error instanceof Error ? apiErrorLabel(t, error.message) : t.unknownError}
-        onRetry={() => void refetch()}
-      />
+      <div>
+        <PageHeader title={t.notifications} subtitle={t.unread} />
+        <ErrorBox
+          message={error instanceof Error ? apiErrorLabel(t, error.message) : t.unknownError}
+          onRetry={() => void refetch()}
+        />
+      </div>
     )
 
   const totalPages = Math.max(1, Math.ceil(total / 20))
@@ -101,7 +104,7 @@ export default function Notifications() {
             <TabsTrigger value="unread" className="min-h-12">{t.unread}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button variant="secondary" disabled={markAllRead.isPending || total === 0} onClick={() => void markAll()} className="ms-auto">
+        <Button variant="secondary" disabled={markAllRead.isPending || total === 0} onClick={() => void markAll()} className="ms-auto min-w-0 flex-1 sm:flex-none">
           <CheckCheck className="h-4 w-4" /> {t.markAllRead}
         </Button>
       </div>
@@ -119,21 +122,21 @@ export default function Notifications() {
                 onClick={() => markRead(n.id)}
                 className={`block min-h-12 w-full rounded-2xl border p-4 text-start transition hover:bg-surface-muted ${
                   n.is_read
-                    ? 'border-border bg-surface opacity-70'
+                    ? 'border-border bg-surface'
                     : 'border-accent/30 bg-accent-soft/60'
                 }`}
               >
                 <span className="flex items-start gap-3">
                   <Bell className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-bold text-text">{n.title}</span>
-                    <span className="mt-0.5 block text-sm text-muted">{n.body}</span>
-                    <span className="mt-1 block text-xs text-faint ltr" dir="ltr">
-                      {formatDateTime(n.created_at, lang)}
+                    <span className="block break-words font-bold text-text">{n.title}</span>
+                    <span className="mt-0.5 block break-words text-sm text-muted [overflow-wrap:anywhere]">{n.body}</span>
+                    <span className="mt-1 block text-xs text-faint">
+                      <bdi>{formatDateTime(n.created_at, lang)}</bdi>
                     </span>
                   </span>
                   {!n.is_read && (
-                    <span className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-white dark:text-[#1e1b33]">
+                    <span className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-on-accent">
                       {t.unread}
                     </span>
                   )}
@@ -145,7 +148,7 @@ export default function Notifications() {
       )}
 
       {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-3 text-sm">
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm">
           <Button
             variant="secondary"
             disabled={page <= 1}

@@ -105,7 +105,7 @@ function installFetch() {
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+  await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
   await screen.findByRole('link', { name: 'التقارير' })

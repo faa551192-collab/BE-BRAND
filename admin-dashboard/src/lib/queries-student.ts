@@ -194,7 +194,7 @@ export function useMyStudent(orgId: string | undefined) {
   )
 }
 
-function studentSection<T>(
+function useStudentSection<T>(
   orgId: string | undefined,
   studentId: string | undefined,
   section: string,
@@ -213,7 +213,7 @@ function studentSection<T>(
 
 export function useMyAttendance(orgId: string | undefined) {
   // Full history, not first 50: a term has more sessions than that.
-  return studentSection(orgId, undefined, 'attendance', () =>
+  return useStudentSection(orgId, undefined, 'attendance', () =>
     fetchAllPages<AttendanceRecord>((page) =>
       api<Page<AttendanceRecord>>(
         `/attendance${qs({ organization_id: orgId, page, per_page: 50 })}`,
@@ -226,7 +226,7 @@ export function useMyResults(
   orgId: string | undefined,
   studentId: string | undefined,
 ) {
-  return studentSection(
+  return useStudentSection(
     orgId,
     studentId,
     'results',
@@ -243,7 +243,7 @@ export function useMyAverage(
   orgId: string | undefined,
   studentId: string | undefined,
 ) {
-  return studentSection(
+  return useStudentSection(
     orgId,
     studentId,
     'average',
@@ -261,7 +261,7 @@ export function useMyAverage(
 }
 
 export function useMyAttendanceRate(orgId: string | undefined) {
-  return studentSection(orgId, undefined, 'attendance-rate', async () => {
+  return useStudentSection(orgId, undefined, 'attendance-rate', async () => {
     const summary = await api<Page<{ rate: number | null }>>(
       `/attendance/summary${qs({ organization_id: orgId, per_page: 1 })}`,
     )
@@ -271,7 +271,7 @@ export function useMyAttendanceRate(orgId: string | undefined) {
 
 export function useMyLessons(orgId: string | undefined) {
   // ALL lessons: capping at 20 hid older lessons mid-term.
-  return studentSection(orgId, undefined, 'lessons', () =>
+  return useStudentSection(orgId, undefined, 'lessons', () =>
     fetchAllPages<LearningMaterial>((page) =>
       api<Page<LearningMaterial>>(
         `/learning-materials${qs({ organization_id: orgId, page, per_page: 50 })}`,
@@ -284,7 +284,7 @@ export function useMyFees(
   orgId: string | undefined,
   studentId: string | undefined,
 ) {
-  return studentSection(
+  return useStudentSection(
     orgId,
     studentId,
     'fees',
@@ -302,7 +302,7 @@ export function useMyPayments(
   orgId: string | undefined,
   studentId: string | undefined,
 ) {
-  return studentSection(
+  return useStudentSection(
     orgId,
     studentId,
     'payments',
@@ -324,7 +324,7 @@ export interface MyHomework {
 /** My homework + my submission per homework. Degrades to an empty
  *  section on failure (never an error page for the whole home). */
 export function useMyHomework(orgId: string | undefined) {
-  return studentSection(orgId, undefined, 'homework', async (): Promise<MyHomework> => {
+  return useStudentSection(orgId, undefined, 'homework', async (): Promise<MyHomework> => {
     try {
       const hwItems = await fetchAllPages<Homework>((page) =>
         api<Page<Homework>>(
@@ -358,7 +358,7 @@ export function useMyHomework(orgId: string | undefined) {
 
 /** My exams (revision quizzes + regular). Degrades to empty. */
 export function useMyExams(orgId: string | undefined) {
-  return studentSection(orgId, undefined, 'exams', () =>
+  return useStudentSection(orgId, undefined, 'exams', () =>
     fetchAllPages<Exam>((page) =>
       api<Page<Exam>>(
         `/exams${qs({ organization_id: orgId, page, per_page: 50 })}`,
@@ -374,7 +374,7 @@ export interface MySpeaking {
 
 /** My active speaking tasks + my submission per task. Degrades empty. */
 export function useMySpeaking(orgId: string | undefined) {
-  return studentSection(orgId, undefined, 'speaking', async (): Promise<MySpeaking> => {
+  return useStudentSection(orgId, undefined, 'speaking', async (): Promise<MySpeaking> => {
     try {
       const taskPage = await listSpeakingTasks(orgId as string, {
         active_only: true,
@@ -401,7 +401,7 @@ export function useMySpeaking(orgId: string | undefined) {
 
 /** Leaderboard (top 3 + my points). Hidden board (403) -> null. */
 export function useMyLeaderboard(orgId: string | undefined) {
-  return studentSection(orgId, undefined, 'leaderboard', () =>
+  return useStudentSection(orgId, undefined, 'leaderboard', () =>
     getLeaderboard(orgId as string).catch(() => null as Leaderboard | null),
   )
 }
@@ -649,7 +649,7 @@ export function useSpeakingSubmissions(
   )
 }
 
-function revisionMutation<TInput, TOut>(
+function useRevisionMutation<TInput, TOut>(
   orgId: string | undefined,
   mutationFn: (input: TInput) => Promise<TOut>,
   invalidateSections: string[] = ['drafts'],
@@ -669,7 +669,7 @@ function revisionMutation<TInput, TOut>(
 }
 
 export function useCreateDraft(orgId: string | undefined) {
-  return revisionMutation(orgId, (input: {
+  return useRevisionMutation(orgId, (input: {
     group_id: string | null
     title: string
     lesson_text: string
@@ -697,26 +697,26 @@ export function useDraftDetail(orgId: string | undefined) {
 }
 
 export function useReplaceDraftQuestions(orgId: string | undefined) {
-  return revisionMutation(orgId, (input: {
+  return useRevisionMutation(orgId, (input: {
     draftId: string
     questions: McqQuestionInput[]
   }) => replaceDraftQuestions(orgId as string, input.draftId, input.questions))
 }
 
 export function usePublishDraft(orgId: string | undefined) {
-  return revisionMutation(orgId, (draftId: string) =>
+  return useRevisionMutation(orgId, (draftId: string) =>
     publishDraft(orgId as string, draftId),
   )
 }
 
 export function useDeleteDraft(orgId: string | undefined) {
-  return revisionMutation(orgId, (draftId: string) =>
+  return useRevisionMutation(orgId, (draftId: string) =>
     deleteDraft(orgId as string, draftId),
   )
 }
 
 export function useCreateSpeakingTask(orgId: string | undefined) {
-  return revisionMutation(
+  return useRevisionMutation(
     orgId,
     (input: {
       group_id: string
@@ -729,7 +729,7 @@ export function useCreateSpeakingTask(orgId: string | undefined) {
 }
 
 export function useReviewSpeaking(orgId: string | undefined) {
-  return revisionMutation(
+  return useRevisionMutation(
     orgId,
     (input: { taskId: string; studentId: string; feedback: string | null }) =>
       reviewSpeakingSubmission(
@@ -1107,7 +1107,7 @@ export function useOrgMembersList(orgId: string) {
   )
 }
 
-function linksMutation<TInput>(
+function useLinksMutation<TInput>(
   orgId: string,
   studentId: string,
   mutationFn: (input: TInput) => Promise<unknown>,
@@ -1122,7 +1122,7 @@ function linksMutation<TInput>(
 }
 
 export function useLinkGuardian(orgId: string, studentId: string) {
-  return linksMutation(orgId, studentId, (parentUserId: string) =>
+  return useLinksMutation(orgId, studentId, (parentUserId: string) =>
     api(`/students/${studentId}/guardians${qs({ organization_id: orgId })}`, {
       method: 'POST',
       body: { parent_user_id: parentUserId },
@@ -1131,7 +1131,7 @@ export function useLinkGuardian(orgId: string, studentId: string) {
 }
 
 export function useUnlinkGuardian(orgId: string, studentId: string) {
-  return linksMutation(orgId, studentId, (parentUserId: string) =>
+  return useLinksMutation(orgId, studentId, (parentUserId: string) =>
     api(
       `/students/${studentId}/guardians/${parentUserId}${qs({ organization_id: orgId })}`,
       { method: 'DELETE' },
@@ -1140,7 +1140,7 @@ export function useUnlinkGuardian(orgId: string, studentId: string) {
 }
 
 export function useLinkStudentAccount(orgId: string, studentId: string) {
-  return linksMutation(orgId, studentId, (userId: string) =>
+  return useLinksMutation(orgId, studentId, (userId: string) =>
     api(`/students/${studentId}/student-link${qs({ organization_id: orgId })}`, {
       method: 'POST',
       body: { user_id: userId },
@@ -1149,7 +1149,7 @@ export function useLinkStudentAccount(orgId: string, studentId: string) {
 }
 
 export function useUnlinkStudentAccount(orgId: string, studentId: string) {
-  return linksMutation(orgId, studentId, (userId: string) =>
+  return useLinksMutation(orgId, studentId, (userId: string) =>
     api(
       `/students/${studentId}/student-link/${userId}${qs({ organization_id: orgId })}`,
       { method: 'DELETE' },

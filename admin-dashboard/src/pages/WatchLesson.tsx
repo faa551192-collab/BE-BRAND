@@ -12,6 +12,7 @@ import {
   type WatchSegment,
 } from '../lib/queries-student'
 import { Button, Card, EmptyState, ErrorBox, PageHeader, Spinner } from '../components/ui'
+import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 
 /** Real video duration (seconds from the API) as m:ss, or null. */
 function formatDuration(seconds: number | null): string | null {
@@ -180,6 +181,12 @@ export default function WatchLesson() {
   const orgId = org?.organizationId
 
   const lessonQ = useWatchLesson(orgId, materialId, user?.full_name)
+  // Identity-leak fix (Dec 14): the diagonal watermark is the
+  // student + THEIR org (traceability stays, wrong brand goes).
+  const { identity } = useCurrentOrgIdentity(orgId)
+  const watermarkOrg = identity
+    ? orgNameOrNeutral(identity, '')
+    : ''
   const material = lessonQ.data?.material ?? null
   const watchUrl = lessonQ.data?.watchUrl ?? null
   const materials = lessonQ.data?.materials ?? []
@@ -339,9 +346,9 @@ export default function WatchLesson() {
           <EmptyState
             message={t.videoBrokenEmpty}
           />
-          <div className="mt-4 flex justify-center gap-2">
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button onClick={() => void load()}>{t.retry}</Button>
-            <Link to="/">
+            <Link to={isStudent ? '/?section=learn' : '/'}>
               <Button variant="secondary">{t.backToMyPage}</Button>
             </Link>
           </div>
@@ -363,13 +370,13 @@ export default function WatchLesson() {
         </span>
         <div className="relative">
           <Link
-            to="/"
+            to={isStudent ? '/?section=learn' : '/'}
             className="inline-flex min-h-12 items-center gap-1.5 text-sm font-semibold text-text underline-offset-4 transition hover:underline"
           >
-            <ArrowRight className="h-4 w-4" />
+            {lang === 'ar' ? <ArrowRight className="h-4 w-4" /> : <ArrowLeft className="h-4 w-4" />}
             {t.backToMyPage}
           </Link>
-          <h1 className="mt-3 text-2xl font-black leading-snug sm:text-3xl">
+          <h1 className="mt-3 break-words text-2xl font-black leading-snug sm:text-3xl">
             {material.title}
             <span className="text-accent" aria-hidden="true">.</span>
           </h1>
@@ -411,7 +418,7 @@ export default function WatchLesson() {
               <p className="font-bold text-white">
                 {t.videoBrokenTitle}
               </p>
-              <p className="max-w-md text-sm text-slate-300">
+              <p className="max-w-md text-sm text-on-media-muted">
                 {t.videoBrokenBody}
               </p>
               <Button onClick={() => void load()}>{t.retry}</Button>
@@ -458,12 +465,12 @@ export default function WatchLesson() {
             <>
               <span
                 data-testid="lesson-watermark"
-                className="pointer-events-none absolute bottom-3 end-3 rounded-md bg-black/55 px-2.5 py-1 text-xs font-bold text-white/90"
+                className="pointer-events-none absolute bottom-3 end-3 max-w-[75%] truncate rounded-md bg-black/55 px-2.5 py-1 text-xs font-bold text-white/90"
               >
                 {studentName}
               </span>
-              <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-12 select-none whitespace-nowrap text-2xl font-extrabold text-white/10">
-                {studentName} · Be Brand
+              <span className="pointer-events-none absolute left-1/2 top-1/2 max-w-full -translate-x-1/2 -translate-y-1/2 -rotate-12 select-none truncate px-4 text-2xl font-extrabold text-white/10">
+                {watermarkOrg ? `${studentName} · ${watermarkOrg}` : studentName}
               </span>
             </>
           )}
@@ -504,18 +511,12 @@ export default function WatchLesson() {
             <p className="text-xs text-muted">{t.driveWatchNote}</p>
           )}
         </div>
-        {nextLesson ? (
-          <Link to={`/watch/${nextLesson.id}`}>
-            <Button>
-              <PlayCircle className="h-4 w-4" />
-              {fmt(t.nextLesson, { title: nextLesson.title })}
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
-        ) : (
-          <Link to="/">
-            <Button variant="secondary">
-              <ArrowRight className="h-4 w-4" /> {t.backToMyPage}
+        {nextLesson && (
+          <Link to={`/watch/${nextLesson.id}`} className="min-w-0 max-w-full">
+            <Button className="max-w-full">
+              <PlayCircle className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 truncate">{fmt(t.nextLesson, { title: nextLesson.title })}</span>
+              {lang === 'ar' ? <ArrowLeft className="h-4 w-4 shrink-0" /> : <ArrowRight className="h-4 w-4 shrink-0" />}
             </Button>
           </Link>
         )}

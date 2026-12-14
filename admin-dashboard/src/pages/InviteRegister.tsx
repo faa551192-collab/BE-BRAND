@@ -57,16 +57,33 @@ export function normalizeEgyptianPhone(raw: string): string | null {
   return /^01[0125]\d{8}$/.test(local) ? local : null
 }
 
-function Shell({ children }: { children: ReactNode }) {
+function Shell({
+  orgName,
+  children,
+}: {
+  orgName?: string | null
+  children: ReactNode
+}) {
+  const { t } = useLang()
   return (
     <div className="min-h-dvh bg-background px-4 py-8 text-text sm:py-12">
       <div className="mx-auto w-full max-w-md">
         <div className="bb-hero p-6 text-center">
-          <p className="text-3xl font-black tracking-tight text-text">
-            BE BRAND<span className="text-accent">.</span>
-          </p>
+          {orgName ? (
+            <p className="break-words text-2xl font-black tracking-tight text-text">
+              {orgName}
+            </p>
+          ) : (
+            <span
+              className="bb-glow mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-accent text-xl font-black text-on-accent"
+              aria-hidden="true"
+            >
+              BE
+            </span>
+          )}
         </div>
         <div className="mt-6">{children}</div>
+        <p className="mt-6 text-center text-xs text-faint">{t.orgPoweredBy}</p>
       </div>
     </div>
   )
@@ -199,19 +216,19 @@ export default function InviteRegister() {
 
   if (done) {
     return (
-      <Shell>
+      <Shell orgName={inviteQ.data?.organization_name}>
         <Card className="p-6 text-center">
           <CheckCircle2
             className="mx-auto h-14 w-14 text-success"
             aria-hidden="true"
           />
           <h1 className="mt-4 text-2xl font-extrabold">{t.inviteSuccessTitle}</h1>
-          <p className="mt-2 leading-7 text-muted">
+          <p className="mt-2 break-words leading-7 text-muted">
             {fmt(t.inviteSuccessBody, { group: done.group_name ?? '' })}
           </p>
           <Link
             to="/login"
-            className="bb-capsule bb-glow mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 py-3 font-bold text-white transition hover:bg-accent-strong"
+            className="bb-capsule bb-glow mt-5 inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 py-3 font-bold text-on-accent transition hover:bg-accent-strong"
           >
             {t.loginTitle}
           </Link>
@@ -235,7 +252,7 @@ export default function InviteRegister() {
     return (
       <Shell>
         <Card className="p-6 text-center">
-          <Link2Off className="mx-auto h-14 w-14 text-danger" aria-hidden="true" />
+          <Link2Off className="mx-auto h-14 w-14 text-danger-text" aria-hidden="true" />
           <h1 className="mt-4 text-2xl font-extrabold">
             {gone ? t.inviteGoneTitle : t.inviteInvalidTitle}
           </h1>
@@ -255,7 +272,7 @@ export default function InviteRegister() {
             className="mx-auto h-14 w-14 text-warning"
             aria-hidden="true"
           />
-          <p className="mt-4 leading-7 text-muted">{t.inviteLoadError}</p>
+          <h1 className="mt-4 text-xl font-extrabold leading-8">{t.inviteLoadError}</h1>
           <Button className="mt-5 w-full" onClick={() => void inviteQ.refetch()}>
             {t.retry}
           </Button>
@@ -266,15 +283,15 @@ export default function InviteRegister() {
 
   const { invite } = state
   return (
-    <Shell>
+    <Shell orgName={invite.organization_name}>
       <Card className="p-6">
         <h1 className="text-2xl font-extrabold leading-9">
           {t.inviteWelcomeTitle}
         </h1>
         <p className="mt-1.5 leading-7 text-muted">{t.inviteSubtitle}</p>
-        <p className="mt-4 rounded-[1.5rem] bg-accent-soft px-4 py-3 font-semibold leading-7 text-accent-soft-text">
+        <p className="mt-4 break-words rounded-[1.5rem] bg-accent-soft px-4 py-3 font-semibold leading-7 text-accent-soft-text">
           {fmt(t.inviteGroupLine, {
-            org: invite.organization_name ?? 'Be Brand',
+            org: invite.organization_name ?? '—',
             group: invite.group_name ?? '—',
             grade: gradeLabel(t, invite.grade_level),
           })}

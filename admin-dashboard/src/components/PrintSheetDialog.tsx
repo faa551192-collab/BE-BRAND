@@ -49,7 +49,7 @@ export default function PrintSheetDialog({
     } finally {
       setLoading(false)
     }
-  }, [orgId, groupId])
+  }, [orgId, groupId, t])
 
   useEffect(() => {
     void load()

@@ -72,9 +72,12 @@ export default function ResetPassword() {
     <div className="min-h-dvh bg-background px-4 py-8 text-text sm:py-12">
       <div className="mx-auto w-full max-w-md">
         <div className="bb-hero p-6 text-center">
-          <p className="text-3xl font-black tracking-tight text-text">
-            BE BRAND<span className="text-accent">.</span>
-          </p>
+          <span
+            className="bb-glow mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-accent text-xl font-black text-on-accent"
+            aria-hidden="true"
+          >
+            BE
+          </span>
         </div>
         <Card className="mt-6 p-5 sm:p-6">
           {done ? (
@@ -86,7 +89,7 @@ export default function ResetPassword() {
               </p>
               <Link
                 to="/login"
-                className="inline-flex min-h-12 items-center rounded-full bg-accent px-6 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
+                className="inline-flex min-h-12 items-center rounded-full bg-accent px-6 py-2 text-sm font-bold text-on-accent transition hover:bg-accent-strong"
               >
                 {t.backToLogin}
               </Link>
@@ -100,7 +103,7 @@ export default function ResetPassword() {
               </p>
               <Link
                 to="/login"
-                className="inline-flex min-h-12 items-center rounded-full bg-accent px-6 py-2 text-sm font-bold text-white transition hover:bg-accent-strong"
+                className="inline-flex min-h-12 items-center rounded-full bg-accent px-6 py-2 text-sm font-bold text-on-accent transition hover:bg-accent-strong"
               >
                 {t.backToLogin}
               </Link>
@@ -128,6 +131,7 @@ export default function ResetPassword() {
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="new-password"
                   dir="ltr"
+                  className="ltr text-left"
                   required
                 />
               </Field>
@@ -138,6 +142,7 @@ export default function ResetPassword() {
                   onChange={(e) => setConfirm(e.target.value)}
                   autoComplete="new-password"
                   dir="ltr"
+                  className="ltr text-left"
                   required
                 />
               </Field>
@@ -151,6 +156,7 @@ export default function ResetPassword() {
             </form>
           )}
         </Card>
+        <p className="mt-6 text-center text-xs text-faint">{t.orgPoweredBy}</p>
       </div>
     </div>
   )

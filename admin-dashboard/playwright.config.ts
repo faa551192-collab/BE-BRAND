@@ -74,7 +74,9 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: [['list']],
+  reporter: process.env.CI
+    ? [['list'], ['html', { open: 'never' }]]
+    : [['list']],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   use: {
@@ -105,7 +107,11 @@ export default defineConfig({
       // Apply migrations first: pytest creates/drops the test DB schema
       // per run, so outside pytest the test DB is empty (no tables).
       // `alembic upgrade head` is idempotent — a no-op when already at head.
-      command: 'venv/bin/alembic upgrade head && venv/bin/python -m uvicorn app.main:app --port 8001',
+      // Local dev uses backend/venv; CI installs into system Python
+      // (no venv) — resolve whichever exists (Phase B e2e-in-CI).
+      command: existsSync(join(__dirname, '..', 'backend', 'venv', 'bin', 'python'))
+        ? 'venv/bin/alembic upgrade head && venv/bin/python -m uvicorn app.main:app --port 8001'
+        : 'alembic upgrade head && python -m uvicorn app.main:app --port 8001',
       cwd: join(__dirname, '..', 'backend'),
       url: 'http://localhost:8001/health',
       reuseExistingServer: !process.env.CI,

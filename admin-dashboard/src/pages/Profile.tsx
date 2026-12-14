@@ -28,10 +28,10 @@ export default function Profile() {
   const wa = whatsappUrl(orgData?.phone, t.forgotPassword)
   const [sounds, setSounds] = useState(soundsEnabled())
 
+  // Name + role already headline the card above; the rows carry
+  // only what the header does not repeat.
   const rows: Array<{ label: string; value: string; ltr?: boolean }> = [
-    { label: t.profileName, value: user?.full_name ?? '—' },
     { label: t.profileEmail, value: user?.email ?? '—', ltr: true },
-    { label: t.profileRole, value: roleLabel(t, role, isSuperAdmin) },
     ...(orgId
       ? [{ label: t.profileOrganization, value: orgData?.name ?? (orgPending ? t.loading : '—') }]
       : []),
@@ -42,11 +42,11 @@ export default function Profile() {
       <PageHeader title={t.profileTitle} />
       <Card className="p-5">
         <div className="mb-4 flex items-center gap-3">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent-soft-text">
-            <User className="h-6 w-6" />
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent text-lg font-black text-on-accent" aria-hidden="true">
+            {user?.full_name?.trim().charAt(0) || <User className="h-6 w-6" />}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-lg font-extrabold text-text">
+            <p className="truncate text-lg font-extrabold text-text" title={user?.full_name ?? undefined}>
               {user?.full_name ?? '—'}
             </p>
             <p className="text-sm text-muted">{roleLabel(t, role, isSuperAdmin)}</p>
@@ -58,9 +58,9 @@ export default function Profile() {
               key={row.label}
               className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
             >
-              <dt className="text-muted">{row.label}</dt>
+              <dt className="shrink-0 text-muted">{row.label}</dt>
               <dd
-                className={`font-semibold text-text ${row.ltr ? 'ltr' : ''}`}
+                className={`min-w-0 break-all text-end font-semibold text-text ${row.ltr ? 'ltr' : ''}`}
                 dir={row.ltr ? 'ltr' : undefined}
               >
                 {row.value}
@@ -72,7 +72,7 @@ export default function Profile() {
 
 
       <Card className="mt-4 p-5">
-        <div className="flex min-h-12 items-center justify-between gap-3">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3">
           <div>
             <p className="font-bold text-text">{t.uiSounds}</p>
             <p className="text-sm text-muted">{t.uiSoundsHint}</p>
@@ -83,7 +83,7 @@ export default function Profile() {
             aria-checked={sounds}
             aria-label={t.uiSounds}
             onClick={() => { const next = !sounds; setSounds(next); setSoundsEnabled(next); if (next) playSound('success', true) }}
-            className={`flex h-12 min-w-28 shrink-0 items-center justify-center gap-2 rounded-full border border-border px-4 font-bold transition ${sounds ? 'bg-accent text-white' : 'bg-surface-muted text-muted'}`}
+            className={`flex h-12 min-w-28 shrink-0 items-center justify-center gap-2 rounded-full border border-border px-4 font-bold transition ${sounds ? 'bg-accent text-on-accent' : 'bg-surface-muted text-muted'}`}
           >
             {sounds ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
             <span>{sounds ? t.uiSoundsOn : t.uiSoundsOff}</span>
@@ -114,7 +114,7 @@ export default function Profile() {
             href={wa}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-4 py-2 text-sm font-bold text-white hover:opacity-90 dark:text-[#1e1b33]"
+            className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-4 py-2 text-sm font-bold text-on-whatsapp hover:opacity-90"
           >
             <MessageCircle className="h-4 w-4" />
             {t.profileContactTeacher}

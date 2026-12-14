@@ -495,27 +495,27 @@ export default function HomeworkPage() {
               <Card key={hw.id} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <h2 className="font-extrabold text-text">{hw.title}</h2>
+                    <h2 className="break-words font-extrabold text-text">{hw.title}</h2>
                     <p className="mt-1 text-sm text-muted">
                       {hw.group_name ?? ''} · {t.totalMarks} {hw.total_marks}
                       {hw.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(hw.due_date, lang) })}` : ''}
                     </p>
                     {hw.description && (
-                      <p className="mt-2 text-sm leading-relaxed text-text"><DictionaryText text={hw.description} /></p>
+                      <p className="mt-2 break-words text-sm leading-relaxed text-text"><DictionaryText text={hw.description} /></p>
                     )}
                     {/* Phase 23B (§23.8): the server only sends the
                         model answer to students after the deadline. */}
                     {hw.model_answer ? (
                       <div className="mt-3 rounded-xl border border-border bg-surface-muted/50 p-3">
                         <p className="text-sm font-semibold text-text">{t.modelAnswerTitle}</p>
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-text">{hw.model_answer}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text">{hw.model_answer}</p>
                       </div>
                     ) : hw.has_model_answer && (isStudent || isParent) ? (
                       <p className="mt-2 text-sm text-muted">{t.modelAnswerAfterDeadline}</p>
                     ) : null}
                   </div>
                   {!isStudent && !isParent && (
-                    <div className="flex gap-2">
+                    <div className="flex shrink-0 flex-wrap gap-2">
                       <Button variant="secondary" onClick={() => openHomework(hw)}>
                         {t.submissionsAndGrading}
                       </Button>
@@ -687,9 +687,9 @@ export default function HomeworkPage() {
 
       {selected && !isStudent && !isParent && (
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
-          <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogContent className="max-w-3xl">
             <DialogHeader>
-              <DialogTitle>{selected.title}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{selected.title}</DialogTitle>
               <DialogDescription>
                 {selected.group_name ?? ''}
                 {selected.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(selected.due_date, lang) })}` : ''}
@@ -730,10 +730,10 @@ export default function HomeworkPage() {
                                 expanded ? null : entry.student_id,
                               )
                             }
-                            className="flex min-h-12 flex-1 items-center gap-2 text-start font-bold text-text"
+                            className="flex min-h-12 min-w-0 flex-1 items-center gap-2 text-start font-bold text-text"
                           >
                             <FolderOpen className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
-                            <span dir="auto">{entry.student_name}</span>
+                            <span dir="auto" className="min-w-0 break-words">{entry.student_name}</span>
                             {entry.student_code && (
                               <span className="text-xs font-medium text-muted">
                                 <bdi>{entry.student_code}</bdi>
@@ -751,7 +751,7 @@ export default function HomeworkPage() {
                         {expanded && (
                           <div className="mt-2">
                             {sub?.content && (
-                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-text">
+                              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text">
                                 {sub.content}
                               </p>
                             )}
@@ -786,7 +786,7 @@ export default function HomeworkPage() {
 
                         {canManageStudents && (
                           <div className="mt-3 flex flex-wrap items-end gap-2">
-                            <Field label={t.noteOptional}>
+                            <Field label={t.noteOptional} className="min-w-0 flex-1 basis-56">
                               <Input
                                 value={feedbacks[entry.student_id] ?? sub?.feedback ?? ''}
                                 onChange={(e) =>
@@ -862,9 +862,9 @@ export default function HomeworkPage() {
             }
           }}
         >
-          <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+          <DialogContent className="max-w-3xl">
             <DialogHeader>
-              <DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">
                 <span dir="auto">{viewer.name}</span>
               </DialogTitle>
             </DialogHeader>
@@ -1025,7 +1025,7 @@ function SubmissionFiles({
               )}
             </button>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-text" dir="auto">
+              <p className="truncate text-sm font-semibold text-text" dir="auto" title={file.original_name ?? undefined}>
                 {file.original_name ?? t.homework}
               </p>
               <p className="text-xs text-muted">
@@ -1035,10 +1035,11 @@ function SubmissionFiles({
             <button
               type="button"
               onClick={() => onView(file)}
-              className="flex min-h-12 items-center gap-1 rounded-xl px-3 text-sm font-bold text-text hover:bg-surface-muted"
+              aria-label={`${t.homeworkViewFile} ${file.original_name ?? ''}`}
+              className="flex min-h-12 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-bold text-text hover:bg-surface-muted"
             >
               <Eye className="h-5 w-5" aria-hidden="true" />
-              {t.homeworkViewFile}
+              <span className="hidden sm:inline">{t.homeworkViewFile}</span>
             </button>
             <button
               type="button"

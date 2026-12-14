@@ -324,7 +324,7 @@ export function NotificationPreferencesCard({ orgId }: { orgId: string }) {
       <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-semibold text-text">
         <input
           type="checkbox"
-          className="h-6 w-6 shrink-0 accent-[var(--accent,#c00)]"
+          className="h-6 w-6 shrink-0 accent-accent"
           checked={optedIn ?? false}
           disabled={busy || optedIn === null}
           onChange={(e) => toggle(e.target.checked)}

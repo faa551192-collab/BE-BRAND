@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Award,
   BookOpen,
@@ -50,10 +50,17 @@ import {
   ErrorBox,
   Field,
   PageHeader,
-  Spinner,
+  HomeSkeleton,
   Textarea,
 } from '../components/ui'
 import ExamTakeDialog from '../components/ExamTakeDialog'
+import { OrgMark } from '../components/OrgIdentityMark'
+import {
+  identityFromOrg,
+  orgHeroIdentity,
+  orgNameOrNeutral,
+} from '../lib/whiteLabel'
+import { ChampionEntrance } from '../components/ChampionEntrance'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 
 /** Attendance rate is a 0..1 fraction from the API; display via the
@@ -119,13 +126,13 @@ function earnedBadges(
     badges.push({
       title: t.badgeWeekStreak,
       desc: fmt(t.badgeStreakDays, { count: args.streak }),
-      tone: 'bg-orange-500/15 text-orange-800',
+      tone: 'bg-warning-soft text-warning',
     })
   } else if (args.streak >= 3) {
     badges.push({
       title: t.badgeFireStreak,
       desc: fmt(t.badgeStreakDays, { count: args.streak }),
-      tone: 'bg-orange-500/15 text-orange-800',
+      tone: 'bg-warning-soft text-warning',
     })
   }
   if (args.attendanceRate !== null && args.attendanceRate >= 0.9) {
@@ -227,8 +234,8 @@ function Ring({
 
 function scoreColor(percentage: number | null): string {
   if (percentage === null) return 'bg-surface-muted'
-  if (percentage >= 85) return 'bg-emerald-500'
-  if (percentage >= 60) return 'bg-amber-500'
+  if (percentage >= 85) return 'bg-success'
+  if (percentage >= 60) return 'bg-warning'
   return 'bg-danger'
 }
 
@@ -276,7 +283,20 @@ export default function StudentHome() {
   const [hwSuccess, setHwSuccess] = useState<string | null>(null)
   const [payFeeId, setPayFeeId] = useState<string | null>(null)
   const [takeExam, setTakeExam] = useState<Exam | null>(null)
-  const [tab, setTab] = useState<'overview' | 'learn' | 'exams' | 'account'>('overview')
+  // Owner decision (Dec 13): sections are drawer/bottom-nav views
+  // (/?section=…), not an in-page tab bar.
+  const [searchParams] = useSearchParams()
+  const sectionParam = searchParams.get('section')
+  const tab: 'overview' | 'learn' | 'exams' | 'account' =
+    sectionParam === 'learn' || sectionParam === 'exams' || sectionParam === 'account'
+      ? sectionParam
+      : 'overview'
+  // Drawer/bottom-nav section switches keep the same route, so the
+  // router does not reset scroll — a tap on «امتحاناتي» from the
+  // bottom of the overview would land mid-page. Reset per section.
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [tab])
   const [speakingAnswers, setSpeakingAnswers] = useState<Record<string, string>>({})
   const [speakingError, setSpeakingError] = useState<string | null>(null)
   const [speakingSuccess, setSpeakingSuccess] = useState<string | null>(null)
@@ -321,6 +341,13 @@ export default function StudentHome() {
   const mySpeakingSubs = speakingQ.data?.submissions ?? {}
   const board = boardQ.data ?? null
   const orgPhone = orgQ.data?.phone ?? null
+  // Identity-leak fix (Dec 14): the hero wears the CURRENT org's
+  // identity from the one source (lib/whiteLabel). The brand org
+  // keeps its exact cinematic hero; another org's student sees
+  // their own teacher's name/logo (or a neutral initial).
+  const identity = identityFromOrg(orgQ.data)
+  const hero = orgHeroIdentity(identity)
+  const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
 
   const coreQs = [
     groupsQ, recordsQ, resultsQ, averageQ, lessonsQ, feesQ, paymentsQ,
@@ -420,13 +447,13 @@ export default function StudentHome() {
     )
   }
 
-  if (loading) return <Spinner />
+  if (loading) return <HomeSkeleton />
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />
 
   if (notLinked || !me) {
     return (
       <div>
-        <PageHeader title={fmt(t.helloName, { name: user?.full_name ?? '' })} subtitle={t.studentPageTitle} />
+        <PageHeader title={fmt(t.helloName, { name: user?.full_name ?? '' })} subtitle={fmt(t.studentPageTitle, { org: orgName })} />
         <Card className="p-6">
           <EmptyState message={t.notLinkedMsg} />
         </Card>
@@ -455,75 +482,88 @@ export default function StudentHome() {
 
   return (
     <div className="space-y-6">
+      {/* Non-overview sections get their own visible h1 (the hero
+          h1 exists only on overview) so the drawer destination is
+          named on the page itself, like every other route. */}
+      {tab !== 'overview' && (
+        <h1 className="animate-fade-up text-3xl font-black leading-[1.15] text-text">
+          {tab === 'learn' ? t.studentTabLearn : tab === 'exams' ? t.studentTabExams : t.studentTabAccount}
+          <span className="text-accent" aria-hidden="true">.</span>
+        </h1>
+      )}
       {/* Warm hero: peach card, giant type, teacher photo, live streak */}
+      {tab === 'overview' && (
       <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
-        <span className="cinema-word absolute -bottom-4 start-0 whitespace-nowrap text-[92px] leading-none sm:text-[140px]" aria-hidden="true">
-          BE BRAND
-        </span>
+        {hero.watermarkWord && (
+          <span className="cinema-word absolute -bottom-4 start-0 max-w-full truncate whitespace-nowrap text-[92px] leading-none sm:text-[140px]" aria-hidden="true">
+            {hero.watermarkWord}
+          </span>
+        )}
         <div className="relative">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="min-w-0">
               <p className="inline-flex items-center gap-2 text-xs font-black tracking-widest text-muted">
                 <span className="h-2 w-8 rounded-full bg-accent" />
-                BE BRAND · {myGradeLabel}
+                {hero.watermarkWord ?? orgName} · {myGradeLabel}
               </p>
               <h1 className="mt-4 text-4xl font-black leading-[1.1] text-text sm:text-5xl">
                 {fmt(t.helloName, { name: firstName })}
                 <span className="text-accent" aria-hidden="true">.</span>
               </h1>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
-                {streak > 0
-                  ? fmt(t[streak === 1 ? 'streakDaysOne' : 'streakDaysOther'], { count: streak })
-                  : t.startStreak}
-              </p>
+              {streak === 0 && (
+                <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
+                  {t.startStreak}
+                </p>
+              )}
               {board?.me && (
                 <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-surface/70 px-3.5 py-1.5 text-sm font-extrabold text-text">
                   <Star className="h-4 w-4 text-warning" />
-                  {t.myPoints}: {board.me.points} {t.pointsUnit}
-                  {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
+                  {t.myPoints}: <bdi dir="ltr">{board.me.points}</bdi> {t.pointsUnit}
+                  {board.me.rank !== null ? <> · {t.myRank}: <bdi dir="ltr">{board.me.rank}</bdi></> : null}
                 </p>
               )}
               <div className="mt-5 flex flex-wrap gap-2">
               {lessons.length > 0 && (
                 <Link to={`/watch/${lessons[0].id}`} className="inline-block">
-                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-white transition hover:bg-accent-strong">
+                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-on-accent transition hover:bg-accent-strong">
                     <PlayCircle className="h-5 w-5" />
                     {t.startFirstLesson}
                   </span>
                 </Link>
               )}
+              {lessons.length === 0 && (
                 <Link to="/calendar" className="inline-block">
-                  <span className="bb-glass bb-capsule inline-flex min-h-12 items-center gap-2 rounded-full px-6 py-3 text-base font-extrabold text-text transition hover:brightness-105">
+                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-on-accent transition hover:bg-accent-strong">
                     <CalendarCheck className="h-5 w-5" />
                     {t.calendar}
                   </span>
                 </Link>
+              )}
               </div>
             </div>
             <div className="flex flex-col items-center gap-3">
               <div className="bb-glass animate-pop flex items-center gap-3 px-5 py-4">
-                <Flame className="h-10 w-10 text-orange-600" />
+                <Flame className="h-10 w-10 text-flame" />
                 <div>
                   <p className="text-3xl font-black leading-7 text-text ltr" dir="ltr">{streak}</p>
                   <p className="mt-1 text-xs font-medium text-muted">{t.consecutiveDays}</p>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 rounded-full bg-surface/70 py-1.5 pe-4 ps-1.5">
-                <span className="bb-logo-disc h-11 w-11 shrink-0 p-0.5">
-                  <img
-                    src="/brand/teacher.jpg"
-                    alt={t.teacherName}
-                    className="h-full w-full rounded-full object-cover"
-                  />
+                <OrgMark identity={identity} className="h-11 w-11" />
+                <span className="max-w-40 truncate text-xs font-bold text-text">
+                  {hero.isBrandOrg ? t.teacherName : orgName}
                 </span>
-                <span className="text-xs font-bold text-text">{t.teacherName}</span>
               </div>
             </div>
           </div>
         </div>
       </div>
 
+      )}
+
       {/* Step 5: next session with a REAL date + calendar link. */}
+      {tab === 'overview' && (
       <Card className="animate-fade-up flex flex-wrap items-center gap-3 p-5" style={{ animationDelay: '40ms' }}>
         <CalendarCheck className="h-8 w-8 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
@@ -543,23 +583,7 @@ export default function StudentHome() {
         </Link>
       </Card>
 
-      {/* Organized tabs: everything reachable upfront, no endless scroll */}
-      <nav aria-label={t.studentPageTitle} className="sticky top-2 z-20 flex gap-1.5 overflow-x-auto rounded-full border border-border bg-surface/95 p-1.5 shadow-sm backdrop-blur">
-        {([
-          ['overview', t.studentTabOverview, null],
-          ['learn', t.studentTabLearn, lessons.length + homework.length],
-          ['exams', t.studentTabExams, myExams.length],
-          ['account', t.studentTabAccount, feesBalance > 0 ? fees.filter((f) => (f.balance ?? 0) > 0).length : null],
-        ] as const).map(([key, label, count]) => (
-          <button key={key} type="button" onClick={() => setTab(key)} aria-pressed={tab === key}
-            className={`flex min-h-12 flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-extrabold transition ${tab === key ? 'bg-accent text-white' : 'text-muted hover:bg-surface-muted'}`}>
-            {label}
-            {count !== null && count > 0 && (
-              <span dir="ltr" className={`rounded-full px-1.5 text-[11px] font-black ${tab === key ? 'bg-white/25 text-white' : 'bg-accent-soft text-accent-soft-text'}`}>{count}</span>
-            )}
-          </button>
-        ))}
-      </nav>
+      )}
 
       {/* Achievements: earned from real data only */}
       <section className={`animate-fade-up ${tab !== 'overview' ? 'hidden' : ''}`} style={{ animationDelay: '60ms' }} aria-label={t.achievements}>
@@ -591,13 +615,13 @@ export default function StudentHome() {
       {/* Progress rings + counts */}
       <div className={`grid grid-cols-2 gap-4 sm:grid-cols-4 ${tab !== 'overview' ? 'hidden' : ''}`}>
         <Card className="animate-fade-up flex items-center justify-center p-6" style={{ animationDelay: '90ms' }}>
-          <Ring value={attendanceRate} label={t.attendanceRateLabel} color="#49426c" />
+          <Ring value={attendanceRate} label={t.attendanceRateLabel} color="var(--accent)" />
         </Card>
         <Card className="animate-fade-up flex items-center justify-center p-6" style={{ animationDelay: '130ms' }}>
           <Ring
             value={average === null ? null : average / 100}
             label={t.averageGradeLabel}
-            color="#14713c"
+            color="var(--success)"
           />
         </Card>
         <Card className="animate-fade-up flex flex-col items-center justify-center p-6" style={{ animationDelay: '170ms' }}>
@@ -620,9 +644,6 @@ export default function StudentHome() {
               <Target className="h-5 w-5 text-accent" />
               {average >= 85 ? t.reachedExcellence : t.roadToExcellence}
             </h2>
-            <span className="rounded-full bg-accent-soft px-3 py-1 text-xs font-bold text-accent-soft-text ltr" dir="ltr">
-              {formatPercent(average / 100, lang)} / {formatPercent(milestoneTarget / 100, lang)}
-            </span>
           </div>
           <div className="bb-progress mt-4" aria-hidden="true">
             <i style={{ width: `${milestoneProgress}%` }} />
@@ -649,7 +670,7 @@ export default function StudentHome() {
               {groups.map((g) => (
                 <li key={g.id} className="flex items-center justify-between gap-3 py-4">
                   <div className="min-w-0">
-                    <p className="truncate font-bold text-text">{g.name}</p>
+                    <p className="truncate font-bold text-text" title={g.name}>{g.name}</p>
                     <p className="mt-0.5 text-xs text-muted">
                       {gradeLabel(t, g.grade_level)}
                       {g.schedule_note ? ` · ${g.schedule_note}` : ''}
@@ -669,11 +690,6 @@ export default function StudentHome() {
           <div className="mb-4 flex items-center gap-2">
             <Trophy className="h-5 w-5 text-warning" />
             <h2 className="text-lg font-extrabold text-text">{t.myLatestGrades}</h2>
-            {average !== null && (
-              <span className="ms-auto rounded-full bg-success-soft px-3 py-1 text-xs font-bold text-success-soft-text ltr" dir="ltr">
-                {t.averageLabel} <bdi dir="ltr">{formatPercent(average / 100, lang)}</bdi>
-              </span>
-            )}
           </div>
           {results.length === 0 ? (
             <EmptyState message={t.noGradesYet} />
@@ -698,13 +714,9 @@ export default function StudentHome() {
                       </bdi>
                     </span>
                   </button>
-                  {openResult === r.id && (
+                  {openResult === r.id && r.exam_date && (
                     <p className="mt-1 text-xs text-muted">
-                      {r.exam_date ? `${formatDate(r.exam_date, lang)} · ` : ''}
-                      {t.averageLabel}:{' '}
-                      <bdi dir="ltr">{formatPercent(r.percentage === null ? null : r.percentage / 100, lang)}</bdi>
-                      {' · '}
-                      {r.marks} / {r.total_marks}
+                      {formatDate(r.exam_date, lang)}
                     </p>
                   )}
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-surface-muted">
@@ -728,14 +740,16 @@ export default function StudentHome() {
           <BookOpen className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myRevisionTitle}</h2>
         </div>
-        {myRevision.length === 0 ? (
+        {examsQ.isError ? (
+          <ErrorBox message={examsQ.error instanceof Error ? apiErrorLabel(t, examsQ.error.message) : t.unknownError} onRetry={() => void examsQ.refetch()} />
+        ) : myRevision.length === 0 ? (
           <EmptyState message={t.noRevisionStudent} />
         ) : (
           <ul className="divide-y divide-border">
             {myRevision.map((ex) => (
               <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="min-w-0">
-                  <p className="font-bold text-text">{ex.title}</p>
+                  <p className="break-words font-bold text-text">{ex.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {ex.group_name ?? t.general}
                     {ex.exam_date ? ` · ${formatDate(ex.exam_date, lang)}` : ''}
@@ -762,7 +776,7 @@ export default function StudentHome() {
       {/* Phase 19: my exams — MCQ exams open the in-app take flow,
           Google Forms exams open the form; manual exams show nothing
           new (their grades already appear in Latest grades above). */}
-      <Card className={`animate-fade-up p-6 ${tab !== 'exams' ? 'hidden' : ''}`} style={{ animationDelay: '315ms' }}>
+      <Card className={`animate-fade-up p-6 ${tab !== 'exams' || examsQ.isError ? 'hidden' : ''}`} style={{ animationDelay: '315ms' }}>
         <div className="mb-4 flex items-center gap-2">
           <Trophy className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myExamsTitle}</h2>
@@ -774,7 +788,7 @@ export default function StudentHome() {
             {myRegularExams.map((ex) => (
               <li key={ex.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="min-w-0">
-                  <p className="font-bold text-text">{ex.title}</p>
+                  <p className="break-words font-bold text-text">{ex.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {ex.group_name ?? t.general}
                     {ex.exam_date ? ` · ${formatDate(ex.exam_date, lang)}` : ''}
@@ -809,11 +823,13 @@ export default function StudentHome() {
         <p className="mb-4 text-xs text-muted">{t.speakingVoiceParked}</p>
         {speakingError && <ErrorBox message={speakingError} />}
         {speakingSuccess && (
-          <p className="mb-3 rounded-[1.5rem] bg-surface-muted px-4 py-3 text-sm font-medium text-text">
+          <p role="status" className="mb-3 rounded-[1.5rem] bg-surface-muted px-4 py-3 text-sm font-medium text-text">
             {speakingSuccess}
           </p>
         )}
-        {speakingTasks.length === 0 ? (
+        {speakingQ.isError ? (
+          <ErrorBox message={speakingQ.error instanceof Error ? apiErrorLabel(t, speakingQ.error.message) : t.unknownError} onRetry={() => void speakingQ.refetch()} />
+        ) : speakingTasks.length === 0 ? (
           <EmptyState message={t.noSpeakingTask} />
         ) : (
           <ul className="divide-y divide-border">
@@ -822,13 +838,13 @@ export default function StudentHome() {
               const reviewed = sub?.status === 'reviewed'
               return (
                 <li key={task.id} className="py-3">
-                  <p className="font-bold text-text">{task.title}</p>
+                  <p className="break-words font-bold text-text">{task.title}</p>
                   <p className="mt-0.5 text-xs text-muted">
                     {task.group_name ?? t.general}
                     {task.time_limit_minutes ? ` · ${task.time_limit_minutes} ${t.minutesUnit}` : ''}
                   </p>
                   {task.instructions && (
-                    <p className="mt-2 text-sm text-text">{task.instructions}</p>
+                    <p className="mt-2 break-words text-sm text-text">{task.instructions}</p>
                   )}
                   {reviewed ? (
                     <p className="mt-3 rounded-[1.5rem] bg-surface-muted px-4 py-3 text-sm text-text">
@@ -868,19 +884,25 @@ export default function StudentHome() {
           <p className="mb-4 text-xs text-muted">{t.leaderboardHint}</p>
           {board.me && (
             <p className="mb-4 rounded-[1.5rem] bg-accent-soft px-4 py-3 text-sm font-bold text-accent-soft-text">
-              {t.myPoints}: {board.me.points} {t.pointsUnit}
-              {board.me.rank !== null ? ` · ${t.myRank}: ${board.me.rank}` : ''}
+              {t.myPoints}: <bdi dir="ltr">{board.me.points}</bdi> {t.pointsUnit}
+              {board.me.rank !== null ? <> · {t.myRank}: <bdi dir="ltr">{board.me.rank}</bdi></> : null}
             </p>
           )}
           {board.entries.length === 0 ? (
             <EmptyState message={t.noLeaderboardYet} />
           ) : (
             <>
+            {tab === 'exams' && <ChampionEntrance
+              key={tab}
+              name={board.entries[0].full_name}
+              title={t.leaderboardTitle}
+              pointsLabel={`${board.entries[0].points} ${t.pointsUnit}`}
+            />}
             <div className="bb-avatars mb-4" aria-hidden="true">
               {board.entries.map((entry) => (
                 <span
                   key={entry.student_id}
-                  className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-white"
+                  className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-on-accent"
                 >
                   {entry.full_name.trim().charAt(0)}
                 </span>
@@ -930,12 +952,14 @@ export default function StudentHome() {
                   className="group overflow-hidden rounded-[2rem] border border-border bg-surface transition hover:border-accent/50 hover:shadow-lg"
                 >
                   <Link to={`/watch/${m.id}`} className="block" aria-label={fmt(t.watchLessonAria, { title: m.title })}>
-                    <div className="bb-hero relative flex h-32 items-center justify-center overflow-hidden rounded-none border-0 shadow-none">
+                    {/* Lesson thumb: accent-soft, not peach — peach hero is
+                        once per screen (the greeting hero above). */}
+                    <div className="relative flex h-32 items-center justify-center overflow-hidden bg-accent-soft">
                       <span className="cinema-word absolute -bottom-3 end-2 text-6xl" aria-hidden="true">
                         {String(i + 1).padStart(2, '0')}
                       </span>
                       <span className="bb-glow relative flex h-16 w-16 items-center justify-center rounded-full bg-accent shadow-lg transition group-hover:scale-110">
-                        <PlayCircle className="h-9 w-9 text-white" />
+                        <PlayCircle className="h-9 w-9 text-on-accent" />
                       </span>
                       {duration && (
                         <span className="absolute bottom-2 end-2 rounded-full bg-surface/90 px-2.5 py-0.5 text-xs font-bold text-text ltr" dir="ltr">
@@ -944,14 +968,14 @@ export default function StudentHome() {
                       )}
                     </div>
                     <div className="p-5">
-                      <p className="text-base font-extrabold leading-snug text-text">{m.title}</p>
+                      <p className="break-words text-base font-extrabold leading-snug text-text">{m.title}</p>
                       <p className="mt-1.5 text-xs text-muted">
                         {m.group_name ?? t.general}
                         {m.file_size_bytes !== null && m.file_size_bytes > 0
                           ? ` · ${formatFileSize(m.file_size_bytes, lang)}`
                           : ''}
                       </p>
-                      <span className="bb-capsule bb-glow mt-4 inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-extrabold text-white transition group-hover:bg-accent-strong">
+                      <span className="bb-capsule bb-glow mt-4 inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-extrabold text-on-accent transition group-hover:bg-accent-strong">
                         <PlayCircle className="h-4 w-4" /> {t.watchLessonBtn}
                       </span>
                     </div>
@@ -976,16 +1000,18 @@ export default function StudentHome() {
           )}
         </div>
         {hwError && (
-          <p className="mb-3 rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
+          <p role="alert" className="mb-3 rounded-[1.5rem] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-soft-text">
             {hwError}
           </p>
         )}
         {hwSuccess && (
-          <p className="mb-3 rounded-[1.5rem] border border-success/30 bg-success-soft px-4 py-3 text-sm text-success-soft-text">
+          <p role="status" className="mb-3 rounded-[1.5rem] border border-success/30 bg-success-soft px-4 py-3 text-sm text-success-soft-text">
             {hwSuccess}
           </p>
         )}
-        {homework.length === 0 ? (
+        {homeworkQ.isError ? (
+          <ErrorBox message={homeworkQ.error instanceof Error ? apiErrorLabel(t, homeworkQ.error.message) : t.unknownError} onRetry={() => void homeworkQ.refetch()} />
+        ) : homework.length === 0 ? (
           <EmptyState message={t.noHomeworkStudent} />
         ) : (
           <ul className="space-y-5">
@@ -995,7 +1021,7 @@ export default function StudentHome() {
               return (
                 <li key={hw.id} className="border-b border-border pb-5 last:border-0 last:pb-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-extrabold text-text">{hw.title}</p>
+                    <p className="min-w-0 break-words font-extrabold text-text">{hw.title}</p>
                     <span
                       className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         graded
@@ -1017,7 +1043,7 @@ export default function StudentHome() {
                     {hw.due_date ? ` · ${fmt(t.dueBefore, { date: formatDate(hw.due_date, lang) })}` : ''}
                   </p>
                   {hw.description && (
-                    <p className="mt-2 text-sm leading-relaxed text-text">{hw.description}</p>
+                    <p className="mt-2 break-words text-sm leading-relaxed text-text">{hw.description}</p>
                   )}
                   {mine?.feedback && (
                     <p className="mt-2 text-sm text-text">
@@ -1060,7 +1086,7 @@ export default function StudentHome() {
           <Wallet className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.myFees}</h2>
           <span className="ms-auto rounded-full bg-accent-soft px-3 py-1.5 text-xs font-bold text-accent-soft-text">
-            {t.totalBalance}: {formatMoney(feesBalance, lang)}
+            {t.totalBalance}: <bdi>{formatMoney(feesBalance, lang)}</bdi>
           </span>
         </div>
         {fees.length === 0 ? (
@@ -1070,8 +1096,8 @@ export default function StudentHome() {
             {feesTotal > 0 && (
               <div className="mb-4">
                 <div className="flex justify-between text-xs font-medium text-muted">
-                  <span>{t.paidBare} {formatMoney(feesTotal - feesBalance, lang)}</span>
-                  <span>{t.total} {formatMoney(feesTotal, lang)}</span>
+                  <span>{t.paidBare} <bdi>{formatMoney(feesTotal - feesBalance, lang)}</bdi></span>
+                  <span>{t.total} <bdi>{formatMoney(feesTotal, lang)}</bdi></span>
                 </div>
                 <div className="bb-progress mt-2" aria-hidden="true">
                   <i style={{ width: `${Math.round(((feesTotal - feesBalance) / feesTotal) * 100)}%` }} />
@@ -1086,7 +1112,7 @@ export default function StudentHome() {
                     {f.due_date ? ` · ${fmt(t.feeDue, { date: formatDate(f.due_date, lang) })}` : ''}
                   </span>
                   <span className="font-bold text-text">
-                    {formatMoney(f.amount, lang)} · {t.paidBare} {formatMoney(f.paid, lang)} · {t.remainingBare} {formatMoney(f.balance, lang)}
+                    <bdi>{formatMoney(f.amount, lang)}</bdi> · {t.paidBare} <bdi>{formatMoney(f.paid, lang)}</bdi> · {t.remainingBare} <bdi>{formatMoney(f.balance, lang)}</bdi>
                   </span>
                   {f.status !== 'paid' && (
                     <span className="flex flex-wrap items-start gap-2">
@@ -1115,7 +1141,7 @@ export default function StudentHome() {
                     href={payWa}
                     target="_blank"
                     rel="noreferrer"
-                    className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-white transition hover:brightness-95"
+                    className="bb-capsule mt-3 inline-flex min-h-12 items-center gap-2 rounded-full bg-whatsapp px-5 py-2 text-sm font-bold text-on-whatsapp transition hover:brightness-95"
                   >
                     {t.payViaWhatsappStudent}
                   </a>
@@ -1166,8 +1192,8 @@ export default function StudentHome() {
           <ul className="divide-y divide-border">
             {records.slice(0, 5).map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-2 py-3 text-sm">
-                <span className="text-text">
-                  {formatDate(r.session_date, lang)} · {r.group_name ?? ''}
+                <span className="min-w-0 break-words text-text">
+                  {formatDate(r.session_date, lang)}{r.group_name ? <> · <bdi>{r.group_name}</bdi></> : null}
                 </span>
                 <span
                   className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${

@@ -10,7 +10,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useLang, type TranslationKey } from '../lib/i18n'
+import { useLang } from '../lib/i18n'
+import { NAV, navLabel, navVisible, useNavCtx } from '../lib/nav'
 import { cn } from '../lib/utils'
 import {
   Dialog,
@@ -23,101 +24,25 @@ export interface PaletteItem {
   path: string
 }
 
-// The audience mirrors the sidebar rules exactly: Platform is
-// SUPER_ADMIN only, Organizations/Subscription are OWNER/ADMIN only,
-// Finance is OWNER/ADMIN only (canSeeFinance), Students/Groups/
-// Attendance/Exams are teacher-and-up, and the account page
-// (حسابي /profile) is for every role. There is no "lessons list"
-// item: lessons open only from the student home via /watch/:materialId.
-type Audience =
-  | 'all'
-  | 'manageStudents'
-  | 'manageOrg'
-  | 'superAdmin'
-  | 'finance'
-
-// Labels are i18n keys (resolved to the current language in
-// useCommandPaletteItems), so the palette follows the language
-// toggle exactly like the sidebar does.
-const ALL_ITEMS: Array<{ labelKey: TranslationKey; path: string; audience: Audience }> = [
-  { labelKey: 'dashboard', path: '/', audience: 'all' },
-  { labelKey: 'students', path: '/students', audience: 'manageStudents' },
-  { labelKey: 'groups', path: '/groups', audience: 'manageStudents' },
-  { labelKey: 'attendance', path: '/attendance', audience: 'manageStudents' },
-  { labelKey: 'exams', path: '/exams', audience: 'manageStudents' },
-  { labelKey: 'finance', path: '/finance', audience: 'finance' },
-  { labelKey: 'notifications', path: '/notifications', audience: 'all' },
-  { labelKey: 'reports', path: '/reports', audience: 'all' },
-  { labelKey: 'platform', path: '/platform', audience: 'superAdmin' },
-  { labelKey: 'mySubscription', path: '/subscription', audience: 'manageOrg' },
-  { labelKey: 'organizations', path: '/organizations', audience: 'manageOrg' },
-  { labelKey: 'calendar', path: '/calendar', audience: 'all' },
-  { labelKey: 'profile', path: '/profile', audience: 'all' },
-]
-
+// Phase 1: destinations come from the shared nav definition
+// (lib/nav) — the same items, labels and role rules as the drawer
+// and dock. Notifications is the one extra: it lives behind the
+// header bell, not in the nav, but search should still find it.
 export function useCommandPaletteItems(): PaletteItem[] {
-  const {
-    org,
-    canManageStudents,
-    canManageOrg,
-    canSeeFinance,
-    isSuperAdmin,
-    isStudent,
-    isParent,
-    isTeacher,
-  } = useAuth()
+  const ctx = useNavCtx()
   const { t } = useLang()
   return useMemo(() => {
-    // Step 5: super admin with no org — platform + حسابي only (the
-    // teacher destinations were dead ends, but change-password must
-    // stay reachable). Student/parent — only their own pages,
-    // mirroring the sidebar.
-    const superNoOrg = isSuperAdmin && !org
-    const roleOk = (item: (typeof ALL_ITEMS)[number]) => {
-      if (superNoOrg) return item.path === '/platform' || item.path === '/profile'
-      if (isStudent || isParent) {
-        return ['/', '/reports', '/calendar', '/notifications', '/profile'].includes(
-          item.path,
-        )
-      }
-      switch (item.audience) {
-        case 'all':
-          return true
-        case 'manageStudents':
-          return canManageStudents
-        case 'manageOrg':
-          return canManageOrg
-        case 'superAdmin':
-          return isSuperAdmin
-        case 'finance':
-          return canSeeFinance
-      }
-    }
-    return ALL_ITEMS.filter(roleOk).map(({ labelKey, path }) => ({
-      // Step 5: home is صفحتي/أولادي/مجموعاتي by role, not «لوحة التحكم».
-      label:
-        path === '/'
-          ? isStudent
-            ? t.studentHome
-            : isParent
-              ? t.parentHome
-              : isTeacher
-                ? t.teacherHome
-                : t.dashboard
-          : t[labelKey],
-      path,
+    const items = NAV.filter((item) => navVisible(item, ctx)).map((item) => ({
+      label: navLabel(item, ctx, t),
+      path: item.to,
     }))
-  }, [
-    org,
-    canManageStudents,
-    canManageOrg,
-    canSeeFinance,
-    isSuperAdmin,
-    isStudent,
-    isParent,
-    isTeacher,
-    t,
-  ])
+    const profileAt = items.findIndex((i) => i.path === '/profile')
+    items.splice(profileAt === -1 ? items.length : profileAt, 0, {
+      label: t.notifications,
+      path: '/notifications',
+    })
+    return items
+  }, [ctx, t])
 }
 
 export default function CommandPalette({

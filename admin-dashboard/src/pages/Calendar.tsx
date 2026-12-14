@@ -23,6 +23,17 @@ const TYPE_STYLE: Record<CalendarEvent['type'], string> = {
   fee: 'bg-success-soft text-success-soft-text',
 }
 
+/** Mobile grid markers (Apple/Google Calendar pattern): colored
+ * dots only — never event titles in a ~45px cell, which broke
+ * Arabic into one letter per line. Full titles live in the
+ * selected-day agenda below the grid. */
+const TYPE_DOT: Record<CalendarEvent['type'], string> = {
+  session: 'bg-accent',
+  exam: 'bg-danger',
+  homework: 'bg-warning',
+  fee: 'bg-success',
+}
+
 export default function Calendar() {
   const { org, isStudent, isParent } = useAuth()
   const { t, lang } = useLang()
@@ -105,7 +116,7 @@ export default function Calendar() {
           <div className="grid grid-cols-7 gap-1" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
             {[t.weekday0, t.weekday1, t.weekday2, t.weekday3, t.weekday4, t.weekday5, t.weekday6].map(
               (name) => (
-                <p key={name} className="pb-1 text-center text-xs font-bold text-muted">
+                <p key={name} className="truncate pb-1 text-center text-[11px] font-bold text-muted sm:text-xs">
                   {name}
                 </p>
               ),
@@ -124,20 +135,37 @@ export default function Calendar() {
                   aria-pressed={isSelected}
                   aria-label={formatDate(iso, lang)}
                   onClick={() => setSelectedDate(iso)}
-                  className={`min-h-20 rounded-2xl border border-border bg-surface p-1.5 text-start shadow-sm transition active:scale-[0.98] sm:p-2 ${
+                  className={`flex min-h-12 flex-col items-center justify-start gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-sm transition active:scale-[0.98] sm:min-h-20 sm:items-stretch sm:p-2 sm:text-start ${
                     isSelected ? 'ring-2 ring-accent' : isToday ? 'ring-1 ring-accent' : ''
                   }`}
                 >
-                  <span className={`block text-xs font-bold ${isToday ? 'text-accent' : 'text-text'}`}>
+                  <span className={`block text-sm font-bold sm:text-xs ${isToday ? 'text-accent' : 'text-text'}`}>
                     {day}
-                    {isToday ? t.calendarTodaySuffix : ''}
+                    <span className="hidden sm:inline">{isToday ? t.calendarTodaySuffix : ''}</span>
                   </span>
-                  {dayEvents.map((e, j) => (
-                    <span key={j} className={`mt-1 block break-words rounded-md px-1.5 py-1 text-xs font-medium leading-5 ${TYPE_STYLE[e.type]}`}
+                  {/* Mobile: dots + overflow count only. */}
+                  {dayEvents.length > 0 && (
+                    <span className="flex items-center justify-center gap-1 sm:hidden" aria-hidden="true">
+                      {dayEvents.slice(0, 3).map((e, j) => (
+                        <span key={j} className={`h-1.5 w-1.5 rounded-full ${TYPE_DOT[e.type]}`} />
+                      ))}
+                      {dayEvents.length > 3 && (
+                        <span className="text-[10px] font-bold leading-none text-muted">+{dayEvents.length - 3}</span>
+                      )}
+                    </span>
+                  )}
+                  {/* Desktop: readable event chips. */}
+                  {dayEvents.slice(0, 3).map((e, j) => (
+                    <span key={j} className={`mt-1 hidden break-words rounded-md px-1.5 py-1 text-xs font-medium leading-5 sm:block ${TYPE_STYLE[e.type]}`}
                       title={`${typeLabel(e.type)}: ${e.title}`}>
                       {e.start_time ? `${e.start_time.slice(0, 5)} ` : ''}{e.title}
                     </span>
                   ))}
+                  {dayEvents.length > 3 && (
+                    <span className="mt-1 hidden px-1.5 text-xs font-bold text-muted sm:block" dir="ltr">
+                      +{dayEvents.length - 3}
+                    </span>
+                  )}
                 </button>
               )
             })}
@@ -170,7 +198,7 @@ export default function Calendar() {
           </Card>
           </>
         )}
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
+      <div className={`mt-4 grid gap-4 ${!isStudent && !isParent ? 'md:grid-cols-2' : ''}`}>
         <PushOptIn orgId={orgId} />
         {!isStudent && !isParent && <SubstituteSection orgId={orgId} />}
       </div>
@@ -233,7 +261,7 @@ function SubstituteSection({ orgId }: { orgId: string }) {
             ))}
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Field label={t.substituteFrom}>
             <Input type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
           </Field>
@@ -256,12 +284,17 @@ function SubstituteSection({ orgId }: { orgId: string }) {
         ) : delegationsQuery.isPending ? (
           <Spinner />
         ) : delegations.length === 0 ? (
-          <p className="text-sm text-faint">{t.empty}</p>
+          <p className="text-sm text-muted">{t.empty}</p>
         ) : (
           delegations.map((d) => (
-            <p key={d.id} className="text-sm">
-              {d.group_name} ← {d.substitute_name} ({d.active ? '●' : '○'})
-              {' '}{formatDateTime(d.starts_at, lang)} → {formatDateTime(d.ends_at, lang)}
+            <p key={d.id} className="break-words text-sm text-text">
+              <bdi>{d.group_name}</bdi>
+              {' · '}<bdi>{d.substitute_name}</bdi>
+              {' · '}{d.active ? t.statusActive : t.inactive}
+              <span className="block text-xs text-muted">
+                <bdi>{formatDateTime(d.starts_at, lang)}</bdi>
+                {' – '}<bdi>{formatDateTime(d.ends_at, lang)}</bdi>
+              </span>
             </p>
           ))
         )}

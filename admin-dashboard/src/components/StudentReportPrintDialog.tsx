@@ -82,6 +82,7 @@ export default function StudentReportPrintDialog({
         <div className="print-sheet rounded-xl border border-border p-5">
           <OrgBrandHeader
             identity={identity}
+            fallbackName={t.orgFallbackName}
             subtitle={`${t.gradeCardTitle} · ${formatDate(new Date().toISOString().slice(0, 10), lang)}`}
           />
           <dl className="space-y-2 text-sm">

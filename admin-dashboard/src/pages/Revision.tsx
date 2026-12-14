@@ -369,7 +369,7 @@ export default function Revision() {
           <Sparkles className="h-5 w-5 text-accent" />
           <h2 className="text-lg font-extrabold text-text">{t.aiDrafts}</h2>
         </div>
-        <form onSubmit={submitDraft} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <form onSubmit={submitDraft} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Field label={t.examTitle} required error={draftForm.formState.errors.title?.message}>
             <Input {...draftForm.register('title')} />
           </Field>
@@ -393,7 +393,7 @@ export default function Revision() {
               className="ltr text-left"
             />
           </Field>
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-3">
             <Field label={t.lessonTextLabel} required error={draftForm.formState.errors.lesson?.message}>
               <Textarea rows={4} {...draftForm.register('lesson')} />
             </Field>
@@ -417,7 +417,7 @@ export default function Revision() {
                 <li key={d.id} className="py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-bold text-text">{d.title}</p>
+                      <p className="break-words font-bold text-text">{d.title}</p>
                       <p className="mt-0.5 text-xs text-muted">
                         {d.group_name ?? t.general}
                         {' · '}
@@ -429,14 +429,14 @@ export default function Revision() {
                     <div className="flex flex-wrap gap-2">
                       {d.status !== 'published' && (
                         <>
-                          <Button variant="secondary" onClick={() => onGenerate(d)}>
+                          <Button variant="secondary" disabled={generateDraftM.isPending} onClick={() => onGenerate(d)}>
                             {t.generateQuestions}
                           </Button>
-                          <Button variant="secondary" onClick={() => startEditQuestions(d)}>
+                          <Button variant="secondary" disabled={draftDetailM.isPending} onClick={() => startEditQuestions(d)}>
                             {t.editQuestions}
                           </Button>
-                          <Button onClick={() => onPublish(d)}>{t.publishDraft}</Button>
-                          <Button variant="secondary" onClick={() => setPendingDelete(d)}>
+                          <Button disabled={publishDraftM.isPending} onClick={() => onPublish(d)}>{t.publishDraft}</Button>
+                          <Button variant="ghost" className="text-danger-soft-text hover:bg-danger-soft" disabled={deleteDraftM.isPending} onClick={() => setPendingDelete(d)}>
                             {t.deleteDraft}
                           </Button>
                         </>
@@ -447,7 +447,7 @@ export default function Revision() {
                     <div className="mt-4 rounded-xl border border-border bg-surface-muted/50 p-4">
                       <h3 className="mb-2 font-semibold text-text">{t.mcqQuestions}</h3>
                       <McqEditor value={editQuestions} onChange={setEditQuestions} />
-                      <div className="mt-3 flex gap-2">
+                      <div className="mt-3 flex flex-wrap gap-2">
                         <Button onClick={saveQuestions}>{t.save}</Button>
                         <Button variant="secondary" onClick={() => setEditingDraft(null)}>
                           {t.cancel}
@@ -458,9 +458,9 @@ export default function Revision() {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : drafts ? (
             <EmptyState message={t.noDrafts} />
-          )}
+          ) : null}
           {drafts && drafts.total > 20 && (
             <Pagination page={draftsPage} perPage={20} total={drafts.total} onPage={setDraftsPage} />
           )}
@@ -474,7 +474,7 @@ export default function Revision() {
           <h2 className="text-lg font-extrabold text-text">{t.speakingTasks}</h2>
         </div>
         <p className="mb-4 text-xs text-muted">{t.speakingTaskReplaces}</p>
-        <form onSubmit={submitTask} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <form onSubmit={submitTask} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Field label={t.speakingTitle} required error={taskForm.formState.errors.title?.message}>
             <Input {...taskForm.register('title')} />
           </Field>
@@ -499,7 +499,7 @@ export default function Revision() {
               className="ltr text-left"
             />
           </Field>
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-3">
             <Field label={t.speakingInstructions}>
               <Textarea
                 rows={3}
@@ -521,7 +521,7 @@ export default function Revision() {
                 <li key={task.id} className="py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-bold text-text">{task.title}</p>
+                      <p className="break-words font-bold text-text">{task.title}</p>
                       <p className="mt-0.5 text-xs text-muted">
                         {task.group_name ?? t.general}
                         {task.time_limit_minutes
@@ -538,6 +538,8 @@ export default function Revision() {
                     <div className="mt-4 space-y-3">
                       {subsLoading ? (
                         <Spinner />
+                      ) : submissionsQ.isError ? (
+                        <ErrorBox message={submissionsQ.error instanceof Error ? apiErrorLabel(t, submissionsQ.error.message) : t.unknownError} onRetry={() => void submissionsQ.refetch()} />
                       ) : submissions.length === 0 ? (
                         <EmptyState message={t.noSubmissions} />
                       ) : (
@@ -546,10 +548,10 @@ export default function Revision() {
                             key={sub.id}
                             className="rounded-xl border border-border bg-surface-muted/50 p-4"
                           >
-                            <p className="text-sm font-bold text-text">{sub.student_name}</p>
-                            <p className="mt-1 text-sm text-text">{sub.content}</p>
+                            <p className="break-words text-sm font-bold text-text"><bdi>{sub.student_name}</bdi></p>
+                            <p className="mt-1 break-words text-sm text-text">{sub.content}</p>
                             {sub.status === 'reviewed' ? (
-                              <p className="mt-2 text-sm text-muted">
+                              <p className="mt-2 break-words text-sm text-muted">
                                 {t.speakingFeedback}: {sub.feedback ?? '—'}
                               </p>
                             ) : (
@@ -562,7 +564,7 @@ export default function Revision() {
                                   placeholder={t.speakingFeedbackPlaceholder}
                                   aria-label={`${t.speakingFeedback} — ${sub.student_name}`}
                                 />
-                                <Button onClick={() => onReview(task, sub)}>
+                                <Button disabled={reviewM.isPending} onClick={() => onReview(task, sub)}>
                                   {t.speakingReview}
                                 </Button>
                               </div>
@@ -578,9 +580,9 @@ export default function Revision() {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : tasks ? (
             <EmptyState message={t.noSpeakingTask} />
-          )}
+          ) : null}
           {tasks && tasks.total > 20 && (
             <Pagination page={tasksPage} perPage={20} total={tasks.total} onPage={setTasksPage} />
           )}
@@ -599,7 +601,7 @@ export default function Revision() {
             <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm font-medium text-text">
               <input
                 type="checkbox"
-                className="h-6 w-6 shrink-0"
+                className="h-6 w-6 shrink-0 accent-[var(--accent)]"
                 checked={settings.leaderboard_visible}
                 onChange={(e) => onToggleSettings({ leaderboard_visible: e.target.checked })}
               />
@@ -608,7 +610,7 @@ export default function Revision() {
             <label className="flex min-h-12 cursor-pointer items-center gap-2 text-sm font-medium text-text">
               <input
                 type="checkbox"
-                className="h-6 w-6 shrink-0"
+                className="h-6 w-6 shrink-0 accent-[var(--accent)]"
                 checked={settings.leaderboard_top_only}
                 onChange={(e) => onToggleSettings({ leaderboard_top_only: e.target.checked })}
               />
@@ -616,21 +618,25 @@ export default function Revision() {
             </label>
           </div>
         )}
-        {!settings?.leaderboard_visible && (
+        {settings && !settings.leaderboard_visible && (
           <p className="mt-4 text-sm text-muted">{t.leaderboardHidden}</p>
         )}
         <div className="mt-6">
-          {board && board.entries.length > 0 ? (
+          {boardQ.isPending ? (
+            <Spinner />
+          ) : boardQ.isError ? (
+            <ErrorBox message={boardQ.error instanceof Error ? apiErrorLabel(t, boardQ.error.message) : t.unknownError} onRetry={() => void boardQ.refetch()} />
+          ) : board && board.entries.length > 0 ? (
             <ol className="space-y-2">
               {board.entries.map((entry) => (
                 <li
                   key={entry.student_id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-4 py-3"
                 >
-                  <span className="font-bold text-text">
-                    {entry.rank}. {entry.full_name}
+                  <span className="min-w-0 break-words font-bold text-text">
+                    <bdi dir="ltr">{entry.rank}.</bdi> <bdi>{entry.full_name}</bdi>
                   </span>
-                  <span className="text-sm text-muted">
+                  <span className="min-w-0 break-words text-sm text-muted">
                     {entry.points} {t.pointsUnit}
                     {' · '}
                     {t.pointsAttendance} {entry.attendance_points}

@@ -14,12 +14,13 @@ import { Button, ErrorBox, Spinner } from './ui'
 import { apiErrorLabel, useLang } from '../lib/i18n'
 import { safeQrSvg } from '../lib/qrSvg'
 import { getStudentQr, type StudentQr } from '../lib/phase19'
+import { SURFACE_HEX } from '../lib/tokenColors'
 import {
-  identityFromOrg,
-  logoSrc,
+  ensureContrast,
   orgColors,
-  useOrgIdentity,
+  useCurrentOrgIdentity,
 } from '../lib/whiteLabel'
+import { OrgMark } from './OrgIdentityMark'
 
 export default function QrCardDialog({
   orgId,
@@ -38,12 +39,11 @@ export default function QrCardDialog({
   const [qr, setQr] = useState<StudentQr | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // Phase 22B: the card wears the org's own identity instead of a
-  // hardcoded "BE BRAND" header.
-  const { data: org } = useOrgIdentity(orgId)
-  const identity = identityFromOrg(org)
+  // Phase 22B: the card wears the org's own identity. Dec 14:
+  // unknown identity falls back neutral, never to the platform
+  // brand, and a missing logo shows the org initial disc.
+  const { identity } = useCurrentOrgIdentity(orgId)
   const colors = orgColors(identity)
-  const logo = logoSrc(identity?.logo_url)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -55,7 +55,7 @@ export default function QrCardDialog({
     } finally {
       setLoading(false)
     }
-  }, [orgId, studentId])
+  }, [orgId, studentId, t])
 
   useEffect(() => {
     void load()
@@ -81,18 +81,17 @@ export default function QrCardDialog({
                 intended render path — same as an <img src>. */}
             <div className="print-sheet qr-card mx-auto w-fit rounded-2xl border border-border bg-white p-6 text-center text-black">
               <div className="flex items-center justify-center gap-2">
-                {logo ? (
-                  <img
-                    src={logo}
-                    alt={identity?.name ?? ''}
-                    className="h-8 w-8 rounded-full object-cover"
-                  />
-                ) : null}
+                <OrgMark identity={identity} variant="logo" className="h-8 w-8 text-sm" />
                 <p
                   className="text-sm font-bold tracking-wide"
-                  style={{ color: colors.primary }}
+                  style={{
+                    color: ensureContrast(
+                      colors.primary,
+                      SURFACE_HEX.light,
+                    ),
+                  }}
                 >
-                  {identity?.name ?? 'BE BRAND'}
+                  {identity?.name ?? t.orgFallbackName}
                 </p>
               </div>
               <p className="mt-1 text-xl font-extrabold text-black">{qr.full_name}</p>

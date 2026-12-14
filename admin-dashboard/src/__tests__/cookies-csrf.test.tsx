@@ -471,12 +471,12 @@ describe('login page (cookie session)', () => {
     vi.stubGlobal('scrollTo', vi.fn())
     const user = userEvent.setup()
     render(<App />)
-    await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+    await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
     await user.click(screen.getByRole('button', { name: /دخول/ }))
     // Login succeeded: the login form leaves the screen.
     await waitFor(() =>
-      expect(screen.queryByPlaceholderText('name@example.com')).toBeNull(),
+      expect(screen.queryByPlaceholderText('01012345678')).toBeNull(),
     )
     expect(localStorage.getItem('be-brand-access-token')).toBeNull()
     expect(localStorage.getItem('be-brand-refresh-token')).toBeNull()

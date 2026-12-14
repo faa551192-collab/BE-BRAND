@@ -64,7 +64,7 @@ export default function McqEditor({
                   onChange={() => update(qi, { correct_option: oi })}
                   disabled={disabled}
                   aria-label={`${t.mcqCorrectAnswer}: ${fmt(t.mcqOption, { n: oi + 1 })}`}
-                  className="h-4 w-4 shrink-0 accent-red-600"
+                  className="h-4 w-4 shrink-0 accent-success"
                 />
                 <Input
                   value={opt}

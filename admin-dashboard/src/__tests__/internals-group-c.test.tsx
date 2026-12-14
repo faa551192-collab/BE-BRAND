@@ -118,13 +118,13 @@ describe('group C admin hooks', () => {
     const spy = vi.spyOn(c, 'invalidateQueries')
     const m = renderHook(() => useAddMember('org1'), { wrapper: wrapper(c) })
     await m.result.current.mutateAsync({
-      email: 'a@b.c',
+      phone: '01012345678',
       password: '12345678',
       role: 'TEACHER',
     })
     expect(apiMock).toHaveBeenCalledWith('/organizations/org1/members', {
       method: 'POST',
-      body: { email: 'a@b.c', password: '12345678', role: 'TEACHER' },
+      body: { phone: '01012345678', password: '12345678', role: 'TEACHER' },
     })
     expect(spy).toHaveBeenCalledWith({ queryKey: adminKeys.orgMembers('org1') })
   })
