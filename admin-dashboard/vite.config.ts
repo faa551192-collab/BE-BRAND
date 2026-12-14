@@ -63,7 +63,7 @@ export default defineConfig({
         // default, so first install skips it; switching to English
         // fetches it once (then the HTTP cache keeps it). If that
         // fetch fails offline, the provider falls back to Arabic.
-        globIgnores: ['**/esm-*.js', '**/strings-en-*.js'],
+        globIgnores: ['**/esm-*.js', '**/strings-en-*.js', '**/*.html'],
         // Purge caches from older service workers (notably the old
         // 'be-brand-api' cache) when this worker activates — so
         // browsers that already installed the old worker drop the

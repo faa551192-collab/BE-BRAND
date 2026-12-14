@@ -12,12 +12,36 @@ declare const self: any
 cleanupOutdatedCaches()
 precacheAndRoute(self.__WB_MANIFEST)
 
+// Navigations are NETWORK-FIRST (Dec 14 cream-shell incident): the old
+// precached index.html kept serving the previous identity after deploy.
+// HTML is excluded from precache (vite.config globIgnores); online users
+// always get the fresh shell, offline falls back to the last shell seen.
+const SHELL_CACHE = 'be-brand-shell-v2'
+self.addEventListener('fetch', (event: any) => {
+  if (event.request.mode !== 'navigate') return
+  event.respondWith(
+    fetch(event.request)
+      .then((res: Response) => {
+        const copy = res.clone()
+        void caches.open(SHELL_CACHE).then((c: Cache) => c.put('/index.html', copy))
+        return res
+      })
+      .catch(async () => {
+        const cache = await caches.open(SHELL_CACHE)
+        return (await cache.match('/index.html')) ?? Response.error()
+      }),
+  )
+})
+
 self.addEventListener('install', () => void self.skipWaiting())
 self.addEventListener('activate', (event: any) => event.waitUntil(self.clients.claim()))
 
 self.addEventListener('push', (event: any) => {
-  let title = 'Be Brand'
-  let body = ''
+  // Neutral fallback title: the payload normally carries the
+  // org-scoped title; another teacher's student must not get a
+  // platform-brand notification if it ever goes missing.
+  let title = 'إشعار جديد'
+  let body: string
   try {
     const data = event.data?.json() as { title?: string; body?: string }
     title = data.title ?? title
