@@ -30,6 +30,7 @@ import {
   resolvePhotoUrl,
 } from '../lib/phase20a'
 import { whatsappUrl } from '../lib/whatsapp'
+import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import { UnsupportedImageError, resizeImageFile } from '../lib/imageUpload'
 import {
   Dialog,
@@ -82,6 +83,7 @@ import {
   SkeletonRows,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DataTable } from '../components/DataTable'
 
 const GRADES = ['1', '2', '3', '4', '5', '6', 'prep1', 'prep2', 'prep3', 'sec1', 'sec2', 'sec3']
 
@@ -201,6 +203,10 @@ export default function Students() {
   const { handleSubmit, reset: resetFormValues } = form
 
   const orgId = org?.organizationId
+  // Identity-leak fix (Dec 14): WhatsApp reminders go out under
+  // the current org's name, never a hardcoded platform brand.
+  const { identity } = useCurrentOrgIdentity(orgId)
+  const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
 
   // Phase 17 Step 2: branches for the filter + the form selector.
   const branchesQ = useBranches(orgId)
@@ -338,7 +344,7 @@ export default function Students() {
           const s = info.row.original
           const photo = resolvePhotoUrl(s.photo_url)
           return (
-            <span className="flex items-center gap-2 font-medium text-text">
+            <span className="flex min-w-0 items-center gap-2 font-medium text-text">
               {photo ? (
                 <img
                   src={photo}
@@ -350,10 +356,10 @@ export default function Students() {
                   {s.full_name.trim().charAt(0) || '?'}
                 </span>
               )}
-              <span>
+              <span className="min-w-0 break-words">
                 {s.full_name}
                 {s.archived_at ? (
-                  <span className="ms-2 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
+                  <span className="ms-2 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
                     {t.archivedBadge}
                   </span>
                 ) : null}
@@ -680,7 +686,7 @@ export default function Students() {
           <p className="mb-3 text-sm text-muted">
             {t.importPanelBody}
           </p>
-          <div className="flex flex-wrap items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
             <UploadField
               label={t.importChooseFile}
               accept=".xlsx,.xls,.csv"
@@ -720,7 +726,7 @@ export default function Students() {
       {loading && <Skeleton className="mb-4 h-[104px] w-full rounded-3xl" />}
       {students && (
         <Card variant="hero" className="animate-fade-up mb-4 p-5">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <div>
               <p className="text-[13px] font-medium text-muted">{t.students}</p>
               <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums text-text"><bdi>{students.total}</bdi></p>
@@ -839,7 +845,7 @@ export default function Students() {
             <Select
               value={bulkGroupId}
               onChange={(e) => setBulkGroupId(e.target.value)}
-              className="w-52"
+              className="w-full sm:w-52"
               aria-label={t.bulkMoveToGroup}
             >
               <option value="">{t.bulkMoveToGroup}…</option>
@@ -902,8 +908,7 @@ export default function Students() {
         <ErrorBox message={errorMessage} onRetry={() => void refetch()} />
       ) : students && students.items.length > 0 ? (
         <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <DataTable label={t.students} minWidthClassName="min-w-[36rem]" stickyColumn={2} className="rounded-t-[2rem]">
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr
@@ -972,8 +977,7 @@ export default function Students() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           <Pagination page={page} perPage={20} total={students.total} onPage={setPage} />
         </Card>
       ) : (
@@ -1005,10 +1009,10 @@ export default function Students() {
         <Dialog open onOpenChange={(v) => !v && closeDetail()}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
-              <DialogTitle>{selected.full_name}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{selected.full_name}</DialogTitle>
             </DialogHeader>
             {/* Phase 20A: student photo — gallery or camera. */}
-            <div className="mb-4 flex items-center gap-3">
+            <div className="mb-4 flex flex-wrap items-center gap-3">
               {(() => {
                 const photo = resolvePhotoUrl(selected.photo_url)
                 return photo ? (
@@ -1023,7 +1027,7 @@ export default function Students() {
                   </span>
                 )
               })()}
-              <div className="flex flex-wrap items-start gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
                 <UploadField
                   label={t.uploadPhoto}
                   accept="image/*"
@@ -1067,7 +1071,7 @@ export default function Students() {
             </div>
             <form onSubmit={handleSubmit(updateStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <StudentFormFields form={form} branches={branches} />
-              <div className="flex items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
                 {canManageStudents && <Button type="submit" disabled={form.formState.isSubmitting}>{t.saveChanges}</Button>}
                 {canManageOrg && (
                   selected.archived_at ? (
@@ -1118,7 +1122,7 @@ export default function Students() {
         <Dialog open onOpenChange={(v) => !v && setShowWhatsapp(false)}>
           <DialogContent className="max-w-xl">
             <DialogHeader>
-              <DialogTitle>{t.whatsappReminderTitle}</DialogTitle>
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{t.whatsappReminderTitle}</DialogTitle>
             </DialogHeader>
             <p className="mb-3 text-sm text-muted">{t.whatsappReminderHint}</p>
             <ul className="space-y-2">
@@ -1133,7 +1137,7 @@ export default function Students() {
                           ? formatMoney(s.fee_remaining_piasters, lang)
                           : '',
                       dueText: null,
-                      orgName: 'Be Brand',
+                      orgName,
                     },
                     t,
                   ),
@@ -1143,7 +1147,7 @@ export default function Students() {
                     key={s.id}
                     className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2"
                   >
-                    <span className="text-sm font-medium text-text">
+                    <span className="min-w-0 break-words text-sm font-medium text-text">
                       {s.full_name}
                       <span dir="ltr" className="ms-2 text-muted">
                         {/* Phase 22C: the parent number taps to call. */}
@@ -1159,7 +1163,7 @@ export default function Students() {
                         href={url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-12 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 dark:text-[#1e1b33]"
+                        className="inline-flex min-h-12 shrink-0 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-on-whatsapp hover:opacity-90"
                       >
                         <MessageCircle className="h-4 w-4" /> {t.whatsappReminderBtn}
                       </a>
