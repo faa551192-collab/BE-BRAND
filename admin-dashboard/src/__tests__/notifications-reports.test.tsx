@@ -386,7 +386,7 @@ function installFetch(me: typeof ME_OWNER | typeof ME_STUDENT | typeof ME_PARENT
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -480,7 +480,7 @@ describe('reports page', () => {
     expect(await screen.findByText('الرسوم')).toBeInTheDocument()
     // Outstanding 50 shows in the summary grid + fee row (bdi-wrapped).
     expect(screen.getAllByText('50 ج.م').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText(/متوسط الدرجات \(1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/متوسط الدرجات \(\u20681\u2069\)/)).toBeInTheDocument()
     expect(screen.getByText('امتحان الرياضيات')).toBeInTheDocument()
   })
 
@@ -527,10 +527,13 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    expect(await screen.findByText(/أهلاً يا أحمد/)).toBeInTheDocument()
-    expect(screen.getByText('رسومي')).toBeInTheDocument()
-    expect(screen.getByText(/المبلغ المتبقي: 50 ج\.م/)).toBeInTheDocument()
-    expect(screen.getByText(/مدفوع 100 ج\.م · متبقي 50 ج\.م/)).toBeInTheDocument()
+    expect(await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)).toBeInTheDocument()
+    expect(screen.getAllByText('رسومي').length).toBeGreaterThan(0)
+    // Phase D: label and amount are separate elements (number once).
+    expect((await screen.findAllByText(/المبلغ المتبقي/)).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('50 ج.م').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('مدفوع').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('100 ج.م').length).toBeGreaterThan(0)
     expect(screen.getByText('سجل مدفوعاتي')).toBeInTheDocument()
     // Students see Reports in the nav now, but still never Finance.
     const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
@@ -552,7 +555,7 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
       ),
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /أحمد محمد/ }))
-    expect(await screen.findByText(/رسوم أحمد محمد — المتبقي 50 ج\.م/)).toBeInTheDocument()
+    expect(await screen.findByText(/رسوم \u2068أحمد محمد\u2069 — المتبقي \u206850 ج\.م\u2069/)).toBeInTheDocument()
     expect(
       screen.getByText(
         (_, el) =>
@@ -567,19 +570,14 @@ describe('finance visibility for students and parents (Phase 13 rule 4 change)',
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
-    await screen.findByText(/أهلاً يا أحمد/)
+    await screen.findByText(/أهلاً يا \u2068أحمد\u2069/)
     await user.click(
       within(
         screen.getByRole('navigation', { name: 'القائمة الرئيسية' }),
       ).getByRole('link', { name: 'التقارير' }),
     )
-    expect(await screen.findByText('رسومي')).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.tagName === 'SPAN' &&
-          el.textContent?.trim() === 'المبلغ المتبقي: 50 ج.م',
-      ),
-    ).toBeInTheDocument()
+    expect((await screen.findAllByText('رسومي')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/المبلغ المتبقي/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('50 ج.م').length).toBeGreaterThan(0)
   })
 })
