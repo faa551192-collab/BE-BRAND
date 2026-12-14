@@ -12,6 +12,8 @@ import { MemoryRouter } from 'react-router-dom'
 import Login from '../pages/Login'
 import { AuthProvider } from '../lib/auth'
 import { LanguageProvider } from '../lib/i18n'
+import { ThemeProvider } from '../lib/theme'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Button, Card, EmptyState, MoneyText, PageSkeleton, Select } from '../components/ui'
 import { prefetchRoute } from '../lib/routeChunks'
 
@@ -34,14 +36,21 @@ afterEach(() => {
 
 describe('neutral login (live-evaluation fix)', () => {
   it('renders a visible Be Brand login: warm light, purple identity, bordered fields', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     const { container } = render(
+      <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
       <LanguageProvider>
         <AuthProvider>
           <MemoryRouter initialEntries={['/login']}>
             <Login />
           </MemoryRouter>
         </AuthProvider>
-      </LanguageProvider>,
+      </LanguageProvider>
+      </ThemeProvider>
+      </QueryClientProvider>,
     )
     const heading = await screen.findByRole('heading', { name: /تسجيل الدخول/ })
     expect(heading.className).not.toContain('text-white')
@@ -49,10 +58,10 @@ describe('neutral login (live-evaluation fix)', () => {
     expect(container.innerHTML).not.toContain('#334155')
     expect(container.innerHTML).not.toContain('#141416')
     expect(container.innerHTML).toContain('rgb(73, 66, 108)')
-    // Email + password inputs have a visible border/background.
-    const email = container.querySelector('input[type="email"]')
+    // Phone + password inputs have a visible border/background.
+    const phone = container.querySelector('input[type="tel"]')
     const password = container.querySelector('input[type="password"]')
-    for (const input of [email, password]) {
+    for (const input of [phone, password]) {
       expect(input?.className).toContain('border')
       expect(input?.className).toContain('min-h-12')
     }
