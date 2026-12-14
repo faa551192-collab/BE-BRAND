@@ -58,6 +58,71 @@ The script lifts FORCE RLS for the dump duration and re-enables it
 (trap-guaranteed). The dump file contains real student data —
 never commit it (`backups/` is git-ignored), never share the link.
 
+## Encryption (Phase A security M6)
+
+A dump contains minors' data and password hashes. `backup.sh`
+always writes it `chmod 600` (`umask 077`), but **plaintext must
+never leave the host**. For any off-host copy, encrypt with
+[age](https://age-encryption.org):
+
+Generate the key pair with the guarded helper (it refuses to
+overwrite an existing key, refuses to write inside the repo, chmods
+600, and prints only the public recipient — the private key is never
+printed):
+
+```bash
+# Once, on the owner's machine (NOT only on the server). Requires
+# the `age` binary (brew/apt install age); without it the helper
+# fails loudly and generates nothing.
+python3 backend/scripts/backup_age_key.py generate
+# -> private key at ~/.config/be-brand/backup-age-key.txt
+# -> prints: BACKUP_AGE_RECIPIENT=age1...
+
+# Prove the pair round-trips before trusting any backup to it:
+python3 backend/scripts/backup_age_key.py verify
+
+# On the backup host, in the backup env file (public key only):
+BACKUP_AGE_RECIPIENT=age1...
+python3 backend/scripts/backup_age_key.py check-recipient age1...
+```
+
+Key custody rules (the whole point — read once, carefully):
+
+- **The private key never goes in the repo, an env file, chat, or
+  the backup host.** The backup host only ever holds the public
+  recipient; it can encrypt but never decrypt. (Repo `.gitignore`
+  does not cover age key files — another reason the helper refuses
+  in-repo paths.)
+- **Escrow:** keep TWO copies of the private key, separate from the
+  backups and from each other — e.g. the owner's machine plus a
+  password manager / printed copy in a safe. One copy on one laptop
+  is a single point of total loss.
+- **Losing the private key = every encrypted dump is permanently
+  unrecoverable.** There is no reset, no support ticket. That is
+  what the encryption is for.
+- **Anyone with the private key can read every dump** (minors' data,
+  password hashes). Treat it like the database itself.
+- **Rotation** (key suspected exposed, or yearly): generate a new
+  pair to a new path, `verify` it, update `BACKUP_AGE_RECIPIENT`,
+  take a fresh backup, and KEEP the old private key until every
+  dump encrypted to it has aged out of retention — deleting it
+  early orphans those dumps.
+
+With `BACKUP_AGE_RECIPIENT` set, `backup.sh` verifies the dump,
+encrypts it to `bebrand-*.dump.age`, and deletes the plaintext.
+If `age` is not installed it fails loudly instead of silently
+leaving plaintext. Without the variable it warns on every run.
+
+Restore an encrypted dump by decrypting first, then following
+"Restore" below:
+
+```bash
+age -d -i bebrand-backup-key.txt -o bebrand-YYYYMMDD-HHMMSS.dump \
+  bebrand-YYYYMMDD-HHMMSS.dump.age
+chmod 600 bebrand-YYYYMMDD-HHMMSS.dump
+# ... restore, then delete the plaintext dump again.
+```
+
 ## Restore (disaster / drill)
 
 ```bash
