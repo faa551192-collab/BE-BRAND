@@ -413,7 +413,6 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
       {Array.from({ length: rows }).map((_, i) => (
         <Skeleton key={i} className="h-14 w-full" />
       ))}
-      <span className="sr-only">{t.loading}</span>
     </div>
   )
 }
@@ -456,7 +455,6 @@ export function HomeSkeleton() {
           <Skeleton key={i} className="h-28 w-full rounded-[2rem]" />
         ))}
       </div>
-      <span className="sr-only">{t.loading}</span>
     </div>
   )
 }

@@ -169,7 +169,6 @@ export default function Lessons() {
       const message =
         err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
       setFormError(message)
-      toast.error(message)
     }
   }
 

@@ -206,7 +206,6 @@ export default function Attendance() {
         }
       } catch (err) {
         setScanError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-        toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
     },
     // scanMutation identity changes per render; its mutateAsync is stable.
@@ -263,7 +262,6 @@ export default function Attendance() {
         toast.info(message)
       } else {
         setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-        toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
     }
   }

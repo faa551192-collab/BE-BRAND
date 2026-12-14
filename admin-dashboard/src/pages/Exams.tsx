@@ -253,7 +253,6 @@ export default function Exams() {
 
   const fail = (message: string) => {
     setFormError(message)
-    toast.error(message)
   }
 
   const saveQuestions = async () => {
@@ -280,7 +279,6 @@ export default function Exams() {
       } else {
         setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
       }
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -368,7 +366,6 @@ export default function Exams() {
       setMarks({}); setPickedStudents([])
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -384,7 +381,6 @@ export default function Exams() {
       toast.success(t.gradeRecorded)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -708,6 +704,11 @@ export default function Exams() {
                 {t.totalMarks}: {selected.total_marks} · {selected.group_name ?? t.generalExam}
               </DialogDescription>
             </DialogHeader>
+            {formError && (
+              <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
+                {formError}
+              </div>
+            )}
 
             {canManageStudents && (
               <div className="flex gap-2">

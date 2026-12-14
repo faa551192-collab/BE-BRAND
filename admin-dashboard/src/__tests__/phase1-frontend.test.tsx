@@ -68,6 +68,12 @@ describe('neutral login (live-evaluation fix)', () => {
       expect(input?.className).toContain('border')
       expect(input?.className).toContain('min-h-12')
     }
+    // Password is LTR: reserve physical right padding for the eye
+    // button on the physical right, even inside the RTL page.
+    expect(password?.className).toContain('pr-12')
+    const eye = screen.getByRole('button', { name: /إظهار كلمة المرور|Show password/ })
+    expect(eye.className).toContain('right-0')
+    expect(eye.className).not.toContain('end-0')
     const card = container.querySelector('.ui-card')
     expect(card?.className).not.toContain('bg-[#141416]')
     // Forgot + language are real tap targets.

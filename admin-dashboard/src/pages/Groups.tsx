@@ -372,7 +372,6 @@ export default function Groups() {
       toast.success(t.groupCreated)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -388,7 +387,6 @@ export default function Groups() {
       toast.success(t.saveChanges)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -402,7 +400,6 @@ export default function Groups() {
       toast.success(t.groupDuplicated)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -419,7 +416,6 @@ export default function Groups() {
       toast.success(t.studentEnrolled)
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -431,7 +427,6 @@ export default function Groups() {
       toast.success(fmt(t.studentRemovedFromGroup, { name }))
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -454,7 +449,6 @@ export default function Groups() {
       }
     } catch (err) {
       setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
-      toast.error(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
     }
   }
 
@@ -671,6 +665,11 @@ export default function Groups() {
             <DialogHeader>
               <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">{selected.name}</DialogTitle>
             </DialogHeader>
+            {formError && (
+              <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
+                {formError}
+              </div>
+            )}
             <form onSubmit={form.handleSubmit(updateGroup)} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <GroupFormFields
                 form={form}

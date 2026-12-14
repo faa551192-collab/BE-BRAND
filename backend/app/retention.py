@@ -93,7 +93,7 @@ from app.models import (
 )
 from app.storage import delete_stored_file
 from app.subscriptions import require_writes_allowed
-from app.tenancy import load_org_row, require_org_member
+from app.tenancy import find_org_member, load_org_row, require_org_member
 
 CAIRO = ZoneInfo("Africa/Cairo")
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -103,8 +103,16 @@ async def _resolve_role(
     session: AsyncSession, user: User, organization_id: uuid.UUID
 ) -> str:
     """Mirror of core._resolve_role (kept local to avoid a core<->
-    retention import cycle)."""
+    retention import cycle). A SUPER_ADMIN with a real membership
+    in this org acts with that membership's role (the platform
+    owner is also an org owner — Dec 15); only a super admin with
+    NO membership here needs an active support grant."""
     if user.is_super_admin:
+        membership = await find_org_member(
+            session, user.id, organization_id
+        )
+        if membership is not None:
+            return membership.role
         if await super_admin_has_support(
             session, user=user, organization_id=organization_id
         ):

@@ -136,6 +136,7 @@ from app.subscriptions import (
     require_writes_allowed,
 )
 from app.tenancy import (
+    find_org_member,
     load_org_row,
     require_org_member,
     scoped_select,
@@ -183,6 +184,9 @@ async def _resolve_role(
     without support) gets a generic 403 — whether the org exists or not.
     """
     if user.is_super_admin:
+        membership = await find_org_member(session, user.id, organization_id)
+        if membership is not None:
+            return membership.role
         if await super_admin_has_support(
             session, user=user, organization_id=organization_id
         ):
@@ -3203,7 +3207,9 @@ async def export_students_csv(
     + assigned job only, P0 Dec 14 2026 — never an org-wide dump);
     PARENT sees only their children. A SUPER_ADMIN support grant
     may not export at all."""
-    if user.is_super_admin:
+    if user.is_super_admin and await find_org_member(
+        session, user.id, organization_id
+    ) is None:
         raise ApiError(
             403,
             "forbidden",
@@ -3320,7 +3326,9 @@ async def assert_group_report_export_scope(
     caller still runs `_group_access` for the teacher-own check.
     Called when queueing AND again in the worker, so a delegation
     or grant expiring between queue and run fails closed."""
-    if user.is_super_admin:
+    if user.is_super_admin and await find_org_member(
+        session, user.id, organization_id
+    ) is None:
         raise ApiError(
             403,
             "forbidden",
@@ -8051,7 +8059,9 @@ async def _finance_scope(
     `_owner_only_scope`. A SUPER_ADMIN support grant is refused
     outright (P0): support troubleshoots, it never creates fees or
     records payments in someone else's org."""
-    if user.is_super_admin:
+    if user.is_super_admin and await find_org_member(
+        session, user.id, organization_id
+    ) is None:
         raise ApiError(
             403,
             "forbidden",

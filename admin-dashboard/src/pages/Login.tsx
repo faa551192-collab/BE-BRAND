@@ -71,7 +71,7 @@ export default function Login() {
     () =>
       z.object({
         email: z.string().trim().min(1, t.fieldRequired).refine(
-          (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^[+0-9\u0660-\u0669\s-]{10,}$/.test(v),
+          (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^[+0-9\u0660-\u0669\u06F0-\u06F9\s()-]{10,}$/.test(v),
           t.loginIdentifierInvalid,
         ),
         password: z.string().min(1, t.fieldRequired),
@@ -160,7 +160,7 @@ export default function Login() {
           autoComplete="current-password"
           required
           dir="ltr"
-          className={dark ? 'ltr pe-12 text-left' : 'ltr pe-12 text-left'}
+          className="ltr pl-4 pr-12 text-left"
           {...register('password')}
         />
         <button
@@ -169,7 +169,7 @@ export default function Login() {
           aria-label={showPassword ? t.hidePassword : t.showPassword}
           aria-pressed={showPassword}
           title={showPassword ? t.hidePassword : t.showPassword}
-          className={`absolute end-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full ${
+          className={`absolute right-0 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full ${
             dark ? 'text-muted hover:text-text' : 'text-muted hover:text-text'
           }`}
         >

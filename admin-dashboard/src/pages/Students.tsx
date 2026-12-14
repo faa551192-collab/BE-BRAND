@@ -110,7 +110,7 @@ function StudentFormFields({
   return (
     <>
       <Field label={t.fullNameLabel} error={errors.full_name?.message}>
-        <Input {...register('full_name')} />
+        <Input {...register('full_name')} autoComplete="name" />
       </Field>
       <Field label={t.studentCodeLabel} error={errors.code?.message}>
         <Input {...register('code')} dir="ltr" className="ltr text-left" placeholder={t.studentCodeHint} />
@@ -604,7 +604,6 @@ export default function Students() {
       toast.success(t.smartExportDone)
     } catch {
       setFormError(t.exportFailed)
-      toast.error(t.exportFailed)
     }
   }
 
@@ -890,9 +889,14 @@ export default function Students() {
           <h2 className="mb-4 font-bold text-text">{t.addStudentTitle}</h2>
           <form onSubmit={handleSubmit(createStudent)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <StudentFormFields form={form} branches={branches} />
-            <div className="flex items-end gap-2">
-              <Button type="submit" disabled={form.formState.isSubmitting}>{t.saveStudent}</Button>
-              <Button variant="secondary" type="button" onClick={() => setShowCreate(false)}>
+            {formError && (
+              <div role="alert" className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text sm:col-span-2">
+                {formError}
+              </div>
+            )}
+            <div className="sticky bottom-20 z-10 flex items-end gap-2 bg-surface/95 py-2 backdrop-blur sm:static sm:bg-transparent sm:py-0">
+              <Button type="submit" className="min-h-12 flex-1 sm:flex-none" disabled={form.formState.isSubmitting}>{t.saveStudent}</Button>
+              <Button variant="secondary" className="min-h-12" type="button" onClick={() => setShowCreate(false)}>
                 {t.cancel}
               </Button>
             </div>

@@ -787,3 +787,12 @@ textarea {
 .bb-hero .bg-accent:hover { background: var(--peach-soft); }
 .bb-hero [class*="bg-surface/"] { background: rgba(251,228,216,.16); color: #ffffff; }
 .bb-hero .bg-accent-soft { background: rgba(251,228,216,.18); color: #fbe4d8; }
+/* Solid-surface controls inside a hero (secondary export/import
+   buttons in PageHeader, inputs, chips): the hero text overrides
+   above (.text-text -> white) must NOT repaint their ink, or a
+   white button carries white text and vanishes on the purple. */
+.bb-hero .bg-surface { color: var(--text); }
+.bb-hero .bg-surface:hover { color: var(--text); }
+/* Ghost buttons in a hero hover onto a light surface-muted fill;
+   their hero-muted ink would vanish there too. */
+.bb-hero .ui-button.bg-transparent:hover { color: var(--text); }

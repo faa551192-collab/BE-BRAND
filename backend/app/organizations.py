@@ -41,7 +41,7 @@ from app.subscriptions import (
     require_growth_allowed,
     require_writes_allowed,
 )
-from app.tenancy import ASSISTANT_JOBS, require_org_member
+from app.tenancy import ASSISTANT_JOBS, find_org_member, require_org_member
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MANAGE_ROLES = {"ORGANIZATION_OWNER", "ADMIN"}
@@ -99,6 +99,15 @@ async def _require_manage_access(
     """ORG_OWNER/ADMIN membership, or an active SUPER_ADMIN support grant.
     Anything else is a generic 403."""
     if user.is_super_admin:
+        membership = await find_org_member(session, user.id, organization_id)
+        if membership is not None:
+            if membership.role not in _MANAGE_ROLES:
+                raise ApiError(
+                    403,
+                    "forbidden",
+                    "You do not have permission for this organization.",
+                )
+            return membership
         if await super_admin_has_support(
             session, user=user, organization_id=organization_id
         ):

@@ -33,12 +33,39 @@ const CSRF_COOKIE = 'be-brand-csrf'
 export class ApiError extends Error {
   status: number
   code: string
+  /** Backend envelope `details` (e.g. per-field 422 validation
+   *  errors, per-row import errors) — preserved, never discarded. */
+  details?: unknown
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message)
     this.status = status
     this.code = code
+    this.details = details
   }
+}
+
+/**
+ * Field-specific text for a generic 422 ("Validation failed."):
+ * the backend sends pydantic details [{loc:["body",field], msg}];
+ * composing "field: msg" into the message means every existing
+ * caller that renders err.message (via apiErrorLabel, which
+ * translates the pattern) names the exact field instead of a
+ * generic error. Specific backend messages pass through untouched.
+ */
+function validationMessage(message: string, details: unknown): string {
+  if (message !== 'Validation failed.' || !Array.isArray(details)) return message
+  const parts: string[] = []
+  for (const item of details) {
+    if (!item || typeof item !== 'object') continue
+    const { loc, msg } = item as { loc?: unknown; msg?: unknown }
+    if (typeof msg !== 'string' || !msg) continue
+    const field = Array.isArray(loc)
+      ? [...loc].reverse().find((seg) => typeof seg === 'string' && !['body', 'query', 'path', 'header'].includes(seg))
+      : undefined
+    parts.push(field ? `${field}: ${msg}` : msg)
+  }
+  return parts.length > 0 ? parts.join('; ') : message
 }
 
 /** Hard ceiling for one API request (Phase A launch gap C8): on a
@@ -75,8 +102,9 @@ async function fetchWithTimeout(
 
 function readError(body: unknown, status: number): ApiError {
   if (body && typeof body === 'object' && 'error' in body) {
-    const err = (body as { error: { code?: string; message?: string } }).error
-    return new ApiError(status, err.code ?? 'error', err.message ?? translateOutsideReact('unknownError'))
+    const err = (body as { error: { code?: string; message?: string; details?: unknown } }).error
+    const message = err.message ?? translateOutsideReact('unknownError')
+    return new ApiError(status, err.code ?? 'error', validationMessage(message, err.details), err.details)
   }
   return new ApiError(status, 'error', fmt(translateOutsideReact('serverError'), { status }))
 }
@@ -351,18 +379,20 @@ export interface LoginResult {
 
 export function loginPayload(identifier: string, password: string) {
   // Arabic-Indic digits (\u0660-\u0669) typed on Arabic keyboards -> ASCII.
-  const normalized = identifier
+  const digits = identifier
     .trim()
-    .replace(/[\u0660-\u0669]/g, (d) =>
-      String(
-        '\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(d),
-      ),
+    .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) =>
+      String(d.charCodeAt(0) % 16),
     )
-  // Compatibility during rolling deploys: new API reads identifier;
-  // older API required email. Send the same value under its legacy key.
+  const normalized = digits.includes('@')
+    ? digits.toLowerCase()
+    : digits.replace(/[\s()-]/g, '')
+  // Never put a phone number in `email`: strict email validation on
+  // that legacy field rejects phone login with 422. The current API
+  // reads identifier/phone; email is sent only for an actual email.
   return normalized.includes('@')
     ? { identifier: normalized, email: normalized, password }
-    : { identifier: normalized, phone: normalized, email: normalized, password }
+    : { identifier: normalized, phone: normalized, password }
 }
 
 export async function login(

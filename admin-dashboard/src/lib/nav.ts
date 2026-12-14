@@ -204,8 +204,23 @@ export function navActiveOverride(
   pathname: string,
   studentSection: string,
 ): boolean | null {
-  if (item.studentSection)
-    return pathname === '/' && studentSection === item.studentSection
+  if (item.studentSection) {
+    if (pathname === '/') return studentSection === item.studentSection
+    // Watching a lesson / doing homework is the learn section.
+    if (pathname.startsWith('/watch/') || pathname === '/homework')
+      return item.studentSection === 'learn'
+    return false
+  }
+  // /watch/:id has no nav item of its own: it belongs to Lessons
+  // for staff and to the parent home for parents (students are
+  // handled by their learn section above).
+  if (pathname.startsWith('/watch/')) {
+    if (item.id === 'lessons') return !ctx.isParent
+    if (item.id === 'dashboard') return ctx.isParent
+    return false
+  }
+  if (pathname === '/homework' && ctx.isParent)
+    return item.id === 'dashboard'
   // / and /platform render the same Platform page for a super admin.
   if (item.id === 'dashboard' && ctx.isSuperAdmin)
     return pathname === '/' || pathname === '/platform'

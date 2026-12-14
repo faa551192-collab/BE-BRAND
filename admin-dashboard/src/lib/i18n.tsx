@@ -437,8 +437,76 @@ export function apiErrorLabel(
     | 'examTimeEnded'
     | 'examAlreadySubmitted'
     | 'examNotStarted'
+    | 'validationRequired'
+    | 'validationTooShort'
+    | 'validationTooLong'
+    | 'validationInvalid'
+    | 'validationTooSmall'
+    | 'validationTooBig'
+    | 'fieldName'
+    | 'fieldTitle'
+    | 'fullNameLabel'
+    | 'email'
+    | 'password'
+    | 'phone'
+    | 'loginIdentifier'
+    | 'amountLabel'
+    | 'dueDate'
+    | 'gradeLevelLabel'
+    | 'groupSingular'
+    | 'branchLabel'
+    | 'groupCapacity'
+    | 'groupPrice'
+    | 'descriptionLabel'
   >, message: string | null | undefined): string {
   if (!message) return t.unknownError
+  // Field-specific 422s composed by lib/api.ts as "field: reason"
+  // (joined with '; '): name the exact field in the UI language
+  // instead of collapsing to the generic error below.
+  if (/^[a-z][a-z0-9_]*: /.test(message)) {
+    const fieldLabels: Record<string, string> = {
+      full_name: t.fullNameLabel,
+      name: t.fieldName,
+      title: t.fieldTitle,
+      email: t.email,
+      password: t.password,
+      current_password: t.password,
+      new_password: t.password,
+      phone: t.phone,
+      phone_number: t.phone,
+      identifier: t.loginIdentifier,
+      amount: t.amountLabel,
+      amount_piasters: t.amountLabel,
+      due_date: t.dueDate,
+      grade_level: t.gradeLevelLabel,
+      group_id: t.groupSingular,
+      branch_id: t.branchLabel,
+      capacity: t.groupCapacity,
+      price: t.groupPrice,
+      price_egp: t.groupPrice,
+      description: t.descriptionLabel,
+    }
+    const shown = message.split('; ').map((part) => {
+      const match = /^([a-z][a-z0-9_]*): (.+)$/.exec(part)
+      if (!match) return null
+      const field = fieldLabels[match[1]] ?? match[1].replace(/_/g, ' ')
+      const reason = match[2]
+      const atLeast = /at least (\d+) character/.exec(reason)
+      const atMost = /at most (\d+) character/.exec(reason)
+      const greater = /greater than or equal to ([\d.]+)/.exec(reason)
+      const less = /less than or equal to ([\d.]+)/.exec(reason)
+      if (reason === 'Field required') return fmt(t.validationRequired, { field })
+      if (atLeast) return fmt(t.validationTooShort, { field, min: atLeast[1] })
+      if (atMost) return fmt(t.validationTooLong, { field, max: atMost[1] })
+      if (greater) return fmt(t.validationTooSmall, { field, min: greater[1] })
+      if (less) return fmt(t.validationTooBig, { field, max: less[1] })
+      // English UI keeps the API's exact reason; Arabic UI gets
+      // the translated field-specific line (never raw English).
+      if (!/[\u0600-\u06FF]/.test(t.unknownError)) return `${field}: ${reason}`
+      return fmt(t.validationInvalid, { field })
+    })
+    if (shown.every((part) => part !== null)) return shown.join(' ')
+  }
   if (message.startsWith('Exam time has ended')) return t.examTimeEnded
   if (message.startsWith('This timed exam was already submitted')) return t.examAlreadySubmitted
   if (message.startsWith('Open the exam first')) return t.examNotStarted

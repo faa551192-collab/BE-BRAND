@@ -57,9 +57,9 @@ export function OrgBrandHeader({
             </span>
           </span>
         )}
-        <div>
+        <div className="min-w-0">
           <h2
-            className="text-lg font-bold"
+            className="text-lg font-bold leading-snug [overflow-wrap:anywhere]"
             style={{
               color: ensureContrast(colors.primary, SURFACE_HEX.light),
             }}

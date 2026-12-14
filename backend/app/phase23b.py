@@ -71,7 +71,7 @@ from app.subscriptions import (
     require_growth_allowed,
     require_writes_allowed,
 )
-from app.tenancy import load_org_row, scoped_select
+from app.tenancy import find_org_member, load_org_row, scoped_select
 
 CAIRO = ZoneInfo("Africa/Cairo")
 
@@ -829,7 +829,9 @@ async def export_org_excel(
     """One-tap full org export. Dec 12 payment privacy: OWNER
     only (the workbook carries fee/payment amounts), org-scoped.
     Money: EGP column (piasters/100) next to the raw piasters."""
-    if user.is_super_admin:
+    if user.is_super_admin and await find_org_member(
+        session, user.id, organization_id
+    ) is None:
         # P0: a support grant never exports an org (bulk PII+money).
         raise _forbidden("export the organization data")
     role = await _role(session, user, organization_id)

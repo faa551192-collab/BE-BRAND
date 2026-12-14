@@ -154,7 +154,6 @@ export default function Finance() {
     const message =
       err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
     setFormError(message)
-    toast.error(message)
   }
 
   const createFee = feeForm.handleSubmit(async (values) => {
@@ -926,6 +925,11 @@ export default function Finance() {
                 {selected.waived ? ` · ${t.waivedLabel}: ${formatMoney(selected.waived, lang)}` : ''}
               </DialogDescription>
             </DialogHeader>
+            {formError && (
+              <div role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger-soft-text">
+                {formError}
+              </div>
+            )}
 
             {/* Phase 20A: printable / WhatsApp receipt. */}
             {isOwner && (

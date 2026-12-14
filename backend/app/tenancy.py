@@ -30,6 +30,24 @@ from app.models import OrganizationMembership, User
 ASSISTANT_JOBS = {"attendance", "grades", "fees", "all"}
 
 
+async def find_org_member(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+) -> OrganizationMembership | None:
+    """Real membership if present; None lets super-admin support fallback."""
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
+    result = await session.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.organization_id == organization_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
 async def require_org_member(
     session: AsyncSession,
     user_id: uuid.UUID,

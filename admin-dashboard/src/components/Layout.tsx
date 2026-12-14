@@ -225,7 +225,7 @@ const SidebarContent = memo(function SidebarContent({
       cn(
         'flex min-h-12 items-center gap-3 rounded-full px-3 py-3 text-sm font-medium leading-6 transition',
         isActive
-          ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
+          ? 'bb-nav-active bg-accent font-bold text-on-accent'
           : 'text-muted hover:bg-surface-muted',
       )
     const inner = (isActive: boolean) => (
@@ -234,11 +234,11 @@ const SidebarContent = memo(function SidebarContent({
           aria-hidden="true"
           className={cn(
             'h-5 w-1 shrink-0 rounded-full',
-            isActive ? 'bg-accent' : 'bg-transparent',
+            isActive ? 'bg-peach' : 'bg-transparent',
           )}
         />
         <Icon className="h-5 w-5 shrink-0" />
-        <span className="min-w-0 truncate">{navLabel(item, ctx, t)}</span>
+        <span className="min-w-0 truncate" title={navLabel(item, ctx, t)}>{navLabel(item, ctx, t)}</span>
       </>
     )
     if (override !== null) {
@@ -247,6 +247,9 @@ const SidebarContent = memo(function SidebarContent({
           key={item.id}
           to={item.to}
           onClick={onNavigate}
+          onMouseEnter={() => prefetchRoute(item.to)}
+          onTouchStart={() => prefetchRoute(item.to)}
+          onFocus={() => prefetchRoute(item.to)}
           aria-current={override ? 'page' : undefined}
           className={linkClass(override)}
         >
@@ -295,10 +298,15 @@ const SidebarContent = memo(function SidebarContent({
             <OrgMark identity={identity} variant="logo" className="h-11 w-11 text-lg" />
           )}
           <span className="min-w-0">
-            <span className="block truncate text-lg font-extrabold leading-5 text-text">
+            <span
+              title={shellName}
+              className="block text-lg font-extrabold leading-snug text-text [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden [overflow-wrap:anywhere]"
+            >
               {shellName}
             </span>
-            <span className="block truncate text-xs text-muted">{subtitle}</span>
+            <span title={subtitle} className="block text-xs leading-snug text-muted [overflow-wrap:anywhere]">
+              {subtitle}
+            </span>
           </span>
         </Link>
         {onClose && (
@@ -353,8 +361,10 @@ const SidebarContent = memo(function SidebarContent({
         to="/profile"
         onClick={onNavigate}
         aria-label={t.profile}
-        aria-current={location.pathname === '/profile' ? 'page' : undefined}
-        className="flex min-h-12 flex-col justify-center border-t border-border px-5 py-4 text-xs text-faint transition hover:bg-surface-muted"
+        className={cn(
+          'flex min-h-12 flex-col justify-center border-t border-border px-5 py-4 text-xs text-faint transition hover:bg-surface-muted',
+          location.pathname === '/profile' && 'bg-accent-soft',
+        )}
       >
         <p className="truncate text-sm font-semibold text-text">{user?.full_name ?? '—'}</p>
         <p className="mt-0.5">{roleLabel(t, role, ctx.isSuperAdmin)}</p>
@@ -684,7 +694,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             // name + five 48px header buttons overflowed and cut
             // the logout button off-screen. The name lives in the
             // sidebar/menu on phones; header keeps it from sm up.
-            <span className="hidden min-w-0 truncate text-sm font-semibold text-text sm:block">{orgs[0].name}</span>
+            <span title={orgs[0].name} className="hidden min-w-0 max-w-56 truncate text-sm font-semibold text-text sm:block">{orgs[0].name}</span>
           )}
           {orgError && orgs.length === 0 && (
             <span className="min-w-0 truncate text-sm text-faint">{t.organization}</span>

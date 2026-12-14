@@ -252,7 +252,6 @@ export default function HomeworkPage() {
     const message =
       err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
     setFormError(message)
-    toast.error(message)
   }
 
   const createHomework = homeworkForm.handleSubmit(async (values) => {

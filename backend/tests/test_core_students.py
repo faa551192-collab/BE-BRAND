@@ -19,6 +19,7 @@ RBAC_MATRIX.md.
 import uuid
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -142,6 +142,22 @@ async def test_create_student_super_admin_needs_support(client, session):
         headers=auth_headers(sa_tokens),
     )
     assert response.status_code == 403
+
+
+async def test_create_student_super_admin_who_is_real_owner(client, session):
+    """Regression Dec 15: platform owner is also org owner; membership wins."""
+    setup = await org_with_roles(session, client)
+    org = setup["org"]
+    owner = setup["users"]["ORGANIZATION_OWNER"]
+    owner.is_super_admin = True
+    await session.commit()
+    tokens = await login(client, owner.email)
+    response = await client.post(
+        _url(org.id),
+        json={"full_name": "Real Owner Student", "grade_level": "prep1"},
+        headers=auth_headers(tokens),
+    )
+    assert response.status_code == 201, response.text
 
 
 # --- list ------------------------------------------------------------------
