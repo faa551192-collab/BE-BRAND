@@ -154,7 +154,8 @@ async def create_organization(
     slug: str,
     phone: str | None,
     address: str | None,
-    owner_email: str,
+    owner_email: str | None = None,
+    owner_phone: str | None = None,
     owner_password: str,
     owner_full_name: str,
 ) -> Organization:
@@ -201,6 +202,7 @@ async def create_organization(
         await register_user(
             session,
             email=owner_email,
+            phone=owner_phone,
             password=owner_password,
             full_name=owner_full_name,
             caller=super_admin,
@@ -401,6 +403,7 @@ async def list_members(
         {
             "user_id": membership.user_id,
             "email": member.email,
+            "phone": member.phone,
             "full_name": member.full_name,
             "role": membership.role,
             # Phase 18: the assistant's ONE job (None otherwise).
@@ -417,8 +420,9 @@ async def add_member(
     *,
     user: User,
     organization_id: uuid.UUID,
-    email: str,
-    role: str,
+    email: str | None = None,
+    phone: str | None = None,
+    role: str = "STUDENT",
     password: str | None = None,
     full_name: str | None = None,
     # Phase 18: the ONE job for an ASSISTANT account (else None).
@@ -455,9 +459,20 @@ async def add_member(
             "Only the organization owner can grant the owner role.",
         )
     await _org_or_404(session, organization_id)
-    existing_user = (
-        await session.execute(select(User).where(User.email == email.strip()))
-    ).scalar_one_or_none()
+    # Phone-first: find existing account by phone, else legacy email.
+    from app.auth import user_by_identifier
+    from app.contacts import normalize_phone
+
+    identifier = (phone or email or "").strip()
+    if not identifier:
+        raise ApiError(
+            422, "validation_error", "A mobile number is required."
+        )
+    if phone and normalize_phone(phone) is None:
+        raise ApiError(
+            422, "validation_error", "A valid mobile number is required."
+        )
+    existing_user = await user_by_identifier(session, identifier)
     if existing_user is not None:
         already = (
             await session.execute(
@@ -491,6 +506,7 @@ async def add_member(
         return {
             "user_id": existing_user.id,
             "email": existing_user.email,
+            "phone": existing_user.phone,
             "full_name": existing_user.full_name,
             "role": role,
             "assistant_job": assistant_job,
@@ -499,12 +515,13 @@ async def add_member(
         raise ApiError(
             422,
             "validation_error",
-            "No account exists for this email; provide password and "
+            "No account exists for this phone number; provide password and "
             "full_name to create one.",
         )
     new_user = await register_user(
         session,
         email=email,
+        phone=phone,
         password=password,
         full_name=full_name,
         caller=user,
@@ -515,6 +532,7 @@ async def add_member(
     return {
         "user_id": new_user.id,
         "email": new_user.email,
+        "phone": new_user.phone,
         "full_name": new_user.full_name,
         "role": role,
         "assistant_job": assistant_job,
@@ -607,15 +625,11 @@ async def change_member_role(
             "Only the organization owner can grant the owner role.",
         )
     membership = await _membership_or_404(session, organization_id, target_user_id)
-    if (
-        membership.role == "ORGANIZATION_OWNER"
-        and caller_membership.role != "ORGANIZATION_OWNER"
-    ):
-        raise ApiError(
-            403,
-            "forbidden",
-            "Only the organization owner can change an owner's role.",
-        )
+    # Last-owner conflict (409) is checked BEFORE the owner-role
+    # permission (403): demoting the only owner is impossible for
+    # anyone, and the caller (owner/admin member-manager) already
+    # sees the member list, so 409 leaks nothing and tells the truth
+    # about why the action cannot happen.
     if (
         membership.role == "ORGANIZATION_OWNER"
         and new_role != "ORGANIZATION_OWNER"
@@ -625,6 +639,15 @@ async def change_member_role(
             409,
             "conflict",
             "Cannot demote the last organization owner.",
+        )
+    if (
+        membership.role == "ORGANIZATION_OWNER"
+        and caller_membership.role != "ORGANIZATION_OWNER"
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can change an owner's role.",
         )
     old_role = membership.role
     membership.role = new_role
@@ -671,15 +694,9 @@ async def remove_member(
             403, "forbidden", "You cannot remove yourself."
         )
     membership = await _membership_or_404(session, organization_id, target_user_id)
-    if (
-        membership.role == "ORGANIZATION_OWNER"
-        and caller_membership.role != "ORGANIZATION_OWNER"
-    ):
-        raise ApiError(
-            403,
-            "forbidden",
-            "Only the organization owner can remove an owner.",
-        )
+    # Same ordering as change_member_role: last-owner 409 before
+    # owner-role 403 — removing the only owner is impossible for
+    # anyone, and member-managers already see the member list.
     if (
         membership.role == "ORGANIZATION_OWNER"
         and await _count_owners(session, organization_id) <= 1
@@ -688,6 +705,15 @@ async def remove_member(
             409,
             "conflict",
             "Cannot remove the last organization owner.",
+        )
+    if (
+        membership.role == "ORGANIZATION_OWNER"
+        and caller_membership.role != "ORGANIZATION_OWNER"
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "Only the organization owner can remove an owner.",
         )
     await session.delete(membership)
     await log_audit(
