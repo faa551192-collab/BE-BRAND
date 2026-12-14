@@ -6,7 +6,9 @@ import { apiErrorLabel, fmt, gradeLabel, paymentMethodLabel, planNameLabel, subs
 import { egpToPiasters, formatDate, formatMoney, formatPercent, piastersToEgp } from '../lib/format'
 import {
   adminKeys,
+  useCreateSubscriptionInvoice,
   useInvoicePaymentMethods,
+  usePlanCatalogue,
   useOrgPricing,
   useOrgSubscription,
   useOrgSubscriptionInvoices,
@@ -53,7 +55,12 @@ const USAGE_LABELS: Record<string, TranslationKey> = {
   groups: 'groups',
   teachers: 'totalTeachers',
   video_lessons: 'lessons',
+  assistants: 'usageAssistants',
+  storage_mb: 'usageStorage',
+  whatsapp_messages: 'usageWhatsappMessages',
 }
+
+const CYCLES = ['monthly', 'term', 'school_year'] as const
 
 function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
   const pct =
@@ -291,6 +298,8 @@ export default function Subscription() {
         />
       </div>
 
+      <PlanCatalogueSection orgId={orgId} currentSlug={sub.plan_slug} />
+
       <SubscriptionInvoicesSection orgId={orgId} />
 
       <Card className="mt-6 p-5">
@@ -433,6 +442,154 @@ function claimStatusText(
     : status === 'confirmed'
       ? t.vcStatusConfirmed
       : t.vcStatusRejected
+}
+
+/** Approved plans (Dec 14): Silver 399 / Gold 699 / Platinum
+ *  1299, term 4x, school year 8x. Choosing a plan creates its
+ *  invoice below; activation waits for platform confirmation.
+ *  Included WhatsApp messages need the paid automation add-on;
+ *  large storage is honestly marked not-sellable until R2. */
+function PlanCatalogueSection({
+  orgId,
+  currentSlug,
+}: {
+  orgId: string
+  currentSlug: string
+}) {
+  const { t, lang } = useLang()
+  const catalogueQ = usePlanCatalogue(orgId)
+  const createM = useCreateSubscriptionInvoice(orgId)
+  const [cycle, setCycle] = useState<string>('monthly')
+  const [error, setError] = useState<string | null>(null)
+  const plans = Array.isArray(catalogueQ.data) ? catalogueQ.data : []
+  const cycleLabel = (c: string) =>
+    c === 'term'
+      ? t.cycleTerm
+      : c === 'school_year'
+        ? t.cycleSchoolYear
+        : t.cycleMonthly
+
+  const choose = async (planId: string) => {
+    setError(null)
+    try {
+      await createM.mutateAsync({ planId, billingCycle: cycle })
+      toast.success(t.planInvoiceReady)
+    } catch (err) {
+      setError(
+        err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError,
+      )
+    }
+  }
+
+  return (
+    <Card className="mt-6 p-5">
+      <h2 className="font-bold text-text">{t.planCatalogueTitle}</h2>
+      <p className="mt-1 text-sm leading-6 text-muted">
+        {t.planCatalogueHint}
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2" role="group">
+        {CYCLES.map((c) => (
+          <Button
+            key={c}
+            type="button"
+            className={`min-h-12 ${cycle === c ? '' : 'opacity-60'}`}
+            aria-pressed={cycle === c}
+            onClick={() => setCycle(c)}
+          >
+            {cycleLabel(c)}
+          </Button>
+        ))}
+      </div>
+      {error && <ErrorBox message={error} />}
+      <div className="mt-4">
+        {catalogueQ.isPending && <SkeletonRows rows={3} />}
+        {catalogueQ.isError && (
+          <ErrorBox
+            message={
+              catalogueQ.error instanceof Error
+                ? apiErrorLabel(t, catalogueQ.error.message)
+                : t.unknownError
+            }
+            onRetry={() => void catalogueQ.refetch()}
+          />
+        )}
+        {!catalogueQ.isPending && !catalogueQ.isError && plans.length === 0 && (
+          <EmptyState message={t.empty} />
+        )}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {plans.map((plan) => {
+            const price = plan.cycles[cycle]?.amount_piasters
+            const features: string[] = [
+              `${plan.max_students ?? t.planUnlimited} ${t.planStudentsIncluded}`,
+              `${plan.max_assistants ?? t.planUnlimited} ${t.planAssistantsIncluded}`,
+              plan.identity_level === 'full'
+                ? t.planIdentityFull
+                : t.planIdentityBasic,
+              ...(plan.reports_enabled ? [t.planReports] : []),
+              ...(plan.custom_domain_enabled ? [t.planCustomDomain] : []),
+              ...(plan.priority_support ? [t.planPrioritySupport] : []),
+              ...(plan.max_storage_mb
+                ? [
+                    `${t.planStorage}: ${Math.round(plan.max_storage_mb / 1024)} ${t.planStorageUnit}`,
+                  ]
+                : []),
+              ...(plan.included_whatsapp_messages !== null &&
+              plan.included_whatsapp_messages !== undefined
+                ? [
+                    `${plan.included_whatsapp_messages} ${t.planWaIncluded}`,
+                  ]
+                : []),
+              ...(plan.extra_student_price_piasters
+                ? [
+                    `${t.planExtraStudent}: ${formatMoney(plan.extra_student_price_piasters, lang)}`,
+                  ]
+                : []),
+            ]
+            return (
+              <div
+                key={plan.id}
+                className={`rounded-2xl border p-4 ${
+                  plan.slug === currentSlug
+                    ? 'border-accent bg-accent/5'
+                    : 'border-border bg-surface'
+                }`}
+              >
+                <h3 className="font-extrabold text-text">
+                  {planNameLabel(t, plan.slug)}
+                </h3>
+                <p className="mt-1 text-lg font-extrabold text-text">
+                  <bdi>
+                    {price !== undefined
+                      ? formatMoney(price, lang)
+                      : formatMoney(plan.price_monthly_piasters, lang)}
+                  </bdi>
+                  <span className="text-sm font-medium text-muted">
+                    {' '}
+                    {cycle === 'monthly' ? t.planPerMonth : cycleLabel(cycle)}
+                  </span>
+                </p>
+                <ul className="mt-3 space-y-1 text-sm text-muted">
+                  {features.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+                <Button
+                  type="button"
+                  className="mt-4 min-h-12 w-full"
+                  disabled={createM.isPending}
+                  onClick={() => void choose(plan.id)}
+                >
+                  {createM.isPending ? t.planCreatingInvoice : t.planChoose}
+                </Button>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <p className="mt-4 text-sm leading-6 text-muted">{t.planWaActivation}</p>
+      <p className="mt-1 text-sm leading-6 text-warning">{t.planStorageHonest}</p>
+    </Card>
+  )
 }
 
 /** The org's subscription invoices (Dec 13): list, honest claim

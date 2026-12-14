@@ -345,7 +345,7 @@ export function subscriptionStatusLabel(
 
 /** Built-in plan names (starter/growth/pro); custom plan names pass through. */
 export function planNameLabel(
-  t: StringsSubset<'planStarter' | 'planGrowth' | 'planPro'>, name: string | null | undefined): string {
+  t: StringsSubset<'planStarter' | 'planGrowth' | 'planPro' | 'planSilver' | 'planGold' | 'planPlatinum'>, name: string | null | undefined): string {
   switch ((name ?? '').trim().toLowerCase()) {
     case 'starter':
       return t.planStarter
@@ -353,6 +353,12 @@ export function planNameLabel(
       return t.planGrowth
     case 'pro':
       return t.planPro
+    case 'silver':
+      return t.planSilver
+    case 'gold':
+      return t.planGold
+    case 'platinum':
+      return t.planPlatinum
     default:
       return name ?? '—'
   }

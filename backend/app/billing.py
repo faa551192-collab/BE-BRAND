@@ -45,6 +45,7 @@ from app.config import settings
 from app.errors import ApiError
 from app.models import (
     Organization,
+    Student,
     Subscription,
     SubscriptionInvoice,
     SubscriptionPlan,
@@ -59,6 +60,17 @@ from app.subscriptions import (
     effective_status,
     get_or_create_subscription,
 )
+
+# Owner-approved billing cycles (Dec 14, 2026): term = 4x monthly
+# covering a full term (~4.5 months), school year = 8x covering
+# Sep-Jun with the summer months not charged — implemented as a
+# 365-day entitlement priced at 8x (access is never cut in summer;
+# a pause-the-clock freeze is NOT built, see the pricing report).
+BILLING_CYCLES = {
+    "monthly": {"multiplier": 1, "period_days": 30},
+    "term": {"multiplier": 4, "period_days": 135},
+    "school_year": {"multiplier": 8, "period_days": 365},
+}
 
 
 def invoice_out(invoice: SubscriptionInvoice) -> dict:
@@ -98,6 +110,14 @@ def invoice_out(invoice: SubscriptionInvoice) -> dict:
         "addon_period_days": getattr(
             invoice, "addon_period_days", None
         ),
+        "billing_cycle": getattr(
+            invoice, "billing_cycle", "monthly"
+        ),
+        "period_days": getattr(invoice, "period_days", None),
+        "extra_students": getattr(invoice, "extra_students", 0),
+        "extra_amount_piasters": getattr(
+            invoice, "extra_amount_piasters", 0
+        ),
         # Manual rail claim (Dec 13, additive): the org's
         # Vodafone Cash / InstaPay claim state on this invoice.
         "claim_method": getattr(invoice, "claim_method", None),
@@ -122,35 +142,102 @@ async def _resolve_amount(
     session: AsyncSession,
     sub: Subscription,
     amount_piasters: int | None,
-) -> tuple[int, str, SubscriptionPlan]:
-    plan = await session.get(SubscriptionPlan, sub.plan_id)
-    if plan is None:
-        raise ApiError(404, "not_found", "Plan not found.")
+    *,
+    plan_id: uuid.UUID | None = None,
+    billing_cycle: str = "monthly",
+) -> tuple[int, str, SubscriptionPlan, dict]:
+    """Resolve (amount, currency, plan, snapshot) for a new
+    subscription invoice. The org may CHOOSE a priced org-wide
+    plan + cycle (Dec 14); it never chooses the amount. Extra
+    students above the plan's included count are billed per
+    extra student per month, times the cycle multiplier."""
+    if billing_cycle not in BILLING_CYCLES:
+        raise ApiError(
+            422,
+            "validation_error",
+            "billing_cycle must be one of: "
+            + ", ".join(sorted(BILLING_CYCLES)) + ".",
+        )
+    if plan_id is not None:
+        plan = await session.get(SubscriptionPlan, plan_id)
+        if plan is None or not plan.is_active:
+            raise ApiError(404, "not_found", "Plan not found.")
+        if plan.grade_level is not None or (
+            plan.price_monthly_piasters <= 0
+        ):
+            raise ApiError(
+                422,
+                "billing_price_not_configured",
+                "That plan cannot be bought as a platform "
+                "subscription (grade plans price per student; a "
+                "0-price plan is the free trial entry).",
+            )
+    else:
+        plan = await session.get(SubscriptionPlan, sub.plan_id)
+        if plan is None:
+            raise ApiError(404, "not_found", "Plan not found.")
+    cycle = BILLING_CYCLES[billing_cycle]
+    snapshot = {
+        "billing_cycle": billing_cycle,
+        "period_days": cycle["period_days"],
+        "extra_students": 0,
+        "extra_amount_piasters": 0,
+    }
     if amount_piasters is not None:
         if not (0 < amount_piasters <= 100_000_000):
             raise ApiError(
                 422, "validation_error", "Amount out of range."
             )
-        return amount_piasters, plan.currency, plan
+        return amount_piasters, plan.currency, plan, snapshot
     if plan.grade_level is not None:
         raise ApiError(
             422,
             "billing_price_not_configured",
             "This organization's plan prices students per grade, "
-            "not the platform subscription. A platform admin must "
-            "issue the invoice with an explicit amount (or move the "
-            "organization to an org-wide priced plan) — the amount "
-            "is never guessed.",
+            "not the platform subscription. Choose a priced plan "
+            "(Silver / Gold / Platinum) or a platform admin must "
+            "issue the invoice with an explicit amount — the "
+            "amount is never guessed.",
         )
     if plan.price_monthly_piasters <= 0:
         raise ApiError(
             422,
             "billing_price_not_configured",
             "The subscription price is not configured yet (plan "
-            "price is 0). A platform admin must set the price or "
-            "issue an invoice with an explicit amount.",
+            "price is 0). Choose a priced plan (Silver / Gold / "
+            "Platinum) or a platform admin must issue the invoice "
+            "with an explicit amount.",
         )
-    return plan.price_monthly_piasters, plan.currency, plan
+    monthly = plan.price_monthly_piasters
+    extra_price = getattr(
+        plan, "extra_student_price_piasters", None
+    )
+    if plan.max_students is not None and extra_price:
+        from sqlalchemy import func
+
+        students = (
+            await session.execute(
+                select(func.count())
+                .select_from(Student)
+                .where(
+                    Student.organization_id == sub.organization_id,
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one()
+        extra = max(0, students - plan.max_students)
+        if extra:
+            snapshot["extra_students"] = extra
+            snapshot["extra_amount_piasters"] = (
+                extra * extra_price * cycle["multiplier"]
+            )
+            monthly += extra * extra_price
+    return (
+        monthly * cycle["multiplier"],
+        plan.currency,
+        plan,
+        snapshot,
+    )
 
 
 async def create_invoice(
@@ -161,6 +248,8 @@ async def create_invoice(
     idempotency_key: str | None = None,
     created_by: User | None = None,
     description: str | None = None,
+    plan_id: uuid.UUID | None = None,
+    billing_cycle: str = "monthly",
 ) -> tuple[SubscriptionInvoice, bool]:
     """Issue an open renewal invoice. Returns (invoice, created);
     an idempotency replay returns the original with created=False."""
@@ -192,8 +281,9 @@ async def create_invoice(
     if org is None:
         raise ApiError(404, "not_found", "Organization not found.")
     sub = await get_or_create_subscription(session, organization_id)
-    amount, currency, plan = await _resolve_amount(
-        session, sub, amount_piasters
+    amount, currency, plan, snapshot = await _resolve_amount(
+        session, sub, amount_piasters,
+        plan_id=plan_id, billing_cycle=billing_cycle,
     )
     now = datetime.now(UTC)
     invoice = SubscriptionInvoice(
@@ -210,6 +300,10 @@ async def create_invoice(
         idempotency_key=idempotency_key or None,
         created_by_user_id=created_by.id if created_by else None,
         description=description,
+        billing_cycle=snapshot["billing_cycle"],
+        period_days=snapshot["period_days"],
+        extra_students=snapshot["extra_students"],
+        extra_amount_piasters=snapshot["extra_amount_piasters"],
     )
     invoice.invoice_number = _invoice_number(invoice.id, now)
     session.add(invoice)
@@ -393,8 +487,15 @@ def _apply_paid_period(
     sub.status = "active"
     sub.current_period_start = period_start
     sub.current_period_end = base + timedelta(
-        days=settings.billing_period_days
+        days=(
+            getattr(invoice, "period_days", None)
+            or settings.billing_period_days
+        )
     )
+    # A chosen-plan invoice moves the org onto that plan when paid
+    # (never before: an unpaid invoice changes nothing).
+    if invoice.plan_id is not None:
+        sub.plan_id = invoice.plan_id
     sub.trial_ends_at = None
     sub.cancel_at_period_end = False
     sub.cancelled_at = None

@@ -121,6 +121,11 @@ export interface WhatsAppAutomationAddon {
   claim_status: string | null
   claim_method: string | null
   claim_rejection_reason: string | null
+  /** Included plan balance; usable only while the add-on is active. */
+  included_messages?: number | null
+  used_messages?: number
+  remaining_messages?: number | null
+  included_requires_activation?: boolean
 }
 
 export interface WhatsAppAddonView {

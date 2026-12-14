@@ -175,6 +175,46 @@ const PLANS = [
   },
 ]
 
+// Approved pricing (Dec 14): Silver/Gold/Platinum catalogue.
+const CATALOGUE = ['silver', 'gold', 'platinum'].map((slug, i) => {
+  const monthly = [39900, 69900, 129900][i]
+  return {
+    id: `plan-${slug}`,
+    name: slug,
+    slug,
+    description: null,
+    grade_level: null,
+    price_monthly_piasters: monthly,
+    currency: 'EGP',
+    trial_days: 30,
+    max_students: [250, 800, null][i],
+    max_groups: null,
+    max_teachers: null,
+    max_video_lessons: null,
+    max_storage_mb: [5120, 20480, 102400][i],
+    max_assistants: [2, 5, null][i],
+    identity_level: i === 0 ? 'basic' : 'full',
+    reports_enabled: i > 0,
+    custom_domain_enabled: i === 2,
+    priority_support: i === 2,
+    included_whatsapp_messages: [0, 500, 2000][i],
+    extra_student_price_piasters: [100, 75, null][i],
+    is_active: true,
+    is_default: false,
+    created_at: '2026-12-14T00:00:00Z',
+    updated_at: '2026-12-14T00:00:00Z',
+    cycles: {
+      monthly: { amount_piasters: monthly, period_days: 30, multiplier: 1 },
+      term: { amount_piasters: monthly * 4, period_days: 135, multiplier: 4 },
+      school_year: {
+        amount_piasters: monthly * 8,
+        period_days: 365,
+        multiplier: 8,
+      },
+    },
+  }
+})
+
 const PLATFORM_STATS = {
   total_organizations: 2,
   organizations_by_status: { trial: 1, active: 1 },
@@ -263,6 +303,16 @@ function installFetch(
         return jsonResponse(pricingState)
       }
       return jsonResponse(pricingState)
+    }
+    if (url.includes(`/organizations/${ORG_ID}/subscription/plans`)) return jsonResponse(CATALOGUE)
+    if (url.includes(`/organizations/${ORG_ID}/subscription/invoices`)) {
+      if ((init?.method ?? 'GET') === 'POST') {
+        return jsonResponse(
+          { id: 'inv-1', invoice_number: 'SUB-202612-TEST', status: 'open', amount_piasters: 69900, billing_cycle: 'monthly' },
+          201,
+        )
+      }
+      return jsonResponse(EMPTY_PAGE)
     }
     if (url.includes(`/organizations/${ORG_ID}/subscription`)) return jsonResponse(subscription)
     if (url.includes(`/organizations/${ORG_ID}`) && !url.includes('/members')) {
@@ -530,5 +580,26 @@ describe('platform page', () => {
     await screen.findByText('إحصائيات المنصة')
     // Step 5: sidebar + bottom nav both carry the platform item.
     expect(screen.getAllByRole('link', { name: 'المنصة' }).length).toBeGreaterThan(0)
+  })
+})
+
+describe('approved plan catalogue (Dec 14)', () => {
+  it('shows Silver/Gold/Platinum, term pricing, and honest storage note', async () => {
+    installFetch(ME_OWNER)
+    const user = userEvent.setup()
+    render(<App />)
+    await loginAs(user, 'owner@example.com')
+    await user.click(await screen.findByRole('link', { name: 'اشتراكي' }))
+    expect(await screen.findByText('باقات الاشتراك')).toBeTruthy()
+    expect(screen.getByText(/Silver/)).toBeTruthy()
+    expect(screen.getByText(/Gold/)).toBeTruthy()
+    expect(screen.getByText(/Platinum/)).toBeTruthy()
+    expect(screen.getByText(/مش للبيع قبل نقل الملفات/)).toBeTruthy()
+    expect(screen.getByText(/بعد دفع رسوم تفعيل إضافة/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /ترم/ }))
+    // Gold term = 4 x 699 = 2,796 EGP (Arabic-Indic digits render).
+    await waitFor(() =>
+      expect(document.body.textContent).toMatch(/٢٬٧٩٦|2,796|2796/),
+    )
   })
 })

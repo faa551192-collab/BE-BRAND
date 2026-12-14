@@ -1292,6 +1292,51 @@ async def deliver_notification(
                 error="no WhatsApp opt-in for this recipient",
             )
             return {"status": "skipped"}
+    # Automated-send gate (Dec 14 pricing + safe consent): consent
+    # was checked above; a priced plan additionally needs the paid
+    # automation add-on ACTIVE and message balance left this
+    # period (plan-included + add-on pack). Legacy plans
+    # (included=None) and the free trial keep the old behaviour —
+    # provider_for_organization still enforces the add-on for
+    # real sends. Exhausted balance = honest skip, never a send
+    # the org did not pay for; manual wa.me stays free.
+    from app.subscriptions import whatsapp_message_balance
+
+    balance = await whatsapp_message_balance(
+        session, notification.organization_id
+    )
+    if balance["limit"] is not None:
+        from app.addons import whatsapp_automation_active
+
+        if not await whatsapp_automation_active(
+            session, notification.organization_id
+        ):
+            await _mark_delivery(
+                session,
+                delivery,
+                status="skipped",
+                error=(
+                    "WhatsApp automation add-on is not active for "
+                    "this organization — automatic sending needs "
+                    "the paid add-on (manual wa.me is included "
+                    "free)"
+                ),
+            )
+            return {"status": "skipped"}
+        if balance["remaining"] <= 0:
+            await _mark_delivery(
+                session,
+                delivery,
+                status="skipped",
+                error=(
+                    "WhatsApp automation message balance exhausted "
+                    f"for this period ({balance['used']}/"
+                    f"{balance['limit']} sent) — buy a message "
+                    "pack or upgrade the plan; manual wa.me is "
+                    "included free"
+                ),
+            )
+            return {"status": "skipped"}
     params = await _template_params(session, notification, student)
     # Count the attempt BEFORE sending, so a crash mid-send still
     # counts toward the cap — and a retried job can see it.

@@ -455,6 +455,9 @@ async def add_member(
     await require_growth_allowed(session, organization_id)
     if role == "TEACHER":
         await check_limit(session, organization_id, "teachers")
+    if role == "ASSISTANT":
+        # Approved pricing: Silver 2 / Gold 5 / Platinum unlimited.
+        await check_limit(session, organization_id, "assistants")
     if role == "ORGANIZATION_OWNER" and caller_membership.role != "ORGANIZATION_OWNER":
         raise ApiError(
             403,
@@ -652,6 +655,8 @@ async def change_member_role(
             "forbidden",
             "Only the organization owner can change an owner's role.",
         )
+    if new_role == "ASSISTANT" and membership.role != "ASSISTANT":
+        await check_limit(session, organization_id, "assistants")
     old_role = membership.role
     membership.role = new_role
     if new_role != "ASSISTANT":

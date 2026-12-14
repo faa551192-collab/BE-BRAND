@@ -295,7 +295,12 @@ class Settings(BaseSettings):
     # for subscription claims. Per-teacher fee rails live on the
     # organization row instead (organizations.vodafone_cash_number
     # / instapay_handle / instapay_link).
-    platform_vodafone_cash_number: str | None = None
+    # Owner-approved default (Dec 14): the platform's own Vodafone
+    # Cash collection number. Env PLATFORM_VODAFONE_CASH_NUMBER
+    # overrides it (set it empty to disable the rail honestly).
+    # This is the PLATFORM destination only — each teacher's own
+    # fee number stays on their organization row, never here.
+    platform_vodafone_cash_number: str | None = "01155795190"
     platform_instapay_handle: str | None = None
     platform_instapay_link: str | None = None
 
@@ -321,6 +326,11 @@ class Settings(BaseSettings):
     # numbers are proposals until the owner decides).
     whatsapp_addon_price_piasters: int = 0
     whatsapp_addon_period_days: int = 30
+    # Messages one add-on period includes, on top of the plan's
+    # included messages (Silver includes 0, so a Silver teacher
+    # needs this pack allowance to auto-send). 0 = activation
+    # only; the owner sets the pack size with the price.
+    whatsapp_addon_included_messages: int = 0
 
     @field_validator("billing_period_days")
     @classmethod
@@ -335,6 +345,16 @@ class Settings(BaseSettings):
         if not (0 <= value <= 100_000_000):
             raise ValueError(
                 "WHATSAPP_ADDON_PRICE_PIASTERS must be 0..100000000."
+            )
+        return value
+
+    @field_validator("whatsapp_addon_included_messages")
+    @classmethod
+    def _whatsapp_addon_messages_range(cls, value: int) -> int:
+        if not (0 <= value <= 1_000_000):
+            raise ValueError(
+                "WHATSAPP_ADDON_INCLUDED_MESSAGES must be "
+                "0..1000000."
             )
         return value
 

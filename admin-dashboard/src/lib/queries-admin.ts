@@ -34,6 +34,7 @@ import type {
   AtRiskStudent,
   AuditLogEntry,
   Branch,
+  CataloguePlan,
   ChurnRow,
   Group,
   GroupCompareRow,
@@ -69,6 +70,8 @@ export const adminKeys = {
   orgPricing: (orgId: string | undefined) => ['organization', orgId, 'pricing'] as const,
   orgInvoices: (orgId: string | undefined) =>
     ['organization', orgId, 'subscription', 'invoices'] as const,
+  orgPlanCatalogue: (orgId: string | undefined) =>
+    ['organization', orgId, 'subscription', 'plans'] as const,
   reports: (orgId: string | undefined) => ['reports', orgId] as const,
   platform: ['platform'] as const,
 }
@@ -272,6 +275,41 @@ export function useSaveOrgPricing(orgId: string | undefined) {
       queryClient.setQueryData(adminKeys.orgPricing(orgId), data)
       void queryClient.invalidateQueries({
         queryKey: adminKeys.orgPricing(orgId),
+      })
+    },
+  })
+}
+
+/** Priced plan catalogue (Silver/Gold/Platinum, Dec 14) with
+ *  monthly/term/school-year prices, for the org's own page. */
+export function usePlanCatalogue(orgId: string | undefined) {
+  return useQuery({
+    queryKey: adminKeys.orgPlanCatalogue(orgId),
+    queryFn: () =>
+      api<CataloguePlan[]>(`/organizations/${orgId}/subscription/plans`),
+    enabled: !!orgId,
+    retry: false,
+  })
+}
+
+/** Choose a plan + cycle: creates the renewal invoice (amount is
+ *  the platform's, never the org's) and refreshes the list. */
+export function useCreateSubscriptionInvoice(
+  orgId: string | undefined,
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { planId: string; billingCycle: string }) =>
+      api(`/organizations/${orgId}/subscription/invoices`, {
+        method: 'POST',
+        body: {
+          plan_id: input.planId,
+          billing_cycle: input.billingCycle,
+        },
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: adminKeys.orgInvoices(orgId),
       })
     },
   })

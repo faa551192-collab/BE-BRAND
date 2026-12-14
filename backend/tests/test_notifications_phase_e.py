@@ -40,6 +40,7 @@ from app.models import (
     Student,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
@@ -50,7 +51,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 
@@ -280,7 +280,7 @@ def test_template_mapping():
 # --- Opt-in endpoints ---------------------------------------------------
 
 
-async def test_parent_can_opt_in_and_out(session, client):
+async def test_parent_can_opt_in_but_not_self_disable(session, client):
     ctx = await org_with_roles(session, client)
     org = ctx["org"]
     parent = await _parent_with_phone(session, org)
@@ -312,6 +312,9 @@ async def test_parent_can_opt_in_and_out(session, client):
     )
     assert get2.json()["opted_in"] is True
 
+    # Safe consent (Dec 14): a parent cannot self-disable WhatsApp
+    # reminders — they ask the teacher/staff, who record the
+    # explicit request. The preference stays opted in.
     put2 = await client.put(
         "/api/v1/me/notification-preferences",
         json={
@@ -321,7 +324,13 @@ async def test_parent_can_opt_in_and_out(session, client):
         },
         headers=auth_headers(tokens),
     )
-    assert put2.json()["opted_in"] is False
+    assert put2.status_code == 403
+    assert "whatsapp_consent_staff_managed" in put2.text
+    get3 = await client.get(
+        f"/api/v1/me/notification-preferences?organization_id={org.id}",
+        headers=auth_headers(tokens),
+    )
+    assert get3.json()["opted_in"] is True
 
 
 async def test_opt_in_requires_membership(session, client):

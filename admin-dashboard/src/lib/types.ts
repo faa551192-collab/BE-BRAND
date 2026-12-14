@@ -726,10 +726,34 @@ export interface SubscriptionPlan {
   max_teachers: number | null
   max_video_lessons: number | null
   max_storage_mb?: number | null
+  max_assistants?: number | null
+  identity_level?: string
+  reports_enabled?: boolean
+  custom_domain_enabled?: boolean
+  priority_support?: boolean
+  included_whatsapp_messages?: number | null
+  extra_student_price_piasters?: number | null
   is_active: boolean
   is_default: boolean
   created_at: string
   updated_at: string
+}
+
+export interface PlanEntitlements {
+  identity_level: string
+  reports_enabled: boolean
+  custom_domain_enabled: boolean
+  priority_support: boolean
+  max_assistants: number | null
+  included_whatsapp_messages: number | null
+  extra_student_price_piasters: number | null
+}
+
+export interface CataloguePlan extends SubscriptionPlan {
+  cycles: Record<
+    string,
+    { amount_piasters: number; period_days: number; multiplier: number }
+  >
 }
 
 export interface UsageEntry {
@@ -752,6 +776,7 @@ export interface Subscription {
   current_period_end: string | null
   cancelled_at: string | null
   trial_days_left: number | null
+  entitlements?: PlanEntitlements
   usage: Record<string, UsageEntry>
   created_at: string
   updated_at: string

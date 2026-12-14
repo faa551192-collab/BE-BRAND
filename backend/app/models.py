@@ -217,6 +217,13 @@ class Organization(Base, BaseMixin):
     instapay_link: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
+    # Platinum entitlement (owner-approved pricing Dec 14): the
+    # org's own custom domain, recorded here. DNS/TLS provisioning
+    # is an owner/platform step — storing the value never claims
+    # the domain is live (see docs/PILOT_BLOCKERS_CHECKLIST.md).
+    custom_domain: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
 
 
 class Branch(Base, BaseMixin):
@@ -290,6 +297,24 @@ class SubscriptionPlan(Base, BaseMixin):
             "('prep1', 'prep2', 'prep3')",
             name="ck_plans_grade_level_allowed",
         ),
+        CheckConstraint(
+            "identity_level IN ('basic', 'full')",
+            name="ck_plans_identity_level_allowed",
+        ),
+        CheckConstraint(
+            "max_assistants IS NULL OR max_assistants >= 0",
+            name="ck_plans_max_assistants_non_negative",
+        ),
+        CheckConstraint(
+            "included_whatsapp_messages IS NULL "
+            "OR included_whatsapp_messages >= 0",
+            name="ck_plans_included_whatsapp_non_negative",
+        ),
+        CheckConstraint(
+            "extra_student_price_piasters IS NULL "
+            "OR extra_student_price_piasters >= 0",
+            name="ck_plans_extra_student_non_negative",
+        ),
     )
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -318,6 +343,40 @@ class SubscriptionPlan(Base, BaseMixin):
     # per organization, in MB. NULL = unlimited (existing plans);
     # trial is unlimited regardless (see subscriptions.check_limit).
     max_storage_mb: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    # Owner-approved balanced pricing (Dec 14, 2026): Silver 399 /
+    # Gold 699 / Platinum 1299 EGP. Entitlements are plan DATA.
+    # NULL max_assistants / included_whatsapp_messages = unlimited
+    # (legacy + grade plans keep their old behaviour; the priced
+    # plans set explicit values, Silver included = 0).
+    max_assistants: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    # 'basic' (logo + colors) or 'full' (signature, login theme,
+    # public links, landing). Legacy default 'full'.
+    identity_level: Mapped[str] = mapped_column(
+        Text, nullable=False, default="full", server_default="full"
+    )
+    reports_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    custom_domain_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default="false",
+    )
+    priority_support: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default="false",
+    )
+    included_whatsapp_messages: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    # Per extra student above max_students, per month, piasters.
+    # Set = overage is BILLED on the invoice, never a hard stop
+    # (Silver 100 = 1 EGP, Gold 75 = 0.75 EGP). NULL = hard cap
+    # when max_students is set, unlimited when it is not.
+    extra_student_price_piasters: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
     is_active: Mapped[bool] = mapped_column(
@@ -463,6 +522,20 @@ class SubscriptionInvoice(Base, BaseMixin):
             "addon_period_days IS NULL OR addon_period_days > 0",
             name="ck_subscription_invoices_addon_period",
         ),
+        # Billing cycle snapshot (Dec 14 pricing): monthly 1x/30d,
+        # term 4x/135d, school_year 8x/365d (summer not charged).
+        CheckConstraint(
+            "billing_cycle IN ('monthly', 'term', 'school_year')",
+            name="ck_subscription_invoices_billing_cycle",
+        ),
+        CheckConstraint(
+            "period_days IS NULL OR period_days > 0",
+            name="ck_subscription_invoices_period_days",
+        ),
+        CheckConstraint(
+            "extra_students >= 0 AND extra_amount_piasters >= 0",
+            name="ck_subscription_invoices_extra_students",
+        ),
         ForeignKeyConstraint(
             ["subscription_id", "organization_id"],
             ["subscriptions.id", "subscriptions.organization_id"],
@@ -564,6 +637,21 @@ class SubscriptionInvoice(Base, BaseMixin):
     )
     addon_period_days: Mapped[int | None] = mapped_column(
         Integer, nullable=True
+    )
+    # Cycle + overage snapshot at issue time (Dec 14 pricing):
+    # a later reprice / head-count change never rewrites a bill.
+    billing_cycle: Mapped[str] = mapped_column(
+        Text, nullable=False, default="monthly",
+        server_default="monthly",
+    )
+    period_days: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    extra_students: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    extra_amount_piasters: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
     )
     # Manual rail claim (owner decision Dec 13, 2026): the org
     # OWNER/ADMIN transfers the invoice amount to the PLATFORM's

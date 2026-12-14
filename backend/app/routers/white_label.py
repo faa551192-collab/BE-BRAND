@@ -62,6 +62,7 @@ class UpdateIdentityRequest(BaseModel):
     # payload (owner reads it via the vodafone-cash settings
     # endpoint; students see it only on their pay view).
     vodafone_cash_number: str | None = None
+    custom_domain: str | None = None
 
 
 class PublicOrgGroup(BaseModel):

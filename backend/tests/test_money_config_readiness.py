@@ -89,10 +89,12 @@ async def test_payment_config_endpoint_super_admin_only(
     body = r.json()
     assert body["any_configured"] is True
     assert body["card_payments_enabled"] is False
-    # Seeded grade plans / 0-price Starter are not a SaaS price.
-    assert body["subscription_price_configured"] is False
-    assert body["priced_org_wide_plans"] == []
-    assert body["ready_to_collect"] is False
+    # Approved pricing (Dec 14): Silver/Gold/Platinum are the SaaS
+    # price; grade plans / 0-price Starter still do not count.
+    assert body["subscription_price_configured"] is True
+    slugs = {p["slug"] for p in body["priced_org_wide_plans"]}
+    assert {"silver", "gold", "platinum"} <= slugs
+    assert body["ready_to_collect"] is True
     assert "01012345678" not in r.text
 
 

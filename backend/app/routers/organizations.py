@@ -128,6 +128,7 @@ class OrganizationOut(BaseModel):
     landing_public: bool = True
     is_brand_org: bool = False
     public_links: dict = {}
+    custom_domain: str | None = None
 
 
 class MemberOut(BaseModel):

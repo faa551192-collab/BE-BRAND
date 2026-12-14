@@ -11617,7 +11617,23 @@ async def set_notification_preference(
     never change anyone else's preference."""
     if channel != "whatsapp":
         raise ApiError(422, "validation_error", f"Unknown channel: {channel}")
-    await _resolve_role(session, user, organization_id)
+    role = await _resolve_role(session, user, organization_id)
+    # WhatsApp safe consent (Dec 14): consent is recorded at
+    # enrollment and activated by the teacher/staff. A STUDENT can
+    # never change it (study/class reminders are not theirs to
+    # switch off), and a PARENT cannot self-disable either — the
+    # parent asks the teacher/staff, who record the explicit
+    # request (staff consent withdrawal). Opting IN stays open to
+    # the parent. Guardian/data consent withdrawal is separate
+    # and remains the parent's own right (app/consent.py).
+    if role == "STUDENT" or (role == "PARENT" and not opted_in):
+        raise ApiError(
+            403,
+            "whatsapp_consent_staff_managed",
+            "WhatsApp reminders are managed by the teacher/center. "
+            "A parent who wants them stopped asks the teacher or "
+            "center staff, who record the request.",
+        )
     row = (
         await session.execute(
             select(NotificationPreference).where(

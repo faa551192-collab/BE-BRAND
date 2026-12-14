@@ -82,7 +82,19 @@ def evaluate(env: dict, health: dict | None = None) -> list[dict]:
         != "true", "warning", "owner decision: no card/Paymob yet")
     add("PLATFORM_VODAFONE_CASH_NUMBER set (subscription claims)",
         _set(env, "PLATFORM_VODAFONE_CASH_NUMBER"), "warning",
-        "owner sets the real number on Railway only")
+        "code default is the owner-approved number; env overrides")
+    add("PLATFORM_INSTAPAY_HANDLE/LINK set (optional second rail)",
+        _set(env, "PLATFORM_INSTAPAY_HANDLE")
+        or _set(env, "PLATFORM_INSTAPAY_LINK"), "warning",
+        "owner decision pending: Vodafone only vs +InstaPay")
+    add("WHATSAPP_ADDON_PRICE_PIASTERS set (automation activation)",
+        (env.get("WHATSAPP_ADDON_PRICE_PIASTERS") or "0").strip()
+        not in ("", "0"), "warning",
+        "included Gold/Platinum messages need paid activation")
+    add("SENTRY_ENVIRONMENT=production",
+        (env.get("SENTRY_ENVIRONMENT") or "").strip().lower()
+        == "production", "warning",
+        "so Sentry separates prod errors from dev")
     if health is not None:
         integrations = health.get("integrations") or {}
         add("/health reports sentry=true",
@@ -121,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{'GO' if blockers == 0 else 'NO-GO'}: "
           f"{sum(r['ok'] for r in rows)}/{len(rows)} checks pass, "
           f"{blockers} blocker(s) open. Manual dashboard items "
-          f"(backups/worker/demo accounts) are in PILOT_READINESS.md.")
+          f"(backups/worker/demo accounts) are in "
+          f"docs/PILOT_BLOCKERS_CHECKLIST.md.")
     return 0 if blockers == 0 else 1
 
 

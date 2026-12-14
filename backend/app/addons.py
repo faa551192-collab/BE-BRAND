@@ -131,6 +131,13 @@ async def addon_view(
     else:
         status = "inactive"
     price = addon_price_piasters()
+    # Included plan messages (Gold 500 / Platinum 2000) stay
+    # included, but are usable ONLY while this paid add-on is
+    # active (owner clarification Dec 14). Manual wa.me is free
+    # always and never counted.
+    from app.subscriptions import whatsapp_message_balance
+
+    balance = await whatsapp_message_balance(session, organization_id)
     return {
         "organization_id": organization_id,
         # Manual wa.me: included in every plan, no purchase, ever.
@@ -162,6 +169,12 @@ async def addon_view(
                 if open_invoice
                 else None
             ),
+            "included_messages": balance["limit"],
+            "used_messages": balance["used"],
+            "remaining_messages": (
+                balance["remaining"] if active else 0
+            ),
+            "included_requires_activation": True,
         },
     }
 

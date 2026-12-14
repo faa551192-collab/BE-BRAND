@@ -29,7 +29,7 @@ HONEST LIMITS (owner decisions, flagged in the launch report):
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +40,7 @@ from app.errors import ApiError
 from app.models import GuardianConsent, GuardianLink, Student, User
 from app.tenancy import load_org_row, require_org_role
 
-CONSENT_VERSION = "2026-12-13-v1"
+CONSENT_VERSION = "2026-12-14-v2"
 
 CONSENT_TEXT_AR = (
     "أنا ولي أمر الطالب، وأوافق على أن يحتفظ المدرس/السنتر ببيانات "
@@ -48,8 +48,13 @@ CONSENT_TEXT_AR = (
     "والواجبات، والمصروفات) واستخدامها لتنظيم الحصص ومتابعة المستوى "
     "والتواصل معي بخصوص الطالب. البيانات دي بيشوفها المدرس وفريق "
     "السنتر المسؤول عن الطالب بس، ومش بتتباع ولا بتتشارك مع أي جهة "
-    "تسويقية. أقدر أسحب موافقتي في أي وقت من حسابي أو بالتواصل مع "
-    "السنتر، وساعتها هيتوقف إرسال رسائل واتساب، والسنتر هيتواصل معايا "
+    "تسويقية. رسائل واتساب الخاصة بالطالب (غياب، مصروفات، نتائج، "
+    "تذكير بالمذاكرة والحصص) بتتفعّل من المدرس/السنتر بناءً على "
+    "موافقتي المسجلة وقت التسجيل، والطالب نفسه ما يقدرش يوقفها. "
+    "لو عايز أوقف رسائل واتساب أطلب ده من المدرس أو إدارة السنتر "
+    "وهما يسجلوا طلبي ويوقفوها. أقدر أسحب موافقتي على البيانات في "
+    "أي وقت من حسابي أو بالتواصل مع السنتر، وساعتها هيتوقف إرسال "
+    "رسائل واتساب، والسنتر هيتواصل معايا "
     "لترتيب وضع الطالب. سحب الموافقة مش بيحذف السجلات القديمة "
     "تلقائيًا، وأقدر أطلب حذفها من السنتر."
 )
@@ -61,9 +66,15 @@ CONSENT_TEXT_EN = (
     "lessons, follow progress and contact me about the student. "
     "Only the teacher and the center staff responsible for the "
     "student can see this data; it is never sold or shared with "
-    "marketers. I can withdraw this consent at any time from my "
-    "account or by contacting the center; WhatsApp messages then "
-    "stop and the center will contact me to arrange the student's "
+    "marketers. WhatsApp messages about the student (absence, "
+    "fees, results, study/class reminders) are activated by the "
+    "teacher/center from my consent recorded at enrollment, and "
+    "the student cannot switch them off. To stop WhatsApp "
+    "messages I ask the teacher or center staff, who record my "
+    "request and stop them. I can withdraw this data consent at "
+    "any time from my account or by contacting the center; "
+    "WhatsApp messages then stop and the center will contact me "
+    "to arrange the student's "
     "situation. Withdrawal does not automatically delete past "
     "records; I can ask the center to delete them."
 )
@@ -237,7 +248,7 @@ async def _apply_withdrawal(
     student: Student,
     withdrawn_by: uuid.UUID | None,
 ) -> None:
-    row.withdrawn_at = datetime.now(timezone.utc)
+    row.withdrawn_at = datetime.now(UTC)
     row.withdrawn_by = withdrawn_by
     # WhatsApp stops: if the student's parent number is this
     # guardian's, the messaging flag goes off with the consent.

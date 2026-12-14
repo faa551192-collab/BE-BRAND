@@ -138,6 +138,10 @@ export interface SubscriptionInvoice {
   /** 'subscription' | 'whatsapp_addon' (Dec 14). */
   kind?: string
   addon_period_days?: number | null
+  billing_cycle?: string
+  period_days?: number | null
+  extra_students?: number
+  extra_amount_piasters?: number
   invoice_number: string | null
   status: string
   amount_piasters: number

@@ -185,7 +185,12 @@ async def at_risk(
     _rate: None = Depends(rate_limit_dependency("report_at_risk")),
 ):
     """Phase 21B: students flagged by the at-risk thresholds
-    (attendance < 75% and/or average < 50%)."""
+    (attendance < 75% and/or average < 50%). Advanced report:
+    Gold+ entitlement (Dec 14 pricing); Silver keeps the basic
+    student/group reports + export."""
+    from app.subscriptions import require_entitlement
+
+    await require_entitlement(session, organization_id, "reports")
     return await core_service.at_risk_students(
         session, user=user, organization_id=organization_id,
         page=page, per_page=per_page,
@@ -202,7 +207,10 @@ async def compare_groups(
     _rate: None = Depends(rate_limit_dependency("report_group")),
 ):
     """Phase 21B: attendance / grades / money side by side for the
-    org's groups."""
+    org's groups. Advanced report (Gold+)."""
+    from app.subscriptions import require_entitlement
+
+    await require_entitlement(session, organization_id, "reports")
     return await core_service.groups_compare(
         session, user=user, organization_id=organization_id,
         page=page, per_page=per_page,
@@ -217,7 +225,11 @@ async def weekly_trend(
     _rate: None = Depends(rate_limit_dependency("report_weekly_trend")),
 ):
     """Phase 21B: attendance rate + income over the last 4 Egyptian
-    weeks, plus the top 3 students of the current week."""
+    weeks, plus the top 3 students of the current week. Advanced
+    report (Gold+)."""
+    from app.subscriptions import require_entitlement
+
+    await require_entitlement(session, organization_id, "reports")
     return await core_service.weekly_trend(
         session, user=user, organization_id=organization_id
     )
@@ -231,7 +243,11 @@ async def attention(
     _rate: None = Depends(rate_limit_dependency("report_attention")),
 ):
     """Phase 21B: groups with no video, students with no fee
-    recorded, exams with ungraded students."""
+    recorded, exams with ungraded students. Advanced report
+    (Gold+)."""
+    from app.subscriptions import require_entitlement
+
+    await require_entitlement(session, organization_id, "reports")
     return await core_service.attention_items(
         session, user=user, organization_id=organization_id
     )

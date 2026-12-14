@@ -12,8 +12,17 @@ Implements the Phase 2 design fragments that point at Phase 14:
   Readiness — plans, billing, limits".
 
 Design decisions (see DECISION_LOG D-010, D-011):
-- Plans are configurable data (SUPER_ADMIN manages them). The three
-  seeded plans are CONFIGURABLE DEFAULTS, not owner-approved prices.
+- Plans are configurable data (SUPER_ADMIN manages them).
+- Owner-approved balanced pricing (Dec 14, 2026, migration
+  price000001): Silver 399 EGP/mo (250 students, 2 assistants,
+  basic identity, 5 GB, 0 included WhatsApp automation messages,
+  extra student 1 EGP billed not blocked), Gold 699 (800, 5, full
+  identity + reports, 20 GB, 500 messages, extra 0.75 EGP),
+  Platinum 1299 (unlimited students/assistants, custom domain,
+  priority support, 100 GB, 2000 messages). Term = 4x monthly,
+  school year = 8x (app/billing.py). Starter stays the free
+  30-day trial entry plan; the org picks a priced plan for its
+  renewal invoice, or a SUPER_ADMIN moves it.
 - Phase 17 Step 1 (owner decision Dec 9, 18:45) replaces the
   Growth 299 / Pro 599 defaults with grade plans: Prep 1 and Prep 2
   at 130 EGP/month per student, Prep 3 at 150 EGP/month per student,
@@ -64,7 +73,7 @@ Design decisions (see DECISION_LOG D-010, D-011):
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,6 +84,7 @@ from app.errors import ApiError
 from app.models import (
     Group,
     LearningMaterial,
+    NotificationDelivery,
     Organization,
     OrganizationMembership,
     Payment,
@@ -98,7 +108,14 @@ DEFAULT_TRIAL_DAYS = 30
 # Statuses that block every write (reads still work).
 _WRITE_BLOCKED_STATUSES = {"suspended", "cancelled"}
 # Dimensions a plan can limit. NULL limit = unlimited.
-_LIMIT_DIMENSIONS = ("students", "groups", "teachers", "video_lessons", "storage_mb")
+_LIMIT_DIMENSIONS = (
+    "students", "groups", "teachers", "video_lessons", "storage_mb",
+    "assistants", "whatsapp_messages",
+)
+# Feature entitlements (Dec 14 approved pricing). Trial = full
+# access (the free month is unlimited); legacy plans default to
+# full identity + reports so existing orgs lose nothing.
+ENTITLEMENT_FEATURES = ("full_identity", "reports", "custom_domain")
 
 
 def period_anchor(subscription: Subscription) -> datetime | None:
@@ -141,7 +158,7 @@ def effective_status(subscription: Subscription, now: datetime | None = None) ->
       we never invent an expiry we cannot prove.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     status = subscription.status
     if status in ("suspended", "cancelled"):
         return status
@@ -339,7 +356,7 @@ async def get_or_create_subscription(
             "subscription_not_configured",
             "No default subscription plan is configured.",
         )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     trial_end = now + timedelta(days=plan.trial_days)
     sub = Subscription(
         organization_id=organization_id,
@@ -373,7 +390,7 @@ async def create_trial_subscription(
             "subscription_not_configured",
             "No default subscription plan is configured.",
         )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     trial_end = now + timedelta(days=plan.trial_days)
     sub = Subscription(
         organization_id=organization.id,
@@ -430,6 +447,37 @@ async def _count_dimension(
         )
         total = result.scalar_one()
         return -(-total // (1024 * 1024))  # ceil to MB
+    elif dimension == "assistants":
+        result = await session.execute(
+            select(func.count())
+            .select_from(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.role == "ASSISTANT",
+            )
+        )
+    elif dimension == "whatsapp_messages":
+        # Automated WhatsApp sends in the CURRENT period (the
+        # balance the send gate in app/jobs.py checks). Manual
+        # wa.me never lands here and is never counted.
+        sub = await get_subscription(session, organization_id)
+        since = None
+        if sub is not None:
+            since = sub.current_period_start or sub.trial_ends_at
+        stmt = (
+            select(func.count())
+            .select_from(NotificationDelivery)
+            .where(
+                NotificationDelivery.organization_id == organization_id,
+                NotificationDelivery.channel == "whatsapp",
+                NotificationDelivery.status.in_(("sent", "delivered")),
+            )
+        )
+        if since is not None:
+            stmt = stmt.where(
+                NotificationDelivery.created_at >= since
+            )
+        result = await session.execute(stmt)
     elif dimension == "video_lessons":
         result = await session.execute(
             select(func.count())
@@ -456,8 +504,16 @@ async def plan_usage(
     usage = {}
     for dimension in _LIMIT_DIMENSIONS:
         used = await _count_dimension(session, organization_id, dimension)
-        limit = None if in_trial else getattr(plan, f"max_{dimension}")
-        usage[dimension] = {"used": used, "limit": limit}
+        if dimension == "whatsapp_messages":
+            limit = getattr(
+                plan, "included_whatsapp_messages", None
+            )
+        else:
+            limit = getattr(plan, f"max_{dimension}", None)
+        usage[dimension] = {
+            "used": used,
+            "limit": None if in_trial else limit,
+        }
     return usage
 
 
@@ -483,8 +539,17 @@ async def check_limit(
     if effective_status(sub) == "trial":
         return
     plan = await session.get(SubscriptionPlan, sub.plan_id)
-    limit = getattr(plan, f"max_{dimension}")
+    limit = getattr(plan, f"max_{dimension}", None)
     if limit is None:
+        return
+    if (
+        dimension == "students"
+        and getattr(plan, "extra_student_price_piasters", None)
+        is not None
+    ):
+        # Approved pricing: students above the included count are
+        # BILLED per extra student on the renewal invoice
+        # (app/billing.py), never a hard stop mid-term.
         return
     used = await _count_dimension(session, organization_id, dimension)
     if used + additional > limit:
@@ -538,6 +603,133 @@ async def check_storage_limit(
                 "used": -(-used // (1024 * 1024)),
             },
         )
+
+
+# --- feature entitlements (Dec 14 approved pricing) -------------------------
+
+def plan_entitlements(plan: SubscriptionPlan) -> dict:
+    """The entitlement set one plan grants (display + gates)."""
+    return {
+        "identity_level": getattr(plan, "identity_level", "full"),
+        "reports_enabled": bool(
+            getattr(plan, "reports_enabled", True)
+        ),
+        "custom_domain_enabled": bool(
+            getattr(plan, "custom_domain_enabled", False)
+        ),
+        "priority_support": bool(
+            getattr(plan, "priority_support", False)
+        ),
+        "max_assistants": getattr(plan, "max_assistants", None),
+        "included_whatsapp_messages": getattr(
+            plan, "included_whatsapp_messages", None
+        ),
+        "extra_student_price_piasters": getattr(
+            plan, "extra_student_price_piasters", None
+        ),
+    }
+
+
+async def require_entitlement(
+    session: AsyncSession, organization_id: uuid.UUID, feature: str
+) -> None:
+    """403 plan_entitlement_required when the org's plan does not
+    include `feature` ('full_identity' / 'reports' /
+    'custom_domain'). Trial is full access; a suspended org is
+    already write-blocked by require_writes_allowed where that
+    applies — reads of reports still check the plan here."""
+    if feature not in ENTITLEMENT_FEATURES:
+        raise ValueError(f"Unknown entitlement feature: {feature}")
+    # RLS: some callers (reports) reach here before any membership
+    # check set the org context; without it the subscription row
+    # is invisible and lazy-create would violate the policy.
+    # Setting the claimed org only narrows visibility — the
+    # caller's own membership/role checks still run after.
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
+    sub = await get_or_create_subscription(session, organization_id)
+    if effective_status(sub) == "trial":
+        return
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    ent = plan_entitlements(plan)
+    allowed = {
+        "full_identity": ent["identity_level"] == "full",
+        "reports": ent["reports_enabled"],
+        "custom_domain": ent["custom_domain_enabled"],
+    }[feature]
+    if not allowed:
+        raise ApiError(
+            403,
+            "plan_entitlement_required",
+            f"The {plan.name} plan does not include this feature. "
+            "Upgrade the plan to use it.",
+            details={"feature": feature, "plan_slug": plan.slug},
+        )
+
+
+async def whatsapp_message_balance(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> dict:
+    """Automated-WhatsApp balance for the send gate: included
+    messages on the plan + any add-on pack allowance (env
+    WHATSAPP_ADDON_INCLUDED_MESSAGES, owner-configured; 0 = the
+    add-on grants activation only), minus sends this period.
+    ``limit`` None = unlimited (legacy plans / trial)."""
+    from app.rls import set_org_context
+
+    await set_org_context(session, organization_id)
+    sub = await get_or_create_subscription(session, organization_id)
+    plan = await session.get(SubscriptionPlan, sub.plan_id)
+    included = getattr(plan, "included_whatsapp_messages", None)
+    used = await _count_dimension(
+        session, organization_id, "whatsapp_messages"
+    )
+    if included is None or effective_status(sub) == "trial":
+        return {"used": used, "limit": None, "remaining": None}
+    pack = int(
+        getattr(settings, "whatsapp_addon_included_messages", 0) or 0
+    )
+    limit = included + pack
+    return {
+        "used": used,
+        "limit": limit,
+        "remaining": max(0, limit - used),
+    }
+
+
+async def priced_plan_catalogue(session: AsyncSession) -> list[dict]:
+    """Active org-wide priced plans with cycle prices, for the
+    org's own subscription page (owner/admin). Grade plans price
+    per student and are never offered here."""
+    from app.billing import BILLING_CYCLES
+
+    plans = (
+        await session.execute(
+            select(SubscriptionPlan)
+            .where(
+                SubscriptionPlan.is_active.is_(True),
+                SubscriptionPlan.grade_level.is_(None),
+                SubscriptionPlan.price_monthly_piasters > 0,
+            )
+            .order_by(SubscriptionPlan.price_monthly_piasters)
+        )
+    ).scalars().all()
+    out = []
+    for plan in plans:
+        row = plan_out(plan)
+        row["cycles"] = {
+            cycle: {
+                "amount_piasters": (
+                    plan.price_monthly_piasters * spec["multiplier"]
+                ),
+                "period_days": spec["period_days"],
+                "multiplier": spec["multiplier"],
+            }
+            for cycle, spec in BILLING_CYCLES.items()
+        }
+        out.append(row)
+    return out
 
 
 # --- enforcement gates ------------------------------------------------------
@@ -608,6 +800,13 @@ async def create_plan(
     max_storage_mb: int | None = None,
     is_default: bool = False,
     grade_level: str | None = None,
+    max_assistants: int | None = None,
+    identity_level: str = "full",
+    reports_enabled: bool = True,
+    custom_domain_enabled: bool = False,
+    priority_support: bool = False,
+    included_whatsapp_messages: int | None = None,
+    extra_student_price_piasters: int | None = None,
 ) -> SubscriptionPlan:
     if not super_admin.is_super_admin:
         raise ApiError(
@@ -655,11 +854,20 @@ async def create_plan(
         ("max_teachers", max_teachers),
         ("max_video_lessons", max_video_lessons),
         ("max_storage_mb", max_storage_mb),
+        ("max_assistants", max_assistants),
+        ("included_whatsapp_messages", included_whatsapp_messages),
+        ("extra_student_price_piasters",
+         extra_student_price_piasters),
     ]:
         if value is not None and not (0 <= value <= 1_000_000):
             raise ApiError(
                 422, "validation_error", f"{label} out of range."
             )
+    if identity_level not in ("basic", "full"):
+        raise ApiError(
+            422, "validation_error",
+            "identity_level must be 'basic' or 'full'.",
+        )
     if is_default:
         # Clear the old default (single default plan).
         old_defaults = (
@@ -684,6 +892,13 @@ async def create_plan(
         max_teachers=max_teachers,
         max_video_lessons=max_video_lessons,
         max_storage_mb=max_storage_mb,
+        max_assistants=max_assistants,
+        identity_level=identity_level,
+        reports_enabled=reports_enabled,
+        custom_domain_enabled=custom_domain_enabled,
+        priority_support=priority_support,
+        included_whatsapp_messages=included_whatsapp_messages,
+        extra_student_price_piasters=extra_student_price_piasters,
         is_default=is_default,
     )
     session.add(plan)
@@ -720,6 +935,13 @@ async def update_plan(
     is_active: bool | None = None,
     is_default: bool | None = None,
     grade_level: str | None = None,
+    max_assistants: int | None = None,
+    identity_level: str | None = None,
+    reports_enabled: bool | None = None,
+    custom_domain_enabled: bool | None = None,
+    priority_support: bool | None = None,
+    included_whatsapp_messages: int | None = None,
+    extra_student_price_piasters: int | None = None,
 ) -> SubscriptionPlan:
     if not super_admin.is_super_admin:
         raise ApiError(
@@ -798,6 +1020,10 @@ async def update_plan(
         ("max_teachers", max_teachers),
         ("max_video_lessons", max_video_lessons),
         ("max_storage_mb", max_storage_mb),
+        ("max_assistants", max_assistants),
+        ("included_whatsapp_messages", included_whatsapp_messages),
+        ("extra_student_price_piasters",
+         extra_student_price_piasters),
     ]:
         if value is not None:
             if not (0 <= value <= 1_000_000):
@@ -817,6 +1043,20 @@ async def update_plan(
                 f"grade_level must be one of {sorted(GRADE_LEVELS)}.",
             )
         plan.grade_level = grade_level
+    if identity_level is not None:
+        if identity_level not in ("basic", "full"):
+            raise ApiError(
+                422, "validation_error",
+                "identity_level must be 'basic' or 'full'.",
+            )
+        plan.identity_level = identity_level
+    for field, value in [
+        ("reports_enabled", reports_enabled),
+        ("custom_domain_enabled", custom_domain_enabled),
+        ("priority_support", priority_support),
+    ]:
+        if value is not None:
+            setattr(plan, field, value)
     await log_audit(
         session,
         action="plan.updated",
@@ -849,7 +1089,7 @@ def subscription_out(
     usage. trial_days_left is None unless the (effective) status is
     trial."""
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     eff = effective_status(subscription, now)
     trial_days_left = None
     if eff == "trial" and subscription.trial_ends_at is not None:
@@ -878,6 +1118,7 @@ def subscription_out(
             else None
         ),
         "trial_days_left": trial_days_left,
+        "entitlements": plan_entitlements(plan),
         "usage": usage,
         "created_at": subscription.created_at,
         "updated_at": subscription.updated_at,
@@ -899,6 +1140,7 @@ def plan_out(plan: SubscriptionPlan) -> dict:
         "max_teachers": plan.max_teachers,
         "max_video_lessons": plan.max_video_lessons,
         "max_storage_mb": plan.max_storage_mb,
+        **plan_entitlements(plan),
         "is_active": plan.is_active,
         "is_default": plan.is_default,
         "created_at": plan.created_at,
@@ -970,7 +1212,7 @@ async def change_subscription(
                 f"Status must be one of {sorted(SUBSCRIPTION_STATUSES)}.",
             )
         sub.status = status
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if status == "cancelled":
             sub.cancelled_at = now
             sub.cancel_at_period_end = False
@@ -997,7 +1239,7 @@ async def change_subscription(
     if provider_subscription_id is not None:
         sub.provider_subscription_id = provider_subscription_id or None
     org.subscription_status = _org_status_for(
-        effective_status(sub, datetime.now(timezone.utc))
+        effective_status(sub, datetime.now(UTC))
     )
     await log_audit(
         session,
@@ -1057,7 +1299,7 @@ async def list_org_subscriptions(
     orgs = (
         await session.execute(stmt.offset((page - 1) * per_page).limit(per_page))
     ).scalars().all()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = []
     for org in orgs:
         sub = await get_or_create_subscription(session, org.id)
@@ -1113,7 +1355,7 @@ async def platform_stats(session: AsyncSession) -> dict:
 
     await set_platform_context(session)
     orgs = (await session.execute(select(Organization))).scalars().all()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     by_status: dict[str, int] = {}
     for org in orgs:
         sub = await get_or_create_subscription(session, org.id)

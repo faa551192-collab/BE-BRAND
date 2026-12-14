@@ -86,6 +86,25 @@ IDENTITY_FIELDS = (
     # Dec 12: owner's Vodafone Cash number (owner-only write,
     # never in the org/public payload — see app/vodafone_cash.py).
     "vodafone_cash_number",
+    # Platinum entitlement (Dec 14 pricing).
+    "custom_domain",
+)
+
+# Approved pricing identity split: Silver 'basic' = logo + colors
+# (+ welcome line); 'full' (Gold+) adds signature, login theme,
+# theme preset and public links. Clearing a full-only field is
+# always allowed (downgrade must never trap old values).
+_BASIC_IDENTITY_FIELDS = {
+    "logo_url", "primary_color", "accent_color", "welcome_line",
+    "landing_public", "is_brand_org", "vodafone_cash_number",
+}
+_FULL_IDENTITY_FIELDS = {
+    "signature_url", "signature_name", "login_theme",
+    "theme_preset", "public_links",
+}
+_DOMAIN_RE = re.compile(
+    r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"[a-z]{2,63}$"
 )
 
 # Only a SUPER_ADMIN may touch these two: marking the brand org is
@@ -383,9 +402,26 @@ async def update_org_identity(
     await _require_identity_access(session, user, organization_id)
     org = await _org_or_404(session, organization_id)
     if not user.is_super_admin:
-        from app.subscriptions import require_writes_allowed
+        from app.subscriptions import (
+            require_entitlement,
+            require_writes_allowed,
+        )
 
         await require_writes_allowed(session, organization_id)
+        # Plan entitlements (Dec 14): setting a full-identity
+        # field needs Gold+; a custom domain needs Platinum.
+        # Clearing (None / empty) is always allowed.
+        if any(
+            key in _FULL_IDENTITY_FIELDS and fields[key]
+            for key in fields
+        ):
+            await require_entitlement(
+                session, organization_id, "full_identity"
+            )
+        if fields.get("custom_domain"):
+            await require_entitlement(
+                session, organization_id, "custom_domain"
+            )
     changes: dict[str, dict] = {}
     for key in fields:
         if key not in IDENTITY_FIELDS:
@@ -499,6 +535,16 @@ async def update_org_identity(
                     "vodafone_cash_number must be an Egyptian "
                     "mobile number like 01012345678.",
                 )
+        elif key == "custom_domain":
+            if value is not None:
+                value = value.strip().lower() or None
+                if value is not None and not _DOMAIN_RE.match(value):
+                    raise ApiError(
+                        422,
+                        "validation_error",
+                        "custom_domain must be a domain like "
+                        "learn.example.com (no scheme, no path).",
+                    )
         elif key in ("landing_public", "is_brand_org"):
             if value is not None and not isinstance(value, bool):
                 raise ApiError(
@@ -559,9 +605,16 @@ async def _upload_org_image(
     await _require_identity_access(session, user, organization_id)
     org = await _org_or_404(session, organization_id)
     if not user.is_super_admin:
-        from app.subscriptions import require_writes_allowed
+        from app.subscriptions import (
+            require_entitlement,
+            require_writes_allowed,
+        )
 
         await require_writes_allowed(session, organization_id)
+        if kind == "signature":
+            await require_entitlement(
+                session, organization_id, "full_identity"
+            )
     mime = (mime_type or "").strip().lower()
     if mime not in _LOGO_MIME_TYPES:
         raise ApiError(

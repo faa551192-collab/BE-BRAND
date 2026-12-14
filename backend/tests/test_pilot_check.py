@@ -18,6 +18,9 @@ GOOD = {
     "CORS_ALLOW_ORIGINS": "https://be-brand-production.up.railway.app",
     "TRUST_PROXY_HEADERS": "true",
     "PLATFORM_VODAFONE_CASH_NUMBER": "01000000000",
+    "PLATFORM_INSTAPAY_HANDLE": "someone@instapay",
+    "WHATSAPP_ADDON_PRICE_PIASTERS": "19900",
+    "SENTRY_ENVIRONMENT": "production",
 }
 
 

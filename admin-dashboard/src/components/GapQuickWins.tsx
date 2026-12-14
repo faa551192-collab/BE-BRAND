@@ -321,6 +321,9 @@ export function NotificationPreferencesCard({ orgId }: { orgId: string }) {
     <Card className="p-5">
       <h2 className="mb-1 font-bold text-text">{t.notifPrefsTitle}</h2>
       <p className="mb-3 text-sm text-muted">{t.notifPrefsHint}</p>
+      <p className="mb-3 text-sm leading-6 text-muted">
+        {t.notifPrefsStaffManaged}
+      </p>
       <label className="flex min-h-12 cursor-pointer items-center gap-3 text-sm font-semibold text-text">
         <input
           type="checkbox"

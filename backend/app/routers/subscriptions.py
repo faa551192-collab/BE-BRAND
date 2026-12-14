@@ -60,6 +60,13 @@ class PlanCreateRequest(BaseModel):
     max_teachers: StrictInt | None = None
     max_video_lessons: StrictInt | None = None
     max_storage_mb: StrictInt | None = None
+    max_assistants: StrictInt | None = None
+    identity_level: str = "full"
+    reports_enabled: bool = True
+    custom_domain_enabled: bool = False
+    priority_support: bool = False
+    included_whatsapp_messages: StrictInt | None = None
+    extra_student_price_piasters: StrictInt | None = None
     is_default: bool = False
 
 
@@ -75,6 +82,13 @@ class PlanUpdateRequest(BaseModel):
     max_teachers: StrictInt | None = None
     max_video_lessons: StrictInt | None = None
     max_storage_mb: StrictInt | None = None
+    max_assistants: StrictInt | None = None
+    identity_level: str | None = None
+    reports_enabled: bool | None = None
+    custom_domain_enabled: bool | None = None
+    priority_support: bool | None = None
+    included_whatsapp_messages: StrictInt | None = None
+    extra_student_price_piasters: StrictInt | None = None
     is_active: bool | None = None
     is_default: bool | None = None
 
@@ -95,10 +109,37 @@ class PlanOut(BaseModel):
     max_teachers: int | None
     max_video_lessons: int | None
     max_storage_mb: int | None = None
+    max_assistants: int | None = None
+    identity_level: str = "full"
+    reports_enabled: bool = True
+    custom_domain_enabled: bool = False
+    priority_support: bool = False
+    included_whatsapp_messages: int | None = None
+    extra_student_price_piasters: int | None = None
     is_active: bool
     is_default: bool
     created_at: datetime
     updated_at: datetime
+
+
+class CyclePriceOut(BaseModel):
+    amount_piasters: int
+    period_days: int
+    multiplier: int
+
+
+class CataloguePlanOut(PlanOut):
+    cycles: dict[str, CyclePriceOut]
+
+
+class EntitlementsOut(BaseModel):
+    identity_level: str = "full"
+    reports_enabled: bool = True
+    custom_domain_enabled: bool = False
+    priority_support: bool = False
+    max_assistants: int | None = None
+    included_whatsapp_messages: int | None = None
+    extra_student_price_piasters: int | None = None
 
 
 class UsageOut(BaseModel):
@@ -123,6 +164,7 @@ class SubscriptionOut(BaseModel):
     cancel_at_period_end: bool = False
     grace_ends_at: datetime | None = None
     trial_days_left: int | None
+    entitlements: EntitlementsOut = EntitlementsOut()
     usage: dict[str, UsageOut]
     created_at: datetime
     updated_at: datetime
@@ -213,6 +255,17 @@ async def create_plan(
         max_teachers=payload.max_teachers,
         max_video_lessons=payload.max_video_lessons,
         max_storage_mb=payload.max_storage_mb,
+        max_assistants=payload.max_assistants,
+        identity_level=payload.identity_level,
+        reports_enabled=payload.reports_enabled,
+        custom_domain_enabled=payload.custom_domain_enabled,
+        priority_support=payload.priority_support,
+        included_whatsapp_messages=(
+            payload.included_whatsapp_messages
+        ),
+        extra_student_price_piasters=(
+            payload.extra_student_price_piasters
+        ),
         is_default=payload.is_default,
     )
     return sub_service.plan_out(plan)
@@ -241,6 +294,17 @@ async def update_plan(
         max_teachers=payload.max_teachers,
         max_video_lessons=payload.max_video_lessons,
         max_storage_mb=payload.max_storage_mb,
+        max_assistants=payload.max_assistants,
+        identity_level=payload.identity_level,
+        reports_enabled=payload.reports_enabled,
+        custom_domain_enabled=payload.custom_domain_enabled,
+        priority_support=payload.priority_support,
+        included_whatsapp_messages=(
+            payload.included_whatsapp_messages
+        ),
+        extra_student_price_piasters=(
+            payload.extra_student_price_piasters
+        ),
         is_active=payload.is_active,
         is_default=payload.is_default,
     )
@@ -331,6 +395,24 @@ async def get_org_subscription(
     return await sub_service.org_subscription_detail(session, organization_id)
 
 
+@org_router.get(
+    "/{organization_id}/subscription/plans",
+    response_model=list[CataloguePlanOut],
+)
+async def list_org_plan_catalogue(
+    organization_id: uuid.UUID,
+    _membership=Depends(
+        require_org_role("ORGANIZATION_OWNER", "ADMIN")
+    ),
+    session: AsyncSession = Depends(get_session),
+):
+    """Priced plans the org can buy (Silver/Gold/Platinum) with
+    monthly/term/school-year prices. Read-only; buying = creating
+    an invoice for a plan+cycle, paid by Vodafone Cash/InstaPay
+    claim like every subscription invoice."""
+    return await sub_service.priced_plan_catalogue(session)
+
+
 # --- subscription billing: invoices / receipts / renewal / cancel ---
 # Dec 13 money audit. Org OWNER/ADMIN see and pay their own invoices;
 # only SUPER_ADMIN issues explicit-amount invoices, records manual
@@ -364,6 +446,10 @@ class InvoiceOut(BaseModel):
     description: str | None
     kind: str = "subscription"
     addon_period_days: int | None = None
+    billing_cycle: str = "monthly"
+    period_days: int | None = None
+    extra_students: int = 0
+    extra_amount_piasters: int = 0
     # Manual rail claim (Dec 13, additive; defaults keep old
     # payloads valid).
     claim_method: str | None = None
@@ -446,9 +532,14 @@ class PendingInvoiceClaimOut(InvoiceOut):
 
 class CreateInvoiceRequest(BaseModel):
     # SUPER_ADMIN only (platform route). Org route ignores/rejects a
-    # caller-chosen amount: an org never sets its own price.
+    # caller-chosen amount: an org never sets its own price. The
+    # org MAY choose a priced plan + billing cycle (Dec 14).
     amount_piasters: StrictInt | None = None
     description: str | None = None
+    plan_id: uuid.UUID | None = None
+    billing_cycle: str = "monthly"
+
+
 
 
 class InvoiceCheckoutOut(BaseModel):
@@ -531,6 +622,8 @@ async def create_org_invoice(
         organization_id=organization_id,
         idempotency_key=idempotency_key,
         created_by=user,
+        plan_id=payload.plan_id,
+        billing_cycle=payload.billing_cycle,
     )
     return InvoiceOut(**billing_service.invoice_out(invoice))
 
@@ -710,6 +803,8 @@ async def create_platform_invoice(
         idempotency_key=idempotency_key,
         created_by=super_admin,
         description=payload.description,
+        plan_id=payload.plan_id,
+        billing_cycle=payload.billing_cycle,
     )
     return InvoiceOut(**billing_service.invoice_out(invoice))
 

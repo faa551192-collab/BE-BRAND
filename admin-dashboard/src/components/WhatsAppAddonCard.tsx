@@ -126,6 +126,16 @@ export function WhatsAppAddonCard({
       </div>
 
       <p className="mt-3 text-sm leading-6 text-muted">{t.waAddonBody}</p>
+      {addon.included_messages !== null &&
+        addon.included_messages !== undefined && (
+          <p className="mt-2 text-sm leading-6 text-muted">
+            {t.waAddonIncludedBalance}:{' '}
+            <bdi dir="ltr" className="font-bold text-text">
+              {addon.used_messages ?? 0} / {addon.included_messages}
+            </bdi>
+            {!addon.active && <> — {t.waAddonIncludedLocked}</>}
+          </p>
+        )}
       <p className="mt-2 text-sm font-semibold text-text">{statusText}</p>
       {addon.claim_status === 'rejected' &&
         addon.claim_rejection_reason && (
