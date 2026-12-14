@@ -1,0 +1,20 @@
+# Dev/test/lint dependencies — CI and local only, NEVER production.
+# Install: pip install -r requirements.txt -r requirements-dev.txt
+# (pytest + fakeredis + their exclusive deps were moved here from
+# requirements.txt in the Phase B split; versions unchanged.)
+fakeredis==2.31.1
+lupa==2.8  # fakeredis Lua (EVAL) support for rate-limit tests
+iniconfig==2.3.1
+pluggy==1.7.0
+Pygments==2.21.0
+pytest-asyncio==1.5.0
+pytest==9.2.0
+sortedcontainers==2.4.0  # fakeredis dependency (was unpinned before)
+
+# Lint/typecheck safety net (config: pyproject.toml)
+ruff==0.17.7
+mypy==2.4.1
+ast-serialize==0.13.1
+librt==0.17.0
+mypy_extensions==1.2.0
+pathspec==1.1.1
