@@ -168,7 +168,17 @@ function installFetch(
     if (url.includes('/teacher/hub')) return jsonResponse(HUB)
     if (url.includes('/me/student')) return jsonResponse(MY_STUDENT)
     if (url.includes('/me/children')) return jsonResponse([MY_STUDENT])
-    if (url.includes('/enrollments')) return jsonResponse(ENROLLMENTS_1000)
+    if (url.includes('/enrollments')) {
+      // Bare-array endpoint paginates (page/per_page) like the real
+      // backend — returning all 1000 on every page trips the
+      // fetchAllBarePages runaway guard.
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const page = Number(params.get('page') ?? '1')
+      const perPage = Number(params.get('per_page') ?? '50')
+      return jsonResponse(
+        ENROLLMENTS_1000.slice((page - 1) * perPage, page * perPage),
+      )
+    }
     if (url.includes('/groups')) return jsonResponse(GROUPS_PAGE)
     if (url.includes('/exams')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
@@ -192,7 +202,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
 }
@@ -319,7 +329,7 @@ describe('attendance marking list (virtualization)', () => {
     const sidebarNav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
     await user.click(within(sidebarNav).getByRole('link', { name: 'الحضور' }))
     const list = await screen.findByTestId('marking-list')
-    const statusButton = within(list).getAllByRole('button', { name: 'حاضر' })[0]
+    const statusButton = within(list).getAllByRole('button', { name: /: حاضر$/ })[0]
     expect(statusButton.className).toContain('min-h-12')
   })
 })
@@ -377,19 +387,24 @@ describe('44px touch targets and mobile bottom nav', () => {
     // Phase 20B: the bottom nav uses the short "الامتحانات" label —
     // the full "الامتحانات والدرجات" crowded the 360px row and got
     // cut off (the sidebar still shows the full label).
-    for (const label of ['الطلاب', 'المجموعات', 'الحضور', 'الامتحانات']) {
+    for (const label of ['طلاب', 'مجموعات', 'حضور', 'الامتحانات']) {
       expect(within(bottomNav).getByText(label)).toBeInTheDocument()
     }
     expect(within(bottomNav).queryByText('التقارير')).toBeNull()
   })
 
-  it('shows only Home + Reports in the bottom nav for a STUDENT', async () => {
+  it('shows the student sections + account in the bottom nav for a STUDENT', async () => {
+    // Owner decision Dec 13: student sections live in drawer/dock;
+    // reports moved to the drawer only.
     installFetch(ME_STUDENT)
     const user = userEvent.setup()
     render(<App />)
     await loginAs(user, 'student@example.com')
     const bottomNav = await screen.findByRole('navigation', { name: 'التنقل السريع' })
     expect(within(bottomNav).queryByText('الطلاب')).toBeNull()
-    expect(within(bottomNav).getByText('التقارير')).toBeInTheDocument()
+    for (const label of ['نظرة عامة', 'دروسي', 'امتحاناتي', 'رسومي', 'حسابي']) {
+      expect(within(bottomNav).getByText(label)).toBeInTheDocument()
+    }
+    expect(within(bottomNav).queryByText('التقارير')).toBeNull()
   })
 })
