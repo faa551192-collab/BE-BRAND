@@ -9,6 +9,14 @@ header (in seconds) telling the client when to try again.
 rate-limited. Login has its own stricter lockout (SEC-AUTH-04) and the
 six heavy operations have their own per-user limiter; this middleware
 is the catch-all for everything else.
+
+Counters (this limiter, login lockout, heavy-operation) live in
+Redis via app/rate_limit_store.py, shared across API instances, so
+scaling past one instance no longer multiplies the limits. If Redis
+is unreachable the limiters fall back to per-instance in-memory
+counters (logged, circuit-broken) instead of blocking traffic —
+degraded to the old single-instance semantics until Redis recovers,
+never silently. RATE_LIMIT_BACKEND=memory disables Redis entirely.
 """
 
 from starlette.middleware.base import BaseHTTPMiddleware
