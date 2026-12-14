@@ -28,7 +28,10 @@ import {
   usePlatformFunnel,
   usePlatformGrants,
   usePlatformMoney,
+  usePendingInvoiceClaims,
   usePlatformOrgHealth,
+  usePlatformPaymentConfig,
+  useReviewInvoiceClaim,
   usePlatformOrgPricing,
   usePlatformOrgSubscription,
   usePlatformOrgs,
@@ -207,6 +210,11 @@ export default function Platform() {
   const orgsQ = usePlatformOrgs({ status: statusFilter, search, page }, isSuperAdmin)
   const plansQ = usePlatformPlans(isSuperAdmin)
   const moneyQ = usePlatformMoney(isSuperAdmin)
+  const paymentConfigQ = usePlatformPaymentConfig(isSuperAdmin)
+  const pendingClaimsQ = usePendingInvoiceClaims(isSuperAdmin)
+  const reviewClaimM = useReviewInvoiceClaim()
+  const [claimRejectReasons, setClaimRejectReasons] = useState<Record<string, string>>({})
+  const [claimError, setClaimError] = useState<string | null>(null)
   const orgHealthQ = usePlatformOrgHealth(isSuperAdmin)
   const churnQ = usePlatformChurn(isSuperAdmin)
   const funnelQ = usePlatformFunnel(isSuperAdmin)
@@ -224,6 +232,8 @@ export default function Platform() {
   const orgs = orgsQ.data ?? null
   const plans = plansQ.data ?? []
   const money = moneyQ.isError ? null : (moneyQ.data ?? null)
+  const paymentConfig = paymentConfigQ.isError ? null : (paymentConfigQ.data ?? null)
+  const pendingClaims = pendingClaimsQ.isError ? [] : (pendingClaimsQ.data ?? [])
   const orgHealth = orgHealthQ.isError ? null : (orgHealthQ.data ?? null)
   const churn = churnQ.isError ? null : (churnQ.data ?? null)
   const funnel = funnelQ.isError ? null : (funnelQ.data ?? null)
@@ -629,6 +639,133 @@ export default function Platform() {
             sub={t.studentFeesCollectedHint}
           />
         </div>
+      )}
+
+
+      {paymentConfig && (
+        <Card className="mt-6 p-5">
+          <h2 className="mb-1 font-bold text-text">{t.payConfigTitle}</h2>
+          <p className="mb-3 text-sm leading-6 text-muted">{t.payConfigHint}</p>
+          <p className="mb-4 font-bold text-text">
+            {paymentConfig.ready_to_collect ? t.payConfigReady : t.payConfigNotReady}
+          </p>
+          <ul className="space-y-3 text-sm">
+            {paymentConfig.rails.map((rail) => (
+              <li key={rail.method} className="rounded-2xl border border-border p-4">
+                <span className="font-bold text-text">
+                  {rail.method === 'instapay' ? 'InstaPay' : 'Vodafone Cash'}
+                </span>{' '}
+                <span className="text-muted">
+                  {rail.configured
+                    ? `${t.payConfigConfigured}${rail.masked_tail ? ` (${t.payConfigTail}: ${rail.masked_tail})` : ''}${rail.link_configured ? ` · ${t.payConfigLinkSet}` : ''}`
+                    : rail.invalid
+                      ? t.payConfigInvalid
+                      : t.payConfigNotSet}
+                </span>
+                <span className="mt-1 block break-all text-muted" dir="ltr">
+                  {rail.env_vars.join(' / ')}
+                </span>
+              </li>
+            ))}
+            <li className="rounded-2xl border border-border p-4">
+              <span className="font-bold text-text">{t.payConfigPriceSet}: </span>
+              <span className="text-muted">
+                {paymentConfig.subscription_price_configured
+                  ? paymentConfig.priced_org_wide_plans
+                      .map((plan) => `${plan.name} (${formatMoney(plan.price_monthly_piasters, lang)})`)
+                      .join(' · ')
+                  : t.payConfigPriceMissing}
+              </span>
+            </li>
+          </ul>
+          <p className="mt-3 text-sm text-muted">
+            {t.waAddonTitle}:{' '}
+            {paymentConfig.whatsapp_addon_price_configured &&
+            paymentConfig.whatsapp_addon_price_piasters
+              ? `${formatMoney(paymentConfig.whatsapp_addon_price_piasters, lang)} / ${paymentConfig.whatsapp_addon_period_days ?? 30} ${t.waAddonDays}`
+              : t.waAddonPriceUnconfigured}
+          </p>
+          {!paymentConfig.card_payments_enabled && (
+            <p className="mt-3 text-sm text-muted">{t.payConfigCardOff}</p>
+          )}
+          <h3 className="mb-2 mt-6 font-bold text-text">{t.payClaimsTitle}</h3>
+          {claimError && <ErrorBox message={claimError} />}
+          {pendingClaims.length === 0 ? (
+            <p className="text-sm text-muted">{t.payClaimsEmpty}</p>
+          ) : (
+            <ul className="space-y-3">
+              {pendingClaims.map((claim) => (
+                <li key={claim.id} className="rounded-2xl border border-border p-4 text-sm">
+                  <p className="font-bold text-text">
+                    {claim.organization_name} ·{' '}
+                    {claim.kind === 'whatsapp_addon'
+                      ? t.subInvoiceKindAddon
+                      : t.subInvoiceKindSubscription}{' '}
+                    · <bdi>{formatMoney(claim.amount_piasters, lang)}</bdi>
+                  </p>
+                  <p className="mt-1 break-all text-muted">
+                    {claim.claim_method === 'instapay' ? 'InstaPay' : 'Vodafone Cash'}
+                    {claim.claim_reference && (
+                      <> · <bdi dir="ltr">{claim.claim_reference}</bdi></>
+                    )}
+                    {' · '}
+                    <bdi dir="ltr">{claim.invoice_number}</bdi>
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <Button
+                      type="button"
+                      className="min-h-12"
+                      disabled={reviewClaimM.isPending}
+                      onClick={() => {
+                        setClaimError(null)
+                        reviewClaimM.mutate(
+                          { organizationId: claim.organization_id, invoiceId: claim.id, action: 'confirm' },
+                          {
+                            onSuccess: () => toast.success(t.payClaimConfirmedToast),
+                            onError: (err) => setClaimError(errLabel(err)),
+                          },
+                        )
+                      }}
+                    >
+                      {t.payClaimConfirm}
+                    </Button>
+                    <Field label={t.payClaimRejectReason}>
+                      <Input
+                        value={claimRejectReasons[claim.id] ?? ''}
+                        onChange={(e) =>
+                          setClaimRejectReasons((prev) => ({ ...prev, [claim.id]: e.target.value }))
+                        }
+                      />
+                    </Field>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="min-h-12"
+                      disabled={reviewClaimM.isPending || !(claimRejectReasons[claim.id] ?? '').trim()}
+                      onClick={() => {
+                        setClaimError(null)
+                        reviewClaimM.mutate(
+                          {
+                            organizationId: claim.organization_id,
+                            invoiceId: claim.id,
+                            action: 'reject',
+                            reason: (claimRejectReasons[claim.id] ?? '').trim(),
+                          },
+                          {
+                            onSuccess: () => toast.success(t.payClaimRejectedToast),
+                            onError: (err) => setClaimError(errLabel(err)),
+                          },
+                        )
+                      }}
+                    >
+                      {t.payClaimReject}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       )}
 
       <Card className="mt-6 p-5">

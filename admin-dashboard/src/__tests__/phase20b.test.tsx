@@ -104,17 +104,17 @@ describe('Swiss Daylight scope (Phase 20B)', () => {
 
   it('tokens are warm-light (owner Dec 13): cream, peach hero, purple accent, red danger only', () => {
     const css = readFileSync('src/index.css', 'utf8')
-    expect(css).toContain('--background: #f7f1e5;')
-    expect(css).toContain('--surface: #fffdf8;')
-    expect(css).toContain('--text: #241f3e;')
-    expect(css).toContain('--accent: #49426c;')
-    expect(css).toContain('--hero-bg: #f0c18d;')
+    expect(css).toContain('--background: #ffffff;')
+    expect(css).toContain('--surface: #ffffff;')
+    expect(css).toContain('--text: #190019;')
+    expect(css).toContain('--accent: #2b124c;')
+    expect(css).toContain('--hero-bg: #2b124c;')
     expect(css).toContain('--danger: #c81e1e;')
     // Student/parent scope is the same warm light, not near-black.
     expect(css).toContain('.student-cinema {')
     const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
     expect(withoutComments).not.toContain('#0a0a0c')
     const viteConfig = readFileSync('vite.config.ts', 'utf8')
-    expect(viteConfig).toContain("theme_color: '#f7f1e5'")
+    expect(viteConfig).toContain("theme_color: '#2b124c'")
   })
 })

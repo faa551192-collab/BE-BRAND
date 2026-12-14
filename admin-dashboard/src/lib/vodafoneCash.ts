@@ -135,6 +135,9 @@ export function rejectPaymentClaim(
 
 export interface SubscriptionInvoice {
   id: string
+  /** 'subscription' | 'whatsapp_addon' (Dec 14). */
+  kind?: string
+  addon_period_days?: number | null
   invoice_number: string | null
   status: string
   amount_piasters: number

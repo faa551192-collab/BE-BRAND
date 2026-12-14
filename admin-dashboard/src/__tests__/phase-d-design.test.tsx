@@ -19,8 +19,8 @@ const read = (f: string) => readFileSync(f, 'utf8')
 
 describe('Phase D — readability', () => {
   it('border-strong token exists in light, dark and student scope', () => {
-    expect(css).toContain('--border-strong: #a3804f;')
-    expect(css).toContain('--border-strong: #a79cd0;')
+    expect(css).toContain('--border-strong: #522b5b;')
+    expect(css).toContain('--border-strong: #dfb6b2;')
     expect(css).toContain('--color-border-strong: var(--border-strong);')
   })
 

@@ -9,11 +9,11 @@ describe('warm-light theme tokens', () => {
   const bare = css.replace(/\/\*[\s\S]*?\*\//g, '')
 
   it('root + student scope are warm cream with peach hero', () => {
-    expect(css).toContain('--background: #f7f1e5;')
-    expect(css).toContain('--peach: #f0c18d;')
-    expect(css).toContain('--hero-bg: #f0c18d;')
-    expect(css).toContain('--hero-text: #1e1b33;')
-    expect(css).toContain('--accent: #49426c;')
+    expect(css).toContain('--background: #ffffff;')
+    expect(css).toContain('--peach: #dfb6b2;')
+    expect(css).toContain('--hero-bg: #2b124c;')
+    expect(css).toContain('--hero-text: #ffffff;')
+    expect(css).toContain('--accent: #2b124c;')
     expect(css).toContain('--radius-card: 2rem;')
   })
 

@@ -508,6 +508,10 @@ describe('whatsapp settings client helpers', () => {
       category: 'utility',
       language: 'ar',
       status: 'approved',
+      body: '',
+      params: [],
+      examples: [],
+      description: '',
     })
   })
 

@@ -36,8 +36,8 @@ supervision, never public.
 
 import re
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import urlparse
-from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -448,6 +448,63 @@ def platform_payment_methods() -> list[dict]:
             ),
         },
     ]
+
+
+def platform_payment_config_status() -> dict:
+    """SUPER_ADMIN diagnostic for the env destinations: is each
+    rail unset / set-but-invalid / ready, WITHOUT serving the
+    full destination (masked tail only, like the audit log).
+    A typo'd env value must be visible to the owner instead of
+    silently reading as "not configured" to teachers."""
+    def _check(fn, value):
+        raw = (value or "").strip()
+        if not raw:
+            return None, False
+        try:
+            return fn(raw), False
+        except ApiError:
+            return None, True
+
+    number, number_invalid = _check(
+        normalize_egyptian_mobile,
+        settings.platform_vodafone_cash_number,
+    )
+    handle, handle_invalid = _check(
+        normalize_instapay_handle, settings.platform_instapay_handle
+    )
+    link, link_invalid = _check(
+        normalize_instapay_link, settings.platform_instapay_link
+    )
+    rails = [
+        {
+            "method": "vodafone_cash",
+            "configured": number is not None,
+            "invalid": number_invalid,
+            "masked_tail": number[-3:] if number else None,
+            "env_vars": ["PLATFORM_VODAFONE_CASH_NUMBER"],
+        },
+        {
+            "method": "instapay",
+            "configured": bool(handle or link),
+            "invalid": bool(
+                (handle_invalid and not link)
+                or (link_invalid and not handle)
+            ),
+            "masked_tail": (
+                handle.split("@")[0][-3:] if handle else None
+            ),
+            "link_configured": link is not None,
+            "env_vars": [
+                "PLATFORM_INSTAPAY_HANDLE",
+                "PLATFORM_INSTAPAY_LINK",
+            ],
+        },
+    ]
+    return {
+        "rails": rails,
+        "any_configured": any(r["configured"] for r in rails),
+        "any_invalid": any(r["invalid"] for r in rails),
+    }
 
 
 async def store_screenshot(
@@ -924,7 +981,7 @@ async def confirm_claim(
     await session.flush()
     claim.status = "confirmed"
     claim.reviewed_by_user_id = user.id
-    claim.reviewed_at = datetime.now(timezone.utc)
+    claim.reviewed_at = datetime.now(UTC)
     claim.payment_id = payment.id
     student = await load_org_row(
         session, Student, fee.student_id, organization_id
@@ -994,7 +1051,7 @@ async def reject_claim(
     claim = await _locked_pending_claim(session, organization_id, claim_id)
     claim.status = "rejected"
     claim.reviewed_by_user_id = user.id
-    claim.reviewed_at = datetime.now(timezone.utc)
+    claim.reviewed_at = datetime.now(UTC)
     claim.rejection_reason = clean
     student = await load_org_row(
         session, Student, claim.student_id, organization_id

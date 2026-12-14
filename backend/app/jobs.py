@@ -36,12 +36,11 @@ How a job flows:
 """
 
 import asyncio
-import json
 import logging
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from arq import Retry, create_pool, cron
@@ -52,12 +51,12 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
-from app.core import _parse_csv, _parse_xlsx, _validate_import_rows
 from app.config import settings
 from app.contacts import (
     ContactResolutionError,
     resolve_whatsapp_contact,
 )
+from app.core import _parse_csv, _parse_xlsx, _validate_import_rows
 from app.db import AsyncSessionLocal, engine
 from app.messaging import (
     ProviderError,
@@ -72,10 +71,10 @@ from app.models import (
     Fee,
     Group,
     GuardianConsent,
-    Payment,
     Notification,
     NotificationDelivery,
     NotificationPreference,
+    Payment,
     Student,
     User,
 )
@@ -283,14 +282,14 @@ async def _heartbeat_loop(
                 stop.wait(), timeout=JOB_HEARTBEAT_INTERVAL_SECONDS
             )
             return
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         try:
             async with job_session(organization_id) as session:
                 row = await _load_job_row(session, job_id)
                 if row is None or row.status != "running":
                     return
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 row.lease_expires_at = now + timedelta(
                     seconds=JOB_LEASE_SECONDS
                 )
@@ -353,7 +352,7 @@ async def _run_job(
                     extra={"job_id": str(job_id), "job_name": row.job_name},
                 )
                 return None
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             row.status = "running"
             row.attempts = (row.attempts or 0) + 1
             row.lease_expires_at = now + timedelta(seconds=JOB_LEASE_SECONDS)
@@ -409,7 +408,7 @@ async def _run_job(
                 stop_heartbeat.set()
                 try:
                     await asyncio.wait_for(heartbeat_task, timeout=10)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
+                except (TimeoutError, asyncio.CancelledError):
                     heartbeat_task.cancel()
             await _mark(session, row, status="succeeded", result=result)
             return result
@@ -597,7 +596,7 @@ async def reap_stuck_jobs(
     The caller's session decides the scope: the cron runs under the
     platform sentinel (all orgs); the admin endpoint runs under
     one org's context (that org only)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stuck = (
         await session.execute(
             select(BackgroundJob)
@@ -900,6 +899,13 @@ async def find_pending_whatsapp_notifications(
                 Notification.id.not_in(delivered),
             )
             .order_by(Notification.created_at.asc())
+            # Targeted-send guard: cap one cron batch so a bulk
+            # event (fee generation for a whole center) cannot
+            # burst past a new number's Meta messaging tier and
+            # risk a quality ban. Overflow stays pending for the
+            # next 15-min run — delayed, never dropped, never a
+            # blast. WHATSAPP_MAX_PENDING_PER_CRON tunes it.
+            .limit(max(1, settings.whatsapp_max_pending_per_cron))
         )
     ).scalars().all()
     return rows
@@ -1284,7 +1290,7 @@ async def deliver_notification(
     # Count the attempt BEFORE sending, so a crash mid-send still
     # counts toward the cap — and a retried job can see it.
     delivery.attempts = (delivery.attempts or 0) + 1
-    delivery.last_attempt_at = datetime.now(timezone.utc)
+    delivery.last_attempt_at = datetime.now(UTC)
     await session.commit()
     try:
         # Provider resolution is inside the try on purpose: a

@@ -35,7 +35,7 @@ Idempotency everywhere:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +91,13 @@ def invoice_out(invoice: SubscriptionInvoice) -> dict:
             invoice.payment_url if invoice.status == "open" else None
         ),
         "description": invoice.description,
+        # Dec 14: 'subscription' | 'whatsapp_addon' (+ the add-on
+        # period snapshot) so every invoice list can label what
+        # the money buys.
+        "kind": getattr(invoice, "kind", "subscription"),
+        "addon_period_days": getattr(
+            invoice, "addon_period_days", None
+        ),
         # Manual rail claim (Dec 13, additive): the org's
         # Vodafone Cash / InstaPay claim state on this invoice.
         "claim_method": getattr(invoice, "claim_method", None),
@@ -168,6 +175,9 @@ async def create_invoice(
         ).scalar_one_or_none()
         if existing is not None:
             if existing.organization_id != organization_id or (
+                getattr(existing, "kind", "subscription")
+                != "subscription"
+            ) or (
                 amount_piasters is not None
                 and existing.amount_piasters != amount_piasters
             ):
@@ -185,7 +195,7 @@ async def create_invoice(
     amount, currency, plan = await _resolve_amount(
         session, sub, amount_piasters
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     invoice = SubscriptionInvoice(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -289,6 +299,16 @@ async def create_invoice_checkout(
     invoice = await get_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id
     )
+    if getattr(invoice, "kind", "subscription") == "whatsapp_addon":
+        # Owner decision Dec 14: the add-on activates ONLY after a
+        # platform admin confirms a Vodafone Cash / InstaPay claim.
+        # No card checkout may settle it, even if cards return.
+        raise ApiError(
+            409,
+            "whatsapp_addon_claim_only",
+            "The WhatsApp automation add-on is paid by Vodafone "
+            "Cash / InstaPay claim, confirmed by the platform.",
+        )
     if invoice.status != "open":
         raise ApiError(
             409,
@@ -396,30 +416,65 @@ async def settle_invoice_paid(
     + webhook event + audit atomically; manual pay commits here via
     record_manual_payment). Idempotent: already-paid returns
     already_processed without extending again."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if invoice.status == "paid":
         return {"status": "already_processed", "invoice_id": invoice.id}
     if invoice.status == "void":
         raise ApiError(
             409, "conflict", "A void invoice cannot be paid."
         )
-    sub = (
-        await session.execute(
-            select(Subscription)
-            .where(Subscription.id == invoice.subscription_id)
-            .with_for_update()
-        )
-    ).scalar_one()
+    is_addon = (
+        getattr(invoice, "kind", "subscription") == "whatsapp_addon"
+    )
+    if is_addon:
+        from app.addons import ADDON_SETTLEMENT_PROVIDERS
+
+        if provider not in ADDON_SETTLEMENT_PROVIDERS:
+            # Last line of defense for the owner rule: NOTHING but
+            # a SUPER_ADMIN-confirmed Vodafone Cash / InstaPay
+            # claim (confirm_invoice_claim passes provider=rail)
+            # may activate automation — not Paymob, not manual-pay.
+            raise ApiError(
+                409,
+                "whatsapp_addon_claim_only",
+                "The WhatsApp automation add-on activates only "
+                "after a platform admin confirms a Vodafone Cash "
+                "/ InstaPay payment.",
+            )
     invoice.status = "paid"
     invoice.paid_at = now
     invoice.provider = provider
     if gateway_transaction_id:
         invoice.gateway_transaction_id = gateway_transaction_id
-    _apply_paid_period(sub, invoice, now)
-    sub.provider = provider
-    org = await session.get(Organization, invoice.organization_id)
-    if org is not None:
-        org.subscription_status = "active"
+    period_end = None
+    if is_addon:
+        # Add-on money buys ONLY the add-on period: the main
+        # subscription (status/period/provider) is untouched.
+        from app.addons import activate_whatsapp_automation
+
+        entitlement = await activate_whatsapp_automation(
+            session,
+            invoice=invoice,
+            now=now,
+            actor_user_id=actor_user_id,
+        )
+        period_end = entitlement.current_period_end
+    else:
+        sub = (
+            await session.execute(
+                select(Subscription)
+                .where(Subscription.id == invoice.subscription_id)
+                .with_for_update()
+            )
+        ).scalar_one()
+        _apply_paid_period(sub, invoice, now)
+        sub.provider = provider
+        period_end = sub.current_period_end
+        org = await session.get(
+            Organization, invoice.organization_id
+        )
+        if org is not None:
+            org.subscription_status = "active"
     await log_audit(
         session,
         action="billing.invoice_paid",
@@ -432,7 +487,9 @@ async def settle_invoice_paid(
             "amount_piasters": invoice.amount_piasters,
             "provider": provider,
             "gateway_transaction_id": gateway_transaction_id,
-            "period_end": sub.current_period_end.isoformat(),
+            "period_end": period_end.isoformat()
+            if period_end else None,
+            "kind": getattr(invoice, "kind", "subscription"),
         },
     )
     await session.flush()
@@ -440,7 +497,7 @@ async def settle_invoice_paid(
         "status": "succeeded",
         "invoice_id": invoice.id,
         "invoice_number": invoice.invoice_number,
-        "current_period_end": sub.current_period_end,
+        "current_period_end": period_end,
     }
 
 
@@ -463,6 +520,14 @@ async def record_manual_payment(
     invoice = await get_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id
     )
+    if getattr(invoice, "kind", "subscription") == "whatsapp_addon":
+        raise ApiError(
+            409,
+            "whatsapp_addon_claim_only",
+            "The WhatsApp automation add-on activates only after "
+            "a platform admin confirms a Vodafone Cash / InstaPay "
+            "payment claim.",
+        )
     result = await settle_invoice_paid(
         session,
         invoice=invoice,
@@ -526,7 +591,7 @@ async def cancel_subscription(
     from app.subscriptions import org_subscription_detail
 
     sub = await get_or_create_subscription(session, organization_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if effective_status(sub, now) == "cancelled" and not at_period_end:
         return await org_subscription_detail(session, organization_id)
     if at_period_end and sub.status in ("trial", "active", "past_due"):
@@ -680,7 +745,7 @@ async def submit_invoice_claim(
         screenshot=screenshot,
         key_prefix="subscription_claims",
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     invoice.claim_method = method
     invoice.claim_reference = reference
     invoice.claim_status = "pending_confirmation"
@@ -760,7 +825,7 @@ async def confirm_invoice_claim(
     )
     invoice.claim_status = "confirmed"
     invoice.claim_reviewed_by_user_id = super_admin.id
-    invoice.claim_reviewed_at = datetime.now(timezone.utc)
+    invoice.claim_reviewed_at = datetime.now(UTC)
     invoice.claim_rejection_reason = None
     await log_audit(
         session,
@@ -804,7 +869,7 @@ async def reject_invoice_claim(
     )
     invoice.claim_status = "rejected"
     invoice.claim_reviewed_by_user_id = super_admin.id
-    invoice.claim_reviewed_at = datetime.now(timezone.utc)
+    invoice.claim_reviewed_at = datetime.now(UTC)
     invoice.claim_rejection_reason = clean
     await log_audit(
         session,
@@ -855,6 +920,88 @@ async def invoice_claim_screenshot(
     return found
 
 
+async def payment_config_status(session: AsyncSession) -> dict:
+    """SUPER_ADMIN money-config readiness in one read: platform
+    destinations (masked, invalid-env visible), whether a real
+    org-wide subscription price exists (grade plans price per
+    student and a 0-price plan is NOT a price — neither counts),
+    and the card rail state. Never invents a price."""
+    from app import vodafone_cash as vc
+
+    plans = (
+        await session.execute(
+            select(SubscriptionPlan).where(
+                SubscriptionPlan.is_active.is_(True),
+                SubscriptionPlan.grade_level.is_(None),
+                SubscriptionPlan.price_monthly_piasters > 0,
+            )
+        )
+    ).scalars().all()
+    destinations = vc.platform_payment_config_status()
+    from app.addons import addon_period_days, addon_price_piasters
+
+    return {
+        **destinations,
+        "whatsapp_addon_price_configured": addon_price_piasters() > 0,
+        "whatsapp_addon_price_piasters": (
+            addon_price_piasters() or None
+        ),
+        "whatsapp_addon_period_days": addon_period_days(),
+        "card_payments_enabled": settings.card_payments_enabled,
+        "subscription_price_configured": bool(plans),
+        "priced_org_wide_plans": [
+            {
+                "id": plan.id,
+                "name": plan.name,
+                "slug": plan.slug,
+                "price_monthly_piasters": plan.price_monthly_piasters,
+                "currency": plan.currency,
+                "is_default": plan.is_default,
+            }
+            for plan in plans
+        ],
+        "ready_to_collect": bool(
+            destinations["any_configured"] and plans
+        ),
+    }
+
+
+async def list_pending_invoice_claims(
+    session: AsyncSession, *, limit: int = 50
+) -> list[dict]:
+    """SUPER_ADMIN review queue: every invoice claim waiting for
+    platform confirmation, oldest first, with the org name.
+    Confirm/reject stay on the per-org endpoints."""
+    rows = (
+        await session.execute(
+            select(SubscriptionInvoice, Organization.name)
+            .join(
+                Organization,
+                Organization.id
+                == SubscriptionInvoice.organization_id,
+            )
+            .where(
+                SubscriptionInvoice.claim_status
+                == "pending_confirmation",
+                SubscriptionInvoice.status == "open",
+            )
+            .order_by(
+                SubscriptionInvoice.claim_submitted_at.asc(),
+                SubscriptionInvoice.created_at.asc(),
+            )
+            .limit(max(1, min(limit, 200)))
+        )
+    ).all()
+    return [
+        {
+            **invoice_out(invoice),
+            "organization_name": org_name,
+            "claim_submitted_at": invoice.claim_submitted_at,
+        }
+        for invoice, org_name in rows
+    ]
+
+
 async def sweep_lifecycle(
     session: AsyncSession, *, now: datetime | None = None
 ) -> dict:
@@ -867,7 +1014,7 @@ async def sweep_lifecycle(
     from app.rls import set_platform_context
 
     await set_platform_context(session)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     subs = (await session.execute(select(Subscription))).scalars().all()
     transitions = []
     for sub in subs:

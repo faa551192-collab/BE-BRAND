@@ -5,15 +5,16 @@ Error envelope (API_SPECIFICATION.md §1, SEC-API-04): every error is
 no internal paths. Details go to server logs only.
 """
 
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
-import asyncio
-import logging
-from contextlib import asynccontextmanager
 
 from app.config import settings
 from app.db import engine
@@ -21,8 +22,6 @@ from app.errors import ApiError
 from app.logging_config import RequestIdMiddleware, configure_logging
 from app.messaging import describe_active_provider
 from app.rate_limit import ApiRateLimitMiddleware
-from app.security_headers import SecurityHeadersMiddleware
-from app.sentry_config import init_sentry, is_sentry_active
 from app.routers import attendance as attendance_router
 from app.routers import auth as auth_router
 from app.routers import branches as branches_router
@@ -35,25 +34,28 @@ from app.routers import jobs as jobs_router
 from app.routers import leaderboard as leaderboard_router
 from app.routers import learning as learning_router
 from app.routers import me as me_router
-from app.routers import notifications as notifications_router
 from app.routers import notification_preferences as notification_preferences_router
-from app.routers import payments as payments_router
-from app.routers import platform_admin as platform_admin_router
+from app.routers import notifications as notifications_router
 from app.routers import organizations as organizations_router
+from app.routers import payments as payments_router
+
+# Phase 23B (§23 items 5-7, 9): contacts import, scheduled
+# messages, cheating flags, org Excel export.
+from app.routers import phase23b as phase23b_router
+from app.routers import platform_admin as platform_admin_router
 from app.routers import reports as reports_router
-from app.routers import smart as smart_router  # Phase 23A
 from app.routers import revision as revision_router
-from app.routers import stream as stream_router
+from app.routers import smart as smart_router  # Phase 23A
 from app.routers import speaking as speaking_router
+from app.routers import stream as stream_router
 from app.routers import students as students_router
 from app.routers import subscriptions as subscriptions_router
 from app.routers import teacher as teacher_router
 from app.routers import trial_applications as trial_applications_router
 from app.routers import whatsapp as whatsapp_router
 from app.routers import white_label as white_label_router
-# Phase 23B (§23 items 5-7, 9): contacts import, scheduled
-# messages, cheating flags, org Excel export.
-from app.routers import phase23b as phase23b_router
+from app.security_headers import SecurityHeadersMiddleware
+from app.sentry_config import init_sentry, is_sentry_active
 
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
@@ -74,7 +76,21 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
+def docs_urls(environment: str) -> dict:
+    """Interactive API docs are a full endpoint map: on in dev/test,
+    OFF in production (Phase A security M5)."""
+    if (environment or "").strip().lower() == "production":
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json"}
+
+
+app = FastAPI(
+    title=settings.app_name,
+    debug=settings.debug,
+    lifespan=lifespan,
+    **docs_urls(settings.app_environment),
+)
 
 # CORS (deployment): the hosted frontend lives on a different origin than
 # the API, so browsers need explicit permission. Allowed origins come from
@@ -187,6 +203,9 @@ app.include_router(organizations_router.router, prefix="/api/v1")
 # Per-org WhatsApp connection (owner/admin; each org sends from
 # its own number, no platform sender).
 app.include_router(whatsapp_router.router, prefix="/api/v1")
+# Public Meta WhatsApp webhook (delivery/template status; signature-
+# verified, see app/whatsapp_webhook.py).
+app.include_router(whatsapp_router.webhook_router, prefix="/api/v1")
 app.include_router(branches_router.router, prefix="/api/v1")
 app.include_router(students_router.router, prefix="/api/v1")
 app.include_router(groups_router.router, prefix="/api/v1")

@@ -1,32 +1,10 @@
-import { Suspense, lazy, memo, useState, type ReactNode } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import {
-  Bell,
-  BookOpen,
-  Search,
-  Building2,
-  CalendarCheck,
-  CalendarDays,
-  CreditCard,
-  Crown,
-  FileText,
-  GraduationCap,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Moon,
-  NotebookPen,
-  School,
-  Sparkles,
-  Sun,
-  User,
-  Users,
-  Video,
-  Wallet,
-  X,
-} from 'lucide-react'
+import { Bell, LogOut, Menu, Moon, Search, Sun, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { preloadEnStrings, roleLabel, useLang } from '../lib/i18n'
+import { fmt, preloadEnStrings, roleLabel, useLang } from '../lib/i18n'
+import { OrgMark } from './OrgIdentityMark'
+import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import { useTheme } from '../lib/theme'
 // Perf pass: shell widgets that are not first paint load lazily —
 // the command palette (only on Ctrl+K / search tap), the support
@@ -64,52 +42,18 @@ import {
   useUnreadCount,
 } from '../lib/queries-student'
 import { cn } from '../lib/utils'
-import { useEffect, useMemo } from 'react'
-
-const NAV = [
-  { to: '/', group: 'daily' as const, labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
-  // Phase 18: the Teacher Hub. Teachers/assistants already land on it
-  // at /, so this item is only for owners/admins (requiresManageOrg)
-  // — otherwise the owner-teacher (Mostafa) could never reach his own
-  // hub, business overview, or assistants section.
-  { to: '/teacher', group: 'daily' as const, labelKey: 'teacherHome' as const, icon: School, requiresManageOrg: true },
-  { to: '/platform', group: 'settings' as const, labelKey: 'platform' as const, icon: Crown, requiresSuperAdmin: true },
-  { to: '/subscription', group: 'settings' as const, labelKey: 'mySubscription' as const, icon: CreditCard, requiresManageOrg: true },
-  { to: '/organizations', group: 'settings' as const, labelKey: 'organizations' as const, icon: Building2, requiresManageOrg: true },
-  { to: '/students', group: 'studentsMoney' as const, labelKey: 'students' as const, icon: Users },
-  { to: '/groups', group: 'studentsMoney' as const, labelKey: 'groups' as const, icon: BookOpen },
-  { to: '/attendance', group: 'daily' as const, labelKey: 'attendance' as const, icon: CalendarCheck },
-  { to: '/exams', group: 'content' as const, labelKey: 'exams' as const, icon: GraduationCap },
-  // Phase 21C: revision studio — AI drafts, speaking tasks,
-  // leaderboard settings. Students/parents never see it (sidebar
-  // filter below); their revision quizzes live on their home page.
-  { to: '/revision', group: 'content' as const, labelKey: 'revisionStudio' as const, icon: Sparkles },
-  // Phase 17 Step 7 (D-06): homework + lesson uploads. Students and
-  // parents never see these items (sidebar filter below) — their
-  // homework lives on their home pages.
-  { to: '/homework', group: 'content' as const, labelKey: 'homework' as const, icon: NotebookPen },
-  { to: '/lessons', group: 'content' as const, labelKey: 'lessons' as const, icon: Video },
-  { to: '/finance', group: 'studentsMoney' as const, labelKey: 'finance' as const, icon: Wallet },
-  { to: '/reports', group: 'studentsMoney' as const, labelKey: 'reports' as const, icon: FileText },
-  { to: '/calendar', group: 'daily' as const, labelKey: 'calendar' as const, icon: CalendarDays }, // Phase 23A
-  // Account page (حسابي) — visible to EVERY role in the sidebar
-  // filter below, staff and super-admin included: it is the only
-  // place to change your own password, so hiding it from staff
-  // made that unreachable without typing the URL.
-  { to: '/profile', group: 'settings' as const, labelKey: 'profile' as const, icon: User },
-  // Phase 23B (§23.5/6/9): smart tools — staff only (students/
-  // parents are filtered to dashboard/reports above).
-  { to: '/smart', group: 'settings' as const, labelKey: 'smartTools' as const, icon: Sparkles },
-] as const
-
-/** Sidebar sections (internals wave): يومي / طلبة وفلوس / محتوى /
- *  إعدادات — the teacher's day, not the route table's order. */
-const NAV_GROUPS = [
-  { id: 'daily', labelKey: 'navGroupDaily' },
-  { id: 'studentsMoney', labelKey: 'navGroupStudentsMoney' },
-  { id: 'content', labelKey: 'navGroupContent' },
-  { id: 'settings', labelKey: 'navGroupSettings' },
-] as const
+import {
+  NAV,
+  NAV_GROUPS,
+  dockItems,
+  dockLabel,
+  navActiveOverride,
+  navIcon,
+  navLabel,
+  navVisible,
+  useNavCtx,
+  type NavItem,
+} from '../lib/nav'
 
 /**
  * Notification bell (Phase 13, migrated to Radix DropdownMenu in H4):
@@ -122,6 +66,7 @@ const NotificationBell = memo(function NotificationBell() {
   const { org } = useAuth()
   const { t } = useLang()
   const navigate = useNavigate()
+  const onNotificationsPage = useLocation().pathname === '/notifications'
   const [open, setOpen] = useState(false)
   const orgId = org?.organizationId
 
@@ -149,12 +94,16 @@ const NotificationBell = memo(function NotificationBell() {
     <DropdownMenu onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
-          className="bb-chip relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text hover:bg-surface-muted"
+          className={cn(
+            'bb-chip relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text hover:bg-surface-muted',
+            onNotificationsPage && 'bg-accent-soft text-accent-soft-text',
+          )}
           aria-label={t.notifications}
+          aria-current={onNotificationsPage ? 'page' : undefined}
         >
           <Bell className="h-5 w-5" />
           {count > 0 && (
-            <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white ltr" dir="ltr">
+            <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-on-danger ltr" dir="ltr">
               {count > 99 ? '99+' : count}
             </span>
           )}
@@ -205,233 +154,255 @@ const NotificationBell = memo(function NotificationBell() {
   )
 })
 
-const SidebarContent = memo(function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+const SidebarContent = memo(function SidebarContent({
+  onNavigate,
+  onClose,
+  onSearch,
+  closeRef,
+}: {
+  onNavigate?: () => void
+  /** Mobile drawer only: renders the in-flow close button. It used
+   *  to float absolutely over the header and cover the app name /
+   *  subtitle tap area. */
+  onClose?: () => void
+  /** Mobile drawer only: quick search lives in the header on
+   *  desktop but has no room there at 360px, so the drawer carries
+   *  it on phones instead of the feature vanishing. */
+  onSearch?: () => void
+  closeRef?: RefObject<HTMLButtonElement>
+}) {
   const { t } = useLang()
-  const { user, org, role, canSeeFinance, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
-  // Step 5: super admin with no org membership sees ONLY the
-  // platform page — the teacher nav was all dead ends for them.
-  const superNoOrg = isSuperAdmin && !org
-  // Step 5: role-appropriate subtitle instead of «لوحة تحكم الأدمن»
-  // for everyone.
-  // Same visibility rules as before grouping (Phase 11-14/Step 5),
-  // except profile (حسابي), which every role sees — including the
-  // super-admin with no org, who otherwise had no way to reach
-  // change-password. Finance needs canSeeFinance; manage-org items
-  // are OWNER/ADMIN only; students/parents see home+reports+
-  // calendar+profile only.
-  const navVisible = (item: (typeof NAV)[number]): boolean => {
-    if (superNoOrg && item.labelKey !== 'platform' && item.labelKey !== 'profile')
-      return false
-    if (item.labelKey === 'finance' && !canSeeFinance) return false
-    if ('requiresSuperAdmin' in item && item.requiresSuperAdmin && !isSuperAdmin)
-      return false
-    if ('requiresManageOrg' in item && item.requiresManageOrg && !canManageOrg)
-      return false
-    if (
-      (isStudent || isParent) &&
-      item.labelKey !== 'dashboard' &&
-      item.labelKey !== 'reports' &&
-      item.labelKey !== 'calendar' &&
-      item.labelKey !== 'profile'
-    )
-      return false
-    return true
-  }
+  const location = useLocation()
+  const studentSection = new URLSearchParams(location.search).get('section') ?? 'overview'
+  const { user, role, org } = useAuth()
+  const ctx = useNavCtx()
+  // Identity-leak fix (Dec 14): the shell wears the CURRENT org's
+  // name/logo. Brand org and platform (no org) keep the exact
+  // Be Brand mark; another teacher's shell is their own.
+  const { identity } = useCurrentOrgIdentity(org?.organizationId)
+  const shellName = !org
+    ? t.appName
+    : orgNameOrNeutral(identity, t.orgFallbackName)
+  const showBrandMark = !org || identity?.is_brand_org
+  const { isStudent, isParent, isTeacher, superNoOrg } = ctx
   // Group headers are a staff navigation aid; students/parents and
-  // the platform-only super admin keep a short flat list.
+  // the platform-only super admin keep a short flat list whose
+  // order matches the dock (home/sections first, then the rest) —
+  // the parent list used to read home/calendar/reports in the
+  // drawer but home/reports/calendar in the dock.
   const showGroupHeaders = !isStudent && !isParent && !superNoOrg
   const subtitle = isStudent
-    ? t.appSubtitleStudent
+    ? fmt(t.appSubtitleStudent, { org: shellName })
     : isParent
-      ? t.appSubtitleParent
+      ? fmt(t.appSubtitleParent, { org: shellName })
       : superNoOrg
         ? t.appSubtitlePlatform
         : isTeacher
           ? t.appSubtitleTeacher
           : t.appSubtitle
+
+  const renderItem = (item: NavItem) => {
+    const Icon = navIcon(item, ctx)
+    const override = navActiveOverride(item, ctx, location.pathname, studentSection)
+    const linkClass = (isActive: boolean) =>
+      cn(
+        'flex min-h-12 items-center gap-3 rounded-full px-3 py-3 text-sm font-medium leading-6 transition',
+        isActive
+          ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
+          : 'text-muted hover:bg-surface-muted',
+      )
+    const inner = (isActive: boolean) => (
+      <>
+        <span
+          aria-hidden="true"
+          className={cn(
+            'h-5 w-1 shrink-0 rounded-full',
+            isActive ? 'bg-accent' : 'bg-transparent',
+          )}
+        />
+        <Icon className="h-5 w-5 shrink-0" />
+        <span className="min-w-0 truncate">{navLabel(item, ctx, t)}</span>
+      </>
+    )
+    if (override !== null) {
+      return (
+        <Link
+          key={item.id}
+          to={item.to}
+          onClick={onNavigate}
+          aria-current={override ? 'page' : undefined}
+          className={linkClass(override)}
+        >
+          {inner(override)}
+        </Link>
+      )
+    }
+    return (
+      <NavLink
+        key={item.id}
+        to={item.to}
+        end={item.end}
+        onClick={onNavigate}
+        onMouseEnter={() => prefetchRoute(item.to)}
+        onTouchStart={() => prefetchRoute(item.to)}
+        onFocus={() => prefetchRoute(item.to)}
+        className={({ isActive }) => linkClass(isActive)}
+      >
+        {({ isActive }) => inner(isActive)}
+      </NavLink>
+    )
+  }
+
+  const flatRank = (item: NavItem): number => {
+    if (item.studentSection) return item.dockOrder ?? 99
+    if (item.id === 'dashboard' || item.id === 'platform') return 0
+    if (item.id === 'reports') return 10
+    if (item.id === 'calendar') return 11
+    if (item.id === 'profile') return 12
+    return 99
+  }
+
   return (
     <div className="flex h-full flex-col">
-      <Link to="/" onClick={onNavigate} className="flex min-h-12 items-center gap-3 px-5 py-5">
-        <span className="bb-logo-disc flex h-11 w-11 items-center justify-center text-lg font-extrabold text-[#38315a]" style={{background:"#f0c18d"}}>
-          B
-        </span>
-        <span>
-          <span className="block text-lg font-extrabold leading-5 text-text">
-            {t.appName}
+      <div className="flex items-center gap-1 pe-3 ps-5 py-4">
+        <Link
+          to="/"
+          onClick={onNavigate}
+          className="flex min-h-12 min-w-0 flex-1 items-center gap-3"
+        >
+          {showBrandMark ? (
+            <span className="bb-logo-disc flex h-11 w-11 shrink-0 items-center justify-center bg-peach text-lg font-extrabold text-on-peach">
+              B
+            </span>
+          ) : (
+            <OrgMark identity={identity} variant="logo" className="h-11 w-11 text-lg" />
+          )}
+          <span className="min-w-0">
+            <span className="block truncate text-lg font-extrabold leading-5 text-text">
+              {shellName}
+            </span>
+            <span className="block truncate text-xs text-muted">{subtitle}</span>
           </span>
-          <span className="block text-xs text-muted">{subtitle}</span>
-        </span>
-      </Link>
+        </Link>
+        {onClose && (
+          <button
+            ref={closeRef}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-muted"
+            onClick={onClose}
+            aria-label={t.closeMenu}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
+      </div>
+      {onSearch && (
+        <div className="px-3 pb-2">
+          <button
+            onClick={onSearch}
+            className="flex min-h-12 w-full items-center gap-3 rounded-full border border-border bg-surface px-4 text-sm text-muted hover:bg-surface-muted"
+          >
+            <Search className="h-4 w-4 shrink-0" />
+            {t.quickSearch}
+          </button>
+        </div>
+      )}
       <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label={t.mainMenu}>
-        {NAV_GROUPS.map((group) => {
-          const items = NAV.filter(
-            (item) => item.group === group.id && navVisible(item),
-          )
-          if (items.length === 0) return null
-          return (
-            <div key={group.id} className="mt-4 first:mt-1">
-              {showGroupHeaders && (
+        {showGroupHeaders ? (
+          NAV_GROUPS.map((group) => {
+            const items = NAV.filter(
+              (item) => item.group === group.id && navVisible(item, ctx),
+            )
+            if (items.length === 0) return null
+            return (
+              <div key={group.id} className="mt-4 first:mt-1">
                 <p className="px-3 pb-1.5 text-xs font-bold text-faint">
                   {t[group.labelKey]}
                 </p>
-              )}
-              <div className="space-y-1">
-                {items.map((item) => {
-                  const Icon = item.icon
-                  const label =
-                    item.labelKey === 'dashboard'
-                      ? isStudent
-                        ? t.studentHome
-                        : isParent
-                          ? t.parentHome
-                          : isTeacher
-                            ? t.teacherHome
-                            : t[item.labelKey]
-                      : t[item.labelKey]
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={'end' in item && item.end}
-                      onClick={onNavigate}
-                      onMouseEnter={() => prefetchRoute(item.to)}
-                      onTouchStart={() => prefetchRoute(item.to)}
-                      onFocus={() => prefetchRoute(item.to)}
-                      className={({ isActive }) =>
-                        cn(
-                          'flex min-h-12 items-center gap-3 rounded-full px-3 py-3 text-sm font-medium leading-6 transition',
-                          isActive
-                            ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
-                            : 'text-muted hover:bg-surface-muted',
-                        )
-                      }
-                    >
-                      {({ isActive }) => (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'h-5 w-1 shrink-0 rounded-full',
-                              isActive ? 'bg-accent' : 'bg-transparent',
-                            )}
-                          />
-                          <Icon className="h-5 w-5 shrink-0" />
-                          {label}
-                        </>
-                      )}
-                    </NavLink>
-                  )
-                })}
+                <div className="space-y-1">{items.map(renderItem)}</div>
               </div>
-            </div>
-          )
-        })}
+            )
+          })
+        ) : (
+          <div className="mt-1 space-y-1">
+            {NAV.filter((item) => navVisible(item, ctx))
+              .sort((a, b) => flatRank(a) - flatRank(b))
+              .map(renderItem)}
+          </div>
+        )}
       </nav>
-      {/* Step 5: name + role label — the raw org id (bf3c5974) and
-          raw role enum (STUDENT/PARENT/…) leaked here on every page.
-          The whole block is a ≥48px link to حسابي (/profile) for
-          every role, so the account page is one obvious tap away. */}
+      {/* Name + role label; the whole block is a ≥48px link to
+          حسابي (/profile) for every role. */}
       <Link
         to="/profile"
         onClick={onNavigate}
         aria-label={t.profile}
+        aria-current={location.pathname === '/profile' ? 'page' : undefined}
         className="flex min-h-12 flex-col justify-center border-t border-border px-5 py-4 text-xs text-faint transition hover:bg-surface-muted"
       >
         <p className="truncate text-sm font-semibold text-text">{user?.full_name ?? '—'}</p>
-        <p className="mt-0.5">{roleLabel(t, role, isSuperAdmin)}</p>
+        <p className="mt-0.5">{roleLabel(t, role, ctx.isSuperAdmin)}</p>
       </Link>
     </div>
   )
 })
 
 /**
- * Mobile bottom nav (Phase H3): the five destinations a teacher opens
- * every day, always one thumb-tap away — no hamburger needed. Hidden on
- * desktop (lg). Students/parents get only Home + Reports, matching the
- * sidebar rules. 44px minimum touch targets (min-h-11).
+ * Mobile bottom nav: the destinations each role opens every day,
+ * always one thumb-tap away — five at most, from the same NAV
+ * definition as the drawer (see dockVisible). Labels are the short
+ * dock forms so nothing truncates at 360px in Arabic or English.
+ * Hidden on desktop (lg), where the sidebar is always visible.
  */
 const BottomNav = memo(function BottomNav() {
   const { t } = useLang()
-  const { org, canManageOrg, isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
-  const superNoOrg = isSuperAdmin && !org
-  const items = [
-    { to: '/', group: 'daily' as const, labelKey: 'dashboard' as const, icon: LayoutDashboard, end: true },
-    // Phase 18: Teacher Hub for owners/admins (teachers already land
-    // on it at /).
-    { to: '/teacher', group: 'daily' as const, labelKey: 'teacherHome' as const, icon: School },
-    { to: '/students', group: 'studentsMoney' as const, labelKey: 'students' as const, icon: Users },
-    { to: '/groups', group: 'studentsMoney' as const, labelKey: 'groups' as const, icon: BookOpen },
-    { to: '/attendance', group: 'daily' as const, labelKey: 'attendance' as const, icon: CalendarCheck },
-    { to: '/exams', group: 'content' as const, labelKey: 'exams' as const, icon: GraduationCap },
-    // Phase 17 Step 7: homework is a daily teacher destination.
-    { to: '/homework', group: 'content' as const, labelKey: 'homework' as const, icon: NotebookPen },
-    { to: '/reports', group: 'studentsMoney' as const, labelKey: 'reports' as const, icon: FileText },
-    { to: '/calendar', group: 'daily' as const, labelKey: 'calendar' as const, icon: CalendarDays },
-    { to: '/profile', group: 'settings' as const, labelKey: 'profile' as const, icon: User },
-    { to: '/platform', group: 'settings' as const, labelKey: 'platform' as const, icon: Crown },
-  ].filter((item) => {
-    if (superNoOrg) return item.labelKey === 'platform'
-    if (item.labelKey === 'platform') return false
-    if (isStudent || isParent) {
-      return (
-        item.labelKey === 'dashboard' ||
-        item.labelKey === 'reports' ||
-        item.labelKey === 'calendar' ||
-        item.labelKey === 'profile'
-      )
-    }
-    if (item.labelKey === 'calendar' || item.labelKey === 'profile') return false
-    // Visual layer (screenshot review): the dock carries FIVE
-    // destinations max (owner reference rule) — with seven, every
-    // Arabic label truncated at 360px. Teacher hub + homework stay
-    // one tap away in the sidebar/menu; the daily five remain
-    // (dashboard/students/groups/attendance/exams).
-    if (item.labelKey === 'teacherHome' || item.labelKey === 'homework') return false
-    if (item.labelKey === 'reports') return false
-    if (item.labelKey === 'students' && !canManageOrg && !isTeacher && !isSuperAdmin) return false
-    return true
-  })
+  const location = useLocation()
+  const studentSection = new URLSearchParams(location.search).get('section') ?? 'overview'
+  const ctx = useNavCtx()
+  const items = dockItems(ctx)
   return (
     <nav
       className="bb-dock fixed inset-x-3 bottom-3 z-30 mb-[env(safe-area-inset-bottom)] flex items-stretch justify-around p-1.5 lg:hidden"
       aria-label={t.quickNav}
     >
       {items.map((item) => {
-        const Icon = item.icon
-        // Mobile (360px): the longest bottom-nav label was "الامتحانات
-        // والدرجات" — it crowded the row and got cut off. The short
-        // label is used here only; the sidebar keeps the full label.
-        const label =
-          item.labelKey === 'exams'
-            ? t.examsShort
-            : item.labelKey === 'dashboard'
-              ? isStudent
-                ? t.studentHome
-                : isParent
-                  ? t.parentHome
-                  : isTeacher
-                    ? t.teacherHome
-                    : t.dashboardShort
-              : t[item.labelKey]
+        const Icon = navIcon(item, ctx)
+        const override = navActiveOverride(item, ctx, location.pathname, studentSection)
+        const linkClass = (isActive: boolean) =>
+          cn(
+            'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-full px-0.5 py-2 text-xs font-medium leading-4 transition',
+            isActive
+              ? 'bb-nav-active bg-peach text-on-peach'
+              : 'text-peach-soft',
+          )
+        const inner = (
+          <>
+            <Icon className="h-5 w-5 shrink-0" />
+            <span className="max-w-full truncate">{dockLabel(item, ctx, t)}</span>
+          </>
+        )
+        if (override !== null) {
+          return (
+            <Link
+              key={item.id}
+              to={item.to}
+              aria-current={override ? 'page' : undefined}
+              className={linkClass(override)}
+            >
+              {inner}
+            </Link>
+          )
+        }
         return (
           <NavLink
-            key={item.to}
+            key={item.id}
             to={item.to}
-            end={'end' in item && item.end}
+            end={item.end}
             onTouchStart={() => prefetchRoute(item.to)}
             onMouseEnter={() => prefetchRoute(item.to)}
             onFocus={() => prefetchRoute(item.to)}
-            className={({ isActive }) =>
-              cn(
-                'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 py-2 text-xs font-medium leading-4 transition',
-                isActive
-                  ? 'bb-nav-active bg-accent-soft text-accent-soft-text'
-                  : 'text-muted',
-              )
-            }
+            className={({ isActive }) => linkClass(isActive)}
           >
-            <Icon className="h-5 w-5 shrink-0" />
-            <span className="max-w-full truncate">{label}</span>
+            {inner}
           </NavLink>
         )
       })}
@@ -457,10 +428,16 @@ const MemoOutlet = memo(function MemoOutlet() {
 
 function PageTransition({ children }: { children: ReactNode }) {
   const location = useLocation()
+  // Student sections are views of '/' via ?section=… — keying on
+  // pathname alone meant switching sections had no transition at
+  // all while every other navigation faded/rises. Search joins the
+  // key only on '/', so filter params elsewhere never remount a page.
+  const transitionKey =
+    location.pathname === '/' ? `/${location.search}` : location.pathname
   return (
     <main
-      key={location.pathname}
-      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-32 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
+      key={transitionKey}
+      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-40 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
     >
       {children}
     </main>
@@ -473,6 +450,49 @@ export default function Layout({ children }: { children?: ReactNode }) {
   const { user, org, setOrg, logout, isStudent, isParent, isTeacher, isSuperAdmin } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [menuClosing, setMenuClosing] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const openMenu = useCallback(() => {
+    window.clearTimeout(closeTimer.current)
+    setMenuClosing(false)
+    setMenuOpen(true)
+  }, [])
+  // Balanced motion: the drawer slides/fades out over ~200ms on
+  // backdrop/Escape/close-button; navigating closes instantly so
+  // the drawer never covers the destination page. Reduced-motion
+  // users get the instant close everywhere.
+  const closeMenu = useCallback((animate = true, returnFocus = true) => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (!animate || reduced) {
+      window.clearTimeout(closeTimer.current)
+      setMenuClosing(false)
+      setMenuOpen(false)
+    } else {
+      setMenuClosing(true)
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = window.setTimeout(() => {
+        setMenuClosing(false)
+        setMenuOpen(false)
+      }, 200)
+    }
+    if (returnFocus) menuButtonRef.current?.focus()
+  }, [])
+  useEffect(() => {
+    if (!menuOpen) return
+    closeButtonRef.current?.focus()
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen, closeMenu])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteMounted, setPaletteMounted] = useState(false)
   const openPalette = () => {
@@ -499,7 +519,6 @@ export default function Layout({ children }: { children?: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paletteOpen])
 
   // Phase 23A: remember last route (continue where you left off) +
@@ -531,27 +550,34 @@ export default function Layout({ children }: { children?: ReactNode }) {
     navigate('/login')
   }
 
-  // Student cinema (redesign): STUDENT/PARENT roles live in the dark
-  // cinematic world — the `student-cinema` token scope flips the whole
-  // shell (sidebar, header, bottom nav, pages) to near-black + Be
-  // Brand red. Admin/teacher roles get the Swiss Daylight scope
-  // (Phase 20B: cream + red + roomier spacing, see index.css).
+  // Role scopes (historical names, see index.css header):
+  // STUDENT/PARENT get `student-cinema`, staff get `admin-daylight`.
+  // Both are the same warm-light cream/peach/purple system; the
+  // student scope pins light tokens even if the dark toggle is on.
   const cinema = isStudent || isParent
 
   // Step 5: browser-tab title follows the role (was «لوحة تحكم
   // الأدمن» for student/parent/sysadmin too, from index.html).
+  const { identity: titleIdentity } = useCurrentOrgIdentity(
+    org?.organizationId,
+  )
   useEffect(() => {
+    // Identity-leak fix (Dec 14): the browser tab names the current
+    // org (brand org / platform keep the Be Brand name exactly).
+    const shellName = !org
+      ? t.appName
+      : orgNameOrNeutral(titleIdentity, t.orgFallbackName)
     const subtitle = isStudent
-      ? t.appSubtitleStudent
+      ? fmt(t.appSubtitleStudent, { org: shellName })
       : isParent
-        ? t.appSubtitleParent
+        ? fmt(t.appSubtitleParent, { org: shellName })
         : isSuperAdmin && !org
           ? t.appSubtitlePlatform
           : isTeacher
             ? t.appSubtitleTeacher
             : t.appSubtitle
-    document.title = `${t.appName} — ${subtitle}`
-  }, [t, isStudent, isParent, isTeacher, isSuperAdmin, org])
+    document.title = `${shellName} — ${subtitle}`
+  }, [t, isStudent, isParent, isTeacher, isSuperAdmin, org, titleIdentity])
 
   return (
     <div className={cn('flex min-h-screen overflow-x-clip bg-background', cinema ? 'student-cinema' : 'admin-daylight')}>
@@ -560,41 +586,73 @@ export default function Layout({ children }: { children?: ReactNode }) {
         <SidebarContent />
       </aside>
 
-      {/* Mobile sidebar */}
+      {/* Mobile drawer: slides from the reading-start edge (right
+          in Arabic, left in English), backdrop fades, Escape and
+          backdrop tap close, focus moves in and returns to the
+          menu button, page scroll locks while open. */}
       {menuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div
-            className="absolute inset-0 bg-slate-900/40"
-            onClick={() => setMenuOpen(false)}
+            aria-hidden="true"
+            className={cn(
+              'bb-drawer-backdrop absolute inset-0 bg-scrim',
+              menuClosing && 'bb-drawer-backdrop-out',
+            )}
+            onClick={() => closeMenu()}
           />
-          <aside className="absolute inset-y-0 start-0 w-64 bg-surface shadow-xl">
-            <button
-              className="absolute end-2 top-2 flex h-12 w-12 items-center justify-center rounded-full text-muted hover:bg-surface-muted"
-              onClick={() => setMenuOpen(false)}
-              aria-label={t.closeMenu}
-            >
-              <X className="h-5 w-5" />
-            </button>
-            <SidebarContent onNavigate={() => setMenuOpen(false)} />
+          <aside
+            id="mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.mainMenu}
+            onKeyDown={(e) => {
+              if (e.key !== 'Tab') return
+              const els = e.currentTarget.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input,select,[tabindex]:not([tabindex="-1"])')
+              if (!els.length) return
+              const first = els[0]; const last = els[els.length - 1]
+              if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+              else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+            }}
+            className={cn(
+              'bb-drawer-panel absolute inset-y-0 start-0 w-[min(18rem,85vw)] bg-surface shadow-xl',
+              menuClosing && 'bb-drawer-panel-out',
+            )}
+          >
+            <SidebarContent
+              onNavigate={() => closeMenu(false, false)}
+              onClose={() => closeMenu()}
+              onSearch={() => {
+                closeMenu(false, false)
+                openPalette()
+              }}
+              closeRef={closeButtonRef}
+            />
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
-        <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface/95 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-border bg-surface/95 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-3">
           <button
+            ref={menuButtonRef}
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-muted lg:hidden"
-            onClick={() => setMenuOpen(true)}
+            onClick={openMenu}
             aria-label={t.openMenu}
+            aria-expanded={menuOpen}
+            aria-haspopup="dialog"
+            aria-controls="mobile-drawer"
           >
             <Menu className="h-5 w-5" />
           </button>
 
+          {/* Multi-org switcher: at 360px it used to shrink to an
+              unreadable sliver beside five 48px buttons; on phones
+              it takes its own full-width row instead. */}
           {orgs.length > 1 && org && (
             <select
               value={org.organizationId}
               onChange={(e) => setOrg(e.target.value)}
-              className="min-h-12 min-w-0 bb-pill-input max-w-56 truncate rounded-full border border-border bg-surface px-4 py-2 text-base text-text outline-none focus:border-accent"
+              className="order-3 min-h-12 w-full min-w-0 bb-pill-input truncate rounded-full border border-border bg-surface px-4 py-2 text-base text-text outline-none focus:border-accent sm:order-none sm:w-auto sm:max-w-56"
               aria-label={t.organization}
             >
               {orgs.map((o) => (
@@ -612,7 +670,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <span className="hidden min-w-0 truncate text-sm font-semibold text-text sm:block">{orgs[0].name}</span>
           )}
           {orgError && orgs.length === 0 && (
-            <span className="text-sm text-faint">{t.organization}</span>
+            <span className="min-w-0 truncate text-sm text-faint">{t.organization}</span>
           )}
 
           {/* Mobile (360px): this row used to overflow — hamburger +

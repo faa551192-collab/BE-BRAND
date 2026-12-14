@@ -36,6 +36,7 @@ import type {
   HubSession,
   TeacherHub,
 } from '../lib/teacherHub'
+import { OnboardingChecklist } from '../components/OnboardingChecklist'
 import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, PercentText, Select, Skeleton, SkeletonRows, Stat, Textarea } from '../components/ui'
 import {
   Dialog,
@@ -260,7 +261,7 @@ export default function TeacherHome() {
     return (
       <div>
         <PageHeader title={t.teacherHome} subtitle={fmt(t.teacherSubtitle, { name: user?.full_name ?? '' })} />
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
@@ -371,6 +372,8 @@ export default function TeacherHome() {
           ) : undefined
         }
       />
+
+      <OnboardingChecklist onboarding={hub.onboarding} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat label={t.myGroupsLabel} value={String(groups.length)} />

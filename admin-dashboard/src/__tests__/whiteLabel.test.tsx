@@ -208,7 +208,7 @@ describe('whiteLabel helpers', () => {
   })
 
   it('falls back to Be Brand red when the org set no colors', () => {
-    expect(orgColors(null)).toEqual({ primary: '#49426c', accent: '#f0c18d' })
+    expect(orgColors(null)).toEqual({ primary: '#2b124c', accent: '#dfb6b2' })
     expect(orgColors(publicIdentity())).toEqual({
       primary: '#1b5e3b',
       accent: '#c9a227',
@@ -229,7 +229,7 @@ describe('whiteLabel helpers', () => {
   })
 
   it('brands a manual WhatsApp parent-report message with the org name', () => {
-    const t = { parentReportMsg: 'تقرير {name} — الحضور {attendance}٪، متوسط الدرجات {average}٪، المتبقي {balance}. من {org}.' }
+    const t = { parentReportMsg: 'تقرير {name} — الحضور {attendance}٪، متوسط الدرجات {average}٪، المتبقي {balance}. من {org}.', orgFallbackName: 'المنصة التعليمية' }
     const text = buildParentReportText(
       {
         studentName: 'أحمد',
@@ -241,7 +241,8 @@ describe('whiteLabel helpers', () => {
       t as never,
     )
     expect(text).toContain('من مركز النور.')
-    // No org given -> the Be Brand fallback, never a blank slot.
+    // No org given -> neutral fallback, never a blank slot and
+    // never the platform brand (Dec 14 identity-leak fix).
     const fallback = buildParentReportText(
       {
         studentName: 'أحمد',
@@ -251,7 +252,8 @@ describe('whiteLabel helpers', () => {
       },
       t as never,
     )
-    expect(fallback).toContain('من Be Brand.')
+    expect(fallback).toContain('من المنصة التعليمية.')
+    expect(fallback).not.toContain('Be Brand')
   })
 
   it('picks identity fields out of an org row with safe defaults', () => {
@@ -275,7 +277,7 @@ describe('login page: org-aware themes', () => {
     expect(screen.queryByText('BE BRAND')).not.toBeInTheDocument()
     expect(screen.getByText('يعمل بواسطة Be Brand')).toBeInTheDocument()
     expect(
-      screen.getByPlaceholderText('name@example.com'),
+      screen.getByPlaceholderText('01012345678'),
     ).toBeInTheDocument()
   })
 
@@ -325,7 +327,7 @@ describe('login page: org-aware themes', () => {
     render(<App />)
     expect(await screen.findByText('شدّ اللمبة وادخل')).toBeInTheDocument()
     expect(
-      screen.queryByPlaceholderText('name@example.com'),
+      screen.queryByPlaceholderText('01012345678'),
     ).not.toBeInTheDocument()
     // Pull the cord: the light comes on and the form appears.
     // (The bulb and the cord handle are both pull targets; the
@@ -333,7 +335,7 @@ describe('login page: org-aware themes', () => {
     await user.click(screen.getByText('↓'))
     expect(await screen.findByText('النور ولّع — أهلًا بيك')).toBeInTheDocument()
     expect(
-      screen.getByPlaceholderText('name@example.com'),
+      screen.getByPlaceholderText('01012345678'),
     ).toBeInTheDocument()
     expect(screen.getByText('مركز النور')).toBeInTheDocument()
   })
@@ -377,7 +379,7 @@ describe('org identity form', () => {
     render(<App />)
     // Log in as the owner, then open the Organizations page.
     await user.type(
-      await screen.findByPlaceholderText('name@example.com'),
+      await screen.findByPlaceholderText('01012345678'),
       'owner@example.com',
     )
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
@@ -406,7 +408,7 @@ describe('org identity form', () => {
     installFetch()
     render(<App />)
     await user.type(
-      await screen.findByPlaceholderText('name@example.com'),
+      await screen.findByPlaceholderText('01012345678'),
       'owner@example.com',
     )
     await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')

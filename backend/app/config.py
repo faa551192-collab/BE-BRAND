@@ -213,6 +213,19 @@ class Settings(BaseSettings):
     meta_app_id: str | None = None
     meta_app_secret: str | None = None
     meta_embedded_signup_config_id: str | None = None
+    # Webhook (app/whatsapp_webhook.py): Meta echoes this token back
+    # in the GET verification handshake; callbacks are trusted only
+    # via X-Hub-Signature-256 with META_APP_SECRET. Empty = webhook
+    # honestly OFF (delivery status stays 'sent', never faked).
+    meta_webhook_verify_token: str | None = None
+    # Targeted-send guard: max notifications one 15-min cron run
+    # enqueues for WhatsApp, platform-wide. Sends are per-student
+    # events (absence / fee / receipt / grade), never a blast; this
+    # cap stops a bulk fee generation from bursting past a new
+    # number's Meta messaging tier (250 unique recipients/24h at
+    # entry tier) and risking a quality ban. Overflow waits for the
+    # next cron run — nothing is dropped.
+    whatsapp_max_pending_per_cron: int = 200
     # Dedicated secret for encrypting stored per-org WhatsApp
     # tokens. Empty = derive from TOTP_ENCRYPTION_SECRET, else
     # JWT_SECRET_KEY (domain-separated; rotating the source secret
@@ -296,11 +309,42 @@ class Settings(BaseSettings):
     billing_period_days: int = 30
     billing_grace_days: int = 7
 
+    # --- WhatsApp automation add-on (owner decision Dec 14) ---
+    # Manual wa.me sending is included FREE for every organization.
+    # AUTOMATIC sends (Cloud API from the org's own connected
+    # number) are an optional PAID add-on per organization,
+    # activated only after a SUPER_ADMIN confirms the org's
+    # Vodafone Cash / InstaPay payment claim (app/addons.py).
+    # WHATSAPP_ADDON_PRICE_PIASTERS is the owner's price for one
+    # period; 0/unset = price NOT configured yet and purchase is an
+    # honest 422 (a price is never invented — the pricing study's
+    # numbers are proposals until the owner decides).
+    whatsapp_addon_price_piasters: int = 0
+    whatsapp_addon_period_days: int = 30
+
     @field_validator("billing_period_days")
     @classmethod
     def _billing_period_range(cls, value: int) -> int:
         if not (1 <= value <= 366):
             raise ValueError("BILLING_PERIOD_DAYS must be 1..366.")
+        return value
+
+    @field_validator("whatsapp_addon_price_piasters")
+    @classmethod
+    def _whatsapp_addon_price_range(cls, value: int) -> int:
+        if not (0 <= value <= 100_000_000):
+            raise ValueError(
+                "WHATSAPP_ADDON_PRICE_PIASTERS must be 0..100000000."
+            )
+        return value
+
+    @field_validator("whatsapp_addon_period_days")
+    @classmethod
+    def _whatsapp_addon_period_range(cls, value: int) -> int:
+        if not (1 <= value <= 366):
+            raise ValueError(
+                "WHATSAPP_ADDON_PERIOD_DAYS must be 1..366."
+            )
         return value
 
     @field_validator("billing_grace_days")

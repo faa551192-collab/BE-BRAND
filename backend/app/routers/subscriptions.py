@@ -23,8 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import subscriptions as sub_service
 from app.auth import get_current_user, require_org_role, require_super_admin
 from app.config import settings
-from app.errors import ApiError
 from app.db import get_session
+from app.errors import ApiError
 from app.models import User
 
 router = APIRouter(prefix="/platform", tags=["platform"])
@@ -362,6 +362,8 @@ class InvoiceOut(BaseModel):
     gateway_transaction_id: str | None
     payment_url: str | None
     description: str | None
+    kind: str = "subscription"
+    addon_period_days: int | None = None
     # Manual rail claim (Dec 13, additive; defaults keep old
     # payloads valid).
     claim_method: str | None = None
@@ -404,6 +406,42 @@ class InvoicePage(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class PaymentRailConfigOut(BaseModel):
+    method: str
+    configured: bool
+    invalid: bool
+    masked_tail: str | None
+    link_configured: bool = False
+    env_vars: list[str]
+
+
+class PricedPlanOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    price_monthly_piasters: int
+    currency: str
+    is_default: bool
+
+
+class PaymentConfigOut(BaseModel):
+    rails: list[PaymentRailConfigOut]
+    any_configured: bool
+    any_invalid: bool
+    card_payments_enabled: bool
+    subscription_price_configured: bool
+    whatsapp_addon_price_configured: bool = False
+    whatsapp_addon_price_piasters: int | None = None
+    whatsapp_addon_period_days: int = 30
+    priced_org_wide_plans: list[PricedPlanOut]
+    ready_to_collect: bool
+
+
+class PendingInvoiceClaimOut(InvoiceOut):
+    organization_name: str
+    claim_submitted_at: datetime | None = None
 
 
 class CreateInvoiceRequest(BaseModel):
@@ -625,6 +663,31 @@ async def cancel_org_subscription(
         at_period_end=payload.at_period_end,
         actor=user,
     )
+
+
+@router.get("/payment-config", response_model=PaymentConfigOut)
+async def platform_payment_config(
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    """Money-config readiness (masked destinations only): lets the
+    owner verify the Railway env values + plan price in minutes
+    instead of discovering a typo from a teacher."""
+    return await billing_service.payment_config_status(session)
+
+
+@router.get(
+    "/subscription-invoice-claims",
+    response_model=list[PendingInvoiceClaimOut],
+)
+async def pending_subscription_invoice_claims(
+    super_admin: User = Depends(require_super_admin),
+    _ctx=Depends(_platform_ctx),
+    session: AsyncSession = Depends(get_session),
+):
+    """Review queue for manual-rail subscription claims."""
+    return await billing_service.list_pending_invoice_claims(session)
 
 
 @router.post(

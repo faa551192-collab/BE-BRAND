@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, fmt, gradeLabel, paymentMethodLabel, planNameLabel, subscriptionStatusLabel, useLang, type TranslationKey } from '../lib/i18n'
 import { egpToPiasters, formatDate, formatMoney, formatPercent, piastersToEgp } from '../lib/format'
 import {
+  adminKeys,
   useInvoicePaymentMethods,
   useOrgPricing,
   useOrgSubscription,
@@ -28,6 +30,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import type { OrgPricing, UsageEntry } from '../lib/types'
+import { WhatsAppAddonCard } from '../components/WhatsAppAddonCard'
 import {
   Button,
   Card,
@@ -63,9 +66,9 @@ function UsageBar({ label, entry }: { label: string; entry: UsageEntry }) {
         : Math.min(100, Math.round((entry.used / entry.limit) * 100))
   return (
     <div>
-      <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-text">{label}</span>
-        <span className="text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="min-w-0 break-words font-medium text-text">{label}</span>
+        <span className="shrink-0 text-muted">
           <bdi dir="ltr">{entry.used} / {entry.limit === null ? '∞' : entry.limit}</bdi>
           {entry.limit !== null && entry.limit > 0 && <> · <bdi>{formatPercent(entry.used / entry.limit)}</bdi></>}
         </span>
@@ -113,6 +116,7 @@ export default function Subscription() {
   // Per-section queries: subscription gates the page; pricing is a
   // separate OWNER/ADMIN-only read whose failure shows an error +
   // retry in the pricing card's place, never a silent gap.
+  const queryClient = useQueryClient()
   const subQ = useOrgSubscription(orgId)
   const pricingQ = useOrgPricing(orgId)
   const savePricingM = useSaveOrgPricing(orgId)
@@ -274,6 +278,19 @@ export default function Subscription() {
         )}
       </Card>
 
+      {/* Manual wa.me free; automation optional paid add-on —
+          buying drops its invoice into the list below. */}
+      <div className="mt-6">
+        <WhatsAppAddonCard
+          orgId={orgId}
+          onInvoiceReady={() =>
+            void queryClient.invalidateQueries({
+              queryKey: adminKeys.orgInvoices(orgId),
+            })
+          }
+        />
+      </div>
+
       <SubscriptionInvoicesSection orgId={orgId} />
 
       <Card className="mt-6 p-5">
@@ -341,7 +358,7 @@ export default function Subscription() {
                       {t.pricingPerMonth}
                     </div>
                   </div>
-                  <div className="w-36">
+                  <div className="w-36 max-w-full">
                     <Field label={`${gradeText} (${currency})`}>
                       <Input
                         type="number"
@@ -453,7 +470,7 @@ function SubscriptionInvoicesSection({ orgId }: { orgId: string }) {
             {invoices.map((invoice) => (
               <li key={invoice.id} className="space-y-1 py-3 text-sm">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <span className="font-bold text-text">
+                  <span className="min-w-0 break-all font-bold text-text">
                     {t.subInvoiceNumberLabel}:{' '}
                     <bdi dir="ltr">{invoice.invoice_number ?? '—'}</bdi>
                   </span>
@@ -461,6 +478,10 @@ function SubscriptionInvoicesSection({ orgId }: { orgId: string }) {
                     {formatMoney(invoice.amount_piasters, lang)}
                   </bdi>
                   <span className="font-semibold text-muted">
+                    {invoice.kind === 'whatsapp_addon'
+                      ? t.subInvoiceKindAddon
+                      : t.subInvoiceKindSubscription}
+                    {' · '}
                     {invoiceStatusLabel(t, invoice.status)}
                   </span>
                   {(invoice.due_date || invoice.created_at) && (
@@ -484,7 +505,7 @@ function SubscriptionInvoicesSection({ orgId }: { orgId: string }) {
                   )}
                 </div>
                 {invoice.status === 'paid' && (
-                  <p className="text-muted">
+                  <p className="break-all text-muted">
                     {t.pmMethodLabel}: {paymentMethodLabel(t, invoice.provider)}
                     {invoice.receipt_number && (
                       <>
@@ -496,7 +517,7 @@ function SubscriptionInvoicesSection({ orgId }: { orgId: string }) {
                   </p>
                 )}
                 {invoice.status !== 'paid' && invoice.claim_status && (
-                  <p className="text-muted">
+                  <p className="break-words text-muted">
                     {claimStatusText(t, invoice.claim_status)}
                     {invoice.claim_method && (
                       <>

@@ -117,6 +117,8 @@ TENANT_TABLES = [
     "subscription_invoices",
     # Per-org WhatsApp config (encrypted token is a tenant row).
     "organization_whatsapp_configs",
+    # Dec 14: paid WhatsApp-automation add-on entitlements.
+    "organization_addon_entitlements",
 ]
 
 
@@ -447,9 +449,9 @@ async def test_http_cross_org_still_403_with_rls(session, client):
 async def test_migration_downgrade_upgrade_round_trip(session):
     """The Phase 15 migration is reversible: downgrade to the Phase 14
     revision removes the policies/functions, upgrade restores them."""
-    from alembic import command
     from alembic.config import Config
 
+    from alembic import command
     from app.config import settings
 
     cfg = Config("alembic.ini")

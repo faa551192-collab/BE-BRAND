@@ -30,8 +30,13 @@ from app import whatsapp_config as wa
 from app.config import settings
 from app.jobs import deliver_notification
 from app.messaging import ProviderMisconfigured, WhatsAppCloudProvider
-from app.models import OrganizationWhatsAppConfig, WhatsappOtpCode
+from app.models import (
+    OrganizationAddonEntitlement,
+    OrganizationWhatsAppConfig,
+    WhatsappOtpCode,
+)
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     make_member,
@@ -39,7 +44,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 from tests.test_notifications_phase_e import (
     _notify,
@@ -61,6 +65,25 @@ def _unique_phone() -> str:
     return f"+2010{uuid.uuid4().int % 100_000_000:08d}"
 
 
+async def _seed_addon(session, org):
+    # Dec 14: automatic sending also needs the PAID add-on
+    # entitlement active (manual wa.me is free). Seeded directly
+    # here; the purchase/confirm flow is covered by
+    # tests/test_whatsapp_addon.py.
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    session.add(
+        OrganizationAddonEntitlement(
+            organization_id=org.id,
+            addon_key="whatsapp_automation",
+            current_period_start=now,
+            current_period_end=now + timedelta(days=30),
+        )
+    )
+    await session.commit()
+
+
 async def _seed_connected(session, org, *, templates=None):
     row = OrganizationWhatsAppConfig(
         organization_id=org.id,
@@ -74,6 +97,7 @@ async def _seed_connected(session, org, *, templates=None):
     )
     session.add(row)
     await session.commit()
+    await _seed_addon(session, org)
     return row
 
 
@@ -263,6 +287,7 @@ async def test_test_status_verifies_and_records_template_status(
     # never assumed approved.
     assert by_name["be_payment_receipt"] == "not_found"
     assert TOKEN not in json.dumps(view)
+    await _seed_addon(session, org)
     # Sending: approved template resolves to THIS org's number;
     # a not-approved template is refused with the reason.
     provider = await wa.provider_for_organization(

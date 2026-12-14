@@ -31,9 +31,10 @@ import { buildParentReportText } from '../lib/phase21b'
 import type { StringsSubset } from '../lib/i18n'
 import type { Organization } from '../lib/types'
 
-const T_AR: StringsSubset<'parentReportMsg'> = {
+const T_AR: StringsSubset<'parentReportMsg' | 'orgFallbackName'> = {
   parentReportMsg:
     'تقرير {name} — الحضور {attendance}٪، متوسط الدرجات {average}٪، المتبقي {balance}. من {org}.',
+  orgFallbackName: 'المنصة التعليمية',
 }
 
 function identity(overrides: Partial<PublicIdentity>): PublicIdentity {
@@ -180,8 +181,8 @@ describe('whiteLabel helpers', () => {
       accent: '#c9a227',
     })
     expect(orgColors(identity({}))).toEqual({
-      primary: '#49426c',
-      accent: '#f0c18d',
+      primary: '#2b124c',
+      accent: '#dfb6b2',
     })
   })
 
@@ -259,8 +260,10 @@ describe('whiteLabel helpers', () => {
     )
     expect(branded).toContain('سنتر النور')
     expect(branded).toContain('أحمد محمد')
-    // No org given: the platform default, never a blank.
-    expect(buildParentReportText(params, T_AR)).toContain('Be Brand')
+    // No org given: neutral fallback, never a blank and never the
+    // platform brand in another teacher's message (Dec 14).
+    expect(buildParentReportText(params, T_AR)).toContain('المنصة التعليمية')
+    expect(buildParentReportText(params, T_AR)).not.toContain('Be Brand')
   })
 })
 
@@ -283,7 +286,7 @@ describe('login page identity', () => {
     render(<App />)
     // The cinema wordmark — the teacher photo + BE BRAND stage.
     expect(await screen.findByText('BE BRAND')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('01012345678')).toBeInTheDocument()
   })
 
   it('renders another org’s own branded login (logo, name, colors)', async () => {
@@ -292,7 +295,7 @@ describe('login page identity', () => {
     render(<App />)
     expect(await screen.findByText('سنتر النور')).toBeInTheDocument()
     expect(screen.getByText('أهلًا بيك في سنتر النور')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('01012345678')).toBeInTheDocument()
   })
 
   it('renders the pull-lamp login: dark until the cord is pulled', async () => {
@@ -303,11 +306,11 @@ describe('login page identity', () => {
     expect(await screen.findByText('شدّ اللمبة وادخل')).toBeInTheDocument()
     // The form is hidden until the light is on.
     expect(
-      screen.queryByPlaceholderText('name@example.com'),
+      screen.queryByPlaceholderText('01012345678'),
     ).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'شد الحبل' }))
     expect(await screen.findByText('النور ولّع — أهلًا بيك')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('01012345678')).toBeInTheDocument()
   })
 
   it('resolves /o/:slug/login to that org’s login', async () => {
@@ -315,7 +318,7 @@ describe('login page identity', () => {
     window.history.pushState({}, '', '/o/center/login')
     render(<App />)
     expect(await screen.findByText('سنتر النور')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('name@example.com')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('01012345678')).toBeInTheDocument()
   })
 
   it('falls back to neutral for an unknown slug', async () => {
@@ -372,14 +375,25 @@ describe('public landing page', () => {
 // --- branded print header + signature ---------------------------------------
 
 describe('branded print header', () => {
-  it('shows the org logo, name and colors; falls back to Be Brand', () => {
+  it('shows the org logo, name and colors; falls back neutral', () => {
     const { rerender } = render(
-      <OrgBrandHeader identity={CENTER_IDENTITY} subtitle="كشف درجات" />,
+      <OrgBrandHeader
+        identity={CENTER_IDENTITY}
+        subtitle="كشف درجات"
+        fallbackName="المنصة التعليمية"
+      />,
     )
     expect(screen.getByText('سنتر النور')).toBeInTheDocument()
     expect(screen.getByText('كشف درجات')).toBeInTheDocument()
-    rerender(<OrgBrandHeader identity={null} subtitle="كشف درجات" />)
-    expect(screen.getByText('Be Brand')).toBeInTheDocument()
+    rerender(
+      <OrgBrandHeader
+        identity={null}
+        subtitle="كشف درجات"
+        fallbackName="المنصة التعليمية"
+      />,
+    )
+    expect(screen.getByText('المنصة التعليمية')).toBeInTheDocument()
+    expect(screen.queryByText('Be Brand')).not.toBeInTheDocument()
   })
 
   it('shows the teacher signature (name and/or image), or nothing', () => {

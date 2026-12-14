@@ -23,7 +23,8 @@ export interface Membership {
 
 export interface Me {
   id: string
-  email: string
+  email: string | null
+  phone?: string | null
   full_name: string
   is_super_admin: boolean
   memberships: Membership[]
@@ -66,7 +67,8 @@ export interface Organization {
 
 export interface Member {
   user_id: string
-  email: string
+  email: string | null
+  phone?: string | null
   full_name: string
   role: Role
   /** Phase 18: the assistant's ONE job (null for other roles). */
@@ -954,3 +956,47 @@ export interface OrgPricing {
   prices: Record<string, { override_piasters: number | null; effective_piasters: number; source: string }>
 }
 
+
+export interface PlatformPaymentConfig {
+  rails: {
+    method: string
+    configured: boolean
+    invalid: boolean
+    masked_tail: string | null
+    link_configured?: boolean
+    env_vars: string[]
+  }[]
+  any_configured: boolean
+  any_invalid: boolean
+  card_payments_enabled: boolean
+  subscription_price_configured: boolean
+  whatsapp_addon_price_configured?: boolean
+  whatsapp_addon_price_piasters?: number | null
+  whatsapp_addon_period_days?: number
+  priced_org_wide_plans: {
+    id: string
+    name: string
+    slug: string
+    price_monthly_piasters: number
+    currency: string
+    is_default: boolean
+  }[]
+  ready_to_collect: boolean
+}
+
+export interface PendingInvoiceClaim {
+  id: string
+  /** 'subscription' | 'whatsapp_addon' — what confirming buys. */
+  kind?: string
+  organization_id: string
+  organization_name: string
+  invoice_number: string
+  amount_piasters: number
+  currency: string
+  claim_method: string | null
+  claim_reference: string | null
+  claim_status: string | null
+  has_claim_screenshot: boolean
+  claim_submitted_at: string | null
+  created_at: string
+}

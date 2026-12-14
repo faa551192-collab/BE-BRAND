@@ -21,7 +21,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -452,6 +451,18 @@ class SubscriptionInvoice(Base, BaseMixin):
             "('pending_confirmation', 'confirmed', 'rejected')",
             name="ck_subscription_invoices_claim_status",
         ),
+        # What this invoice buys (Dec 14 WhatsApp add-on): the SaaS
+        # subscription itself, or the paid WhatsApp-automation
+        # add-on. Settlement branches on this — an add-on invoice
+        # NEVER renews the main subscription.
+        CheckConstraint(
+            "kind IN ('subscription', 'whatsapp_addon')",
+            name="ck_subscription_invoices_kind",
+        ),
+        CheckConstraint(
+            "addon_period_days IS NULL OR addon_period_days > 0",
+            name="ck_subscription_invoices_addon_period",
+        ),
         ForeignKeyConstraint(
             ["subscription_id", "organization_id"],
             ["subscriptions.id", "subscriptions.organization_id"],
@@ -542,6 +553,18 @@ class SubscriptionInvoice(Base, BaseMixin):
     description: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
+    # 'subscription' (default, all pre-Dec-14 rows) or
+    # 'whatsapp_addon'. addon_period_days snapshots the add-on
+    # period this invoice buys at issue time (NULL for plain
+    # subscription invoices), so a later env change never rewrites
+    # an issued bill.
+    kind: Mapped[str] = mapped_column(
+        Text, nullable=False, default="subscription",
+        server_default="subscription",
+    )
+    addon_period_days: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     # Manual rail claim (owner decision Dec 13, 2026): the org
     # OWNER/ADMIN transfers the invoice amount to the PLATFORM's
     # Vodafone Cash number / InstaPay handle (env-configured,
@@ -589,7 +612,9 @@ class User(Base, BaseMixin):
 
     # CITEXT: login lookup is case-insensitive; unique index is created by
     # unique=True. Passwords are Argon2id hashes (Phase 4) — never plain text.
-    email: Mapped[str] = mapped_column(CITEXT, nullable=False, unique=True)
+    # Phone is the primary login identifier (owner Dec 13); email is
+    # optional legacy login, kept unique when present.
+    email: Mapped[str | None] = mapped_column(CITEXT, nullable=True, unique=True)
     phone: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
     # WhatsApp OTP activation: set when the user proves they own
     # ``phone`` by entering the code sent to it (app/otp.py). NULL =
@@ -823,7 +848,8 @@ class StudentInvite(Base, BaseMixin):
     data, and is auto-enrolled in the group the invite was created
     from. ``student_id`` NULL means a group-level invite for a
     student who has no record yet — redemption creates the record.
-    ``token`` is a random URL-safe string, never guessable."""
+    The raw token is a random URL-safe string, never guessable;
+    only its SHA-256 hash (``token_hash``) is stored."""
 
     __tablename__ = "student_invites"
     __table_args__ = (
@@ -832,7 +858,7 @@ class StudentInvite(Base, BaseMixin):
             "organization_id",
             name="uq_student_invites_id_organization_id",
         ),
-        UniqueConstraint("token", name="uq_student_invites_token"),
+        UniqueConstraint("token_hash", name="uq_student_invites_token_hash"),
         ForeignKeyConstraint(
             ["student_id", "organization_id"],
             ["students.id", "students.organization_id"],
@@ -860,7 +886,12 @@ class StudentInvite(Base, BaseMixin):
     )
     student_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     group_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
-    token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # Phase A (security M1): only the SHA-256 hash is stored, like
+    # refresh/reset tokens. The raw token is shown once at creation;
+    # a DB/backup leak no longer yields redeemable invite links.
+    token_hash: Mapped[str] = mapped_column(
+        Text, nullable=False, unique=True
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False
     )
@@ -3094,6 +3125,71 @@ class OrganizationWhatsAppConfig(Base, BaseMixin):
     )
 
 
+class OrganizationAddonEntitlement(Base, BaseMixin):
+    """One paid add-on entitlement for one organization (Dec 14).
+
+    Today the only add-on is ``whatsapp_automation``: manual wa.me
+    sending is included free for every org, but AUTOMATIC WhatsApp
+    sends (Cloud API via the org's own connected number —
+    notifications + OTP) require an ACTIVE entitlement here.
+
+    Activation rule (owner decision): an entitlement period is
+    granted ONLY when a platform admin (SUPER_ADMIN) confirms a
+    Vodafone Cash / InstaPay payment claim on a ``whatsapp_addon``
+    invoice (app/billing.py settle branch). Submitting a claim,
+    connecting a number, or paying the main subscription grants
+    nothing. Periods STACK like subscription renewals: paying while
+    still active extends from the current end, paying after expiry
+    restarts from confirmation time. Active is DERIVED
+    (``current_period_end > now``) — no status column to drift.
+    ``last_invoice_id`` is the receipt that bought the latest
+    extension. Tenant table: RLS policy + FORCE, in
+    tests/test_rls.py.
+    """
+
+    __tablename__ = "organization_addon_entitlements"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "organization_id",
+            name="uq_org_addon_entitlements_id_org",
+        ),
+        UniqueConstraint(
+            "organization_id", "addon_key",
+            name="uq_org_addon_entitlements_org_key",
+        ),
+        CheckConstraint(
+            "addon_key IN ('whatsapp_automation')",
+            name="ck_org_addon_entitlements_key",
+        ),
+        CheckConstraint(
+            "current_period_start IS NULL "
+            "OR current_period_end IS NULL "
+            "OR current_period_end > current_period_start",
+            name="ck_org_addon_entitlements_period",
+        ),
+        ForeignKeyConstraint(
+            ["last_invoice_id", "organization_id"],
+            ["subscription_invoices.id",
+             "subscription_invoices.organization_id"],
+            name="fk_org_addon_entitlements_invoice",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    addon_key: Mapped[str] = mapped_column(Text, nullable=False)
+    current_period_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        nullable=True
+    )
+
+
 class TrialApplication(Base, BaseMixin):
     """One teacher's application for the free trial month (owner
     decision Dec 13, 22:47 EET): the trial is by APPLICATION only —
@@ -3131,7 +3227,7 @@ class TrialApplication(Base, BaseMixin):
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     # E.164 normalized WhatsApp/mobile number (app.contacts).
     phone: Mapped[str] = mapped_column(Text, nullable=False)
-    email: Mapped[str] = mapped_column(CITEXT, nullable=False)
+    email: Mapped[str | None] = mapped_column(CITEXT, nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[str] = mapped_column(Text, nullable=False)
     # Free-text grade labels the teacher teaches, e.g. ["prep1"] or

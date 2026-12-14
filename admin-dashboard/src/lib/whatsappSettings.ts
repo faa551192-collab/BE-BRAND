@@ -22,6 +22,15 @@
 //           'error' with last_error; refreshes template status)
 //   POST /organizations/{id}/whatsapp/disconnect
 //        -> WhatsAppSettings (credentials wiped, 'disconnected')
+//   GET  /organizations/{id}/whatsapp/addon
+//        -> WhatsAppAddonView (manual wa.me included FREE;
+//           automation is the optional PAID add-on, active only
+//           after a platform admin confirms the Vodafone Cash /
+//           InstaPay claim on its invoice)
+//   POST /organizations/{id}/whatsapp/addon/purchase
+//        -> WhatsAppAddonView + invoice (creates/reuses the open
+//           add-on invoice; pay it via the subscription-invoice
+//           claim endpoints — submission alone never activates)
 //   GET  /organizations/{id}/whatsapp/templates
 //        -> WhatsAppTemplatesView (per-WABA approval status)
 //
@@ -43,6 +52,12 @@ export interface WhatsAppTemplate {
    *  'pending', 'rejected', 'not_found', 'unknown' (not checked
    *  yet), or another Meta status string. */
   status: string
+  /** Exact submission text for the teacher's own WhatsApp Manager
+   *  (approval is per-WABA; they create it there themselves). */
+  body: string
+  params: string[]
+  examples: string[]
+  description: string
 }
 
 export interface WhatsAppEmbeddedSignupInfo {
@@ -66,6 +81,9 @@ export interface WhatsAppSettings {
    *  never sent back to the browser. */
   has_access_token: boolean
   token_expires_at: string | null
+  /** True when the stored token already expired — sending is
+   *  refused server-side until the teacher reconnects. */
+  token_expired: boolean
   connected_at: string | null
   last_verified_at: string | null
   /** Why the last verification/exchange failed (status 'error'). */
@@ -73,9 +91,99 @@ export interface WhatsAppSettings {
   templates: WhatsAppTemplate[]
   templates_checked_at: string | null
   manual_fallback_available: boolean
+  /** Manual wa.me included free (always true from the backend). */
+  manual_included: boolean
+  automation_addon: WhatsAppAutomationAddon
   embedded_signup: WhatsAppEmbeddedSignupInfo
   /** Present on the embedded-signup connect response only. */
   note: string | null
+}
+
+export type WhatsAppAddonStatus =
+  | 'active'
+  | 'pending_confirmation'
+  | 'expired'
+  | 'inactive'
+
+export interface WhatsAppAutomationAddon {
+  addon_key: string
+  active: boolean
+  status: WhatsAppAddonStatus
+  current_period_start: string | null
+  current_period_end: string | null
+  /** Null until the owner prices the add-on (never invented). */
+  price_piasters: number | null
+  price_configured: boolean
+  period_days: number
+  currency: string
+  open_invoice_id: string | null
+  open_invoice_number: string | null
+  claim_status: string | null
+  claim_method: string | null
+  claim_rejection_reason: string | null
+}
+
+export interface WhatsAppAddonView {
+  organization_id: string | null
+  /** Manual wa.me: included free for every org, always. */
+  manual_included: boolean
+  automation: WhatsAppAutomationAddon
+}
+
+const ADDON_INACTIVE: WhatsAppAutomationAddon = {
+  addon_key: 'whatsapp_automation',
+  active: false,
+  status: 'inactive',
+  current_period_start: null,
+  current_period_end: null,
+  price_piasters: null,
+  price_configured: false,
+  period_days: 30,
+  currency: 'EGP',
+  open_invoice_id: null,
+  open_invoice_number: null,
+  claim_status: null,
+  claim_method: null,
+  claim_rejection_reason: null,
+}
+
+export function normalizeWhatsAppAddon(
+  raw: Partial<WhatsAppAutomationAddon> | null | undefined,
+): WhatsAppAutomationAddon {
+  if (!raw || typeof raw !== 'object') return { ...ADDON_INACTIVE }
+  const status: WhatsAppAddonStatus =
+    raw.status === 'active' ||
+    raw.status === 'pending_confirmation' ||
+    raw.status === 'expired'
+      ? raw.status
+      : 'inactive'
+  return {
+    addon_key: asString(raw.addon_key) ?? 'whatsapp_automation',
+    // Active is the backend's derived truth; a status string alone
+    // never renders as active.
+    active: raw.active === true && status === 'active',
+    status,
+    current_period_start: asString(raw.current_period_start),
+    current_period_end: asString(raw.current_period_end),
+    price_piasters:
+      typeof raw.price_piasters === 'number' && raw.price_piasters > 0
+        ? raw.price_piasters
+        : null,
+    price_configured:
+      raw.price_configured === true &&
+      typeof raw.price_piasters === 'number' &&
+      raw.price_piasters > 0,
+    period_days:
+      typeof raw.period_days === 'number' && raw.period_days > 0
+        ? raw.period_days
+        : 30,
+    currency: asString(raw.currency) ?? 'EGP',
+    open_invoice_id: asString(raw.open_invoice_id),
+    open_invoice_number: asString(raw.open_invoice_number),
+    claim_status: asString(raw.claim_status),
+    claim_method: asString(raw.claim_method),
+    claim_rejection_reason: asString(raw.claim_rejection_reason),
+  }
 }
 
 export interface WhatsAppTemplatesView {
@@ -103,12 +211,15 @@ const DISCONNECTED: WhatsAppSettings = {
   display_number: null,
   has_access_token: false,
   token_expires_at: null,
+  token_expired: false,
   connected_at: null,
   last_verified_at: null,
   last_error: null,
   templates: [],
   templates_checked_at: null,
   manual_fallback_available: true,
+  manual_included: true,
+  automation_addon: { ...ADDON_INACTIVE },
   embedded_signup: { available: false, app_id: null, config_id: null },
   note: null,
 }
@@ -135,6 +246,14 @@ function normalizeTemplates(raw: unknown): WhatsAppTemplate[] {
       category: asString(t.category) ?? '',
       language: asString(t.language) ?? '',
       status: asString(t.status) ?? 'unknown',
+      body: asString(t.body) ?? '',
+      params: Array.isArray(t.params)
+        ? t.params.filter((v): v is string => typeof v === 'string')
+        : [],
+      examples: Array.isArray(t.examples)
+        ? t.examples.filter((v): v is string => typeof v === 'string')
+        : [],
+      description: asString(t.description) ?? '',
     })
   }
   return out
@@ -174,12 +293,15 @@ export function normalizeWhatsAppSettings(
     display_number: asString(raw.display_number),
     has_access_token: raw.has_access_token === true,
     token_expires_at: asString(raw.token_expires_at),
+    token_expired: raw.token_expired === true,
     connected_at: asString(raw.connected_at),
     last_verified_at: asString(raw.last_verified_at),
     last_error: asString(raw.last_error),
     templates: normalizeTemplates(raw.templates),
     templates_checked_at: asString(raw.templates_checked_at),
     manual_fallback_available: raw.manual_fallback_available !== false,
+    manual_included: raw.manual_included !== false,
+    automation_addon: normalizeWhatsAppAddon(raw.automation_addon),
     embedded_signup: normalizeEmbeddedSignup(raw.embedded_signup),
     note: asString(raw.note),
   }
@@ -248,6 +370,51 @@ export async function getWhatsAppTemplates(
     status: asStatus(raw?.status),
     templates: normalizeTemplates(raw?.templates),
     templates_checked_at: asString(raw?.templates_checked_at),
+  }
+}
+
+export async function getWhatsAppAddon(
+  orgId: string,
+): Promise<WhatsAppAddonView> {
+  const raw = await api<Partial<WhatsAppAddonView>>(
+    `${base(orgId)}/addon`,
+  )
+  return {
+    organization_id: asString(raw?.organization_id),
+    manual_included: raw?.manual_included !== false,
+    automation: normalizeWhatsAppAddon(raw?.automation),
+  }
+}
+
+export interface WhatsAppAddonPurchase extends WhatsAppAddonView {
+  invoice: { id: string; invoice_number: string | null } | null
+  created: boolean
+}
+
+/** Start/resume buying automation. The returned invoice is paid
+ *  by Vodafone Cash / InstaPay claim (subscription invoices);
+ *  automation activates only after platform-admin confirmation. */
+export async function purchaseWhatsAppAddon(
+  orgId: string,
+): Promise<WhatsAppAddonPurchase> {
+  const raw = await api<
+    Partial<WhatsAppAddonView> & {
+      invoice?: { id?: unknown; invoice_number?: unknown } | null
+      created?: unknown
+    }
+  >(`${base(orgId)}/addon/purchase`, { method: 'POST' })
+  return {
+    organization_id: asString(raw?.organization_id),
+    manual_included: raw?.manual_included !== false,
+    automation: normalizeWhatsAppAddon(raw?.automation),
+    invoice:
+      raw?.invoice && typeof raw.invoice.id === 'string'
+        ? {
+            id: raw.invoice.id,
+            invoice_number: asString(raw.invoice.invoice_number),
+          }
+        : null,
+    created: raw?.created === true,
   }
 }
 

@@ -13,21 +13,28 @@ carry only ``has_access_token``. Status is honest
 test-status verifies the number with Meta.
 """
 
+import json
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import whatsapp_config as wa_service
+from app import whatsapp_webhook as wa_webhook
 from app.auth import get_current_user
 from app.db import get_session
+from app.errors import ApiError
+from app.jobs import job_session
 from app.models import User
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/whatsapp",
     tags=["whatsapp"],
 )
+# Public Meta callback (no auth — Meta cannot sign in; trust comes
+# from the verify-token handshake + X-Hub-Signature-256 only).
+webhook_router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 
 class ManualConnectRequest(BaseModel):
@@ -77,6 +84,35 @@ async def get_whatsapp_templates(
         "templates": view["templates"],
         "templates_checked_at": view["templates_checked_at"],
     }
+
+
+@router.get("/addon")
+async def get_whatsapp_addon(
+    organization_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Manual wa.me is included free; this is the OPTIONAL paid
+    automation add-on state for this org (active / pending
+    confirmation / expired / inactive + configured price)."""
+    return await wa_service.view_addon(
+        session, user=user, organization_id=organization_id
+    )
+
+
+@router.post("/addon/purchase", status_code=201)
+async def purchase_whatsapp_addon(
+    organization_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Buy/renew automation: creates (or reuses) the open add-on
+    invoice at the platform-configured price. Pay it by Vodafone
+    Cash / InstaPay claim on the subscription-invoices endpoints;
+    automation activates ONLY after a platform admin confirms."""
+    return await wa_service.purchase_addon(
+        session, user=user, organization_id=organization_id
+    )
 
 
 @router.post("/connect/manual")
@@ -146,3 +182,54 @@ async def disconnect_whatsapp(
     return await wa_service.disconnect(
         session, user=user, organization_id=organization_id
     )
+
+
+@webhook_router.get("/webhook")
+async def whatsapp_webhook_verify(
+    hub_mode: str | None = Query(None, alias="hub.mode"),
+    hub_verify_token: str | None = Query(None, alias="hub.verify_token"),
+    hub_challenge: str | None = Query(None, alias="hub.challenge"),
+):
+    """Meta's one-time webhook verification handshake. Echoes the
+    challenge only when the verify token matches
+    META_WEBHOOK_VERIFY_TOKEN; otherwise 403 and nothing is set up."""
+    challenge = wa_webhook.verify_handshake(
+        hub_mode, hub_verify_token, hub_challenge
+    )
+    if challenge is None:
+        raise ApiError(
+            403, "forbidden", "WhatsApp webhook verification failed."
+        )
+    return Response(content=challenge, media_type="text/plain")
+
+
+@webhook_router.post("/webhook")
+async def whatsapp_webhook_callback(request: Request):
+    """Meta delivery/template status callbacks. Unsigned or
+    wrongly-signed callbacks are a 401 and change nothing; a valid
+    callback is applied idempotently (app/whatsapp_webhook.py) and
+    acknowledged fast so Meta does not retry."""
+    body = await request.body()
+    if len(body) > 256 * 1024:
+        raise ApiError(413, "payload_too_large", "Webhook payload too large.")
+    if not wa_webhook.webhook_configured():
+        raise ApiError(
+            503, "webhook_not_configured",
+            "WhatsApp webhook is not configured on the platform yet "
+            "(META_APP_SECRET / META_WEBHOOK_VERIFY_TOKEN missing).",
+        )
+    if not wa_webhook.verify_signature(
+        body, request.headers.get("x-hub-signature-256")
+    ):
+        raise ApiError(401, "unauthorized", "Invalid webhook signature.")
+    try:
+        payload = json.loads(body) if body else {}
+    except ValueError as exc:
+        raise ApiError(
+            422, "validation_error", "Webhook payload must be JSON."
+        ) from exc
+    events = wa_webhook.parse_events(payload)
+    if events:
+        async with job_session(None) as session:
+            await wa_webhook.apply_events(session, events)
+    return {"status": "ok", "events": len(events)}

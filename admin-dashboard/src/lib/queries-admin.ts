@@ -47,7 +47,9 @@ import type {
   Page,
   PlatformAnnouncement,
   PlatformAuditLogRow,
+  PendingInvoiceClaim,
   PlatformOrgRow,
+  PlatformPaymentConfig,
   PlatformStats,
   StarTeacherRow,
   Student,
@@ -97,7 +99,8 @@ export function useOrgMembersPage(orgId: string | undefined, page: number) {
 export interface CreateOrgInput {
   name: string
   slug: string
-  owner_email: string
+  owner_phone: string
+  owner_email?: string | null
   owner_password: string
   owner_full_name: string
 }
@@ -113,7 +116,8 @@ export function useCreateOrganization() {
 }
 
 export interface AddMemberInput {
-  email: string
+  phone: string
+  email?: string | null
   password: string
   full_name?: string
   role: string
@@ -494,6 +498,50 @@ export function usePlatformPlans(enabled: boolean) {
 
 export function usePlatformMoney(enabled: boolean) {
   return useQuery(platformSection<MoneyOverview>('money', '/platform/money', enabled))
+}
+
+export function usePlatformPaymentConfig(enabled: boolean) {
+  return useQuery(
+    platformSection<PlatformPaymentConfig>(
+      'payment-config',
+      '/platform/payment-config',
+      enabled,
+    ),
+  )
+}
+
+export function usePendingInvoiceClaims(enabled: boolean) {
+  return useQuery(
+    platformSection<PendingInvoiceClaim[]>(
+      'subscription-invoice-claims',
+      '/platform/subscription-invoice-claims',
+      enabled,
+    ),
+  )
+}
+
+export function useReviewInvoiceClaim() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      organizationId: string
+      invoiceId: string
+      action: 'confirm' | 'reject'
+      reason?: string
+    }) =>
+      api(
+        `/platform/organizations/${input.organizationId}/subscription/invoices/${input.invoiceId}/payment-claim/${input.action}`,
+        {
+          method: 'POST',
+          body:
+            input.action === 'reject'
+              ? { reason: input.reason ?? '' }
+              : undefined,
+        },
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: adminKeys.platform }),
+  })
 }
 
 export function usePlatformOrgHealth(enabled: boolean) {

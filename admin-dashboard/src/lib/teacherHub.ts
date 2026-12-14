@@ -89,7 +89,17 @@ export interface HubAssistant {
   assistant_job: AssistantJob | null
 }
 
+export interface HubOnboarding {
+  steps: { key: string; done: boolean }[]
+  completed: number
+  total: number
+  next_step: string | null
+  is_complete: boolean
+}
+
 export interface TeacherHub {
+  /** First-run checklist (backend-derived); absent on old payloads. */
+  onboarding?: HubOnboarding
   /** Null for assistants — they never see money. */
   business: HubBusiness | null
   today_sessions: HubSession[]
@@ -173,9 +183,11 @@ export interface StudentInvite {
   student_id: string | null
   group_id: string
   group_name: string | null
-  token: string
-  /** Relative path `/invite/<token>` — resolve against the site origin. */
-  url: string
+  token: string | null
+  /** Relative path `/invite/<token>` — resolve against the site
+   *  origin. Present ONLY in the create response: the backend
+   *  stores just the token hash, so list/revoke return null. */
+  url: string | null
   expires_at: string | null
   used_at: string | null
   revoked_at: string | null

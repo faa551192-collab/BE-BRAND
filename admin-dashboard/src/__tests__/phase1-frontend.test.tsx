@@ -57,7 +57,7 @@ describe('neutral login (live-evaluation fix)', () => {
     // Warm-light scope (owner Dec 13): no dark/cinema surfaces.
     expect(container.innerHTML).not.toContain('#334155')
     expect(container.innerHTML).not.toContain('#141416')
-    expect(container.innerHTML).toContain('rgb(73, 66, 108)')
+    expect(container.innerHTML).toContain('rgb(43, 18, 76)')
     // Phone + password inputs have a visible border/background.
     const phone = container.querySelector('input[type="tel"]')
     const password = container.querySelector('input[type="password"]')

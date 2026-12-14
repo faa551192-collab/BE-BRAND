@@ -19,6 +19,7 @@ import {
 import OrgIdentityForm from '../components/OrgIdentityForm'
 import { DataTable } from '../components/DataTable'
 import { WhatsAppSettingsCard } from '../components/WhatsAppSettingsCard'
+import { WhatsAppAddonCard } from '../components/WhatsAppAddonCard'
 import {
   Button,
   Card,
@@ -277,6 +278,10 @@ export default function Organizations() {
               Deliberately NOT shown to the super admin — nobody else
               should hold a teacher's WhatsApp token. */}
           {canManageOrg && orgId && <WhatsAppSettingsCard orgId={orgId} />}
+          {/* Manual wa.me free; automation optional paid add-on. */}
+          {canManageOrg && orgId && (
+            <WhatsAppAddonCard orgId={orgId} showPayLink />
+          )}
 
           {/* Phase 17 Step 2: branches — every org has one default
               branch; new students/groups without a branch land there. */}

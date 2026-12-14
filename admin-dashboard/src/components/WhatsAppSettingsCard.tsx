@@ -234,7 +234,7 @@ export function WhatsAppSettingsCard({ orgId }: { orgId: string }) {
       />
 
       <div className="flex flex-wrap items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-whatsapp text-white dark:text-[#1e1b33]">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-whatsapp text-on-whatsapp">
           <MessageCircle className="h-6 w-6" />
         </span>
         <h2 className="text-lg font-bold text-text">{t.waSettingsTitle}</h2>
@@ -256,6 +256,12 @@ export function WhatsAppSettingsCard({ orgId }: { orgId: string }) {
       {settings.status === 'error' && settings.last_error && (
         <div className="mt-3">
           <ErrorBox message={settings.last_error} />
+        </div>
+      )}
+
+      {settings.token_expired && (
+        <div className="mt-3">
+          <ErrorBox message={t.waTokenExpired} />
         </div>
       )}
 
@@ -283,6 +289,16 @@ export function WhatsAppSettingsCard({ orgId }: { orgId: string }) {
                 >
                   {templateStatusLabel(template.status)}
                 </Badge>
+                {template.status !== 'approved' && template.body && (
+                  <span className="w-full rounded-xl bg-surface-muted p-3">
+                    <span className="block text-xs leading-5">
+                      {t.waTemplateCreateHint}
+                    </span>
+                    <span className="mt-1 block select-all font-semibold text-text">
+                      {template.body}
+                    </span>
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -298,7 +314,7 @@ export function WhatsAppSettingsCard({ orgId }: { orgId: string }) {
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button
           type="button"
-          className="min-h-12 bg-whatsapp text-white hover:opacity-90 dark:text-[#1e1b33]"
+          className="min-h-12 bg-whatsapp text-on-whatsapp hover:opacity-90"
           disabled={!embeddedConfig || busy !== null}
           onClick={() => void connectEmbedded()}
         >

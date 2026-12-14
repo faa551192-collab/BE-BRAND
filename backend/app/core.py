@@ -63,8 +63,8 @@ import os
 import re
 import shutil
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -79,11 +79,6 @@ from app.branches import resolve_branch_id
 from app.config import settings
 from app.errors import ApiError
 from app.finance_privacy import is_supervision, redact_audit_details, redact_money
-from app.storage import (
-    delete_stored_file,
-    get_stored_file,
-    put_stored_file,
-)
 from app.models import (
     AttendanceRecord,
     AuditLog,
@@ -91,7 +86,6 @@ from app.models import (
     Exam,
     ExamAnswer,
     ExamAttempt,
-    SubstituteDelegation,
     ExamQuestion,
     ExamResult,
     Fee,
@@ -116,8 +110,9 @@ from app.models import (
     SpeakingTask,
     Student,
     StudentLink,
-    User,
     SubscriptionInvoice,
+    SubstituteDelegation,
+    User,
     WebhookEvent,
 )
 from app.payment_gateways import (
@@ -126,6 +121,11 @@ from app.payment_gateways import (
     get_payment_gateway,
 )
 from app.signed_urls import sign_watch_token
+from app.storage import (
+    delete_stored_file,
+    get_stored_file,
+    put_stored_file,
+)
 from app.subscriptions import (
     check_limit,
     org_grade_price_piasters,
@@ -133,10 +133,19 @@ from app.subscriptions import (
     require_writes_allowed,
 )
 from app.tenancy import (
-    ASSISTANT_JOBS,
     load_org_row,
     require_org_member,
     scoped_select,
+)
+from app.video_helpers import (  # noqa: F401  (re-export shim, Phase C)
+    _VIDEO_MIME_TYPES,
+    _YOUTUBE_ID_RE,
+    _embed_url_for,
+    _material_out,
+    _parse_drive_url,
+    _parse_youtube_url,
+    _storage_root,
+    _watch_union_seconds,
 )
 
 logger = logging.getLogger("bebrand.core")
@@ -222,8 +231,8 @@ async def _teacher_group_ids(
     ).scalars().all()
     # Phase 23A: an active substitute delegation adds that group to
     # the substitute's teacher scope (auto-expires at ends_at).
-    from datetime import datetime as _dt, timezone as _tz
-    _now = _dt.now(_tz.utc)
+    from datetime import datetime as _dt
+    _now = _dt.now(UTC)
     delegated = (
         await session.execute(
             select(SubstituteDelegation.group_id).where(
@@ -1344,7 +1353,7 @@ async def delete_student(
     await require_writes_allowed(session, organization_id)
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
-    student.deleted_at = datetime.now(timezone.utc)
+    student.deleted_at = datetime.now(UTC)
     await log_audit(
         session,
         action="student.deleted",
@@ -1383,7 +1392,7 @@ async def archive_student(
     student = await load_org_row(session, Student, student_id, organization_id)
     _check_not_deleted(student, "Student")
     if student.archived_at is None:
-        student.archived_at = datetime.now(timezone.utc)
+        student.archived_at = datetime.now(UTC)
         await log_audit(
             session,
             action="student.archived",
@@ -1544,7 +1553,7 @@ async def bulk_students(
             continue
         if action == "archive":
             if student.archived_at is None:
-                student.archived_at = datetime.now(timezone.utc)
+                student.archived_at = datetime.now(UTC)
             done.append(str(student_id))
             continue
         # move_group
@@ -2912,7 +2921,7 @@ async def transfer_student(
             "conflict",
             "The student is already enrolled in the target group.",
         )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     source.ended_at = now
     new_enrollment = GroupEnrollment(
         organization_id=organization_id,
@@ -3121,7 +3130,7 @@ async def import_students(
         session, organization_id, len(cleaned)
     )
     created: list[Student] = []
-    for item, auto_code in zip(cleaned, auto_codes):
+    for item, auto_code in zip(cleaned, auto_codes, strict=True):
         student = Student(
             organization_id=organization_id,
             branch_id=default_branch_id,
@@ -5324,7 +5333,7 @@ async def get_exam_take(
         # leak to students before the exam day (staff preview ok).
         from zoneinfo import ZoneInfo
 
-        _today = datetime.now(timezone.utc).astimezone(
+        _today = datetime.now(UTC).astimezone(
             ZoneInfo("Africa/Cairo")
         ).date()
         if exam.exam_date > _today:
@@ -5377,7 +5386,7 @@ async def get_exam_take(
                 )
             )
         ).scalar_one_or_none()
-        _now = datetime.now(timezone.utc)
+        _now = datetime.now(UTC)
         if attempt is None:
             attempt = ExamAttempt(
                 organization_id=organization_id,
@@ -5405,7 +5414,7 @@ async def get_exam_take(
             ):
                 _start = attempt.started_at or _now
                 if _start.tzinfo is None:
-                    _start = _start.replace(tzinfo=timezone.utc)
+                    _start = _start.replace(tzinfo=UTC)
                 attempt.deadline_at = _start + timedelta(
                     minutes=exam.time_limit_minutes
                 )
@@ -5451,13 +5460,13 @@ async def get_exam_take(
     # 0:00, tried an impossible auto-submit, and locked the dialog.
     _submitted_at = attempt.submitted_at if attempt is not None else None
     if _submitted_at is not None and _submitted_at.tzinfo is None:
-        _submitted_at = _submitted_at.replace(tzinfo=timezone.utc)
+        _submitted_at = _submitted_at.replace(tzinfo=UTC)
     _deadline = deadline_at
     if _deadline is not None and _deadline.tzinfo is None:
-        _deadline = _deadline.replace(tzinfo=timezone.utc)
+        _deadline = _deadline.replace(tzinfo=UTC)
     if _submitted_at is not None:
         attempt_status = "submitted"
-    elif _deadline is not None and datetime.now(timezone.utc) >= _deadline:
+    elif _deadline is not None and datetime.now(UTC) >= _deadline:
         attempt_status = "expired"
     elif attempt is not None:
         attempt_status = "active"
@@ -5537,7 +5546,7 @@ async def submit_exam(
     if exam.exam_date is not None:
         from zoneinfo import ZoneInfo
 
-        _today = datetime.now(timezone.utc).astimezone(
+        _today = datetime.now(UTC).astimezone(
             ZoneInfo("Africa/Cairo")
         ).date()
         if exam.exam_date > _today:
@@ -5548,7 +5557,8 @@ async def submit_exam(
     await require_writes_allowed(session, organization_id)
     # Phase 23A exam mode: server deadline is authoritative.
     if exam.time_limit_minutes:
-        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        from datetime import datetime as _dt
+        from datetime import timedelta as _td
         attempt = (await session.execute(select(ExamAttempt).where(
             ExamAttempt.organization_id == organization_id,
             ExamAttempt.exam_id == exam.id,
@@ -5563,7 +5573,7 @@ async def submit_exam(
         if attempt.submitted_at is not None:
             raise ApiError(422, "exam_already_submitted",
                            "This timed exam was already submitted.")
-        if _dt.now(_tz.utc) > attempt.deadline_at + _td(seconds=60):
+        if _dt.now(UTC) > attempt.deadline_at + _td(seconds=60):
             raise ApiError(422, "exam_time_expired",
                            "Exam time has ended; submission is closed.")
     questions = await _load_exam_questions(session, organization_id, exam.id)
@@ -5680,17 +5690,17 @@ async def submit_exam(
             )
         )
     if exam.time_limit_minutes:
-        from datetime import datetime as _dt, timezone as _tz
+        from datetime import datetime as _dt
         _attempt = (await session.execute(select(ExamAttempt).where(
             ExamAttempt.organization_id == organization_id,
             ExamAttempt.exam_id == exam.id,
             ExamAttempt.student_id == student.id))).scalar_one_or_none()
         if _attempt is not None:
-            _attempt.submitted_at = _dt.now(_tz.utc)
+            _attempt.submitted_at = _dt.now(UTC)
     await session.flush()
     # Phase 23B (§23.7): record submit timing + hashed device.
     # Flags only — marks above are never changed by this.
-    _now = datetime.now(timezone.utc)
+    _now = datetime.now(UTC)
     _attempt = (
         await session.execute(
             select(ExamAttempt).where(
@@ -5716,7 +5726,7 @@ async def submit_exam(
     if _attempt.started_at is not None:
         _started = _attempt.started_at
         if _started.tzinfo is None:
-            _started = _started.replace(tzinfo=timezone.utc)
+            _started = _started.replace(tzinfo=UTC)
         _attempt.duration_seconds = max(
             0, int((_now - _started).total_seconds())
         )
@@ -6298,11 +6308,11 @@ def model_answer_available(homework: Homework, now: datetime | None = None) -> b
     """True when the model answer may be shown to students now."""
     if not homework.model_answer:
         return False
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if homework.model_answer_visible_at is not None:
         visible_at = homework.model_answer_visible_at
         if visible_at.tzinfo is None:
-            visible_at = visible_at.replace(tzinfo=timezone.utc)
+            visible_at = visible_at.replace(tzinfo=UTC)
         return now >= visible_at
     if homework.due_date is None:
         return False
@@ -7387,7 +7397,7 @@ async def grade_submission(
     locked.grade = grade_value
     locked.feedback = feedback
     locked.graded_by = user.id
-    locked.graded_at = datetime.now(timezone.utc)
+    locked.graded_at = datetime.now(UTC)
     locked.status = "graded"
     await log_audit(
         session,
@@ -7677,7 +7687,7 @@ async def mark_submission(
         await session.flush()
     row.mark = mark
     row.marked_by = user.id
-    row.marked_at = datetime.now(timezone.utc)
+    row.marked_at = datetime.now(UTC)
     if feedback is not None:
         row.feedback = feedback
     files = (
@@ -8939,6 +8949,14 @@ async def _handle_invoice_webhook(
             stored.outcome = "needs_review"
         await session.commit()
         return {"status": "needs_review", "invoice_id": invoice.id}
+    if getattr(invoice, "kind", "subscription") == "whatsapp_addon":
+        # Add-on invoices have no gateway checkout by design; a
+        # gateway payment naming one is held for a human, never
+        # auto-activated (owner rule: admin-confirmed manual rail).
+        if stored is not None:
+            stored.outcome = "needs_review"
+        await session.commit()
+        return {"status": "needs_review", "invoice_id": invoice.id}
     result = await billing_service.settle_invoice_paid(
         session,
         invoice=invoice,
@@ -9872,13 +9890,13 @@ async def collection_history(
     if date_from is not None:
         base = base.where(
             Payment.received_at
-            >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+            >= datetime.combine(date_from, time.min, tzinfo=UTC)
         )
     if date_to is not None:
         base = base.where(
             Payment.received_at
             < datetime.combine(
-                date_to + timedelta(days=1), time.min, tzinfo=timezone.utc
+                date_to + timedelta(days=1), time.min, tzinfo=UTC
             )
         )
     total = (
@@ -10089,7 +10107,7 @@ async def fee_receipt(
         "parent_whatsapp_opted_in": student.parent_whatsapp_opted_in,
         "fee": _fee_out(fee, paid, student.full_name, waived),
         "payments": payments,
-        "issued_at": datetime.now(timezone.utc),
+        "issued_at": datetime.now(UTC),
     }
 
 
@@ -10125,11 +10143,11 @@ async def monthly_summary(
         raise ApiError(
             422, "validation_error", "year must be between 2000 and 2100."
         )
-    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    start = datetime(year, month, 1, tzinfo=UTC)
     if month == 12:
-        end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+        end = datetime(year + 1, 1, 1, tzinfo=UTC)
     else:
-        end = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+        end = datetime(year, month + 1, 1, tzinfo=UTC)
     # Phase 20A: income is real money in — waiver rows are not
     # money, so they are excluded (a waived month is not income).
     income = (
@@ -10466,117 +10484,9 @@ async def my_children(
 
 
 # --- learning materials / video protection (Phase 12) -----------------------
-
-_VIDEO_MIME_TYPES = {"video/mp4", "video/webm", "video/quicktime", "video/x-msvideo"}
-
-
-def _storage_root() -> Path:
-    """Local file store for learning materials. Never served directly."""
-    root = Path(__file__).resolve().parent.parent / settings.storage_dir
-    root.mkdir(parents=True, exist_ok=True)
-    return root
-
-
-def _embed_url_for(source_type: str, source_url: str | None) -> str | None:
-    """The in-app embed URL for a link material, or None for uploads
-    (uploads play through the signed /stream URL instead). Drive
-    uses the /preview player; YouTube uses the youtube-nocookie
-    embed with rel=0 + modestbranding=1, so the player shows no
-    related-video wall and no youtube.com chrome. This does NOT
-    fully block click-through to YouTube — the honest limit is
-    stated in docs/PHASE20C_HOMEWORK_VIDEOS.md and in the UI copy:
-    a lesson that must not leak should be an upload."""
-    if source_url is None:
-        return None
-    if source_type == "drive":
-        file_id = _parse_drive_url(source_url)
-        return (
-            f"https://drive.google.com/file/d/{file_id}/preview"
-            if file_id
-            else None
-        )
-    if source_type == "youtube":
-        video_id = _parse_youtube_url(source_url)
-        return (
-            "https://www.youtube-nocookie.com/embed/"
-            f"{video_id}?rel=0&modestbranding=1"
-            if video_id
-            else None
-        )
-    return None
-
-
-_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-
-
-def _parse_youtube_url(url: str) -> str | None:
-    """Extract the 11-char video id from a YouTube URL (watch,
-    youtu.be, embed, shorts), or None when it is not one."""
-    try:
-        parsed = urlparse(url.strip())
-    except ValueError:
-        return None
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if host == "youtu.be":
-        candidate = parsed.path.strip("/").split("/")[0]
-        return candidate if _YOUTUBE_ID_RE.match(candidate) else None
-    if host in ("youtube.com", "m.youtube.com", "youtube-nocookie.com"):
-        if parsed.path.startswith("/embed/"):
-            candidate = parsed.path.split("/")[2] if len(parsed.path.split("/")) > 2 else ""
-            return candidate if _YOUTUBE_ID_RE.match(candidate) else None
-        if parsed.path.startswith("/shorts/"):
-            candidate = parsed.path.split("/")[2] if len(parsed.path.split("/")) > 2 else ""
-            return candidate if _YOUTUBE_ID_RE.match(candidate) else None
-        if parsed.path == "/watch":
-            from urllib.parse import parse_qs
-
-            values = parse_qs(parsed.query).get("v", [])
-            if values and _YOUTUBE_ID_RE.match(values[0]):
-                return values[0]
-    return None
-
-
-def _parse_drive_url(url: str) -> str | None:
-    """Extract the file id from a Google Drive link (/file/d/<id>/,
-    open?id=<id>, or /uc?id=<id>), or None when it is not one."""
-    try:
-        parsed = urlparse(url.strip())
-    except ValueError:
-        return None
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if host not in ("drive.google.com", "docs.google.com"):
-        return None
-    match = re.search(r"/file/d/([A-Za-z0-9_-]+)", parsed.path)
-    if match:
-        return match.group(1)
-    from urllib.parse import parse_qs
-
-    values = parse_qs(parsed.query).get("id", [])
-    if values and re.match(r"^[A-Za-z0-9_-]+$", values[0]):
-        return values[0]
-    return None
-
-
-def _material_out(material: LearningMaterial, group_name: str | None = None) -> dict:
-    return {
-        "id": material.id,
-        "organization_id": material.organization_id,
-        "group_id": material.group_id,
-        "group_name": group_name,
-        "title": material.title,
-        # Phase 20C: three sources. Link materials have no file:
-        # mime_type / file_size_bytes are NULL for them.
-        "source_type": material.source_type,
-        "source_url": material.source_url,
-        "embed_url": _embed_url_for(material.source_type, material.source_url),
-        "mime_type": material.mime_type,
-        "file_size_bytes": material.file_size_bytes,
-        "duration_seconds": material.duration_seconds,
-        "created_by": material.created_by,
-        "created_at": material.created_at,
-        "updated_at": material.updated_at,
-    }
-
+# Video/storage helpers (_storage_root, URL parsers, _material_out,
+# _watch_union_seconds) live in app.video_helpers since the Phase C
+# core split; they are re-exported above so app.core.<name> works.
 
 async def _material_group_ids(
     session: AsyncSession,
@@ -11168,24 +11078,6 @@ async def stream_material_file(
         raise ApiError(404, "not_found", "Video not found.")
     return material, path
 
-def _watch_union_seconds(segments: list[tuple[float, float]]) -> float:
-    """Total seconds covered by the UNION of [start, end) intervals.
-    Overlapping / repeated plays count once — re-watching a part
-    does not inflate the total, and skipped parts never appear."""
-    if not segments:
-        return 0.0
-    ordered = sorted(segments)
-    total = 0.0
-    cur_start, cur_end = ordered[0]
-    for start, end in ordered[1:]:
-        if start <= cur_end:
-            cur_end = max(cur_end, end)
-        else:
-            total += cur_end - cur_start
-            cur_start, cur_end = start, end
-    total += cur_end - cur_start
-    return total
-
 
 async def report_watch_segments(
     session: AsyncSession,
@@ -11740,7 +11632,7 @@ async def mark_notification_read(
         raise ApiError(404, "not_found", "Notification not found.")
     if not row.is_read:
         row.is_read = True
-        row.read_at = datetime.now(timezone.utc)
+        row.read_at = datetime.now(UTC)
         await session.commit()
         await session.refresh(row)
     return _notification_out(row)
@@ -11759,7 +11651,7 @@ async def mark_all_notifications_read(
             Notification.user_id == user.id,
             Notification.is_read.is_(False),
         )
-        .values(is_read=True, read_at=datetime.now(timezone.utc))
+        .values(is_read=True, read_at=datetime.now(UTC))
     )
     await session.commit()
     return result.rowcount or 0
@@ -12310,9 +12202,9 @@ async def weekly_trend(
                     Payment.organization_id == organization_id,
                     Payment.method != "waiver",
                     Payment.received_at
-                    >= datetime(w_start.year, w_start.month, w_start.day, tzinfo=timezone.utc),
+                    >= datetime(w_start.year, w_start.month, w_start.day, tzinfo=UTC),
                     Payment.received_at
-                    < datetime(w_end.year, w_end.month, w_end.day, tzinfo=timezone.utc)
+                    < datetime(w_end.year, w_end.month, w_end.day, tzinfo=UTC)
                     + timedelta(days=1),
                 )
             )
@@ -13759,7 +13651,7 @@ async def review_speaking_submission(
     row.feedback = clean_feedback
     row.status = "reviewed"
     row.reviewed_by = user.id
-    row.reviewed_at = datetime.now(timezone.utc)
+    row.reviewed_at = datetime.now(UTC)
     await log_audit(
         session,
         action="speaking_submissions.reviewed",
@@ -13986,7 +13878,7 @@ async def get_leaderboard(
     }
     window_start_date = date.today() - timedelta(days=days - 1)
     window_start = datetime.combine(
-        window_start_date, time.min, tzinfo=timezone.utc
+        window_start_date, time.min, tzinfo=UTC
     )
     # 1) Attendance: present = 2, late = 1, absent = 0.
     att_rows = (
