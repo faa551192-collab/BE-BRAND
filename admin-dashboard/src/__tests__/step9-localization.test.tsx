@@ -58,6 +58,32 @@ function installFetch() {
     if (url.includes('/notifications/unread-count')) {
       return jsonResponse({ unread_count: 0 })
     }
+    if (url.includes('/teacher/hub')) {
+      return jsonResponse({
+        business: {
+          expected_piasters: 0,
+          collected_piasters: 0,
+          remaining_piasters: 0,
+          paid_students: 0,
+          unpaid_students: 0,
+          per_group: [],
+          top_unpaid: [],
+        },
+        today_sessions: [],
+        unscheduled_groups: [],
+        alerts: { late_payers: [], many_absences: [] },
+        needs_follow_up: [],
+        pending_homework: { count: 0, items: [] },
+        week_summary: {
+          week_start: '2026-12-05',
+          week_end: '2026-12-11',
+          sessions: 0,
+          attendance_rate_pct: null,
+          collected_piasters: 0,
+        },
+        assistants: [],
+      })
+    }
     if (url.includes('/students')) {
       return jsonResponse({ items: [], total: 0, page: 1, per_page: 20 })
     }
@@ -88,7 +114,7 @@ afterEach(() => {
 async function loginAsOwner() {
   const user = userEvent.setup()
   render(<App />)
-  await user.type(await screen.findByPlaceholderText('name@example.com'), 'owner@example.com')
+  await user.type(await screen.findByPlaceholderText('01012345678'), 'owner@example.com')
   await user.type(screen.getByLabelText('كلمة المرور'), 'secret123')
   await user.click(screen.getByRole('button', { name: /دخول/ }))
   expect(await screen.findByRole('heading', { name: 'لوحة التحكم' })).toBeInTheDocument()
@@ -161,7 +187,7 @@ describe('page titles localize ar ⇄ en', () => {
       navAr: 'لوحة التحكم',
       headingAr: 'لوحة التحكم',
       headingEn: 'Dashboard',
-      subtitleEn: 'A quick look at your day',
+      subtitleEn: "your groups, today's attendance",
     },
     {
       route: '/students',
