@@ -64,6 +64,7 @@ import {
   useClientPage,
 } from '../components/ui'
 import { SupportGrantPanel } from '../components/GapQuickWins'
+import { DataTable } from '../components/DataTable'
 import { TrialApplicationsPanel } from '../components/TrialApplicationsPanel'
 
 const STATUS_OPTIONS = ['trial', 'active', 'past_due', 'suspended', 'cancelled']
@@ -633,7 +634,7 @@ export default function Platform() {
       <Card className="mt-6 p-5">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <h2 className="font-bold text-text">{t.organizations}</h2>
-          <div className="ms-auto flex flex-wrap items-center gap-2">
+          <div className="ms-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <Input
               aria-label={t.search}
               placeholder={t.search}
@@ -661,8 +662,7 @@ export default function Platform() {
         </div>
         {orgs && orgs.items.length > 0 ? (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-sm">
+            <DataTable label={t.organizations} minWidthClassName="min-w-[720px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 pe-3 text-start font-medium">{t.organization}</th>
@@ -707,8 +707,7 @@ export default function Platform() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
             <Pagination page={orgs.page} perPage={orgs.per_page} total={orgs.total} onPage={setPage} />
           </>
         ) : (
@@ -724,7 +723,7 @@ export default function Platform() {
 
       {editing && (
         <Card className="mt-6 p-5">
-          <h2 className="mb-4 font-bold text-text">
+          <h2 className="mb-4 break-words font-bold text-text">
             {t.subscriptionFor} — {editing.name}
           </h2>
           {saveError && <ErrorBox message={saveError} />}
@@ -790,10 +789,12 @@ export default function Platform() {
               </Field>
             </div>
             {pricing && (
-              <p className="mt-2 text-sm text-muted ltr" dir="ltr">
-                {formatMoney(pricing.prices.prep1?.effective_piasters ?? 0, lang)} /{' '}
-                {formatMoney(pricing.prices.prep2?.effective_piasters ?? 0, lang)} /{' '}
-                {formatMoney(pricing.prices.prep3?.effective_piasters ?? 0, lang)}
+              <p className="mt-2 text-sm text-muted">
+                <bdi>{formatMoney(pricing.prices.prep1?.effective_piasters ?? 0, lang)}</bdi>
+                {' / '}
+                <bdi>{formatMoney(pricing.prices.prep2?.effective_piasters ?? 0, lang)}</bdi>
+                {' / '}
+                <bdi>{formatMoney(pricing.prices.prep3?.effective_piasters ?? 0, lang)}</bdi>
               </p>
             )}
             <div className="mt-4">
@@ -806,7 +807,7 @@ export default function Platform() {
       )}
 
       <Card className="mt-6 p-5">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-bold text-text">{t.plans}</h2>
           <Button variant="secondary" onClick={() => setShowNewPlan((v) => !v)}>
             {t.createPlan}
@@ -849,11 +850,10 @@ export default function Platform() {
           </div>
         )}
         {plans.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <DataTable label={t.plans} minWidthClassName="min-w-[760px]">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
-                  <th scope="col" className="py-2 text-start font-medium">{t.planName}</th>
+                  <th scope="col" className="py-2 pe-3 text-start font-medium">{t.planName}</th>
                   <th scope="col" className="py-2 text-start font-medium">{t.planGrade}</th>
                   <th scope="col" className="py-2 text-start font-medium">{t.priceMonthly}</th>
                   <th scope="col" className="py-2 text-start font-medium">{t.trialDays}</th>
@@ -881,10 +881,10 @@ export default function Platform() {
 {gradeLabel(t, p.grade_level)}
                     </td>
                     <td className="py-2 text-muted"><bdi>{formatMoney(p.price_monthly_piasters, lang)}</bdi></td>
-                    <td className="py-2 text-muted ltr" dir="ltr">
+                    <td className="py-2 text-start text-muted">
                       {p.trial_days}
                     </td>
-                    <td className="py-2 text-muted ltr" dir="ltr">
+                    <td className="py-2 text-start text-muted">
                       {p.max_students ?? '∞'} / {p.max_groups ?? '∞'} / {p.max_teachers ?? '∞'} /{' '}
                       {p.max_video_lessons ?? '∞'}
                     </td>
@@ -915,8 +915,7 @@ export default function Platform() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
         ) : (
           <EmptyState message={t.noPlans} />
         )}
@@ -1001,8 +1000,7 @@ export default function Platform() {
           {money.top_paying_organizations.length > 0 && (
             <>
               <h3 className="mb-2 mt-6 font-bold text-text">{t.topPayingOrganizations}</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.topPayingOrganizations} minWidthClassName="">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
@@ -1017,8 +1015,7 @@ export default function Platform() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
             </>
           )}
         </Card>
@@ -1028,8 +1025,7 @@ export default function Platform() {
         <Card className="mt-6 p-5">
           <h2 className="mb-1 font-bold text-text">{t.orgHealth}</h2>
           <p className="mb-4 text-sm text-muted">{t.healthScoreHint}</p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <DataTable label={t.orgHealth} minWidthClassName="min-w-[640px]">
               <thead>
                 <tr className="border-b border-border text-start text-muted">
                   <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
@@ -1049,7 +1045,7 @@ export default function Platform() {
                     <td className="py-2 text-muted">
                       {HEALTH_LABEL[row.status] ? t[HEALTH_LABEL[row.status]] : '—'}
                     </td>
-                    <td className="py-2 text-muted ltr" dir="ltr">
+                    <td className="py-2 text-start text-muted">
                       {row.students_count}
                     </td>
                     <td className="py-2 text-muted">
@@ -1058,8 +1054,7 @@ export default function Platform() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           {healthPager.total > healthPager.perPage && (
             <Pagination page={healthPager.page} perPage={healthPager.perPage} total={healthPager.total} onPage={healthPager.setPage} />
           )}
@@ -1070,8 +1065,8 @@ export default function Platform() {
         <Card className="mt-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.churnPrediction}</h2>
           {churn.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <>
+              <DataTable label={t.churnPrediction} minWidthClassName="min-w-[640px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
@@ -1096,11 +1091,11 @@ export default function Platform() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </DataTable>
               {churnPager.total > churnPager.perPage && (
                 <Pagination page={churnPager.page} perPage={churnPager.perPage} total={churnPager.total} onPage={churnPager.setPage} />
               )}
-            </div>
+            </>
           ) : (
             <EmptyState message={t.noAtRisk} />
           )}
@@ -1121,8 +1116,7 @@ export default function Platform() {
         <Card className="mt-6 p-5">
           <h2 className="mb-4 font-bold text-text">{t.starTeachers}</h2>
           {stars.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <DataTable label={t.starTeachers} minWidthClassName="min-w-[640px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 text-start font-medium">{t.totalTeachers}</th>
@@ -1137,20 +1131,19 @@ export default function Platform() {
                     <tr key={row.organization_id} className="border-b border-border">
                       <td className="py-2 font-medium text-text">{row.teacher_name}</td>
                       <td className="py-2 text-muted">{row.organization_name}</td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 text-start text-muted">
                         {row.activity_score}
                       </td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 text-start text-muted">
                         {row.attendance_marks}
                       </td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 text-start text-muted">
                         {row.exams_created}
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
           ) : (
             <EmptyState message={t.noStars} />
           )}
@@ -1163,7 +1156,7 @@ export default function Platform() {
 
       {tickets !== null && (
         <Card className="mt-6 p-5">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-bold text-text">{t.supportInbox}</h2>
             <Button variant="secondary" onClick={() => setShowNewTicket((v) => !v)}>
               {t.newTicket}
@@ -1201,8 +1194,8 @@ export default function Platform() {
             </div>
           )}
           {tickets.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <>
+              <DataTable label={t.supportInbox} minWidthClassName="min-w-[640px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
@@ -1220,7 +1213,7 @@ export default function Platform() {
                         {TICKET_STATUS_LABEL[ticket.status] ? t[TICKET_STATUS_LABEL[ticket.status]] : '—'}
                       </td>
                       <td className="py-2">
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           {ticket.status !== 'in_progress' && ticket.status !== 'resolved' && (
                             <Button
                               variant="secondary"
@@ -1242,11 +1235,11 @@ export default function Platform() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </DataTable>
               {ticketsTotal > 20 && (
                 <Pagination page={ticketsPage} perPage={20} total={ticketsTotal} onPage={setTicketsPage} />
               )}
-            </div>
+            </>
           ) : (
             <EmptyState message={t.noTickets} />
           )}
@@ -1255,7 +1248,7 @@ export default function Platform() {
           {grants && grants.length > 0 ? (
             <ul className="space-y-1 text-sm text-muted">
               {grantsPager.pageItems.map((g) => (
-                <li key={`${g.organization_id}-${g.granted_by}`}>
+                <li key={`${g.organization_id}-${g.granted_by}`} className="break-words">
                   {g.organization_name} — {t.grantedBy} {g.granted_by_name} — {t.supportEndsAt}{' '}
                   {g.ends_at ? fmtDate(g.ends_at, lang) : ''}
                 </li>
@@ -1287,8 +1280,7 @@ export default function Platform() {
             {t.loginLockouts24h}: <span className="ltr" dir="ltr">{abuse.login_lockouts_24h}</span>
           </p>
           {abuse.flagged_organizations.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <DataTable label={t.abuseDetection} minWidthClassName="min-w-[520px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 text-start font-medium">{t.organization}</th>
@@ -1300,7 +1292,7 @@ export default function Platform() {
                   {abuse.flagged_organizations.map((row) => (
                     <tr key={row.organization_id} className="border-b border-border">
                       <td className="py-2 font-medium text-text">{row.name}</td>
-                      <td className="py-2 text-muted ltr" dir="ltr">
+                      <td className="py-2 text-start text-muted">
                         {row.students_count}
                       </td>
                       <td className="py-2 text-muted">
@@ -1309,8 +1301,7 @@ export default function Platform() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
           ) : (
             <EmptyState message={t.noFlaggedOrgs} />
           )}
@@ -1380,7 +1371,7 @@ export default function Platform() {
 
       {announcements !== null && (
         <Card className="mt-6 p-5">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-bold text-text">{t.announcements}</h2>
             <Button variant="secondary" onClick={() => setShowNewAnnouncement((v) => !v)}>
               {t.newAnnouncement}
@@ -1434,20 +1425,20 @@ export default function Platform() {
             <ul className="space-y-3">
               {announcementsPager.pageItems.map((ann) => (
                 <li key={ann.id} className="border-b border-border pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-text">{ann.title}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 break-words font-medium text-text">{ann.title}</span>
                     {!ann.is_active && (
                       <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">
                         {t.statusSuspended}
                       </span>
                     )}
                     {ann.is_active && (
-                      <Button variant="secondary" onClick={() => void retractAnnouncement(ann)}>
+                      <Button variant="secondary" disabled={busy} onClick={() => void retractAnnouncement(ann)}>
                         {t.retract}
                       </Button>
                     )}
                   </div>
-                  <p className="text-sm text-muted">{ann.body}</p>
+                  <p className="break-words text-sm text-muted">{ann.body}</p>
                 </li>
               ))}
             </ul>
@@ -1477,8 +1468,7 @@ export default function Platform() {
             />
           </div>
           {systemHealth.jobs.failed.length > 0 && (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-sm">
+            <DataTable label={t.failedJobs} minWidthClassName="min-w-[480px]" className="mt-4">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 text-start font-medium">{t.failedJobs}</th>
@@ -1488,13 +1478,12 @@ export default function Platform() {
                 <tbody>
                   {systemHealth.jobs.failed.map((job) => (
                     <tr key={job.id} className="border-b border-border">
-                      <td className="py-2 font-medium text-text">{job.job_name}</td>
-                      <td className="py-2 text-muted">{job.error ?? ''}</td>
+                      <td className="break-words py-2 pe-3 font-medium text-text">{job.job_name}</td>
+                      <td className="break-all py-2 text-muted">{job.error ?? ''}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
           )}
         </Card>
       )}
@@ -1503,13 +1492,13 @@ export default function Platform() {
         <Card className="mt-6 p-5">
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <h2 className="font-bold text-text">{t.auditLogFull}</h2>
-            <div className="ms-auto flex gap-2">
+            <div className="ms-auto flex w-full flex-wrap gap-2 sm:w-auto">
               <Input
                 aria-label={t.auditLog}
                 placeholder={t.auditLog}
                 value={auditInput}
                 onChange={(e) => setAuditInput(e.target.value)}
-                className="w-full sm:w-44"
+                className="min-w-0 flex-1 sm:w-44 sm:flex-none"
               />
               <Button variant="secondary" onClick={searchAudit}>
                 {t.search}
@@ -1517,8 +1506,8 @@ export default function Platform() {
             </div>
           </div>
           {auditRows.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-sm">
+            <>
+              <DataTable label={t.auditLogFull} minWidthClassName="min-w-[680px]">
                 <thead>
                   <tr className="border-b border-border text-start text-muted">
                     <th scope="col" className="py-2 pe-3 text-start font-medium">{t.organization}</th>
@@ -1545,11 +1534,11 @@ export default function Platform() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </DataTable>
               {auditTotal > 20 && (
                 <Pagination page={auditPage} perPage={20} total={auditTotal} onPage={setAuditPage} />
               )}
-            </div>
+            </>
           ) : (
             <EmptyState
               message={
