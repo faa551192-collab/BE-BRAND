@@ -1,6 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, vi } from 'vitest'
 import { queryClient } from '../lib/queryClient'
+import { configure } from '@testing-library/react'
+
+// findBy*/waitFor default to a 1s budget. Under full-suite parallelism
+// (and other workers on the same VM) a heavy page mount legitimately
+// takes longer than that, so tests that pass alone failed in the
+// suite with "Unable to find…" — same reason testTimeout is 10s in
+// vite.config.ts. 5s keeps real failures failing, just not on load.
+configure({ asyncUtilTimeout: 5000 })
 
 // jsdom has no window.matchMedia (the theme provider reads it for the
 // OS dark-mode preference) — stub it to "light" by default; individual
