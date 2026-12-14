@@ -183,8 +183,16 @@ class Settings(BaseSettings):
     # --- Phase D: background jobs (Redis queue) ---
     # Redis URL for the job queue (arq). Local dev runs redis-server
     # on localhost:6379; production uses a hosted Redis (Phase 16
-    # decision) via the REDIS_URL env var.
+    # decision) via the REDIS_URL env var. The rate limiters
+    # (app/rate_limit_store.py) count in this same Redis so limits
+    # are shared across API instances.
     redis_url: str = "redis://localhost:6379/0"
+    # RATE_LIMIT_BACKEND: auto (default) / redis / memory.
+    # auto+redis count in Redis and fall back to per-instance
+    # in-memory counters (logged, circuit-broken) when Redis is
+    # unreachable — traffic is never blocked by a dead Redis.
+    # memory never touches Redis (single-instance / tests).
+    rate_limit_backend: str = "auto"
 
     # --- Per-organization WhatsApp (owner decision) ---
     # WhatsApp sends from EACH TEACHER/org's OWN number, never from
