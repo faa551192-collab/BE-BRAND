@@ -13,6 +13,7 @@ import { Spinner } from './components/ui'
 import { initUiSounds } from './lib/sounds'
 import { routeImporters } from './lib/routeChunks'
 import Login from './pages/Login'
+import NotFound from './pages/NotFound'
 
 /**
  * Code splitting (Phase H1): each secondary page is its own JS chunk,
@@ -24,7 +25,6 @@ import Login from './pages/Login'
  * The QueryClientProvider lives here (not main.tsx) so tests rendering
  * <App /> directly also get a query client.
  */
-const Dashboard = lazy(routeImporters.dashboard)
 const TeacherHome = lazy(routeImporters.teacherHome)
 const StudentHome = lazy(routeImporters.studentHome)
 const ParentHome = lazy(routeImporters.parentHome)
@@ -61,11 +61,14 @@ const TrialApply = lazy(routeImporters.trialApply)
  * their own page; parents on their children; owners/admins on the admin
  * dashboard. Phase 14: a SUPER_ADMIN lands on the platform page. */
 function HomeRoute() {
-  const { isTeacher, isStudent, isParent, isSuperAdmin } = useAuth()
+  const { isStudent, isParent, isSuperAdmin } = useAuth()
   if (isSuperAdmin) return <Platform />
   if (isStudent) return <StudentHome />
   if (isParent) return <ParentHome />
-  return isTeacher ? <TeacherHome /> : <Dashboard />
+  // One staff home for owner/admin/teacher/assistant (merged
+  // Dashboard + TeacherHome); owner/admin finance sections are
+  // gated inside TeacherHome by canManageOrg.
+  return <TeacherHome />
 }
 
 
@@ -106,6 +109,17 @@ function Guard({ path, children }: { path: string; children: ReactNode }) {
  * `window.alert()` calls. The Toaster lives inside LanguageProvider so
  * its direction follows the current language.
  */
+/** Public lazy routes (landing/invite/reset/apply): the loading
+ * spinner fills the viewport like the pages themselves, instead of
+ * sitting at the top and jumping when the chunk lands. */
+function PublicFallback() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background">
+      <Spinner />
+    </div>
+  )
+}
+
 function AppToaster() {
   const { dir } = useLang()
   useEffect(() => initUiSounds(), [])
@@ -127,7 +141,7 @@ export default function App() {
                 <Route
                   path="/o/:slug"
                   element={
-                    <Suspense fallback={<Spinner />}>
+                    <Suspense fallback={<PublicFallback />}>
                       <OrgLanding />
                     </Suspense>
                   }
@@ -140,7 +154,7 @@ export default function App() {
                 <Route
                   path="/invite/:token"
                   element={
-                    <Suspense fallback={<Spinner />}>
+                    <Suspense fallback={<PublicFallback />}>
                       <InviteRegister />
                     </Suspense>
                   }
@@ -150,7 +164,7 @@ export default function App() {
                 <Route
                   path="/reset-password"
                   element={
-                    <Suspense fallback={<Spinner />}>
+                    <Suspense fallback={<PublicFallback />}>
                       <ResetPassword />
                     </Suspense>
                   }
@@ -159,7 +173,7 @@ export default function App() {
                 <Route
                   path="/apply"
                   element={
-                    <Suspense fallback={<Spinner />}>
+                    <Suspense fallback={<PublicFallback />}>
                       <TrialApply />
                     </Suspense>
                   }
@@ -172,11 +186,8 @@ export default function App() {
                   }
                 >
                   <Route index element={<HomeRoute />} />
-                  {/* Phase 18: the Teacher Hub has its own route so
-                      owners/admins (who land on the Dashboard) can
-                      reach it too — teachers/assistants already land
-                      on it at /. */}
-                  <Route path="teacher" element={<Guard path="/teacher"><TeacherHome /></Guard>} />
+                  {/* Legacy /teacher bookmarks land on the one staff home. */}
+                  <Route path="teacher" element={<Navigate to="/" replace />} />
                   {/* Student video player (Phase 12): signed, expiring watch
                       URL with a name watermark; the backend scopes the
                       material to the caller. */}
@@ -202,7 +213,8 @@ export default function App() {
                   <Route path="subscription" element={<Guard path="/subscription"><Subscription /></Guard>} />
                   <Route path="profile" element={<Guard path="/profile"><Profile /></Guard>} />
                 </Route>
-                <Route path="*" element={<Navigate to="/" replace />} />
+                {/* Phase D: brand 404 instead of a silent bounce home. */}
+                <Route path="*" element={<NotFound />} />
                 </Routes>
             </ErrorBoundary>
           </BrowserRouter>
