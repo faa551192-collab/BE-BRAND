@@ -31,6 +31,7 @@ import {
 } from '../lib/queries-finance'
 import { buildReminderMessage } from '../lib/phase20a'
 import { whatsappUrl } from '../lib/whatsapp'
+import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import type { Fee } from '../lib/types'
 import {
   Button,
@@ -48,6 +49,7 @@ import {
   StatusBadge,
 } from '../components/ui'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DataTable } from '../components/DataTable'
 
 type Tab = 'fees' | 'arrears' | 'history' | 'summary' | 'vodafone'
 
@@ -55,6 +57,10 @@ export default function Finance() {
   const { org, isOwner } = useAuth()
   const { t, lang } = useLang()
   const orgId = org?.organizationId
+  // Identity-leak fix (Dec 14): arrears WhatsApp reminders carry
+  // the current org's name, never a hardcoded platform brand.
+  const { identity } = useCurrentOrgIdentity(orgId)
+  const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
   const [tab, setTab] = useState<Tab>('fees')
   const [page, setPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState('')
@@ -316,7 +322,7 @@ export default function Finance() {
               page (20 rows, current status filter), never the whole
               org — say so above the numbers, for both roles. */}
           <p className="mb-3 text-sm font-semibold text-muted">
-            {lang === 'ar' ? 'إجمالي هذه الصفحة فقط' : 'Page total only'}
+            {t.pageTotalOnly}
             {' — '}
             <bdi>
               {fees.items.length} / {fees.total}
@@ -332,11 +338,11 @@ export default function Finance() {
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.collectedMoney}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.paid ?? 0), 0), lang)}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-on-success"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.paid ?? 0), 0), lang)}</bdi></p>
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.remainingMoney}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.balance ?? 0), 0), lang)}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-on-danger"><bdi>{formatMoney(fees.items.reduce((s, f) => s + (f.balance ?? 0), 0), lang)}</bdi></p>
             </div>
               </div>
             </>
@@ -344,7 +350,7 @@ export default function Finance() {
             <div className="grid grid-cols-3 gap-4">
             <div>
               <p className="text-[13px] font-medium text-muted">{t.statusPaid}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-white dark:text-[#1e1b33]"><bdi>{fees.items.filter((f) => f.status === 'paid').length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-success px-3 py-0.5 text-on-success"><bdi>{fees.items.filter((f) => f.status === 'paid').length}</bdi></p>
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.statusPartial}</p>
@@ -352,7 +358,7 @@ export default function Finance() {
             </div>
             <div>
               <p className="text-[13px] font-medium text-muted">{t.statusUnpaid}</p>
-              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-white"><bdi>{fees.items.filter((f) => f.status === 'unpaid').length}</bdi></p>
+              <p className="text-[28px] font-extrabold leading-tight tracking-tight tabular-nums mt-1 inline-flex rounded-full bg-danger px-3 py-0.5 text-on-danger"><bdi>{fees.items.filter((f) => f.status === 'unpaid').length}</bdi></p>
             </div>
             </div>
           )}
@@ -461,8 +467,7 @@ export default function Finance() {
             <ErrorBox message={errorOf(feesQ) as string} onRetry={() => void feesQ.refetch()} />
           ) : fees && fees.items.length > 0 ? (
             <Card>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.fees} className="rounded-t-[2rem]">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-3 py-3.5 text-start font-medium sm:px-4">{t.tableStudent}</th>
@@ -593,8 +598,7 @@ export default function Finance() {
                     </tr>
                   </tfoot>
                   )}
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={page} perPage={20} total={fees.total} onPage={setPage} />
             </Card>
           ) : (
@@ -621,8 +625,7 @@ export default function Finance() {
                   ? fmt(arrears.total === 1 ? t.totalArrearsOne : t.totalArrearsOther, { amount: formatMoney(arrears.total_outstanding, lang), count: arrears.total })
                   : fmt(t.arrearsStudentsCount, { count: arrears.total })}
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.arrearsTab}>
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
@@ -647,7 +650,7 @@ export default function Finance() {
                                 studentName: row.student_name ?? '',
                                 amountText: row.balance != null ? formatMoney(row.balance, lang) : '',
                                 dueText: row.due_date,
-                                orgName: 'Be Brand',
+                                orgName,
                               },
                               t,
                             ),
@@ -670,7 +673,7 @@ export default function Finance() {
                                     href={wa}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex min-h-12 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 dark:text-[#1e1b33]"
+                                    className="inline-flex min-h-12 items-center gap-1 rounded-full bg-whatsapp px-3 py-1.5 text-sm font-medium text-on-whatsapp hover:opacity-90"
                                     title={
                                       row.parent_whatsapp_opted_in
                                         ? undefined
@@ -755,8 +758,7 @@ export default function Finance() {
                       )
                     })}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               {arrears.total > 20 && (
                 <Pagination page={arrearsPage} perPage={20} total={arrears.total} onPage={setArrearsPage} />
               )}
@@ -780,8 +782,7 @@ export default function Finance() {
                   {fmt(t.totalCollectedNet, { amount: formatMoney(history.total_collected, lang) })}
                 </div>
               )}
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.historyTab}>
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableStudent}</th>
@@ -798,19 +799,18 @@ export default function Finance() {
                         </td>
                         {isOwner && (
                           <td className={`px-4 py-3 ${(p.amount ?? 0) < 0 ? 'text-danger' : 'text-muted'}`}>
-                            {formatMoney(p.amount, lang)}
+                            <bdi>{formatMoney(p.amount, lang)}</bdi>
                             {p.reversal_of ? t.refundSuffix : ''}
                           </td>
                         )}
                         <td className="px-4 py-3 text-muted">{methodLabel(p.method)}</td>
-                        <td className="px-4 py-3 ltr text-left" dir="ltr">
-                          {formatDate(p.received_at, lang)}
+                        <td className="px-4 py-3 text-muted">
+                          <bdi>{formatDate(p.received_at, lang)}</bdi>
                         </td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
               <Pagination page={histPage} perPage={20} total={history.total} onPage={setHistPage} />
             </>
           ) : (
@@ -845,32 +845,31 @@ export default function Finance() {
             {summary ? (
               <>
                 <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="bb-ticket p-4">
-                    <p className="text-xs font-medium opacity-75">{t.incomeThisMonth}</p>
+                  <div className="bb-ticket min-w-0 p-4">
+                    <p className="text-xs font-semibold">{t.incomeThisMonth}</p>
                     <div className="bb-ticket-divider my-2" aria-hidden="true" />
-                    <p className="text-lg font-bold"><bdi>{formatMoney(summary.income_piasters, lang)}</bdi>
+                    <p className="break-words text-base font-bold tabular-nums sm:text-lg"><bdi>{formatMoney(summary.income_piasters, lang)}</bdi>
                     </p>
                   </div>
-                  <div className="rounded-xl bg-surface-muted p-3">
+                  <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.expectedCol}</p>
-                    <p className="text-lg font-bold text-text"><bdi>{formatMoney(summary.total_expected_piasters, lang)}</bdi>
+                    <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg"><bdi>{formatMoney(summary.total_expected_piasters, lang)}</bdi>
                     </p>
                   </div>
-                  <div className="rounded-xl bg-surface-muted p-3">
+                  <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.collectedCol}</p>
-                    <p className="text-lg font-bold text-text"><bdi>{formatMoney(summary.total_collected_piasters, lang)}</bdi>
+                    <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg"><bdi>{formatMoney(summary.total_collected_piasters, lang)}</bdi>
                     </p>
                   </div>
-                  <div className="rounded-xl bg-surface-muted p-3">
+                  <div className="min-w-0 rounded-xl bg-surface-muted p-3">
                     <p className="text-xs text-muted">{t.remainingCol}</p>
-                    <p className="text-lg font-bold text-text"><bdi>{formatMoney(summary.total_remaining_piasters, lang)}</bdi>
+                    <p className="break-words text-base font-bold tabular-nums text-text sm:text-lg"><bdi>{formatMoney(summary.total_remaining_piasters, lang)}</bdi>
                     </p>
                   </div>
                 </div>
                 <h3 className="mb-2 font-semibold text-text">{t.perGroupMoney}</h3>
                 {summary.per_group.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                  <DataTable label={t.perGroupMoney}>
                       <thead>
                         <tr className="border-b border-border text-start text-muted">
                           <th scope="col" className="px-4 py-3 text-start font-medium">{t.tableGroup}</th>
@@ -891,8 +890,7 @@ export default function Finance() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
-                  </div>
+                  </DataTable>
                 ) : (
                   <EmptyState message={t.noGroupsStat} />
                 )}
@@ -919,8 +917,8 @@ export default function Finance() {
         <Dialog open onOpenChange={(v) => !v && setSelected(null)}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
-              <DialogTitle>
-                {t.fee} {selected.student_name ?? ''} — {formatMoney(selected.amount, lang)}
+              <DialogTitle className="pe-12 leading-snug [overflow-wrap:anywhere]">
+                {t.fee} {selected.student_name ?? ''} — <bdi>{formatMoney(selected.amount, lang)}</bdi>
               </DialogTitle>
               <DialogDescription>
                 {t.totalPaid}: {formatMoney(selected.paid, lang)} · {t.remaining}: {formatMoney(selected.balance, lang)} ·{' '}
@@ -944,8 +942,7 @@ export default function Finance() {
             ) : errorOf(paymentsQ) ? (
               <ErrorBox message={errorOf(paymentsQ) as string} onRetry={() => void paymentsQ.refetch()} />
             ) : payments && payments.items.length > 0 ? (
-              <div className="mb-6 overflow-x-auto">
-                <table className="w-full text-sm">
+              <DataTable label={t.paymentsTitle} maxHeightClassName="" className="mb-6">
                   <thead>
                     <tr className="border-b border-border text-start text-muted">
                       <th scope="col" className="px-3 py-2 text-start font-medium">{t.amountLabel}</th>
@@ -958,11 +955,11 @@ export default function Finance() {
                     {payments.items.map((p) => (
                       <tr key={p.id} className="border-b border-border">
                         <td className={`px-3 py-2 ${(p.amount ?? 0) < 0 ? 'text-danger' : 'text-text'}`}>
-                          {formatMoney(p.amount, lang)}
+                          <bdi>{formatMoney(p.amount, lang)}</bdi>
                         </td>
                         <td className="px-3 py-2 text-muted">{methodLabel(p.method)}</td>
-                        <td className="px-3 py-2 ltr text-left" dir="ltr">
-                          {formatDate(p.received_at, lang)}
+                        <td className="px-3 py-2 text-muted">
+                          <bdi>{formatDate(p.received_at, lang)}</bdi>
                         </td>
                         <td className="px-3 py-2">
                           {p.reversal_of ? (
@@ -983,8 +980,7 @@ export default function Finance() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+              </DataTable>
             ) : (
               <p className="mb-6 text-sm text-faint">{t.noPaymentsYet}</p>
             )}
