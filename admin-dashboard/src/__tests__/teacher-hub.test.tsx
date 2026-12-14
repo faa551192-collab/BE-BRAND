@@ -340,7 +340,7 @@ function installFetch(
 }
 
 async function loginAs(user: ReturnType<typeof userEvent.setup>, email: string, passwordLabel = 'كلمة المرور', loginLabel = /دخول/) {
-  await user.type(await screen.findByPlaceholderText('name@example.com'), email)
+  await user.type(await screen.findByPlaceholderText('01012345678'), email)
   await user.type(screen.getByLabelText(passwordLabel), 'secret123')
   await user.click(screen.getByRole('button', { name: loginLabel }))
 }
@@ -393,7 +393,7 @@ describe('teacher hub (RTL, Arabic)', () => {
     expect(screen.getByText('يحتاج متابعة')).toBeInTheDocument()
     // Pending homework: 2 ungraded submissions of 'واجب الوحدة 2'.
     expect(screen.getByText('واجب الوحدة 2')).toBeInTheDocument()
-    expect(screen.getByText(/2 تسليم/)).toBeInTheDocument()
+    expect(screen.getByText(/\u20682\u2069 تسليم/)).toBeInTheDocument()
     // Week summary: 6 sessions, 87.5% attendance, 420 EGP collected.
     expect(screen.getByText('ملخص الأسبوع')).toBeInTheDocument()
     // Unified formatPercent renders whole percents (87.5 -> 88)
