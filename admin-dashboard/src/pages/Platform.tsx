@@ -66,6 +66,8 @@ import {
   Stat,
   useClientPage,
 } from '../components/ui'
+import { CocktailCta, CocktailRing, CocktailTicket, CocktailTitle } from '../components/cocktail'
+import { useTrialApplications } from '../lib/trialApplications'
 import { SupportGrantPanel } from '../components/GapQuickWins'
 import { DataTable } from '../components/DataTable'
 import { TrialApplicationsPanel } from '../components/TrialApplicationsPanel'
@@ -257,6 +259,7 @@ export default function Platform() {
   // command-center section shows its own loading/error surface
   // (SectionState) instead of silently vanishing.
   const statsQ = usePlatformStats(isSuperAdmin)
+  const pendingTrialsQ = useTrialApplications('pending', isSuperAdmin)
   const orgsQ = usePlatformOrgs({ status: statusFilter, search, page }, isSuperAdmin)
   const plansQ = usePlatformPlans(isSuperAdmin)
   const moneyQ = usePlatformMoney(isSuperAdmin)
@@ -690,22 +693,62 @@ export default function Platform() {
     void invalidatePlatform()
   }
 
+  const pendingTrials = pendingTrialsQ.data?.pending_count ?? pendingTrialsQ.data?.items.length ?? null
+  const activePlanPrices = plans.filter((pl) => pl.is_active).map((pl) => Math.round(pl.price_monthly_piasters / 100))
+  const priceRange = activePlanPrices.length
+    ? `${Math.min(...activePlanPrices).toLocaleString('en-US')}–${Math.max(...activePlanPrices).toLocaleString('en-US')}`
+    : '—'
+  const systemOk = systemHealth ? systemHealth.database_ok && systemHealth.jobs.failed_count === 0 : null
+
   return (
     <div>
-      <PageHeader title={t.platform} subtitle={t.platformStats} />
-
+      {/* Cocktail v8 (owner-approved Dec 15): same language as owner
+          home — white bg, giant title, purple ticket, ring, orange
+          CTA. Pending trials + system health + plans are real API
+          data; a failed section shows its own error + retry below,
+          never a silent zero. */}
+      <CocktailTitle
+        roleChip={t.cocktailPlatformChip}
+        titleLead={t.cocktailPlatformTitleLead}
+        titleAccent={t.cocktailPlatformTitleAccent}
+        subtitle={t.cocktailPlatformSub}
+      />
       <SectionState title={t.platformStats} query={statsQ} bare />
+      {pendingTrialsQ.isError && pendingTrialsQ.data === undefined && (
+        <ErrorBox
+          message={errLabel(pendingTrialsQ.error)}
+          onRetry={() => void pendingTrialsQ.refetch()}
+        />
+      )}
       {stats && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label={t.totalOrganizations} value={String(stats.total_organizations)} />
-          <Stat label={t.totalStudents} value={String(stats.total_students)} />
-          <Stat label={t.totalGroups} value={String(stats.total_groups)} />
-          <Stat
-            label={t.studentFeesCollectedLabel}
-            value={formatMoney(stats.total_payments_received_piasters, lang)}
-            sub={t.studentFeesCollectedHint}
+        <>
+          <CocktailTicket
+            ariaLabel={t.platformStats}
+            label={t.cocktailPendingTrials}
+            bigValue={pendingTrials === null ? '—' : pendingTrials}
+            bigUnit={t.cocktailFreeMonth}
+            ring={
+              <CocktailRing
+                pct={systemOk === null ? null : systemOk ? 100 : 25}
+                center={systemOk === null ? '—' : systemOk ? t.cocktailSystemOk : t.cocktailSystemDown}
+                caption={t.cocktailSystemHealth}
+                tone={systemOk === false ? 'red' : 'green'}
+              />
+            }
+            stats={[
+              { value: stats.total_organizations, label: t.cocktailOrgsCount },
+              { value: activePlanPrices.length || '—', label: t.cocktailPlansCount },
+              { value: priceRange, label: t.cocktailPlanPriceRange },
+            ]}
           />
-        </div>
+          <CocktailCta href="#trial-applications">{t.cocktailReviewCta}</CocktailCta>
+          <p className="mt-4 text-sm text-muted">
+            {t.totalStudents}: <bdi>{stats.total_students.toLocaleString('en-US')}</bdi> ·{' '}
+            {t.totalGroups}: <bdi>{stats.total_groups.toLocaleString('en-US')}</bdi> ·{' '}
+            {t.studentFeesCollectedLabel}:{' '}
+            <bdi>{formatMoney(stats.total_payments_received_piasters, lang)}</bdi>
+          </p>
+        </>
       )}
 
 
@@ -1411,7 +1454,7 @@ export default function Platform() {
 
       {/* Teacher free-month applications: owner approves/rejects
           by identity (Dec 13) before the support inbox. */}
-      <TrialApplicationsPanel enabled={isSuperAdmin} />
+      <div id="trial-applications"><TrialApplicationsPanel enabled={isSuperAdmin} /></div>
 
       <SectionState title={t.supportInbox} query={ticketsQ} />
       {tickets !== null && (

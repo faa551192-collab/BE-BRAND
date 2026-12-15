@@ -217,20 +217,28 @@ describe('phase 1 nav per role', () => {
     ])
   })
 
-  it('super admin with an org: one platform destination (home), no duplicate', async () => {
+  it('super admin with an org: owner home first, platform its own drawer item', async () => {
+    // Dec 15 («فين ال ui»): home used to BE the platform page for a
+    // super admin, hiding the v7 owner home. Now the membership
+    // wins: home = لوحة التحكم, «المنصة» = /platform in the drawer.
     renderShell('ORGANIZATION_OWNER', { superAdmin: true, path: '/platform' })
     const drawer = await drawerLinks()
-    expect(drawer.filter(([, h]) => h === '/platform')).toEqual([])
-    expect(drawer[0]).toEqual(['المنصة', '/'])
+    expect(drawer[0]).toEqual(['لوحة التحكم', '/'])
+    expect(drawer.filter(([, h]) => h === '/platform')).toEqual([
+      ['المنصة', '/platform'],
+    ])
     const dock = await dockLinks()
-    expect(dock[0]).toEqual(['منصة', '/'])
+    expect(dock[0]).toEqual(['الرئيسية', '/'])
     expect(dock.map(([, h]) => h)).not.toContain('/platform')
-    // /platform renders the same page, so home stays aria-current.
-    const dockNav = screen.getByRole('navigation', { name: 'التنقل السريع' })
-    expect(within(dockNav).getByRole('link', { name: 'منصة' })).toHaveAttribute(
+    // On /platform the drawer platform item is aria-current, home is not.
+    const nav = screen.getByRole('navigation', { name: 'القائمة الرئيسية' })
+    expect(within(nav).getByRole('link', { name: 'المنصة' })).toHaveAttribute(
       'aria-current',
       'page',
     )
+    expect(
+      within(nav).getByRole('link', { name: 'لوحة التحكم' }),
+    ).not.toHaveAttribute('aria-current')
   })
 
   it('aria-current: exactly one active item per surface on a dock page', async () => {

@@ -315,7 +315,8 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
  * restores only the signed-in user's own last route, and only when
  * this check passes; otherwise it lands on '/', where HomeRoute
  * renders the role's home (parent → أولادي, student → صفحتي,
- * super admin → platform, teacher → workspace, owner → dashboard).
+ * platform-only super admin → platform, teacher → workspace,
+ * owner — including a super admin who owns an org → dashboard).
  * The same check backs the route guards in App.tsx, so a typed or
  * stale URL can never land on a permission error either.
  */
@@ -352,8 +353,21 @@ export function canAccessPath(me: Me | null, path: string): boolean {
 }
 
 /** The route to open right after login: the user's own restored
- *  route when they may open it, else their role home ('/'). */
+ *  route when they may open it, else their role home ('/').
+ *  Dec 15: a super admin WITH an org membership never restores
+ *  /platform over their owner home — the stored last route was
+ *  /platform (the old HomeRoute landing), which would keep hiding
+ *  the v7 owner home after the HomeRoute fix. /platform stays one
+ *  tap away in the drawer; a platform-only super admin still
+ *  restores it. */
 export function landingPathFor(me: Me | null, restored: string | null): string {
+  if (
+    me &&
+    restored === '/platform' &&
+    me.is_super_admin &&
+    me.memberships.length > 0
+  )
+    return '/'
   if (me && restored && canAccessPath(me, restored)) return restored
   return '/'
 }

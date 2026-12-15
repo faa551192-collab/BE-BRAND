@@ -37,7 +37,7 @@ import type {
   TeacherHub,
 } from '../lib/teacherHub'
 import { OnboardingChecklist } from '../components/OnboardingChecklist'
-import { CountUp, HairRow, Rise } from '../components/v7'
+import { CocktailCta, CocktailRing, CocktailTicket, CocktailTitle, CocktailToday } from '../components/cocktail'
 import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, PercentText, Select, Skeleton, SkeletonRows, Textarea } from '../components/ui'
 import {
   Dialog,
@@ -360,51 +360,85 @@ export default function TeacherHome() {
 
 
 
+  const isOwnerHome = canManageOrg && business?.collected_piasters != null
+  const collectedPct =
+    isOwnerHome && business.expected_piasters
+      ? Math.round((business.collected_piasters! / business.expected_piasters) * 100)
+      : null
+  const recordedPct = groups.length ? Math.round((recordedCount / groups.length) * 100) : null
+  const firstSession = hub.today_sessions[0]
+
   return (
     <div>
-      <PageHeader
-        title={title}
-        subtitle={subtitle}
-        actions={
-          canManageStudents ? (
-            <Button onClick={() => setShowAddStudent(true)}>
-              <Plus className="h-4 w-4" /> {t.addStudent}
-            </Button>
-          ) : undefined
-        }
+      {/* Cocktail v8 (owner-approved Dec 15): white bg, giant title,
+          purple perforated ticket + ring, one orange CTA, lavender
+          today card. Real hub data only; null amounts stay dashes. */}
+      <CocktailTitle
+        roleChip={isAssistant ? t.cocktailAssistantChip : canManageOrg ? t.cocktailOwnerChip : t.cocktailTeacherChip}
+        titleLead={isOwnerHome ? t.cocktailOwnerTitleLead : t.cocktailTeacherTitleLead}
+        titleAccent={isOwnerHome ? t.cocktailOwnerTitleAccent : t.cocktailTeacherTitleAccent}
+        subtitle={`${subtitle} — ${isOwnerHome ? t.cocktailOwnerSub : t.cocktailTeacherSub}`}
       />
-
-      {/* v7 hero (owner-approved Dec 15): one giant number, hairline
-          rows, real hub data only. Owner = money clarity, teacher =
-          students waiting, assistant = quiet task count. */}
-      <Rise>
-        <section aria-label={title} className="mb-2">
-          <p className="text-sm text-[var(--v7-mut)]">
-            {canManageOrg && business?.collected_piasters != null ? t.collectedMoney : t.myStudentsStat}
-          </p>
-          <p className="text-[64px] font-black leading-[1.05] tracking-tight text-[var(--v7-ink)]">
-            {canManageOrg && business?.collected_piasters != null ? (
-              <CountUp value={Math.round(business.collected_piasters / 100)} />
-            ) : (
-              <CountUp value={totalStudents} />
-            )}
-          </p>
-          <HairRow title={t.myGroupsLabel} end={<span dir="ltr">{groups.length}</span>} delay={0.15} />
-          <HairRow
-            title={t.todayAttendanceStat}
-            sub={groups.length === 0 ? t.noGroupsStat : t.recordedTodaySub}
-            end={<span dir="ltr">{recordedCount} / {groups.length}</span>}
-            delay={0.25}
+      {canManageStudents && (
+        <div className="mb-4">
+          <Button variant="secondary" onClick={() => setShowAddStudent(true)}>
+            <Plus className="h-4 w-4" /> {t.addStudent}
+          </Button>
+        </div>
+      )}
+      {isOwnerHome ? (
+        <>
+          <CocktailTicket
+            ariaLabel={t.businessOverview}
+            label={t.cocktailCollectedSoFar}
+            bigValue={Math.round(business.collected_piasters! / 100).toLocaleString('en-US')}
+            bigUnit={t.cocktailEgp}
+            ring={
+              <CocktailRing
+                pct={collectedPct}
+                center={collectedPct === null ? '—' : `${collectedPct}%`}
+                caption={t.cocktailOfExpected}
+              />
+            }
+            stats={[
+              { value: business.expected_piasters != null ? Math.round(business.expected_piasters / 100).toLocaleString('en-US') : '—', label: t.expectedMoney },
+              { value: business.remaining_piasters != null ? Math.round(business.remaining_piasters / 100).toLocaleString('en-US') : '—', label: t.remainingMoney },
+              { value: business.unpaid_students, label: t.cocktailUnpaidStudents },
+            ]}
           />
-          {business && (
-            <HairRow
-              title={t.unpaidStudentsLabel}
-              end={<span dir="ltr">{business.unpaid_students}</span>}
-              delay={0.35}
-            />
-          )}
-        </section>
-      </Rise>
+          <CocktailCta to="/finance">{t.cocktailCollectCta}</CocktailCta>
+        </>
+      ) : (
+        <>
+          <CocktailTicket
+            ariaLabel={title}
+            label={t.cocktailMyStudents}
+            bigValue={totalStudents.toLocaleString('en-US')}
+            ring={
+              <CocktailRing
+                pct={recordedPct}
+                center={recordedPct === null ? '—' : `${recordedPct}%`}
+                caption={t.cocktailRecordedOfGroups}
+              />
+            }
+            stats={[
+              { value: groups.length, label: t.myGroupsLabel },
+              { value: `${recordedCount} / ${groups.length}`, label: t.todayAttendanceStat },
+              { value: business ? business.unpaid_students : '—', label: t.cocktailUnpaidStudents },
+            ]}
+          />
+          <CocktailCta to="/attendance">{t.cocktailAttendanceCta}</CocktailCta>
+        </>
+      )}
+      <CocktailToday
+        title={firstSession ? `${t.cocktailTodayTitle} — ${firstSession.name}` : t.cocktailTodayTitle}
+        sub={
+          firstSession
+            ? fmt(t.cocktailTodayRecorded, { recorded: recordedCount, total: groups.length })
+            : t.cocktailTodayNone
+        }
+        segments={{ filled: recordedCount, total: groups.length }}
+      />
 
       <OnboardingChecklist onboarding={hub.onboarding} />
 

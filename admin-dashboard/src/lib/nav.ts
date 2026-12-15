@@ -133,10 +133,10 @@ export function navVisible(item: NavItem, ctx: NavCtx): boolean {
   // Staff (owner/admin/teacher/assistant; a super admin with an org
   // membership lands here too).
   if (item.id === 'finance') return ctx.canSeeFinance
-  // A super admin's home (/) IS the platform page (HomeRoute), so
-  // the home item carries the platform label/icon and a second
-  // «المنصة» item would be a duplicate destination.
-  if (item.id === 'platform') return false
+  // Dec 15: a super admin WITH an org lands on the owner home, so
+  // «المنصة» is its own drawer destination again (it was hidden
+  // when home WAS the platform page, which hid the v7 owner home).
+  if (item.id === 'platform') return ctx.isSuperAdmin
   if (item.id === 'subscription' || item.id === 'organizations')
     return ctx.canManageOrg
   return true
@@ -170,7 +170,7 @@ export function dockItems(ctx: NavCtx): NavItem[] {
 export function navLabel(item: NavItem, ctx: NavCtx, t: Strings): string {
   if (item.id === 'dashboard') {
     if (ctx.isParent) return t.parentHome
-    if (ctx.isSuperAdmin) return t.platform
+    if (ctx.superNoOrg) return t.platform
     if (ctx.isTeacher) return t.teacherHome
   }
   return t[item.labelKey]
@@ -182,15 +182,16 @@ export function navLabel(item: NavItem, ctx: NavCtx, t: Strings): string {
 export function dockLabel(item: NavItem, ctx: NavCtx, t: Strings): string {
   if (item.id === 'dashboard') {
     if (ctx.isParent) return t.parentHomeShort
-    if (ctx.isSuperAdmin) return t.platformShort
+    if (ctx.superNoOrg) return t.platformShort
     return t.dashboardShort
   }
   return t[item.dockLabelKey ?? item.labelKey]
 }
 
 export function navIcon(item: NavItem, ctx: NavCtx): LucideIcon {
-  // Super admin home = platform page, so it carries the crown.
-  if (item.id === 'dashboard' && ctx.isSuperAdmin && !ctx.isStudent && !ctx.isParent)
+  // Platform-only super admin home = platform page, crown icon.
+  // A super admin with an org gets the normal dashboard home.
+  if (item.id === 'dashboard' && ctx.superNoOrg)
     return Crown
   return item.icon
 }
@@ -221,8 +222,9 @@ export function navActiveOverride(
   }
   if (pathname === '/homework' && ctx.isParent)
     return item.id === 'dashboard'
-  // / and /platform render the same Platform page for a super admin.
-  if (item.id === 'dashboard' && ctx.isSuperAdmin)
+  // / and /platform render the same Platform page only for a
+  // platform-only super admin; with an org they are two homes.
+  if (item.id === 'dashboard' && ctx.superNoOrg)
     return pathname === '/' || pathname === '/platform'
   return null
 }

@@ -59,10 +59,15 @@ const TrialApply = lazy(routeImporters.trialApply)
 
 /** Phase 11–12: teachers/assistants land on their workspace; students on
  * their own page; parents on their children; owners/admins on the admin
- * dashboard. Phase 14: a SUPER_ADMIN lands on the platform page. */
+ * dashboard. Phase 14: a SUPER_ADMIN lands on the platform page.
+ * Dec 15 («فين ال ui»): a super admin WITH a real org membership is an
+ * owner first — the membership wins the landing (same rule as
+ * roleIdentity and the backend permission fix), so Mostafa sees his v7
+ * owner home; /platform stays reachable from the drawer. Only a super
+ * admin with NO membership lands on Platform. */
 function HomeRoute() {
-  const { isStudent, isParent, isSuperAdmin } = useAuth()
-  if (isSuperAdmin) return <Platform />
+  const { isStudent, isParent, isSuperAdmin, org } = useAuth()
+  if (isSuperAdmin && !org) return <Platform />
   if (isStudent) return <StudentHome />
   if (isParent) return <ParentHome />
   // One staff home for owner/admin/teacher/assistant (merged
