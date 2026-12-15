@@ -474,15 +474,14 @@ body {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .bb-glass,
-  .bb-dock {
-    background: var(--surface);
-  }
+  .bb-glass { background: var(--surface); }
+  /* Dock stays dark: its labels are peach-soft on ink. */
+  .bb-dock { background: var(--role-dock, #190019); }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .bb-glass,
-  .bb-dock {
+  .bb-dock { background: var(--role-dock, #190019); }
+  .bb-glass {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -792,6 +791,9 @@ textarea {
    above (.text-text -> white) must NOT repaint their ink, or a
    white button carries white text and vanishes on the purple. */
 .bb-hero .bg-surface { color: var(--text); }
+/* Primary CTA inside dark hero: peach ticket, never purple-on-purple. */
+.bb-hero .ui-button.bg-accent { background: var(--peach); color: var(--on-peach); }
+.bb-hero .ui-button.bg-accent:hover { background: var(--peach-soft); color: var(--on-peach); }
 .bb-hero .bg-surface:hover { color: var(--text); }
 /* Ghost buttons in a hero hover onto a light surface-muted fill;
    their hero-muted ink would vanish there too. */
@@ -839,12 +841,12 @@ textarea {
   background:
     radial-gradient(90% 140% at 90% -30%, rgba(223,182,178,.55), transparent 55%),
     radial-gradient(70% 120% at 0% 120%, rgba(201,168,200,.5), transparent 60%),
-    linear-gradient(135deg,#3b1d66,var(--hero-bg) 45%,#7a55b8);
+    linear-gradient(135deg,#3b1d66,var(--hero-bg) 45%,#6a439e);
 }
 
 /* Student — hero journey: purple-to-peach gradient hero, giant
    type, circles and segmented progress (reward moments only). */
-:root:not(.dark) .role-id-student {
+:root:not(.dark) .role-id-student, .dark .role-id-student {
   --background:#fff7f2; --surface-muted:#fdeee6; --border:#f3d9cf;
   --border-strong:#5b21b6; --muted:#5b3a5e; --faint:#6d4a63;
   --accent:#5b21b6; --accent-strong:#3b1d66; --accent-soft:#efe4fb;
@@ -853,14 +855,14 @@ textarea {
   --role-card-shadow:0 16px 34px -22px rgba(91,33,182,.5);
 }
 .role-id-student .bb-hero {
-  background:linear-gradient(135deg,#2b124c 0%,#5b21b6 55%,#b45a6d 100%);
+  background:linear-gradient(135deg,#2b124c 0%,#5b21b6 55%,#8e3b52 100%);
 }
 .role-id-student main h1 { font-size:1.75rem; line-height:2.3rem; font-weight:900; }
 .role-id-student .bb-progress > i { background:linear-gradient(90deg,#5b21b6,#dfb6b2); }
 
 /* Parent — calm notebook: warm peach field, larger calmer text,
    simple timeline rhythm, one clear confirmation. */
-:root:not(.dark) .role-id-parent {
+:root:not(.dark) .role-id-parent, .dark .role-id-parent {
   --background:#fff8f3; --surface-muted:#fbeadd; --border:#f0d8c8;
   --border-strong:#8a3b2e; --muted:#6b4038; --faint:#7a4a3f;
   --accent:#8a3b2e; --accent-strong:#6d2a20; --accent-soft:#fbeadd;
@@ -926,6 +928,7 @@ textarea {
  * thrash. Reduced-motion freezes everything in its final pose.
  * Ambient/mascot layers never take touches or cover actions.
  */
+:root { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
 .role-id-owner { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
 .role-id-teacher { --depth-a:#8b6fd6; --depth-b:#3b1d66; --depth-hi:#efe9ff; }
 .role-id-student { --depth-a:#b45a6d; --depth-b:#5b21b6; --depth-hi:#ffe3d9; }
@@ -951,11 +954,11 @@ textarea {
 .bb-depth-shadow { fill:rgba(25,0,25,.22); transform-origin:32px 57px; animation:bb-depth-shadow 4.6s ease-in-out infinite; }
 @keyframes bb-depth-bob { 0%,100%{transform:translateY(0) rotate(-2.5deg)} 50%{transform:translateY(-4px) rotate(2.5deg)} }
 @keyframes bb-depth-shadow { 0%,100%{transform:scaleX(1);opacity:.9} 50%{transform:scaleX(.82);opacity:.6} }
-.bb-depth-peek { position:fixed; z-index:15; inset-inline-end:10px; bottom:104px; opacity:.96; pointer-events:none; }
-@media (min-width:1024px){ .bb-depth-peek{ bottom:26px; inset-inline-end:22px; } }
+.bb-depth-peek { position:fixed; z-index:15; inset-inline-start:10px; bottom:calc(96px + env(safe-area-inset-bottom)); opacity:.96; pointer-events:none; }
+@media (min-width:1024px){ .bb-depth-peek{ bottom:22px; inset-inline-start:276px; } }
 
 /* Depth in the daily components themselves, not only decoration. */
-[class*="role-id-"] .ui-card { transform:translateZ(0);
+[class*="role-id-"] .ui-card {
   box-shadow:var(--role-card-shadow,none), inset 0 1px 0 rgba(255,255,255,.65); }
 [class*="role-id-"] .bb-hero { position:relative; overflow:hidden;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.35), inset 0 -14px 28px rgba(0,0,0,.22), 0 26px 48px -24px var(--depth-b,#2b124c); }
@@ -969,8 +972,13 @@ textarea {
   [class*="role-id-"] .ui-card { transition:transform .25s ease, box-shadow .25s ease; }
   [class*="role-id-"] .ui-card:hover { transform:perspective(900px) rotateX(1.6deg) translateY(-3px); }
 }
+[class*="role-id-"] .bb-hero > * { position:relative; z-index:1; }
+.role-id-owner .bb-hero { box-shadow:inset 0 -6px 0 var(--peach),inset 0 1px 0 rgba(255,255,255,.35),0 26px 48px -24px var(--depth-b,#2b124c); }
+.role-id-teacher .bb-hero { box-shadow:inset 0 -6px 0 var(--pastel-lavender),inset 0 1px 0 rgba(255,255,255,.35),0 26px 48px -24px var(--depth-b,#3b1d66); }
+.role-id-parent .text-sm { font-size:.95rem; line-height:1.65rem; }
 @media (prefers-reduced-motion: reduce){
   .bb-depth-orb,.bb-depth-body,.bb-depth-shadow{ animation:none !important; }
+  [class*="role-id-"] .ui-button:active{ transform:none !important; }
   [class*="role-id-"] .ui-card{ transition:none; }
   [class*="role-id-"] .ui-card:hover{ transform:none; }
 }

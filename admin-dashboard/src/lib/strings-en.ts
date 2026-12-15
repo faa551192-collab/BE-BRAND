@@ -72,6 +72,8 @@ export const enStrings = {
   empty: 'Nothing here yet',
   error: 'We couldn\'t load your data. Please try again.',
   retry: 'Retry',
+  updateAvailable: 'A new version of the app is available',
+  updateNow: 'Update now',
   total: 'Total',
   save: 'Save',
   cancel: 'Cancel',

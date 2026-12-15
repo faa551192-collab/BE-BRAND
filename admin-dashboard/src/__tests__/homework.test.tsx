@@ -455,17 +455,29 @@ describe('homework page (student)', () => {
     ).toBe(true)
     expect(screen.getByText('page1.jpg')).toBeInTheDocument()
 
-    // Re-submit replaces the answer while ungraded.
+    // Untouched re-submit: the box already shows the saved answer,
+    // so tapping إعادة التسليم without editing must send it (not
+    // error «اكتب إجابتك أولاً»).
     const box = screen.getByLabelText('إجابتك')
+    expect(box).toHaveValue('إجابتي هنا.')
+    await user.click(screen.getByRole('button', { name: /إعادة التسليم/ }))
+    await waitFor(() =>
+      expect(
+        calls.filter(
+          (c) => c.startsWith('POST') && c.includes('/homework/hw1/submissions'),
+        ),
+      ).toHaveLength(1),
+    )
+    // Re-submit with an edit replaces the answer while ungraded.
     await user.clear(box)
     await user.type(box, 'إجابة جديدة')
     await user.click(screen.getByRole('button', { name: /إعادة التسليم/ }))
     await waitFor(() =>
       expect(
-        calls.some(
+        calls.filter(
           (c) => c.startsWith('POST') && c.includes('/homework/hw1/submissions'),
         ),
-      ).toBe(true),
+      ).toHaveLength(2),
     )
     await waitFor(() =>
       expect(screen.getAllByText('تم تسليم الواجب').length).toBeGreaterThan(0),

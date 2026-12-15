@@ -36,11 +36,15 @@ export function useCommandPaletteItems(): PaletteItem[] {
       label: navLabel(item, ctx, t),
       path: item.to,
     }))
-    const profileAt = items.findIndex((i) => i.path === '/profile')
-    items.splice(profileAt === -1 ? items.length : profileAt, 0, {
-      label: t.notifications,
-      path: '/notifications',
-    })
+    // Super admin with no org: notifications are org-scoped (the
+    // bell is hidden for them too) — don't offer the dead end.
+    if (!ctx.superNoOrg) {
+      const profileAt = items.findIndex((i) => i.path === '/profile')
+      items.splice(profileAt === -1 ? items.length : profileAt, 0, {
+        label: t.notifications,
+        path: '/notifications',
+      })
+    }
     return items
   }, [ctx, t])
 }

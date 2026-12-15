@@ -22,6 +22,7 @@ import pytest
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
@@ -31,7 +32,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 TODAY = date.today()
@@ -839,7 +839,7 @@ async def test_submit_requires_all_answers_and_valid_indexes(client, session):
     assert r.status_code == 422, r.text
 
 
-async def test_submit_resubmit_recomputes(client, session):
+async def test_submit_resubmit_rejected_for_regular_exam(client, session):
     ctx = await _setup(client, session)
     org, tokens = ctx["org"], ctx["setup"]["tokens"]
     exam = await _make_mcq_exam(
@@ -866,8 +866,10 @@ async def test_submit_resubmit_recomputes(client, session):
             {"question_id": questions[1]["id"], "selected_option": 2},
         ]
     }
+    # Regular exams are single graded submit (answer-oracle guard);
+    # only revision quizzes allow practice resubmission.
     r = await client.post(submit_url, json=one_wrong, headers=student_h)
-    assert float(r.json()["marks"]) == 5.0
+    assert r.status_code == 422, r.text
     r = await client.get(
         f"/api/v1/exams/{exam['id']}/results?organization_id={org.id}",
         headers=auth_headers(tokens["TEACHER"]),

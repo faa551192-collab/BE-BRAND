@@ -332,6 +332,10 @@ export default function Platform() {
     createPlanM.isPending ||
     patchPlanM.isPending
   const saving = saveSubscriptionM.isPending
+  // Synchronous double-submit guard for the three create panels:
+  // `busy`/disabled only flip after a re-render, so two fast taps
+  // (or Enter + tap) could both pass before isPending shows.
+  const creatingRef = useRef(false)
 
   const errLabel = (err: unknown) =>
     err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError
@@ -493,6 +497,8 @@ export default function Platform() {
   }
 
   const createTicket = ticketForm.handleSubmit(async (values) => {
+    if (creatingRef.current) return
+    creatingRef.current = true
     setTicketError(null)
     try {
       await createTicketM.mutateAsync({
@@ -505,6 +511,8 @@ export default function Platform() {
       toast.success(t.ticketCreated)
     } catch (err) {
       setTicketError(errLabel(err))
+    } finally {
+      creatingRef.current = false
     }
   })
 
@@ -541,6 +549,8 @@ export default function Platform() {
   }
 
   const createAnnouncement = announcementForm.handleSubmit(async (values) => {
+    if (creatingRef.current) return
+    creatingRef.current = true
     setAnnouncementError(null)
     try {
       await createAnnouncementM.mutateAsync({
@@ -553,6 +563,8 @@ export default function Platform() {
       toast.success(t.announcementPublished)
     } catch (err) {
       setAnnouncementError(errLabel(err))
+    } finally {
+      creatingRef.current = false
     }
   })
 
@@ -599,6 +611,8 @@ export default function Platform() {
   }
 
   const createPlan = planForm.handleSubmit(async (values) => {
+    if (creatingRef.current) return
+    creatingRef.current = true
     setPlanError(null)
     const toLimit = (v: string) => (v.trim() === '' ? null : Number(v))
     try {
@@ -621,6 +635,8 @@ export default function Platform() {
       toast.success(t.planSaved)
     } catch (err) {
       setPlanError(errLabel(err))
+    } finally {
+      creatingRef.current = false
     }
   })
 
@@ -1035,7 +1051,14 @@ export default function Platform() {
         </div>
         {planError && <ErrorBox message={planError} />}
         {showNewPlan && (
-          <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              void createPlan()
+            }}
+            className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2"
+          >
             <Field label={t.planName} error={planForm.formState.errors.name?.message}>
               <Input {...planForm.register('name')} />
             </Field>
@@ -1063,11 +1086,15 @@ export default function Platform() {
               <Input type="number" min={0} inputMode="numeric" {...planForm.register('max_students')} />
             </Field>
             <div className="sm:col-span-2">
-              <Button onClick={() => void createPlan()} disabled={!newPlan.name || !newPlan.slug}>
+              <Button
+                type="submit"
+                loading={createPlanM.isPending}
+                disabled={busy || !newPlan.name || !newPlan.slug}
+              >
                 {t.savePlan}
               </Button>
             </div>
-          </div>
+          </form>
         )}
         {plans.length > 0 ? (
           <DataTable label={t.plans} minWidthClassName="min-w-[760px]">
@@ -1397,7 +1424,14 @@ export default function Platform() {
           </div>
           {ticketError && <ErrorBox message={ticketError} />}
           {showNewTicket && (
-            <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2">
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault()
+                void createTicket()
+              }}
+              className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4 sm:grid-cols-2"
+            >
               <Field label={t.organization} error={ticketForm.formState.errors.organization_id?.message}>
                 <Select {...ticketForm.register('organization_id')}>
                   <option value="">{t.organization}</option>
@@ -1418,13 +1452,14 @@ export default function Platform() {
               </div>
               <div className="sm:col-span-2">
                 <Button
-                  onClick={() => void createTicket()}
-                  disabled={!newTicket.organization_id || !newTicket.subject.trim()}
+                  type="submit"
+                  loading={createTicketM.isPending}
+                  disabled={busy || !newTicket.organization_id || !newTicket.subject.trim()}
                 >
                   {t.save}
                 </Button>
               </div>
-            </div>
+            </form>
           )}
           {tickets.length > 0 ? (
             <>
@@ -1631,7 +1666,17 @@ export default function Platform() {
           </div>
           {announcementError && <ErrorBox message={announcementError} />}
           {showNewAnnouncement && (
-            <div className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4">
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (busy) return
+                if (confirmAnnouncement) void createAnnouncement()
+                else if (newAnnouncement.title.trim() && newAnnouncement.body.trim())
+                  setConfirmAnnouncement(true)
+              }}
+              className="mb-4 grid grid-cols-1 gap-4 rounded-xl border border-border bg-surface-muted p-4"
+            >
               <Field label={t.announcementTitle} error={announcementForm.formState.errors.title?.message}>
                 <Input {...announcementForm.register('title')} />
               </Field>
@@ -1644,10 +1689,18 @@ export default function Platform() {
                     {t.confirmPublishAnnouncement}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <Button onClick={() => void createAnnouncement()}>
+                    <Button
+                      type="submit"
+                      loading={createAnnouncementM.isPending}
+                      disabled={busy}
+                    >
                       {t.confirmPublishButton}
                     </Button>
-                    <Button variant="secondary" onClick={() => setConfirmAnnouncement(false)}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setConfirmAnnouncement(false)}
+                    >
                       {t.cancel}
                     </Button>
                   </div>
@@ -1655,12 +1708,13 @@ export default function Platform() {
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <Button
-                    onClick={() => setConfirmAnnouncement(true)}
-                    disabled={!newAnnouncement.title.trim() || !newAnnouncement.body.trim()}
+                    type="submit"
+                    disabled={busy || !newAnnouncement.title.trim() || !newAnnouncement.body.trim()}
                   >
                     {t.publishToAllOrgs}
                   </Button>
                   <Button
+                    type="button"
                     variant="secondary"
                     onClick={() => {
                       setShowNewAnnouncement(false)
@@ -1671,7 +1725,7 @@ export default function Platform() {
                   </Button>
                 </div>
               )}
-            </div>
+            </form>
           )}
           {announcements.length > 0 ? (
             <ul className="space-y-3">

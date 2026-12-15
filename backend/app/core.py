@@ -592,7 +592,17 @@ def _photo_url(student: Student) -> str | None:
     return f"/students/{student.id}/photo"
 
 
-def _student_out(student: Student) -> dict:
+_STUDENT_NOTES_STAFF_ROLES = {
+    "ORGANIZATION_OWNER", "ADMIN", "TEACHER", "ASSISTANT",
+}
+
+
+def _student_out(
+    student: Student, viewer_role: str | None = None
+) -> dict:
+    # Student.notes is a staff-internal note (like StudentNote):
+    # only staff viewers see it. Fail closed — a caller that does
+    # not pass its role gets notes=None, never the text.
     return {
         "id": student.id,
         "organization_id": student.organization_id,
@@ -603,7 +613,11 @@ def _student_out(student: Student) -> dict:
         # Phase 17 Step 3: consent for WhatsApp to parent_phone.
         "parent_whatsapp_opted_in": student.parent_whatsapp_opted_in,
         "grade_level": student.grade_level,
-        "notes": student.notes,
+        "notes": (
+            student.notes
+            if viewer_role in _STUDENT_NOTES_STAFF_ROLES
+            else None
+        ),
         # Phase 18: the teacher-assigned student code (unique per org).
         "code": student.code,
         # Phase 20A: photo + archive state.
@@ -1208,7 +1222,7 @@ async def list_students(
         )
     items = []
     for student in students:
-        row = _student_out(student)
+        row = _student_out(student, viewer_role=role)
         totals = fee_totals.get(student.id)
         if totals is None:
             # No fees at all for this student — "none" status;
@@ -1254,6 +1268,13 @@ async def get_student(
     await _student_access(
         session, user=user, organization_id=organization_id, student=student
     )
+    role = await _resolve_role(session, user, organization_id)
+    if role not in _STUDENT_NOTES_STAFF_ROLES:
+        # The router serializes this ORM row directly, so redact
+        # the staff note on a detached copy — expunge first so the
+        # redaction can never flush back over the stored note.
+        session.expunge(student)
+        student.notes = None
     return student
 
 
@@ -1464,14 +1485,17 @@ async def bulk_students(
     action: str,
     group_id: uuid.UUID | None = None,
 ) -> dict:
-    """Phase 20A: one action over many students (OWNER/ADMIN, or a
-    teacher for move_group into their own group — the same scope as
-    a single enrollment change).
+    """Phase 20A: one action over many students.
 
-    - ``move_group``: enroll every listed student in ``group_id``
-      (students already enrolled there are skipped, not errors; an
-      archived or deleted student is skipped with a reason).
-    - ``archive``: archive every listed student.
+    - ``move_group``: OWNER/ADMIN any student; a TEACHER only
+      their OWN students (enrolled in their groups / delegations)
+      into their own group — checking only the destination group
+      let a teacher pull any org student into their group.
+      Students already enrolled there, archived, deleted, or (for
+      a teacher) not theirs are skipped with a reason.
+    - ``archive``: OWNER/ADMIN only, exactly like single-student
+      archive_student — a teacher may not bulk-archive (the bulk
+      path previously bypassed that owner/admin rule).
     Returns {action, moved/archived: [ids], skipped: [{student_id,
     reason}]} — partial success is normal, never a 500.
     The WhatsApp reminder is NOT a bulk endpoint: WhatsApp is not
@@ -1505,7 +1529,19 @@ async def bulk_students(
             "forbidden",
             "You do not have permission for bulk student actions.",
         )
+    if action == "archive" and role not in _MANAGE_ROLES:
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to archive students.",
+        )
     await require_writes_allowed(session, organization_id)
+    # Teacher move scope: only the teacher's own students may move.
+    teacher_student_ids: set[uuid.UUID] | None = None
+    if role == "TEACHER":
+        teacher_student_ids = await _teacher_student_ids(
+            session, organization_id, user.id
+        )
     group = None
     if action == "move_group":
         if group_id is None:
@@ -1537,8 +1573,16 @@ async def bulk_students(
                     )
                 )
             ).scalars().all()
+            movable_ids = (
+                student_ids
+                if teacher_student_ids is None
+                else [
+                    sid for sid in student_ids
+                    if sid in teacher_student_ids
+                ]
+            )
             new_count = len(
-                [sid for sid in student_ids if sid not in set(already)]
+                [sid for sid in movable_ids if sid not in set(already)]
             )
             if counts.get(group.id, 0) + new_count > group.capacity:
                 raise ApiError(
@@ -1561,6 +1605,14 @@ async def bulk_students(
         if student.deleted_at is not None:
             skipped.append(
                 {"student_id": str(student_id), "reason": "deleted"}
+            )
+            continue
+        if (
+            teacher_student_ids is not None
+            and student_id not in teacher_student_ids
+        ):
+            skipped.append(
+                {"student_id": str(student_id), "reason": "forbidden"}
             )
             continue
         if action == "archive":
@@ -3302,7 +3354,11 @@ async def export_students_csv(
                 _sanitize_csv_cell(s.phone or ""),
                 _sanitize_csv_cell(s.parent_phone or ""),
                 _sanitize_csv_cell(s.grade_level),
-                _sanitize_csv_cell(s.notes or ""),
+                # Staff-internal note: a PARENT export of their
+                # own children must not carry it.
+                _sanitize_csv_cell(
+                    (s.notes or "") if role != "PARENT" else ""
+                ),
             ]
         )
     return buf.getvalue()
@@ -5128,7 +5184,12 @@ async def list_exams(
         stmt = stmt.where(Exam.kind == _validate_exam_kind(kind))
     if group_id is not None:
         stmt = stmt.where(Exam.group_id == group_id)
-    elif role == "TEACHER":
+    # Role scope applies IN ADDITION to a pinned group_id, never
+    # instead of it: the old elif chain let a STUDENT/PARENT (or
+    # teacher) pin any group_id and list that group's exams,
+    # because _exam_read_scope's list pattern trusts the query to
+    # restrict. Intersection keeps the empty-list contract.
+    if role == "TEACHER":
         own_groups = await _teacher_group_ids(
             session, organization_id, user.id
         )
@@ -5592,11 +5653,14 @@ async def submit_exam(
     exam is auto-graded immediately: marks = correct/total *
     exam.total_marks (2 decimals, half-up), stored on the existing
     ``exam_results`` row. Every question must be answered — a missing
-    answer is a 422 listing how many are missing. Re-submitting
-    replaces the previous answers and recomputes the result (the
-    student file keeps the latest marks). A new or changed result
-    notifies the student and their parents, like manual grade entry
-    (Phase 13)."""
+    answer is a 422 listing how many are missing. A regular exam
+    (kind='exam', timed or untimed) is single graded submit: the
+    response carries marks/percentage/correct_count, so allowing
+    re-submits turned it into an answer-iteration oracle (flip one
+    answer, watch the score). Only a revision quiz
+    (kind='revision', practice by design) may be re-submitted and
+    recomputed. A new or changed result notifies the student and
+    their parents, like manual grade entry (Phase 13)."""
     exam, group = await _load_mcq_exam(
         session, organization_id=organization_id, exam_id=exam_id
     )
@@ -5653,7 +5717,6 @@ async def submit_exam(
         # Security gate C: submit-first never started the clock, so
         # there was no deadline at all; and a timed exam is
         # single-submit (re-submit + correct_count = brute force).
-        # Untimed/revision re-submit stays as designed.
         if attempt is None or attempt.deadline_at is None:
             raise ApiError(422, "exam_not_started",
                            "Open the exam first; the timer starts then.")
@@ -5663,6 +5726,50 @@ async def submit_exam(
         if _dt.now(UTC) > attempt.deadline_at + _td(seconds=60):
             raise ApiError(422, "exam_time_expired",
                            "Exam time has ended; submission is closed.")
+    elif exam.kind != "revision":
+        # Untimed regular exam: same single-submit rule as timed.
+        # correct_count/marks in the response made re-submission an
+        # oracle for iterating to the answer key, and the stored
+        # result could be raised to full marks by trial. A prior
+        # graded submission is evidenced by the attempt stamp, any
+        # stored answer, or an existing result row (incl. a manual
+        # grade — that grade is final against student overwrite).
+        # Revision quizzes keep practice re-submits (see docstring).
+        prior_attempt = (
+            await session.execute(
+                select(ExamAttempt.submitted_at).where(
+                    ExamAttempt.organization_id == organization_id,
+                    ExamAttempt.exam_id == exam.id,
+                    ExamAttempt.student_id == student.id,
+                    ExamAttempt.submitted_at.is_not(None),
+                )
+            )
+        ).scalar_one_or_none()
+        prior_answer = (
+            await session.execute(
+                select(ExamAnswer.id).where(
+                    ExamAnswer.organization_id == organization_id,
+                    ExamAnswer.exam_id == exam.id,
+                    ExamAnswer.student_id == student.id,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        prior_result = (
+            await session.execute(
+                select(ExamResult.id).where(
+                    ExamResult.organization_id == organization_id,
+                    ExamResult.exam_id == exam.id,
+                    ExamResult.student_id == student.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if (
+            prior_attempt is not None
+            or prior_answer is not None
+            or prior_result is not None
+        ):
+            raise ApiError(422, "exam_already_submitted",
+                           "This exam was already submitted.")
     questions = await _load_exam_questions(session, organization_id, exam.id)
     if not questions:
         raise ApiError(
@@ -6761,7 +6868,10 @@ async def list_homework(
         )
     if group_id is not None:
         stmt = stmt.where(Homework.group_id == group_id)
-    elif role == "TEACHER":
+    # Same pinned-group rule as list_exams: role scope intersects
+    # with the pin (a foreign group_id yields an empty list for
+    # STUDENT/PARENT/TEACHER, never that group's homework).
+    if role == "TEACHER":
         own_groups = await _teacher_group_ids(
             session, organization_id, user.id
         )
@@ -10547,7 +10657,7 @@ async def my_student(
         )
     student = await load_org_row(session, Student, linked, organization_id)
     _check_not_deleted(student, "Student")
-    return _student_out(student)
+    return _student_out(student, viewer_role=role)
 
 
 async def my_children(
@@ -10577,7 +10687,7 @@ async def my_children(
             )
         )
     ).scalars().all()
-    return [_student_out(s) for s in rows]
+    return [_student_out(s, viewer_role=role) for s in rows]
 
 
 # --- learning materials / video protection (Phase 12) -----------------------
@@ -11936,7 +12046,7 @@ async def student_report(
             totals = redact_money(totals)
         finance = {**totals, "fees": fee_items}
     return {
-        "student": _student_out(student),
+        "student": _student_out(student, viewer_role=role),
         "groups": groups,
         "attendance": attendance,
         "grades": grades,
@@ -13474,7 +13584,7 @@ async def list_speaking_tasks(
     stmt = scoped_select(SpeakingTask, organization_id)
     if group_id is not None:
         stmt = stmt.where(SpeakingTask.group_id == group_id)
-    elif role == "TEACHER":
+    if role == "TEACHER":
         own_groups = await _teacher_group_ids(
             session, organization_id, user.id
         )

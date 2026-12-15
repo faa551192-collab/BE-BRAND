@@ -329,7 +329,9 @@ export default function HomeworkPage() {
 
   const submitAnswer = async (hw: Homework) => {
     if (!orgId || busy) return
-    const answer = answers[hw.id]
+    // Fall back to the saved answer the textarea already shows
+    // (untouched resubmit); a cleared box is '' and still errors.
+    const answer = answers[hw.id] ?? mySubmissions[hw.id]?.content
     if (!answer || !answer.trim()) {
       setFormError(t.writeAnswerFirst)
       return
@@ -598,7 +600,7 @@ export default function HomeworkPage() {
                             placeholder={t.answerPlaceholder}
                           />
                         </Field>
-                        <Button type="submit" className="mt-2">
+                        <Button type="submit" className="mt-2" disabled={busy}>
                           {mine ? t.resubmit : t.submitHomework}
                         </Button>
                       </form>

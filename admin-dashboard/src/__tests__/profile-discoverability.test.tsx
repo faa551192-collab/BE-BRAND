@@ -123,6 +123,11 @@ describe('profile (حسابي) discoverability for all roles', () => {
     expect(screen.getByTestId('palette-paths').textContent).toContain(
       '/profile',
     )
+    // Staff keep the notification bell + palette destination.
+    expect(screen.getByLabelText('الإشعارات')).toBeInTheDocument()
+    expect(screen.getByTestId('palette-paths').textContent).toContain(
+      '/notifications',
+    )
   })
 
   it('super admin with no org sees platform + حسابي only', async () => {
@@ -143,6 +148,9 @@ describe('profile (حسابي) discoverability for all roles', () => {
     expect(paths).toContain('/profile')
     expect(paths).toContain('/platform')
     expect(paths).not.toContain('/students')
+    // Notifications are org-scoped: no bell, no palette dead end.
+    expect(screen.queryByLabelText('الإشعارات')).toBeNull()
+    expect(paths).not.toContain('/notifications')
   })
 
   it('student nav is unchanged (home/reports/calendar/حسابي)', async () => {

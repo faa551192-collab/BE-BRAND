@@ -32,7 +32,7 @@ import {
   safeExternalHref,
 } from '../lib/whiteLabel'
 import { useTheme } from '../lib/theme'
-import { BACKGROUND_HEX, PEACH_HEX, SURFACE_HEX } from '../lib/tokenColors'
+import { BACKGROUND_HEX, ACCENT_HEX, SURFACE_HEX } from '../lib/tokenColors'
 import { Card, ErrorBox, Spinner } from '../components/ui'
 
 export default function OrgLanding() {
@@ -127,7 +127,7 @@ export default function OrgLanding() {
   return (
     <div className="min-h-dvh bg-background px-4 py-10">
       <div className="mx-auto w-full max-w-xl">
-        {/* Header: peach hero, logo on a light disc, name in the
+        {/* Header: dark hero, logo on a light disc, name in the
             org's own color (white label). */}
         <div className="bb-hero p-8 text-center">
           {src ? (
@@ -152,7 +152,7 @@ export default function OrgLanding() {
           )}
           <h1
             className="mt-4 break-words text-3xl font-black tracking-tight"
-            style={{ color: ensureContrast(colors.primary, PEACH_HEX) }}
+            style={{ color: ensureContrast(colors.primary, ACCENT_HEX) }}
           >
             {org.name}
           </h1>

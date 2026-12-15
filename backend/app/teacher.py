@@ -20,7 +20,7 @@ Design notes:
 
 import secrets
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +38,6 @@ from app.models import (
     Fee,
     Group,
     GroupEnrollment,
-    GroupSchedule,
     Homework,
     HomeworkSubmission,
     Organization,
@@ -49,6 +48,7 @@ from app.models import (
     StudentNote,
     User,
 )
+from app.security import hash_token
 from app.subscriptions import (
     check_limit,
     require_growth_allowed,
@@ -730,9 +730,9 @@ async def _week_collected(
 ) -> int:
     stmt = select(func.coalesce(func.sum(Payment.amount), 0)).where(
         Payment.organization_id == organization_id,
-        Payment.received_at >= datetime.combine(week_start, time.min, tzinfo=timezone.utc),
+        Payment.received_at >= datetime.combine(week_start, time.min, tzinfo=UTC),
         Payment.received_at
-        < datetime.combine(week_end + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        < datetime.combine(week_end + timedelta(days=1), time.min, tzinfo=UTC),
     )
     if student_ids is not None:
         if not student_ids:
@@ -1059,8 +1059,18 @@ async def get_student_file(
             .limit(50)
         )
     ).all()
-    notes = await list_notes(
-        session, user=user, organization_id=organization_id, student_id=student.id
+    # Teacher notes are staff-internal: a STUDENT/PARENT reading
+    # their own file gets every other section but never the notes.
+    viewer_role = await core_service._resolve_role(
+        session, user, organization_id
+    )
+    notes = (
+        await list_notes(
+            session, user=user, organization_id=organization_id,
+            student_id=student.id,
+        )
+        if viewer_role not in ("STUDENT", "PARENT")
+        else []
     )
     # Gap wave: submission files live in homework_submission_files;
     # the student file flags availability + the latest file's type,
@@ -1104,7 +1114,9 @@ async def get_student_file(
             }
         )
     return {
-        "student": core_service._student_out(student),
+        "student": core_service._student_out(
+            student, viewer_role=viewer_role
+        ),
         "groups": [
             {"id": g.id, "name": g.name, "grade_level": g.grade_level}
             for g in groups_rows
@@ -1258,6 +1270,19 @@ async def list_notes(
     student = await load_org_row(session, Student, student_id, organization_id)
     if student.deleted_at is not None:
         raise ApiError(404, "not_found", "Student not found.")
+    # Staff only (OWNER/ADMIN, the student's own teacher via
+    # _student_access, or an assistant — assistants may read notes,
+    # never write them). STUDENT/PARENT must never see teacher
+    # notes, not even about themselves / their child.
+    role = await core_service._resolve_role(
+        session, user, organization_id
+    )
+    if role in ("STUDENT", "PARENT"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "You do not have permission to read teacher notes.",
+        )
     await core_service._student_access(
         session, user=user, organization_id=organization_id, student=student
     )
@@ -1360,16 +1385,22 @@ _INVITE_TTL_DAYS = 30
 
 
 def _invite_out(
-    invite: StudentInvite, group_name: str | None = None
+    invite: StudentInvite,
+    group_name: str | None = None,
+    raw_token: str | None = None,
 ) -> dict:
+    # Phase A (M1): the raw token exists only in the create
+    # response. List/revoke return token/url as None — the link
+    # cannot be re-displayed from the stored hash; create a fresh
+    # invite to re-share.
     return {
         "id": invite.id,
         "organization_id": invite.organization_id,
         "student_id": invite.student_id,
         "group_id": invite.group_id,
         "group_name": group_name,
-        "token": invite.token,
-        "url": f"/invite/{invite.token}",
+        "token": raw_token,
+        "url": f"/invite/{raw_token}" if raw_token else None,
         "expires_at": invite.expires_at,
         "used_at": invite.used_at,
         "revoked_at": invite.revoked_at,
@@ -1418,13 +1449,14 @@ async def create_invite(
         )
         if student.deleted_at is not None:
             raise ApiError(404, "not_found", "Student not found.")
+    raw_token = secrets.token_urlsafe(24)
     invite = StudentInvite(
         organization_id=organization_id,
         student_id=student_id,
         group_id=group.id,
-        token=secrets.token_urlsafe(24),
+        token_hash=hash_token(raw_token),
         created_by=user.id,
-        expires_at=datetime.now(timezone.utc)
+        expires_at=datetime.now(UTC)
         + timedelta(days=_INVITE_TTL_DAYS),
     )
     session.add(invite)
@@ -1442,7 +1474,7 @@ async def create_invite(
     )
     await session.commit()
     await session.refresh(invite)
-    return _invite_out(invite, group.name)
+    return _invite_out(invite, group.name, raw_token=raw_token)
 
 
 async def list_invites(
@@ -1520,7 +1552,7 @@ async def revoke_invite(
     )
     await require_writes_allowed(session, organization_id)
     if invite.revoked_at is None:
-        invite.revoked_at = datetime.now(timezone.utc)
+        invite.revoked_at = datetime.now(UTC)
         await log_audit(
             session,
             action="student.invite_revoked",
@@ -1543,12 +1575,14 @@ async def _load_invite_by_token(
     two apart leaks nothing enumerable."""
     row = (
         await session.execute(
-            select(StudentInvite).where(StudentInvite.token == token)
+            select(StudentInvite).where(
+                StudentInvite.token_hash == hash_token(token)
+            )
         )
     ).scalar_one_or_none()
     if row is None:
         raise ApiError(404, "not_found", "Invite not found.")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if (
         row.revoked_at is not None
         or row.used_at is not None
@@ -1699,7 +1733,7 @@ async def redeem_invite(
                 student_id=student.id,
             )
         )
-    invite.used_at = datetime.now(timezone.utc)
+    invite.used_at = datetime.now(UTC)
     # Guardian consent in the SAME transaction as the enrollment.
     from app.consent import record_grant
 
@@ -1894,10 +1928,22 @@ async def get_print_sheet(
     """Data for the printable attendance/grades sheet of one group:
     enrolled students (with codes), the last 8 session dates with
     each student's status, and the group's exams with each student's
-    marks. The frontend renders it as a print-friendly page."""
+    marks. The frontend renders it as a print-friendly page.
+
+    Staff scope only: this is bulk peer data (every classmate's
+    attendance + marks), so _group_access alone is NOT enough — it
+    lets an enrolled STUDENT / linked PARENT read their group.
+    Reuse the group-report export gate (OWNER/ADMIN, the group's
+    teacher, or an assistant whose job is attendance/grades/all
+    AND who is assigned to this group; no support-grant export),
+    then _group_access for the teacher-own/delegation check."""
     group = await load_org_row(session, Group, group_id, organization_id)
     if group.deleted_at is not None:
         raise ApiError(404, "not_found", "Group not found.")
+    await core_service.assert_group_report_export_scope(
+        session, user=user, organization_id=organization_id,
+        group_id=group.id,
+    )
     await core_service._group_access(
         session, user=user, organization_id=organization_id, group=group
     )

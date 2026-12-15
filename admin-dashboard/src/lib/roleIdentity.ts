@@ -51,7 +51,7 @@ const IDENTITIES: Record<RoleIdentityKey, RoleIdentity> = {
  */
 export function roleIdentity(
   role: Role | null | undefined,
-  isSuperAdmin = false,
+  _isSuperAdmin = false,
 ): RoleIdentity {
   switch (role) {
     case 'ORGANIZATION_OWNER':
@@ -69,6 +69,6 @@ export function roleIdentity(
     case 'SUPER_ADMIN':
       return IDENTITIES.platform
     default:
-      return isSuperAdmin ? IDENTITIES.platform : IDENTITIES.owner
+      return IDENTITIES.platform // no membership: never dress as owner
   }
 }

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { Toaster } from 'sonner'
+import { Toaster, toast } from 'sonner'
 import { queryClient } from './lib/queryClient'
 import { AuthProvider, ProtectedRoute, useAuth } from './lib/auth'
 import type { ReactNode } from 'react'
@@ -121,8 +121,19 @@ function PublicFallback() {
 }
 
 function AppToaster() {
-  const { dir } = useLang()
+  const { dir, t } = useLang()
   useEffect(() => initUiSounds(), [])
+  useEffect(() => {
+    const onUpdate = (e: Event) => {
+      const update = (e as CustomEvent<{ update: () => void }>).detail?.update
+      toast(t.updateAvailable, {
+        duration: Infinity,
+        action: { label: t.updateNow, onClick: () => update?.() },
+      })
+    }
+    window.addEventListener('bb-sw-update', onUpdate)
+    return () => window.removeEventListener('bb-sw-update', onUpdate)
+  }, [t])
   return <Toaster position="top-center" dir={dir} richColors closeButton />
 }
 

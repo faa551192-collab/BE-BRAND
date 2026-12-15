@@ -72,6 +72,8 @@ export const arStrings = {
   empty: 'لسه مفيش حاجة هنا',
   error: 'لم نتمكن من تحميل البيانات. حاول مرة أخرى.',
   retry: 'إعادة المحاولة',
+  updateAvailable: 'يوجد إصدار جديد من التطبيق',
+  updateNow: 'حدّث الآن',
   total: 'الإجمالي',
   save: 'حفظ',
   cancel: 'إلغاء',

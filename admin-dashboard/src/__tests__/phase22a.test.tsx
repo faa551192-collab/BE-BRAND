@@ -304,7 +304,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function installFetch() {
+function installFetch(opts: { delayAnnouncementPostMs?: number } = {}) {
   const calls: string[] = []
   let loggedIn = false
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -337,6 +337,8 @@ function installFetch() {
     if (url.includes('/platform/abuse')) return jsonResponse(ABUSE)
     if (url.includes('/platform/announcements')) {
       if ((init?.method ?? 'GET') === 'POST') {
+        if (opts.delayAnnouncementPostMs)
+          await new Promise((r) => setTimeout(r, opts.delayAnnouncementPostMs))
         return jsonResponse({ ...JSON.parse(String(init?.body ?? '{}')), id: 'ann-new', audience: 'all', is_active: true, created_by: 'user-0', created_at: '2026-12-11T09:00:00Z', updated_at: '2026-12-11T09:00:00Z' }, 201)
       }
       if ((init?.method ?? 'GET') === 'PATCH') {
@@ -452,8 +454,8 @@ describe('platform command center (Phase 22A)', () => {
 
     await user.click(screen.getByRole('button', { name: 'إنشاء طلب دعم' }))
     await user.selectOptions(screen.getAllByLabelText('المنظمة')[0], ORG_ID)
-    await user.type(screen.getByLabelText('الموضوع'), 'مشكلة في الدفع')
-    await user.click(screen.getByRole('button', { name: 'حفظ' }))
+    // Enter inside the panel submits (real <form>), no tap needed.
+    await user.type(screen.getByLabelText('الموضوع'), 'مشكلة في الدفع{enter}')
     await waitFor(() => {
       expect(
         calls.some(
@@ -496,7 +498,7 @@ describe('platform command center (Phase 22A)', () => {
   })
 
   it('creates an announcement and retracts it', async () => {
-    const { calls } = installFetch()
+    const { calls } = installFetch({ delayAnnouncementPostMs: 400 })
     const user = userEvent.setup()
     render(<App />)
     await loginAsSuperAdmin(user)
@@ -504,15 +506,22 @@ describe('platform command center (Phase 22A)', () => {
 
     await user.click(screen.getByRole('button', { name: 'إعلان جديد' }))
     await user.type(screen.getByLabelText('عنوان الإعلان'), 'تحديث مهم')
-    await user.type(screen.getByLabelText('نص الإعلان'), 'اقرأ التفاصيل')
+    // Enter advances to the confirm step — it must NOT publish yet.
+    await user.type(screen.getByLabelText('نص الإعلان'), 'اقرأ التفاصيل{enter}')
     // Step 5: publishing to ALL orgs needs an explicit confirm step.
-    await user.click(screen.getByRole('button', { name: 'نشر لكل المنظمات' }))
     expect(
       await screen.findByText(/هل أنت متأكد؟ سيصل هذا الإعلان إلى كل المنظمات على المنصة./),
     ).toBeInTheDocument()
-    await user.click(
-      screen.getByRole('button', { name: 'نشر لكل المنظمات' }),
-    )
+    expect(
+      calls.some((c) => c.startsWith('POST') && c.includes('/platform/announcements')),
+    ).toBe(false)
+    const confirmBtn = screen.getByRole('button', { name: 'نشر لكل المنظمات' })
+    await user.click(confirmBtn)
+    // While the POST is in flight: button disabled, and Enter in a
+    // field cannot fire a second create.
+    await waitFor(() => expect(confirmBtn).toBeDisabled())
+    await user.type(screen.getByLabelText('عنوان الإعلان'), '{enter}')
+    await user.click(confirmBtn)
     await waitFor(() => {
       expect(
         calls.some(
@@ -524,6 +533,11 @@ describe('platform command center (Phase 22A)', () => {
         calls.join('\n'),
       ).toBe(true)
     })
+    expect(
+      calls.filter(
+        (c) => c.startsWith('POST') && c.includes('/platform/announcements'),
+      ),
+    ).toHaveLength(1)
     const retractBtn = screen.getByRole('button', { name: 'سحب الإعلان' })
     await waitFor(() => expect(retractBtn).not.toBeDisabled())
     await user.click(retractBtn)

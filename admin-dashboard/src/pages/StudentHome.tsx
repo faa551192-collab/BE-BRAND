@@ -380,7 +380,9 @@ export default function StudentHome() {
    * parked: answers are text only. */
   const submitSpeakingAnswer = (task: SpeakingTask) => {
     if (!orgId || submitBusy) return
-    const answer = speakingAnswers[task.id]
+    // Fall back to the saved answer the textarea already shows
+    // (untouched resubmit); a cleared box is '' and still errors.
+    const answer = speakingAnswers[task.id] ?? mySpeakingSubs[task.id]?.content
     if (!answer || !answer.trim()) {
       setSpeakingError(t.writeAnswerFirst)
       return
@@ -404,7 +406,8 @@ export default function StudentHome() {
    * backend rejects resubmission with 422. */
   const submitHomework = (hw: Homework) => {
     if (!orgId || submitBusy) return
-    const answer = answers[hw.id]
+    // Same untouched-resubmit fallback as speaking above.
+    const answer = answers[hw.id] ?? mySubmissions[hw.id]?.content
     if (!answer || !answer.trim()) {
       setHwError(t.writeAnswerFirst)
       return

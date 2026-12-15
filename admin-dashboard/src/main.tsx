@@ -11,10 +11,10 @@ import './index.css'
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    void updateSW(true)
-  },
-  onNeedReload() {
-    window.location.reload()
+    // Never force-reload mid-exam/mid-form: offer, don't yank.
+    window.dispatchEvent(new CustomEvent('bb-sw-update', {
+      detail: { update: () => void updateSW(true) },
+    }))
   },
   onRegisterError(error) {
     console.error('Service worker registration failed', error)

@@ -17,7 +17,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_audit
@@ -62,10 +62,17 @@ _DUMMY_HASH = (
 # --- lookups ---------------------------------------------------------------
 
 async def _user_by_email(session: AsyncSession, email: str) -> User | None:
+    # Emails are case-insensitive identifiers: registration stores
+    # them lowercased, and the lookup lowercases both sides so a
+    # legacy mixed-case row still matches a lowercase login (and
+    # vice versa) instead of locking the user out / allowing a
+    # case-variant duplicate account.
     result = await session.execute(
-        select(User).where(User.email == email.strip())
+        select(User).where(
+            func.lower(User.email) == email.strip().lower()
+        )
     )
-    return result.scalar_one_or_none()
+    return result.scalars().first()
 
 
 def phone_variants(phone_e164: str) -> list[str]:
@@ -238,7 +245,7 @@ async def register_user(
                 "and must be one of: attendance, grades, fees, all.",
             )
 
-    email = (email or "").strip() or None
+    email = (email or "").strip().lower() or None
     from app.contacts import normalize_phone
 
     normalized_phone = normalize_phone(phone) if phone else None

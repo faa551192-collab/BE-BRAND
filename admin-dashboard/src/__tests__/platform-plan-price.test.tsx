@@ -167,10 +167,10 @@ describe('platform new-plan price in EGP', () => {
     const priceInput = screen.getByLabelText('الرسوم الشهرية (جنيه)')
     expect(priceInput).toBeInTheDocument()
     await user.type(screen.getByLabelText('اسم الباقة'), 'Pro')
-    await user.type(screen.getByLabelText('المعرّف المختصر'), 'pro')
     await user.clear(priceInput)
     await user.type(priceInput, '250')
-    await user.click(screen.getByRole('button', { name: 'حفظ الباقة' }))
+    // Enter inside the panel submits (real <form>), no tap needed.
+    await user.type(screen.getByLabelText('المعرّف المختصر'), 'pro{enter}')
     await waitFor(() => {
       expect(
         calls.some(

@@ -1,3 +1,5 @@
+import { useId } from 'react'
+import { cn } from '../lib/utils'
 import type { RoleIdentityKey } from '../lib/roleIdentity'
 
 /**
@@ -32,27 +34,28 @@ export function DepthMascot({
   variant?: DepthVariant
   className?: string
 }) {
+  const gradientId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   return (
     <span
-      className={`bb-depth-mascot ${className}`}
+      className={cn('bb-depth-mascot', className)}
       data-depth-variant={variant}
       aria-hidden="true"
     >
       <svg viewBox="0 0 64 64" className="bb-depth-svg" focusable="false">
         <defs>
-          <radialGradient id={`bb-depth-body-${variant}`} cx="32%" cy="26%" r="85%">
-            <stop offset="0%" stopColor="var(--depth-hi, #ffffff)" />
-            <stop offset="38%" stopColor="var(--depth-a, #7a55b8)" />
-            <stop offset="100%" stopColor="var(--depth-b, #2b124c)" />
+          <radialGradient id={gradientId} cx="32%" cy="26%" r="85%">
+            <stop offset="0%" stopColor="var(--depth-hi)" />
+            <stop offset="38%" stopColor="var(--depth-a)" />
+            <stop offset="100%" stopColor="var(--depth-b)" />
           </radialGradient>
         </defs>
         <ellipse className="bb-depth-shadow" cx="32" cy="57" rx="17" ry="4" />
         <g className="bb-depth-body">
-          <circle cx="32" cy="30" r="23" fill={`url(#bb-depth-body-${variant})`} />
-          <ellipse cx="23" cy="18" rx="9" ry="5.5" fill="#ffffff" opacity="0.45" transform="rotate(-24 23 18)" />
-          <circle cx="52" cy="16" r="5" fill="var(--peach, #dfb6b2)" />
-          <circle cx="11" cy="42" r="3.5" fill="var(--depth-a, #7a55b8)" opacity="0.75" />
-          <g transform="translate(8 8)" fill="none" stroke="#ffffff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="32" cy="30" r="23" fill={`url(#${gradientId})`} />
+          <ellipse cx="23" cy="18" rx="9" ry="5.5" fill="var(--hero-text)" opacity="0.45" transform="rotate(-24 23 18)" />
+          <circle cx="52" cy="16" r="5" fill="var(--peach)" />
+          <circle cx="11" cy="42" r="3.5" fill="var(--depth-a)" opacity="0.75" />
+          <g transform="translate(8 8)" fill="none" stroke="var(--hero-text)" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round">
             <path d={GLYPHS[variant]} />
           </g>
         </g>

@@ -470,7 +470,7 @@ function PageTransition({ children }: { children: ReactNode }) {
   return (
     <main
       key={transitionKey}
-      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-40 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-10 lg:pt-10"
+      className="page-enter mx-auto w-full max-w-6xl flex-1 px-4 pb-52 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-32 lg:pt-10"
     >
       {children}
     </main>
@@ -588,9 +588,22 @@ export default function Layout({ children }: { children?: ReactNode }) {
   // Both are the same warm-light cream/peach/purple system; the
   // student scope pins light tokens even if the dark toggle is on.
   const cinema = isStudent || isParent
+  // Super admin with no org: notifications are org-scoped, so the
+  // bell (and /notifications) is a dead end — hide it for them only.
+  const superNoOrg = isSuperAdmin && !org
   // Role identity (charter §3): distinct stable world per role,
   // applied on the shell so every screen/nav/card inherits it.
   const identity = roleIdentity(role, isSuperAdmin)
+  // Portals (dialogs/dropdowns/toasts) render under <body>, outside
+  // the shell: mirror the role class there so identity survives.
+  useEffect(() => {
+    document.body.classList.add(identity.className)
+    document.body.dataset.roleIdentity = identity.key
+    return () => {
+      document.body.classList.remove(identity.className)
+      delete document.body.dataset.roleIdentity
+    }
+  }, [identity])
 
   // Step 5: browser-tab title follows the role (was «لوحة تحكم
   // الأدمن» for student/parent/sysadmin too, from index.html).
@@ -628,7 +641,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
           every screen; decorative, never takes touches. */}
       <DepthAmbient />
       <span className="bb-depth-peek" aria-hidden="true">
-        <DepthMascot variant={identity.key} className="h-16 w-16 sm:h-20 sm:w-20" />
+        <DepthMascot variant={identity.key} className="h-14 w-14 sm:h-16 sm:w-16" />
       </span>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
@@ -741,7 +754,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
                 Ctrl K
               </kbd>
             </button>
-            <NotificationBell />
+            {!superNoOrg && <NotificationBell />}
             {/* Step 5: student/parent live in the fixed cinematic
                 identity — a theme toggle there flipped its label
                 but the page stayed black. Staff keep the toggle. */}

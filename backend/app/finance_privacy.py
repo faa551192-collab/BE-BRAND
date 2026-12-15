@@ -43,6 +43,12 @@ MONEY_KEYS = {
     "remaining",
     "old",
     "new",
+    # Payment identifiers/destinations are money-adjacent secrets:
+    # supervision (and non-owner audit readers) must not learn the
+    # owner's collection number or a claim's transaction reference
+    # from a redacted payload / audit detail.
+    "transaction_reference",
+    "vodafone_cash_number",
 }
 
 

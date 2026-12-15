@@ -13,7 +13,7 @@ export default defineConfig({
     // the app shell and recent API reads). "autoUpdate" = the worker
     // updates itself when a new build is deployed.
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       // Phase 23A: custom SW (src/sw.ts) for Web Push handlers.
       // Still precache-only: no runtime API caching (Phase 21 fix).
       strategies: 'injectManifest',
