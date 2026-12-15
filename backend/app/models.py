@@ -100,7 +100,8 @@ class Organization(Base, BaseMixin):
         ),
         CheckConstraint(
             "theme_preset IS NULL OR theme_preset IN "
-            "('be-brand', 'heritage', 'ocean', 'sunset', 'custom')",
+            "('be-brand', 'heritage', 'ocean', 'sunset', 'custom', "
+            "'mono', 'blue')",
             name="ck_organizations_theme_preset_valid",
         ),
         CheckConstraint(
@@ -713,6 +714,17 @@ class User(Base, BaseMixin):
     )
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    # Mono identity (Dec 15): the user's own avatar. Bytes live in
+    # stored_files (kind='user_avatar') under avatar_path; that table
+    # is org-scoped, so avatar_organization_id records WHICH org's
+    # storage row holds the bytes (the org selected at upload, where
+    # membership was verified). NULL/NULL = no avatar; the frontend
+    # falls back to the name initial. Served only to the user
+    # themself via GET /auth/me/avatar.
+    avatar_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avatar_organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
     )
@@ -1141,6 +1153,19 @@ class AttendanceRecord(Base, BaseMixin):
             "group_id",
             "session_date",
         ),
+        # Mono identity: roster (org+group+date) and activity feed
+        # (org, newest first) without scanning the org's history.
+        Index(
+            "ix_attendance_org_group_date",
+            "organization_id",
+            "group_id",
+            "session_date",
+        ),
+        Index(
+            "ix_attendance_org_updated",
+            "organization_id",
+            text("updated_at DESC"),
+        ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
             ["groups.id", "groups.organization_id"],
@@ -1226,6 +1251,12 @@ class ExamResult(Base, BaseMixin):
             "exam_id", "student_id", name="uq_exam_results_exam_student"
         ),
         CheckConstraint("marks >= 0", name="ck_exam_results_marks_non_negative"),
+        # Mono identity: activity feed reads newest grading first.
+        Index(
+            "ix_exam_results_org_updated",
+            "organization_id",
+            text("updated_at DESC"),
+        ),
         ForeignKeyConstraint(
             ["exam_id", "organization_id"],
             ["exams.id", "exams.organization_id"],
@@ -1596,6 +1627,13 @@ class HomeworkSubmission(Base, BaseMixin):
             "mark IS NULL OR mark IN ('pass', 'fail')",
             name="ck_homework_submissions_mark",
         ),
+        # Mono identity: activity feed (org + status, newest first).
+        Index(
+            "ix_homework_submissions_org_status_updated",
+            "organization_id",
+            "status",
+            text("updated_at DESC"),
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -1798,6 +1836,14 @@ class Fee(Base, BaseMixin):
             "organization_id",
             "due_date",
             text("created_at DESC"),
+        ),
+        # Mono identity: students fee_status/late filter aggregates
+        # fees per student within the org.
+        Index(
+            "ix_fees_org_student_due",
+            "organization_id",
+            "student_id",
+            "due_date",
         ),
         ForeignKeyConstraint(
             ["student_id", "organization_id"],
@@ -2826,7 +2872,7 @@ class StoredFile(Base, BaseMixin):
         ),
         CheckConstraint(
             "kind IN ('logo', 'signature', 'student_photo', 'homework', "
-            "'payment_screenshot')",
+            "'payment_screenshot', 'user_avatar')",
             name="ck_stored_files_kind",
         ),
         CheckConstraint(

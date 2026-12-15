@@ -44,7 +44,9 @@ from app.subscriptions import GRADE_LEVELS, org_grade_price_piasters
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 LOGIN_THEMES = ("branded", "lamp", "cinematic")
-THEME_PRESETS = ("be-brand", "heritage", "ocean", "sunset", "custom")
+THEME_PRESETS = (
+    "be-brand", "heritage", "ocean", "sunset", "custom", "mono", "blue",
+)
 
 # Public contact-link keys for the landing page. The *_url keys must
 # be http(s) links; phone is a free-form number; location is

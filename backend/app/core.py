@@ -72,7 +72,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import segno
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1105,6 +1105,108 @@ def _arabic_search_column(column):
     return func.translate(column, _ARABIC_SEARCH_FROM, _ARABIC_SEARCH_TO)
 
 
+FEE_STATUS_FILTERS = {"paid", "partial", "unpaid", "none", "late"}
+
+
+def _apply_fee_status_filter(stmt, organization_id: uuid.UUID, fee_status: str):
+    """Filter a Student select by derived fee status, in SQL (before
+    pagination, so ``total`` counts the filtered set).
+
+    ``paid`` / ``partial`` / ``unpaid`` / ``none`` mirror the status
+    ``_student_fee_totals`` derives for the list rows. ``late`` (the
+    «متأخرين» chip) is stricter and per-fee: at least one fee whose
+    due_date is before today (Africa/Cairo) still has a positive
+    balance — overpaying a different fee does not hide a late one.
+    Status only: this reveals nothing about amounts, so every role
+    that may list students may filter by it (amounts in the rows
+    stay owner/own-only, as before)."""
+    value = (fee_status or "").strip().lower()
+    if value not in FEE_STATUS_FILTERS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "fee_status must be one of: paid, partial, unpaid, none, late.",
+        )
+    from zoneinfo import ZoneInfo
+
+    cairo_today = datetime.now(ZoneInfo("Africa/Cairo")).date()
+    paid_sub = (
+        select(
+            Payment.fee_id,
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method != "waiver", Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("paid"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Payment.method == "waiver", -Payment.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("waived"),
+        )
+        .where(Payment.organization_id == organization_id)
+        .group_by(Payment.fee_id)
+        .subquery()
+    )
+    paid_col = func.coalesce(paid_sub.c.paid, 0)
+    waived_col = func.coalesce(paid_sub.c.waived, 0)
+    fee_balance = Fee.amount - paid_col - waived_col
+    agg = (
+        select(
+            Fee.student_id.label("student_id"),
+            func.coalesce(func.sum(Fee.amount), 0).label("total_fees"),
+            func.coalesce(func.sum(paid_col), 0).label("total_paid"),
+            func.coalesce(func.sum(waived_col), 0).label("total_waived"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Fee.due_date.is_not(None),
+                                Fee.due_date < cairo_today,
+                                fee_balance > 0,
+                            ),
+                            fee_balance,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("late_balance"),
+        )
+        .outerjoin(paid_sub, paid_sub.c.fee_id == Fee.id)
+        .where(Fee.organization_id == organization_id)
+        .group_by(Fee.student_id)
+        .subquery()
+    )
+    stmt = stmt.outerjoin(agg, agg.c.student_id == Student.id)
+    total_fees = func.coalesce(agg.c.total_fees, 0)
+    settled = func.coalesce(agg.c.total_paid, 0) + func.coalesce(
+        agg.c.total_waived, 0
+    )
+    remaining = total_fees - settled
+    if value == "none":
+        return stmt.where(
+            or_(agg.c.student_id.is_(None), total_fees <= 0)
+        )
+    if value == "paid":
+        return stmt.where(total_fees > 0, remaining <= 0)
+    if value == "partial":
+        return stmt.where(remaining > 0, settled > 0)
+    if value == "unpaid":
+        return stmt.where(remaining > 0, settled <= 0)
+    # late
+    return stmt.where(func.coalesce(agg.c.late_balance, 0) > 0)
+
+
 async def list_students(
     session: AsyncSession,
     *,
@@ -1114,6 +1216,7 @@ async def list_students(
     grade_level: str | None = None,
     group_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    fee_status: str | None = None,
     include_archived: bool = False,
     archived_only: bool = False,
     page: int = 1,
@@ -1125,11 +1228,15 @@ async def list_students(
     linked children; STUDENT sees only their own linked record
     (Phase 12 — a student with no link has no resolvable scope).
     Phase 17 Step 2: `branch_id` filters to one branch of this org
-    (a branch from another org is a 403 via load_org_row)."""
+    (a branch from another org is a 403 via load_org_row).
+    Mono identity: `fee_status` filters by derived status
+    (paid/partial/unpaid/none/late — see _apply_fee_status_filter)."""
     role = await _resolve_role(session, user, organization_id)
     stmt = scoped_select(Student, organization_id)
     if grade_level is not None:
         stmt = stmt.where(Student.grade_level == _validate_grade(grade_level))
+    if fee_status is not None:
+        stmt = _apply_fee_status_filter(stmt, organization_id, fee_status)
     if q:
         # Phase 18: the search box matches the student name OR the
         # teacher-assigned code, so a code typed in attendance finds

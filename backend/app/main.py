@@ -48,6 +48,7 @@ from app.routers import phase23b as phase23b_router
 from app.routers import platform_admin as platform_admin_router
 from app.routers import reports as reports_router
 from app.routers import revision as revision_router
+from app.routers import search as search_router
 from app.routers import smart as smart_router  # Phase 23A
 from app.routers import speaking as speaking_router
 from app.routers import stream as stream_router
@@ -324,6 +325,8 @@ app.include_router(teacher_router.public_router, prefix="/api/v1")
 app.include_router(white_label_router.router, prefix="/api/v1")
 app.include_router(white_label_router.public_router, prefix="/api/v1")
 app.include_router(smart_router.router, prefix="/api/v1")  # Phase 23A
+# Mono identity (Dec 15): global students+groups search.
+app.include_router(search_router.router, prefix="/api/v1")
 # Phase 23B (smart features, Worker B).
 app.include_router(phase23b_router.router, prefix="/api/v1")
 

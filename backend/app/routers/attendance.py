@@ -10,14 +10,16 @@ call (SEC-AUTHZ-03) and a non-member gets a generic 403.
   OWNER/ADMIN, the group's own teacher, or an assistant.
 - GET /attendance: owner-scope read, filterable by group_id, student_id,
   session_date, or a date range.
+- GET /attendance/roster: one session's enrolled students + status
+  + counters + session time (mono identity; staff who may record).
 - GET /attendance/summary: per-student statistics (present/absent/late/
   total/rate) for a group, a student, or the caller's whole scope.
 - GET /attendance/{id}: one record.
 - PATCH /attendance/{id}: correct one record. OWNER/ADMIN or the group's
   own teacher (assistants record sessions but do not correct single rows).
 
-`/summary` is registered before `/{record_id}` so the literal segment is
-never parsed as a record id.
+`/summary` and `/roster` are registered before `/{record_id}` so the
+literal segments are never parsed as a record id.
 """
 
 import uuid
@@ -28,6 +30,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import core as core_service
+from app import discovery as discovery_service
 from app.auth import get_current_user
 from app.db import get_session
 from app.models import User
@@ -109,6 +112,45 @@ class AttendanceSummaryPage(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class RosterStudentOut(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    code: str | None
+    grade_level: str
+    photo_url: str | None
+    # present / absent / late, or None = not marked yet this session.
+    status: str | None
+    attendance_record_id: uuid.UUID | None
+
+
+class RosterCountsOut(BaseModel):
+    total: int
+    present: int
+    absent: int
+    late: int
+    marked: int
+    remaining: int
+
+
+class RosterScheduleOut(BaseModel):
+    weekday: int
+    start_time: str
+    end_time: str | None
+
+
+class AttendanceRosterOut(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    grade_level: str
+    session_date: date
+    weekday: int
+    start_time: str | None
+    end_time: str | None
+    schedules: list[RosterScheduleOut]
+    counts: RosterCountsOut
+    students: list[RosterStudentOut]
 
 
 # --- endpoints -------------------------------------------------------------
@@ -226,6 +268,29 @@ async def attendance_summary(
         page=page,
         per_page=per_page,
     )
+
+
+@router.get("/roster", response_model=AttendanceRosterOut)
+async def attendance_roster(
+    organization_id: uuid.UUID = Query(...),
+    group_id: uuid.UUID = Query(...),
+    session_date: date | None = Query(None),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Mono identity: one session's roster in one call — enrolled
+    students, each one's status that day (null = unmarked),
+    present/absent/late/remaining counters, and the session time.
+    Staff who may record attendance for the group only;
+    session_date defaults to today (Africa/Cairo)."""
+    result = await discovery_service.attendance_roster(
+        session,
+        user=user,
+        organization_id=organization_id,
+        group_id=group_id,
+        session_date=session_date,
+    )
+    return AttendanceRosterOut(**result)
 
 
 @router.get("/{record_id}", response_model=AttendanceOut)

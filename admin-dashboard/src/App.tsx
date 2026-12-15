@@ -1,242 +1,98 @@
-import { Suspense, lazy, useEffect } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { QueryClientProvider } from '@tanstack/react-query'
-import { Toaster, toast } from 'sonner'
-import { queryClient } from './lib/queryClient'
-import { AuthProvider, ProtectedRoute, useAuth } from './lib/auth'
-import type { ReactNode } from 'react'
-import { LanguageProvider, useLang } from './lib/i18n'
-import { ThemeProvider } from './lib/theme'
-import Layout from './components/Layout'
-import { ErrorBoundary } from './components/ErrorBoundary'
-import { Spinner } from './components/ui'
-import { initUiSounds } from './lib/sounds'
-import { routeImporters } from './lib/routeChunks'
-import Login from './pages/Login'
-import NotFound from './pages/NotFound'
-
-/**
- * Code splitting (Phase H1): each secondary page is its own JS chunk,
- * downloaded only when the user opens that page — the first load
- * (login + landing) stays small. Role homes are lazy too (audit
- * Dec 13): eager homes put all four roles' pages in the main chunk
- * for every user; now a student never downloads TeacherHome. Login
- * stays eager: it is the first paint for signed-out users.
- * The QueryClientProvider lives here (not main.tsx) so tests rendering
- * <App /> directly also get a query client.
- */
-const TeacherHome = lazy(routeImporters.teacherHome)
-const StudentHome = lazy(routeImporters.studentHome)
-const ParentHome = lazy(routeImporters.parentHome)
-const WatchLesson = lazy(routeImporters.watchLesson)
-const Organizations = lazy(routeImporters.organizations)
-const Students = lazy(routeImporters.students)
-const Groups = lazy(routeImporters.groups)
-const Attendance = lazy(routeImporters.attendance)
-const Exams = lazy(routeImporters.exams)
-const Revision = lazy(routeImporters.revision)
-const Homework = lazy(routeImporters.homework)
-const Lessons = lazy(routeImporters.lessons)
-const Finance = lazy(routeImporters.finance)
-const Notifications = lazy(routeImporters.notifications)
-const Reports = lazy(routeImporters.reports)
-const Platform = lazy(routeImporters.platform)
-const Subscription = lazy(routeImporters.subscription)
-// Phase 22B (white label): the public org landing page — no login.
-const OrgLanding = lazy(routeImporters.orgLanding)
-const Calendar = lazy(routeImporters.calendar) // Phase 23A
-// Phase 23B (§23.5/6/9): contacts import, scheduled messages, export.
-const SmartTools = lazy(routeImporters.smart)
-// Step 5: basic account page (student/parent nav; route for all).
-const Profile = lazy(routeImporters.profile)
-// Internals wave: public invite registration — no login.
-const InviteRegister = lazy(routeImporters.inviteRegister)
-// Money/WhatsApp polish: public reset-link landing (no login).
-const ResetPassword = lazy(routeImporters.resetPassword)
-// Teacher trial application (owner decision Dec 13): public /apply —
-// the free month is by application + owner approval, never self-service.
-const TrialApply = lazy(routeImporters.trialApply)
-
-/** Phase 11–12: teachers/assistants land on their workspace; students on
- * their own page; parents on their children; owners/admins on the admin
- * dashboard. Phase 14: a SUPER_ADMIN lands on the platform page.
- * Dec 15 («فين ال ui»): a super admin WITH a real org membership is an
- * owner first — the membership wins the landing (same rule as
- * roleIdentity and the backend permission fix), so Mostafa sees his v7
- * owner home; /platform stays reachable from the drawer. Only a super
- * admin with NO membership lands on Platform. */
-function HomeRoute() {
-  const { isStudent, isParent, isSuperAdmin, org } = useAuth()
-  if (isSuperAdmin && !org) return <Platform />
-  if (isStudent) return <StudentHome />
-  if (isParent) return <ParentHome />
-  // One staff home for owner/admin/teacher/assistant (merged
-  // Dashboard + TeacherHome); owner/admin finance sections are
-  // gated inside TeacherHome by canManageOrg.
-  return <TeacherHome />
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { LazyMotion, domAnimation } from 'motion/react'
+import { LangProvider } from './lib/i18n'
+import { AuthProvider, useAuth } from './lib/auth'
+import { Shell } from './components/shell'
+import { States, PageSkeleton } from './components/ui'
+import { Home } from './pages/home'
+import * as P from './pages/public'
+// Lazy route chunks: first paint ships shell + home + public only;
+// every other screen loads on demand (prefetched on dock intent).
+const S = {
+  Students: lazy(() => import('./pages/screens').then(m => ({ default: m.Students }))),
+  Groups: lazy(() => import('./pages/screens').then(m => ({ default: m.Groups }))),
+  Exams: lazy(() => import('./pages/screens').then(m => ({ default: m.Exams }))),
+  Homework: lazy(() => import('./pages/screens').then(m => ({ default: m.Homework }))),
+  Lessons: lazy(() => import('./pages/screens').then(m => ({ default: m.Lessons }))),
+  Finance: lazy(() => import('./pages/screens').then(m => ({ default: m.Finance }))),
+  Reports: lazy(() => import('./pages/screens').then(m => ({ default: m.Reports }))),
+  Revision: lazy(() => import('./pages/screens').then(m => ({ default: m.Revision }))),
+  Smart: lazy(() => import('./pages/screens').then(m => ({ default: m.Smart }))),
+  Organizations: lazy(() => import('./pages/screens').then(m => ({ default: m.Organizations }))),
+  Notifications: lazy(() => import('./pages/screens').then(m => ({ default: m.Notifications }))),
 }
-
-
-/**
- * Step 5 (landing route): role guard for direct/stale URLs. A route
- * the signed-in role may not open redirects to '/' (their role home)
- * instead of rendering a permission error — e.g. a parent opening
- * /subscription, or a super admin with no org opening /students.
- * Mirrors canAccessPath in lib/auth.tsx, but reads the CURRENT org.
- */
-function Guard({ path, children }: { path: string; children: ReactNode }) {
-  const { org, canManageOrg, canSeeFinance, isStudent, isParent, isSuperAdmin } =
-    useAuth()
-  const allowed = (() => {
-    if (path === '/profile') return true
-    if (path === '/platform') return isSuperAdmin
-    if (!org) return false // super admin, no org: platform only
-    if (isStudent || isParent) {
-      return (
-        path === '/reports' ||
-        path === '/notifications' ||
-        path === '/calendar' ||
-        path === '/homework' ||
-        path.startsWith('/watch/')
-      )
-    }
-    if (path === '/subscription' || path === '/organizations') return canManageOrg
-    if (path === '/finance') return canSeeFinance
-    return true
-  })()
-  if (!allowed) return <Navigate to="/" replace />
-  return <>{children}</>
+const A = {
+  Platform: lazy(() => import('./pages/admin').then(m => ({ default: m.Platform }))),
+  Subscription: lazy(() => import('./pages/admin').then(m => ({ default: m.Subscription }))),
+  Organizations: lazy(() => import('./pages/admin').then(m => ({ default: m.Organizations }))),
+  Profile: lazy(() => import('./pages/admin').then(m => ({ default: m.Profile }))),
 }
-
-/**
- * Sonner toasts (Phase H4): "Sonner" = the toast library — small
- * transient success/error messages (top-center) instead of blocking
- * `window.alert()` calls. The Toaster lives inside LanguageProvider so
- * its direction follows the current language.
- */
-/** Public lazy routes (landing/invite/reset/apply): the loading
- * spinner fills the viewport like the pages themselves, instead of
- * sitting at the top and jumping when the chunk lands. */
-function PublicFallback() {
-  return (
-    <div className="flex min-h-dvh items-center justify-center bg-background">
-      <Spinner />
-    </div>
-  )
+const D = {
+  QrScan: lazy(() => import('./pages/deep').then(m => ({ default: m.QrScan }))),
+  McqEditor: lazy(() => import('./pages/deep').then(m => ({ default: m.McqEditor }))),
+  PrintSheets: lazy(() => import('./pages/deep').then(m => ({ default: m.PrintSheets }))),
+  BulkImport: lazy(() => import('./pages/deep').then(m => ({ default: m.BulkImport }))),
+  WhatsAppSettings: lazy(() => import('./pages/deep').then(m => ({ default: m.WhatsAppSettings }))),
+  Leaderboard: lazy(() => import('./pages/deep').then(m => ({ default: m.Leaderboard }))),
+  Branches: lazy(() => import('./pages/deep').then(m => ({ default: m.Branches }))),
+  ExportsSecurity: lazy(() => import('./pages/deep').then(m => ({ default: m.ExportsSecurity }))),
 }
-
-function AppToaster() {
-  const { dir, t } = useLang()
-  useEffect(() => initUiSounds(), [])
-  useEffect(() => {
-    const onUpdate = (e: Event) => {
-      const update = (e as CustomEvent<{ update: () => void }>).detail?.update
-      toast(t.updateAvailable, {
-        duration: Infinity,
-        action: { label: t.updateNow, onClick: () => update?.() },
-      })
-    }
-    window.addEventListener('bb-sw-update', onUpdate)
-    return () => window.removeEventListener('bb-sw-update', onUpdate)
-  }, [t])
-  return <Toaster position="top-center" dir={dir} richColors closeButton />
+const R = {
+  ExamTake: lazy(() => import('./pages/parity').then(m => ({ default: m.ExamTake }))),
+  IdentityEditor: lazy(() => import('./pages/parity').then(m => ({ default: m.IdentityEditor }))),
+  PaymentMethods: lazy(() => import('./pages/parity').then(m => ({ default: m.PaymentMethods }))),
 }
-
+const Attendance = lazy(() => import('./pages/attendance').then(m => ({ default: m.Attendance })))
+const Calendar = lazy(() => import('./pages/calendar').then(m => ({ default: m.Calendar })))
+function Guard({ children, roles }: { children: React.ReactNode; roles?: string[] }) {
+  const { user, loading, authError, retry, role, isSuper } = useAuth()
+  if (loading) return <main className="p-6 max-w-md mx-auto"><States loading error={null} reload={retry}><></></States></main>
+  if (authError && !user) return <main className="p-6 max-w-md mx-auto"><States loading={false} error={authError} reload={retry}><></></States></main>
+  if (!user) return <Navigate to="/login" replace/>
+  if (roles && !roles.includes(role ?? '') && !(isSuper && roles.includes('SUPER')))
+    return <Shell><States loading={false} error="لا تملك صلاحية هذه الصفحة" reload={() => location.href='/'}><></></States></Shell>
+  return <Shell><Suspense fallback={<PageSkeleton/>}>{children}</Suspense></Shell>
+}
+const STAFF = ['ORGANIZATION_OWNER','ADMIN','TEACHER','ASSISTANT']
 export default function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <LanguageProvider>
-          <AuthProvider>
-            <AppToaster />
-          <BrowserRouter>
-            <ErrorBoundary>
-                <Routes>
-                <Route path="/login" element={<Login />} />
-                {/* Phase 22B: public org landing page — no login. */}
-                <Route
-                  path="/o/:slug"
-                  element={
-                    <Suspense fallback={<PublicFallback />}>
-                      <OrgLanding />
-                    </Suspense>
-                  }
-                />
-                {/* Phase 22B: the org's own login link — same page as
-                    /login?org=<slug>, reached from the landing page. */}
-                <Route path="/o/:slug/login" element={<Login />} />
-                {/* Public student invite link (WhatsApp): registers
-                    and auto-enrolls, no account needed. */}
-                <Route
-                  path="/invite/:token"
-                  element={
-                    <Suspense fallback={<PublicFallback />}>
-                      <InviteRegister />
-                    </Suspense>
-                  }
-                />
-                {/* Password-reset link landing: /reset-password?token=…
-                    (delivery is step 7; see pages/ResetPassword). */}
-                <Route
-                  path="/reset-password"
-                  element={
-                    <Suspense fallback={<PublicFallback />}>
-                      <ResetPassword />
-                    </Suspense>
-                  }
-                />
-                {/* Public teacher application for the free month. */}
-                <Route
-                  path="/apply"
-                  element={
-                    <Suspense fallback={<PublicFallback />}>
-                      <TrialApply />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <Layout />
-                    </ProtectedRoute>
-                  }
-                >
-                  <Route index element={<HomeRoute />} />
-                  {/* Legacy /teacher bookmarks land on the one staff home. */}
-                  <Route path="teacher" element={<Navigate to="/" replace />} />
-                  {/* Student video player (Phase 12): signed, expiring watch
-                      URL with a name watermark; the backend scopes the
-                      material to the caller. */}
-                  <Route path="watch/:materialId" element={<Guard path="/watch/x"><WatchLesson /></Guard>} />
-                  <Route path="organizations" element={<Guard path="/organizations"><Organizations /></Guard>} />
-                  <Route path="students" element={<Guard path="/students"><Students /></Guard>} />
-                  <Route path="groups" element={<Guard path="/groups"><Groups /></Guard>} />
-                  <Route path="attendance" element={<Guard path="/attendance"><Attendance /></Guard>} />
-                  <Route path="exams" element={<Guard path="/exams"><Exams /></Guard>} />
-                  {/* Phase 21C: revision studio — AI drafts, speaking
-                      tasks, leaderboard settings (teacher-side). */}
-                  <Route path="revision" element={<Guard path="/revision"><Revision /></Guard>} />
-                  {/* Phase 17 Step 7 (D-06): homework + lesson uploads. */}
-                  <Route path="homework" element={<Guard path="/homework"><Homework /></Guard>} />
-                  <Route path="lessons" element={<Guard path="/lessons"><Lessons /></Guard>} />
-                  <Route path="finance" element={<Guard path="/finance"><Finance /></Guard>} />
-                  <Route path="notifications" element={<Guard path="/notifications"><Notifications /></Guard>} />
-                  <Route path="reports" element={<Guard path="/reports"><Reports /></Guard>} />
-                  <Route path="calendar" element={<Guard path="/calendar"><Calendar /></Guard>} />
-                  {/* Phase 23B: smart tools (staff only in nav). */}
-                  <Route path="smart" element={<Guard path="/smart"><SmartTools /></Guard>} />
-                  <Route path="platform" element={<Guard path="/platform"><Platform /></Guard>} />
-                  <Route path="subscription" element={<Guard path="/subscription"><Subscription /></Guard>} />
-                  <Route path="profile" element={<Guard path="/profile"><Profile /></Guard>} />
-                </Route>
-                {/* Phase D: brand 404 instead of a silent bounce home. */}
-                <Route path="*" element={<NotFound />} />
-                </Routes>
-            </ErrorBoundary>
-          </BrowserRouter>
-        </AuthProvider>
-        </LanguageProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  )
+  return <LangProvider><AuthProvider><LazyMotion features={domAnimation} strict><BrowserRouter><Routes>
+    <Route path="/login" element={<P.Login/>}/>
+    <Route path="/o/:slug/login" element={<P.Login/>}/>
+    <Route path="/o/:slug" element={<P.PublicOrg/>}/>
+    <Route path="/apply" element={<P.TrialApply/>}/>
+    <Route path="/invite/:token" element={<P.Invite/>}/>
+    <Route path="/reset" element={<P.Reset/>}/>
+    <Route path="/reset-password" element={<P.Reset/>}/>
+    <Route path="/" element={<Guard><Home/></Guard>}/>
+    <Route path="/students" element={<Guard roles={STAFF}><S.Students/></Guard>}/>
+    <Route path="/groups" element={<Guard roles={STAFF}><S.Groups/></Guard>}/>
+    <Route path="/attendance" element={<Guard roles={STAFF}><Attendance/></Guard>}/>
+    <Route path="/calendar" element={<Guard><Calendar/></Guard>}/>
+    <Route path="/exams" element={<Guard roles={STAFF}><S.Exams/></Guard>}/>
+    <Route path="/homework" element={<Guard roles={STAFF}><S.Homework/></Guard>}/>
+    <Route path="/lessons" element={<Guard roles={STAFF}><S.Lessons/></Guard>}/>
+    <Route path="/watch/:materialId" element={<Guard><P.Watch/></Guard>}/>
+    <Route path="/finance" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN','ASSISTANT']}><S.Finance/></Guard>}/>
+    <Route path="/reports" element={<Guard><S.Reports/></Guard>}/>
+    <Route path="/revision" element={<Guard roles={STAFF}><S.Revision/></Guard>}/>
+    <Route path="/smart" element={<Guard roles={STAFF}><S.Smart/></Guard>}/>
+    <Route path="/platform" element={<Guard roles={['SUPER']}><A.Platform/></Guard>}/>
+    <Route path="/subscription" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><A.Subscription/></Guard>}/>
+    <Route path="/organizations" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><A.Organizations/></Guard>}/>
+    <Route path="/notifications" element={<Guard><S.Notifications/></Guard>}/>
+    <Route path="/attendance/scan" element={<Guard roles={STAFF}><D.QrScan/></Guard>}/>
+    <Route path="/exams/editor" element={<Guard roles={STAFF}><D.McqEditor/></Guard>}/>
+    <Route path="/groups/print" element={<Guard roles={STAFF}><D.PrintSheets/></Guard>}/>
+    <Route path="/students/import" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><D.BulkImport/></Guard>}/>
+    <Route path="/whatsapp" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><D.WhatsAppSettings/></Guard>}/>
+    <Route path="/leaderboard" element={<Guard><D.Leaderboard/></Guard>}/>
+    <Route path="/branches" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><D.Branches/></Guard>}/>
+    <Route path="/exports" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><D.ExportsSecurity/></Guard>}/>
+    <Route path="/exams/:examId/take" element={<Guard><R.ExamTake/></Guard>}/>
+    <Route path="/identity" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN']}><R.IdentityEditor/></Guard>}/>
+    <Route path="/payment-methods" element={<Guard roles={['ORGANIZATION_OWNER']}><R.PaymentMethods/></Guard>}/>
+    <Route path="/profile" element={<Guard><A.Profile/></Guard>}/>
+    <Route path="*" element={<P.NotFound/>}/>
+  </Routes></BrowserRouter></LazyMotion></AuthProvider></LangProvider>
 }

@@ -13,7 +13,7 @@ a student id.
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,7 @@ from app.auth import get_current_user, rate_limit_dependency
 from app.db import get_session
 from app.errors import ApiError
 from app.jobs import QueueUnavailable, create_job_row, enqueue_job, staging_dir
-from app.models import Student, User
+from app.models import User
 from app.tenancy import require_org_role
 
 router = APIRouter(prefix="/students", tags=["students"])
@@ -232,6 +232,9 @@ async def list_students(
     grade_level: str | None = Query(None),
     group_id: uuid.UUID | None = Query(None),
     branch_id: uuid.UUID | None = Query(None),
+    # Mono identity: paid/partial/unpaid/none/late (late = an overdue
+    # fee with a balance; the «متأخرين» chip).
+    fee_status: str | None = Query(None),
     # Phase 20A: archived students are hidden unless asked for.
     include_archived: bool = Query(False),
     archived_only: bool = Query(False),
@@ -248,6 +251,7 @@ async def list_students(
         grade_level=grade_level,
         group_id=group_id,
         branch_id=branch_id,
+        fee_status=fee_status,
         include_archived=include_archived,
         archived_only=archived_only,
         page=page,
@@ -346,7 +350,7 @@ async def import_students_async(
             user_id=str(user.id),
             filename=filename,
         )
-    except QueueUnavailable as exc:
+    except QueueUnavailable:
         # The queue is down: do not leave a job that can never run.
         await session.delete(row)
         await session.commit()

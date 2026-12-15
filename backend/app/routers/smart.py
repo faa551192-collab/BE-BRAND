@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import discovery as discovery_service
 from app import smart as svc
 from app.auth import get_current_user
 from app.db import get_session
@@ -42,6 +43,19 @@ async def calendar(year: int = Query(...), month: int = Query(...),
                    session: AsyncSession = Depends(get_session)):
     return await svc.calendar_events(session, user=user, organization_id=organization_id,
                                      year=year, month=month)
+
+
+@router.get("/activity")
+async def activity(organization_id: uuid.UUID = Query(...),
+                   limit: int = Query(20, ge=1, le=50),
+                   user: User = Depends(get_current_user),
+                   session: AsyncSession = Depends(get_session)):
+    """Mono identity: readable recent activity (payments, attendance
+    sessions, exam/homework grading) for the home timeline. Staff
+    only; payment amounts are owner-only (None for supervision);
+    a teacher sees only their own groups/students."""
+    return await discovery_service.activity_feed(
+        session, user=user, organization_id=organization_id, limit=limit)
 
 
 @router.get("/today")

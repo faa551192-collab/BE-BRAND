@@ -8,12 +8,22 @@ membership, never from the request (SEC-AUTHZ-03).
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth as auth_service
+from app import avatar as avatar_service
 from app.audit import log_audit
 from app.auth import get_current_user, require_super_admin
 from app.config import settings
@@ -128,6 +138,9 @@ class UserOut(BaseModel):
     phone: str | None = None
     full_name: str
     is_super_admin: bool
+    # Mono identity: "/auth/me/avatar" when an avatar is set, else
+    # None (frontend shows the name initial).
+    avatar_url: str | None = None
 
 
 class MembershipOut(BaseModel):
@@ -152,6 +165,7 @@ class MeOut(BaseModel):
     phone: str | None = None
     full_name: str
     is_super_admin: bool
+    avatar_url: str | None = None
     memberships: list[MembershipOut]
 
 
@@ -603,8 +617,55 @@ async def me(
         phone=user.phone,
         full_name=user.full_name,
         is_super_admin=user.is_super_admin,
+        avatar_url=avatar_service.avatar_url(user),
         memberships=membership_out,
     )
+
+
+@router.post("/me/avatar", status_code=201)
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Upload/replace your own avatar (JPEG/PNG/WebP, max 2 MB).
+    organization_id selects whose stored-files row holds the bytes;
+    membership in it is verified (any role — it is your own photo)."""
+    data = await file.read(2 * 1024 * 1024 + 1)
+    updated = await avatar_service.upload_avatar(
+        session,
+        user=user,
+        organization_id=organization_id,
+        mime_type=file.content_type or "",
+        data=data,
+    )
+    return {"avatar_url": avatar_service.avatar_url(updated)}
+
+
+@router.get("/me/avatar")
+async def get_my_avatar(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Serve your own avatar (authenticated; no user id is accepted,
+    so nobody can read another user's avatar here). 404 = none set."""
+    data, mime = await avatar_service.get_avatar(session, user=user)
+    return Response(
+        content=data, media_type=mime,
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Cache-Control": "private, no-store"},
+    )
+
+
+@router.delete("/me/avatar")
+async def delete_my_avatar(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Remove your own avatar. No avatar is a no-op."""
+    updated = await avatar_service.delete_avatar(session, user=user)
+    return {"avatar_url": avatar_service.avatar_url(updated)}
 
 
 @router.post("/change-password")

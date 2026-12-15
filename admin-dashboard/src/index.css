@@ -1,1447 +1,290 @@
 @import "tailwindcss";
-
-/* Dark-mode variant: Tailwind v4 needs this line so the `dark:`
-   prefix follows the `.dark` class on <html> (class strategy), not
-   the OS media query. The student scope (.student-cinema) is warm
-   light like staff and does NOT count as dark. */
-@custom-variant dark (&:where(.dark, .dark *));
-
-/*
- * Design tokens — "White x Deep Purple x Peach Ticket"
- * (owner-approved Dec 14, purple/peach palette): every color the app uses
- * is a token with a light value and a dark value. Components use
- * token names (bg-surface, text-text, border-border…) and never a
- * raw hex or raw Tailwind palette class, so the whole app flips
- * theme by toggling one class on <html>. The color-guard test
- * (src/__tests__/color-guard.test.ts) enforces this; the only raw
- * hex outside this file lives in lib/whiteLabel.ts presets,
- * lib/tokenColors.ts (JS mirror for contrast APIs) and the
- * ChampionEntrance SVG art.
- *
- * Light (default, ALL roles — staff, student, parent): cream
- * background, warm-white surfaces, deep-purple ink/accent, peach
- * hero/ticket ("the important thing on this screen", once per
- * screen), pastels for decoration only (never text on pastel/peach
- * without the dark hero ink), red = danger ONLY (it no longer
- * carries brand meaning in the app).
- * Dark toggle (.dark): deep-purple variant of the same system —
- * purple surfaces, cream text, peach accent/hero unchanged.
- *
- * Scope class names are historical and kept for shell logic:
- * .admin-daylight = staff scope, .student-cinema = student/parent
- * scope. Both are token-identical warm light today; the names do
- * not describe different palettes anymore. Renaming them would
- * touch Layout + every rhythm rule below for zero visual gain, so
- * they are documented here instead of renamed.
- *
- * Spacing note: the vertical-rhythm layer below remaps some
- * Tailwind spacing utilities inside the two scopes (space-y-4,
- * gap-4, mb-4, mt-6, card padding…), so inside a scope the class
- * name is NOT the stock Tailwind value. Check the rhythm rules
- * before reasoning about a gap from the class name alone.
- */
+/* BE BRAND blue/white identity — owner reference direction.
+   White page, royal-blue (#1d6ff2) gradient hero, light-blue
+   (#eaf2fe) soft cards, rounded 28–32 cards, blue-on chips,
+   white dock with blue active + blue centre plus circle,
+   blue toggles and dial ring. Blue / white / neutral only:
+   every colour is a blue hue or a neutral (guarded by
+   palette.test.ts — no warm or off-blue hues). Class names are
+   unchanged from the mono era; `ink` now resolves to royal. */
+@theme {
+  --color-ink: #1d6ff2;
+  --color-royal: #1d6ff2;
+  --color-royal-deep: #1456c4;
+  --color-navy: #10233f;
+  --color-paper: #ffffff;
+  --color-soft: #eaf2fe;
+  --color-softer: #f5f9ff;
+  --color-line: #d9e7fb;
+  --color-muted: #54677f;
+  --color-faint: #647d9c;
+  --font-sans: "Alexandria", "Outfit", system-ui, sans-serif;
+}
 :root {
-  /* Warm-light theme (owner approved Dec 13): warm cream everywhere,
-     peach hero #F0C18D, deep purple accent #49426C, red danger only. */
-  --background: #ffffff;
-  --surface: #ffffff;
-  --surface-muted: #f3e8f0;
-  --border: #e8d7e2;
-  /* Functional border (fields/tables): >=3:1 on surface+bg so a
-     field edge survives a cheap screen in sunlight; --border
-     stays decorative-only (1.21-1.34:1, designer review P0). */
-  --border-strong: #522b5b;
-  --text: #190019;
-  --muted: #522b5b;
-  --faint: #6d4a63;
-  --accent: #2b124c;
-  --accent-strong: #190019;
-  --accent-soft: #f3e8f0;
-  --accent-soft-text: #2b124c;
-  --danger: #c81e1e;
-  --danger-strong: #a31212;
-  --danger-soft: #fdecec;
-  --danger-soft-text: #a31212;
-  --danger-text: #c81e1e; /* danger as TEXT on surface/bg (5.6:1) */
-  --success: #14713c;
-  --success-soft: #e4f4e8;
-  --success-soft-text: #0f5c2e;
-  --whatsapp: #0f7a3d; /* white text 5.42:1 (was 4.31) */
-  --on-accent: #ffffff; --on-whatsapp: #ffffff; --on-success: #ffffff; --on-warning: #ffffff; --on-danger: #ffffff;
-  --warning: #9a5b00;
-  --warning-soft: #fdeed3;
-  --focus-ring: #522b5b;
-  --peach: #dfb6b2;
-  --peach-soft: #fbe4d8;
-  --pastel-blue: #a7cff3;
-  --pastel-lavender: #c9a8c8;
-  --pastel-rose: #dfb6b2;
-  --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem;
-  --space-4: 1rem; --space-5: 1.25rem; --space-6: 1.5rem;
-  --space-8: 2rem; --space-10: 2.5rem;
-  --glass-bg: rgba(255, 255, 255, 0.92);
-  --glass-border: rgba(25, 0, 25, 0.14);
-  --glass-shadow: 0 18px 40px -18px rgba(73, 66, 108, 0.35), inset 0 1px 0 rgba(255,255,255,.9);
-  --capsule-shadow: 0 12px 24px -10px rgba(73, 66, 108, 0.55), inset 0 1px 0 rgba(255,255,255,.35);
-  --glow: rgba(73, 66, 108, 0.35);
-  --hero-bg: #2b124c;
-  --hero-text: #ffffff;
-  --hero-muted: #fbe4d8;
-  /* Ink text pinned on peach in BOTH themes (logo disc); the
-     theme-flipping --accent-strong would vanish on peach in dark. */
-  --on-peach: #190019;
-  /* Dialog/drawer backdrop: ink at 40% (was raw slate-900/40). */
-  --scrim: rgb(25 0 25 / 0.48);
-  /* Pull-lamp login art: lit bulb, its icon, dark stage when off. */
-  --lamp-on: #fde68a;
-  --lamp-icon: #78350f;
-  --lamp-dark-off: #190019;
-  /* Streak flame icon only (was orange-600): decoration, 3.5:1 on
-     surface — never use as text color. */
-  --flame: #ea580c;
-  /* Muted text on the black video stage (was slate-300). */
-  --on-media-muted: #cbd5e1;
-  --radius-card: 2rem;
-  --radius-control: 999px;
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --spring-soft: cubic-bezier(.22, 1.35, .36, 1);
+  --royal: #1d6ff2;
+  --royal-deep: #1456c4;
+  --royal-soft: #eaf2fe;
+  --navy: #10233f;
+  --hero-grad: linear-gradient(135deg, #4a90f7 0%, #1d6ff2 48%, #1450b8 100%);
+  --royal-grad: linear-gradient(135deg, #3d84f5, #1d6ff2 60%, #1760d6);
+}
+html { font-family: var(--font-sans); scroll-padding-bottom: 150px; }
+/* Amounts/phones/codes inside Arabic text: one isolated LTR run,
+   so digits and the Arabic unit never reorder into each other. */
+.bidi-isolate { unicode-bidi: isolate; white-space: nowrap; }
+/* Floating dock clearance: dock height + centre-plus protrusion +
+   bottom offset + safe area, so the last row is never covered. */
+.dock-clearance { padding-bottom: calc(152px + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 1024px) { .dock-clearance { padding-bottom: 40px; } }
+body { background: #ffffff; color: #10233f; overflow-x: clip; }
+::selection { background: #1d6ff2; color: #ffffff; }
+
+/* ---- hero: the one big royal-blue gradient card per screen ---- */
+.hero-card {
+  background: var(--hero-grad); color: #ffffff; border-radius: 32px;
+  position: relative; overflow: hidden;
+  box-shadow: 0 24px 44px rgba(29, 111, 242, .32);
+}
+.hero-card::before {
+  content: ""; position: absolute; width: 320px; height: 320px;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, .28), transparent 65%);
+  top: -170px; inset-inline-start: -90px;
+}
+.hero-card::after {
+  content: ""; position: absolute; width: 260px; height: 260px;
+  border: 1.5px solid rgba(255, 255, 255, .18); border-radius: 50%;
+  top: -150px; inset-inline-end: -90px; pointer-events: none;
+}
+.hero-divider { border-top: 1px solid rgba(255, 255, 255, .22); }
+
+/* ---- light-blue soft cards / tiles ---- */
+.soft-card { background: #eaf2fe; border-radius: 28px; }
+.tile {
+  background: #eaf2fe; border-radius: 28px;
+  transition: transform .22s var(--spring-soft);
+}
+.tile:hover { background: #dbeafe; box-shadow: 0 14px 28px rgba(29, 111, 242, .16); }
+.tile:active { transform: scale(.97); }
+.row-card {
+  background: #eaf2fe; border-radius: 28px;
+  transition: transform .22s var(--spring-soft);
+}
+.row-card:hover { background: #dbeafe; box-shadow: 0 12px 24px rgba(29, 111, 242, .14); }
+.row-card:active { transform: scale(.985); }
+.rowline { border-bottom: 1px solid #d9e7fb; }
+
+/* ---- buttons ---- */
+.btn {
+  min-height: 48px; border-radius: 999px; padding: 0 22px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 8px; justify-content: center;
+  transition: transform .2s var(--spring), opacity .18s;
+}
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: scale(.955); }
+.btn:disabled { opacity: .45; pointer-events: none; }
+.btn-primary { background: var(--royal-grad); color: #ffffff; box-shadow: 0 12px 24px rgba(29, 111, 242, .35); }
+.btn-primary:hover { background: linear-gradient(135deg, #2b7bf4, #1760d6 65%, #1456c4); box-shadow: 0 16px 30px rgba(29, 111, 242, .4); }
+.btn-soft { background: #eaf2fe; color: #1456c4; }
+.btn-soft:hover { background: #dbeafe; }
+.btn-ghost { background: #ffffff; border: 1.5px solid #d9e7fb; color: #10233f; }
+.btn-ghost:hover { border-color: #1d6ff2; color: #1d6ff2; }
+.btn:focus-visible, input:focus-visible, button:focus-visible,
+a:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid #1d6ff2; outline-offset: 2px;
 }
 
-/* Dark variant: deep purple (never slate-blue/charcoal), peach
-   accent + hero unchanged, red stays danger-only. */
-.dark {
-  /* Dark toggle now = deep-purple Orix variant of the same warm
-     system (peach hero unchanged); default experience is warm light. */
-  --background: #190019;
-  --surface: #2b124c;
-  --surface-muted: #522b5b;
-  --border: #6d4a63;
-  --border-strong: #dfb6b2; /* 3.65:1 on dark surface */
-  --text: #fbe4d8;
-  --muted: #dfb6b2;
-  --faint: #d8b8c4;
-  --accent: #dfb6b2;
-  --accent-strong: #fbe4d8;
-  --accent-soft: #522b5b;
-  --accent-soft-text: #fbe4d8;
-  --danger: #e8112d;
-  --danger-strong: #c40e26;
-  --danger-soft: #4a1420;
-  --danger-soft-text: #fda4af; /* on danger-soft 7.86:1 (danger was 3.22) */
-  --danger-text: #fda4af; /* on surface 4.87:1 (danger fill was 2.0:1) */
-  --success: #4ade80;
-  --success-soft: #173d28;
-  --success-soft-text: #86efac;
-  --whatsapp: #25d366;
-  --on-accent: #1e1b33; --on-whatsapp: #1e1b33; --on-success: #1e1b33; --on-warning: #1e1b33; --on-danger: #ffffff;
-  --warning: #fbbf24;
-  --warning-soft: #45300a;
-  --focus-ring: #dfb6b2;
-  --glass-bg: rgba(43, 18, 76, 0.92);
-  --glass-border: rgba(251, 228, 216, 0.18);
-  --glass-shadow: 0 18px 40px -18px rgba(20,16,45,.6);
-  --hero-bg: #522b5b;
-  --hero-text: #ffffff;
-  --hero-muted: #fbe4d8;
+/* ---- forms ---- */
+.input {
+  min-height: 52px; width: 100%; border: 1.5px solid transparent;
+  border-radius: 18px; padding: 0 16px; background: #eef4fe; color: #10233f;
+}
+.input::placeholder { color: #647d9c; }
+.input:focus {
+  border-color: #1d6ff2; background: #ffffff; outline: none;
+  box-shadow: 0 0 0 4px rgba(29, 111, 242, .15);
+}
+textarea.input { padding: 14px 16px; }
+.soft-card .input { background: #ffffff; }
+.soft-card .input:focus { background: #ffffff; }
+input[type="checkbox"], input[type="radio"] { accent-color: #1d6ff2; }
+
+/* ---- capsule search + royal filter circle ---- */
+.search-capsule {
+  display: flex; align-items: center; gap: 6px;
+  background: #eef4fe; border-radius: 999px; padding: 5px;
+  border: 1.5px solid transparent;
+}
+.search-capsule:focus-within {
+  border-color: #1d6ff2; background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(29, 111, 242, .15);
+}
+.search-capsule input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none;
+  min-height: 44px; padding: 0 14px; font-weight: 600; color: #10233f;
+}
+.search-capsule input::placeholder { color: #647d9c; }
+.filter-circle {
+  flex: none; width: 44px; height: 44px; border-radius: 50%;
+  background: var(--royal-grad); color: #ffffff; display: grid; place-items: center;
+  font-size: 17px; box-shadow: 0 10px 20px rgba(29, 111, 242, .35);
+  transition: transform .2s var(--spring);
+}
+.filter-circle:hover { transform: translateY(-1px) scale(1.04); }
+.filter-circle:active { transform: scale(.9); }
+.filter-circle[aria-expanded="true"] { background: #ffffff; color: #1d6ff2; box-shadow: inset 0 0 0 2px #1d6ff2; }
+
+/* ---- chips: light blue by default, royal blue when on ---- */
+.chip {
+  border-radius: 999px; padding: 8px 14px; background: #eaf2fe; color: #10233f;
+  font-weight: 600; min-height: 40px; display: inline-flex;
+  align-items: center; gap: 6px;
+  transition: transform .18s var(--spring);
+}
+.chip:hover { background: #dbeafe; }
+.chip:active { transform: scale(.95); }
+.chip-on, .chip-on:hover {
+  background: var(--royal-grad); color: #ffffff;
+  box-shadow: 0 10px 20px rgba(29, 111, 242, .32);
+}
+/* toggle switch (sound etc.): blue track + sliding dot when on */
+.chip[role="switch"]::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; flex: none;
+  background: #ffffff; box-shadow: inset 0 0 0 2px #647d9c;
+  transition: transform .28s var(--spring);
+}
+.chip[role="switch"][aria-checked="true"] {
+  background: var(--royal-grad); color: #ffffff;
+  box-shadow: 0 10px 20px rgba(29, 111, 242, .32);
+}
+.chip[role="switch"][aria-checked="true"]::before {
+  background: #ffffff; box-shadow: none; transform: scale(1.25);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-muted);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-text: var(--text);
-  --color-muted: var(--muted);
-  --color-faint: var(--faint);
-  --color-accent: var(--accent);
-  --color-accent-strong: var(--accent-strong);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-soft-text: var(--accent-soft-text);
-  --color-danger: var(--danger);
-  --color-danger-strong: var(--danger-strong);
-  --color-danger-soft: var(--danger-soft);
-  --color-danger-soft-text: var(--danger-soft-text);
-  --color-danger-text: var(--danger-text);
-  --color-success: var(--success);
-  --color-success-soft: var(--success-soft);
-  --color-success-soft-text: var(--success-soft-text);
-  --color-whatsapp: var(--whatsapp);
-  --color-on-accent: var(--on-accent); --color-on-whatsapp: var(--on-whatsapp);
-  --color-on-success: var(--on-success); --color-on-warning: var(--on-warning); --color-on-danger: var(--on-danger);
-  --color-warning: var(--warning);
-  --color-warning-soft: var(--warning-soft);
-  --color-peach: var(--peach);
-  --color-peach-soft: var(--peach-soft);
-  --color-pastel-blue: var(--pastel-blue);
-  --color-pastel-lavender: var(--pastel-lavender);
-  --color-pastel-rose: var(--pastel-rose);
-  --color-hero-bg: var(--hero-bg);
-  --color-hero-text: var(--hero-text);
-  --color-hero-muted: var(--hero-muted);
-  --color-on-peach: var(--on-peach);
-  --color-scrim: var(--scrim);
-  --color-lamp-on: var(--lamp-on);
-  --color-lamp-icon: var(--lamp-icon);
-  --color-flame: var(--flame);
-  --color-on-media-muted: var(--on-media-muted);
-  --font-sans: "Alexandria", "Outfit", ui-sans-serif, system-ui, sans-serif;
+/* ---- status chips: blue depth by fill ---- */
+.status {
+  border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
 }
+.status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.status-solid { background: var(--royal-grad); color: #ffffff; }
+.status-light { background: #dbeafe; color: #1456c4; }
+.status-outline { background: #ffffff; color: #1456c4; box-shadow: inset 0 0 0 1.5px #1d6ff2; }
+.status-dashed { background: #ffffff; color: #1456c4; border: 1.5px dashed #1d6ff2; padding: 3.5px 10.5px; }
+.status-faint { background: #eef4fe; color: #54677f; }
 
-html {
-  font-family: var(--font-sans);
+/* ---- avatar ---- */
+.avatar {
+  flex: none; border-radius: 50%; display: grid; place-items: center;
+  background: var(--royal-grad); color: #ffffff; font-weight: 800; overflow: hidden;
 }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-soft { background: #dbeafe; color: #1456c4; }
 
-body {
-  background-color: var(--background);
-  color: var(--text);
-  /* 360px guard: decorative absolutes / long tokens never scroll
-     the page sideways (clip, not hidden, keeps sticky working). */
-  overflow-x: clip;
+/* ---- day strip: selected = royal capsule ---- */
+.day-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: none; }
+.day-strip::-webkit-scrollbar { display: none; }
+.day {
+  flex: none; width: 54px; min-height: 72px; border-radius: 999px;
+  background: #eaf2fe; color: #54677f; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; font-weight: 700;
+  transition: transform .2s var(--spring);
 }
+.day:active { transform: scale(.93); }
+.day-on {
+  background: var(--royal-grad); color: #ffffff;
+  box-shadow: 0 12px 22px rgba(29, 111, 242, .38); transform: translateY(-2px);
+}
+.day .dot { width: 6px; height: 6px; border-radius: 50%; background: #1d6ff2; }
+.day-on .dot { background: #ffffff; }
 
-/*
- * Breathing room: control height (48px), page padding and label
- * spacing live in the shared components / Layout themselves, so
- * they apply to the student scope and login too. What remains
- * here is the vertical-rhythm layer for page-level stacks
- * (space-y/gap utilities pages already use), applied to BOTH
- * scopes. Card padding follows the spacing scale below.
- */
-.admin-daylight,
-.student-cinema {
-  line-height: 1.65;
+/* ---- timeline ---- */
+.timeline { position: relative; }
+.timeline::before {
+  content: ""; position: absolute; top: 8px; bottom: 8px;
+  inset-inline-start: 7px; width: 2px; background: #d9e7fb; border-radius: 2px;
 }
+.timeline-item { position: relative; padding-inline-start: 34px; }
+.timeline-dot {
+  position: absolute; inset-inline-start: 0; top: 6px; width: 16px; height: 16px;
+  border-radius: 50%; background: #ffffff; border: 4px solid #1d6ff2; z-index: 1;
+}
+.timeline-dot-soft { border-color: #b9d4fb; }
 
-:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+/* ---- floating white dock: blue active, blue centre plus ---- */
+.dock {
+  will-change: transform;
+  background: rgba(255, 255, 255, .96); backdrop-filter: blur(14px);
+  border: 1px solid #d9e7fb; border-radius: 999px;
+  box-shadow: 0 20px 40px rgba(29, 111, 242, .2);
 }
+.dock-item {
+  min-width: 56px; min-height: 52px; border-radius: 999px; padding: 4px 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: #647d9c;
+  transition: transform .2s var(--spring);
+}
+.dock-item:active { transform: scale(.92); }
+.dock-on { background: #eaf2fe; color: #1456c4; transform: translateY(-2px); }
+.dock-plus {
+  flex: none; width: 54px; height: 54px; border-radius: 50%;
+  background: var(--royal-grad); color: #ffffff; font-size: 26px; font-weight: 400;
+  display: grid; place-items: center; margin-top: -22px;
+  box-shadow: 0 14px 28px rgba(29, 111, 242, .45), 0 0 0 6px #ffffff;
+  transition: transform .22s var(--spring);
+}
+.dock-plus:hover { transform: translateY(-2px) scale(1.05); }
+.dock-plus:active { transform: scale(.9) rotate(90deg); }
 
-/* Vertical rhythm: section stacks breathe more. */
-.admin-daylight .space-y-1 > :not([hidden]) ~ :not([hidden]),
-.student-cinema .space-y-1 > :not([hidden]) ~ :not([hidden]) {
-  margin-block-start: 0.375rem;
-}
-.admin-daylight .space-y-3 > :not([hidden]) ~ :not([hidden]),
-.student-cinema .space-y-3 > :not([hidden]) ~ :not([hidden]) {
-  margin-block-start: 1.25rem;
-}
+/* ---- tables ---- */
+.table-wrap { background: #f5f9ff; border: 1px solid #d9e7fb; border-radius: 28px; overflow: hidden; }
+.table-wrap th { background: #eaf2fe; font-weight: 800; color: #1456c4; }
+.table-wrap tbody tr { border-top: 1px solid #d9e7fb;  }
+.table-wrap tbody tr:hover { background: #eaf2fe; }
 
-/* Gaps: filter rows, card headers and grids open up. Tight icon gaps
-   (gap-1/gap-2) are left alone. */
-.admin-daylight .gap-3,
-.student-cinema .gap-3 {
-  gap: 1rem;
+/* ---- states / misc ---- */
+.skel { border-radius: 20px; background: #eaf2fe; position: relative; overflow: hidden; }
+.skel::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, #dbeafe, transparent);
+  transform: translateX(100%); animation: sk 1.2s infinite;
 }
+[dir="rtl"] .skel::after { transform: translateX(-100%); }
+@keyframes sk { to { transform: translateX(-100%); } }
+[dir="rtl"] .skel::after { animation-name: sk-rtl; }
+@keyframes sk-rtl { to { transform: translateX(100%); } }
+.alert-mono {
+  background: #f5f9ff; border: 1.5px dashed #1d6ff2; border-radius: 28px; color: #10233f;
+}
+.stamp {
+  display: inline-block; border: 3px solid #ffffff; color: #1456c4;
+  border-radius: 12px; padding: 2px 12px; font-weight: 900; background: #ffffff;
+  box-shadow: 0 12px 24px rgba(16, 35, 63, .25);
+}
+.hero-mark { position: relative; width: 118px; height: 118px; flex: none; pointer-events: none; }
+.hero-mark-ring {
+  position: absolute; inset: 4px; border: 2px dashed rgba(255, 255, 255, .5);
+  border-radius: 50%;
+}
+.hero-mark-face {
+  position: absolute; inset: 26px; display: grid; place-items: center;
+  font-size: 40px; font-weight: 900; color: #1d6ff2; background: #ffffff;
+  border-radius: 24px; box-shadow: 0 18px 30px rgba(16, 35, 63, .3);
+}
+.hero-mark-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #ffffff; }
+.mark-pop { animation: markPop .5s var(--spring); }
+@keyframes markPop { from { transform: scale(.6); } to { transform: scale(1); } }
 
-/* Card padding lives in the medium-density layer below (it
-   re-declared these rules and won; the copies here were dead).
-   Table cells (px-4/py-3) get one step of air in staff scope. */
-.admin-daylight .px-4.py-3 {
-  padding: 1rem 1.25rem;
-}
-
-/* Numbers and Latin text stay LTR-shaped even inside RTL layout. */
-[dir="rtl"] .ltr {
-  direction: ltr;
-  unicode-bidi: embed;
-}
-
-/*
- * Print sheet (Phase 18): when the teacher prints a group sheet,
- * only the sheet itself prints — the sidebar, header, dialog chrome
- * and buttons stay on screen.
- */
-@media print {
-  body * {
-    visibility: hidden;
-  }
-  .print-sheet,
-  .print-sheet * {
-    visibility: visible;
-  }
-  .print-sheet {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    background: #fff;
-    color: #111;
-  }
-  /* Phase 19: one QR card per printed page. */
-  .qr-card {
-    page-break-after: always;
-    break-after: page;
-  }
-  .qr-card:last-child {
-    page-break-after: auto;
-    break-after: auto;
-  }
-}
-
-/* Thin, unobtrusive scrollbars for the sidebar. */
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-*::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 8px;
-}
-
-/* Page-enter keyframes/animation live in the motion system
-   below (the original 0.2s definition here was overridden by it
-   and removed so the class has exactly one definition). */
-
-/*
- * Student-experience motion (redesign): staggered card entrances,
- * floating decorative blobs, and a pop for the streak flame — all
- * plain CSS, no animation library (Framer Motion was measured at
- * +~320 kB for one fade and removed).
- */
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes float-slow {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
-}
-
-@keyframes pop-in {
-  0% {
-    transform: scale(0.6);
-  }
-  60% {
-    transform: scale(1.15);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-/* Staggered entrance: set style={{ animationDelay: '80ms' }} per card. */
-.animate-fade-up {
-  animation: fade-up 0.45s ease-out both;
-}
-
-.animate-float-slow {
-  animation: float-slow 6s ease-in-out infinite;
-}
-
-.animate-pop {
-  animation: pop-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
-}
-
-/* Progress rings sweep from 0 to their value on mount. */
-.ring-arc {
-  transition: stroke-dashoffset 0.9s ease-out;
-}
-
-/*
- * Student scope (.student-cinema, historical name — see header):
- * Layout applies it for STUDENT/PARENT roles. It pins the warm-
- * light token values inside the container so the student/parent
- * experience stays cream/peach/purple even if the staff dark
- * toggle is on. Values are token-identical to :root light.
- */
-.student-cinema {
-  /* Purple/peach identity (owner Dec 14): white bg, deep purple hero. */
-  --background: #ffffff; --surface: #ffffff; --surface-muted: #f3e8f0;
-  --border: #e8d7e2; --border-strong: #522b5b; --text: #190019; --muted: #522b5b; --faint: #6d4a63;
-  --accent: #2b124c; --accent-strong: #190019; --accent-soft: #f3e8f0;
-  --accent-soft-text: #2b124c; --danger: #c81e1e; --danger-strong: #a31212;
-  --danger-soft: #fdecec; --danger-soft-text: #a31212; --danger-text: #c81e1e; --success: #14713c; --success-soft: #e4f4e8;
-  --success-soft-text: #0f5c2e; --whatsapp: #0f7a3d; --warning: #9a5b00;
-  --on-accent: #ffffff; --on-whatsapp: #ffffff; --on-success: #ffffff; --on-warning: #ffffff; --on-danger: #ffffff;
-  --warning-soft: #fdeed3; --focus-ring: #522b5b;
-  --glass-bg: rgba(255,255,255,.92); --glass-border: rgba(25,0,25,.14);
-  --glass-shadow: 0 18px 40px -18px rgba(25,0,25,.35);
-  --capsule-shadow: 0 12px 24px -10px rgba(43,18,76,.55);
-  --peach: #dfb6b2; --peach-soft: #fbe4d8;
-  --hero-bg: #2b124c; --hero-text: #ffffff; --hero-muted: #fbe4d8; --on-peach: #190019;
-}
-
-/* Giant faint background wordmark for login heroes. */
-.cinema-word {
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  color: transparent;
-  -webkit-text-stroke: 1px rgba(251, 228, 216, 0.22);
-  user-select: none;
-  pointer-events: none;
-}
-
-/* Peach glow blob for login heroes (absolute, blurred). */
-.cinema-glow {
-  background: radial-gradient(closest-side, rgba(223, 182, 178, 0.6), transparent);
-  filter: blur(8px);
-}
-
-/*
- * Visual identity layer (Dec 12, owner references adapt-don't-copy):
- * glossy capsule buttons, glass cards, floating dock, soft pill
- * inputs/chips — in Be Brand colors only. Guardrails: backdrop
- * blur is capped to .bb-glass/.bb-dock surfaces (dock + hero/login
- * card, never every card — low-end Android), text always sits on
- * a solid-enough surface for AA contrast (glow is AROUND the
- * element, never under the text), and reduced-transparency /
- * no-backdrop-filter fall back to solid surfaces.
- */
-.bb-glass {
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(14px) saturate(1.25);
-  -webkit-backdrop-filter: blur(14px) saturate(1.25);
-}
-
-.bb-hero {
-  background:
-    radial-gradient(120% 160% at 85% -20%, rgba(223, 182, 178, 0.45), transparent 55%),
-    linear-gradient(135deg, #190019, var(--hero-bg) 55%, #522b5b);
-  border: 1px solid transparent;
-  border-radius: var(--radius-card);
-  color: var(--hero-text);
-  box-shadow: 0 22px 44px -20px rgba(25, 0, 25, 0.55);
-}
-.bb-hero .text-text { color: var(--hero-text); }
-.bb-hero .text-muted { color: var(--hero-muted); }
-.bb-hero .text-faint { color: var(--hero-muted); }
-/* Dark accent == hero peach: accent text inside a hero (wordmark
-   dot) would vanish; pin it to the light-theme purple (5.58:1). */
-.bb-hero .text-accent { color: #fbe4d8; }
-
-.bb-capsule {
-  border-radius: var(--radius-control);
-}
-.bb-glow {
-  box-shadow: var(--capsule-shadow);
-}
-
-.bb-pill-input {
-  border-radius: var(--radius-control);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
-}
-.student-cinema .bb-pill-input,
-.dark .bb-pill-input {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.bb-dock {
-  background: #190019;
-  color: #fbe4d8;
-  border: 1px solid #190019;
-  border-radius: 999px;
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(16px) saturate(1.3);
-  -webkit-backdrop-filter: blur(16px) saturate(1.3);
-}
-
-.bb-chip {
-  border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.bb-empty-mark {
-  background:
-    radial-gradient(closest-side, rgba(223, 182, 178, 0.55), transparent),
-    var(--surface-muted);
-  border: 1px solid var(--border);
-}
-
-.bb-stat-bar {
-  background: linear-gradient(180deg, var(--peach), var(--accent));
-  border-radius: 999px;
-}
-
-/* Sidebar/dock active pill: the indicator travels with the item;
-   in RTL it sits on the reading-start edge automatically via
-   logical properties in the component classes. */
-.bb-nav-active {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .bb-glass { background: var(--surface); }
-  /* Dock stays dark: its labels are peach-soft on ink. */
-  .bb-dock { background: var(--role-dock, #190019); }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .bb-dock { background: var(--role-dock, #190019); }
-  .bb-glass {
-    background: var(--surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
-
-/*
- * Reduced motion (Phase H4): when the OS says the user prefers less
- * motion, all CSS transitions/animations collapse to instant.
- */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
   }
 }
-
-/* Warm-light components (Dec 13): pastel progress (display only,
-   peach knob), stacked avatars, ticket receipt, logo disc. */
-.bb-progress { height: 14px; border-radius: 999px; background: var(--surface-muted); overflow: visible; position: relative; }
-.bb-progress > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--pastel-lavender), var(--accent)); position: relative; }
-.bb-progress > i::after { content: ""; position: absolute; inset-inline-end: -7px; top: 50%; width: 26px; height: 26px; transform: translateY(-50%); border-radius: 50%; background: var(--peach); border: 3px solid var(--surface); box-shadow: 0 6px 14px -6px rgba(73,66,108,.5); }
-.bb-avatars { display: inline-flex; }
-.bb-avatars > * { margin-inline-start: -10px; border: 3px solid var(--surface); border-radius: 50%; }
-.bb-avatars > *:first-child { margin-inline-start: 0; }
-.bb-ticket { background: linear-gradient(135deg, var(--peach-soft), var(--peach)); color: #190019; border: 2px dashed rgba(25,0,25,.35); border-radius: var(--radius-card); position: relative; }
-.bb-ticket-divider { border-top: 2px dashed rgba(30,27,51,.35); }
-.bb-logo-disc { background: #ffffff; border-radius: 50%; box-shadow: 0 10px 24px -12px rgba(73,66,108,.45); display: inline-flex; align-items: center; justify-content: center; }
-
-/* Motion system (Dec 13, owner: simple, eye-catching tap feedback).
-   Transform/opacity only (low-end Android), no library. Every rule
-   collapses under prefers-reduced-motion below. */
-:root{--motion-fast:140ms;--motion:240ms;--motion-slow:480ms;--ease-out:cubic-bezier(.22,1,.36,1);--ease-pop:cubic-bezier(.2,.9,.3,1.35)}
-.page-enter{animation:page-enter var(--motion-slow) var(--ease-out) both}
-@keyframes page-enter{from{opacity:0;transform:translateY(14px) scale(.995)}to{opacity:1;transform:none}}
-.page-enter>*{animation:fade-up var(--motion-slow) var(--ease-out) both}
-.page-enter>*:nth-child(2){animation-delay:50ms}.page-enter>*:nth-child(3){animation-delay:100ms}
-.page-enter>*:nth-child(4){animation-delay:150ms}.page-enter>*:nth-child(5){animation-delay:200ms}
-.page-enter>*:nth-child(n+6){animation-delay:240ms}
-/* Card stagger inside grids/lists */
-.grid>.ui-card,.space-y-4>.ui-card{animation:fade-up var(--motion-slow) var(--ease-out) both}
-.grid>.ui-card:nth-child(2),.space-y-4>.ui-card:nth-child(2){animation-delay:60ms}
-.grid>.ui-card:nth-child(3),.space-y-4>.ui-card:nth-child(3){animation-delay:120ms}
-.grid>.ui-card:nth-child(4),.space-y-4>.ui-card:nth-child(4){animation-delay:180ms}
-.grid>.ui-card:nth-child(n+5),.space-y-4>.ui-card:nth-child(n+5){animation-delay:220ms}
-@media(hover:hover) and (pointer:fine){.ui-card{transition:transform var(--motion) var(--ease-out),box-shadow var(--motion) var(--ease-out)}.ui-card:hover{transform:translateY(-3px)}}
-/* Press feedback: buttons, chips, nav, tappable cards */
-.ui-button,.bb-chip,.bb-dock a,nav a{transition:transform var(--motion-fast) var(--ease-out),background-color var(--motion-fast),color var(--motion-fast),opacity var(--motion-fast)}
-.ui-button:active:not(:disabled),.bb-chip:active,.bb-dock a:active{transform:scale(.96)}
-nav a:active{transform:scale(.98)}
-/* Nav active indicator + icon pop */
-.bb-nav-active{animation:pop-in 320ms var(--ease-pop) both}
-.bb-nav-active svg{animation:pop-in 380ms var(--ease-pop) both}
-/* Progress fills sweep in (scaleX, RTL-aware origin) */
-.bb-progress>i{transform-origin:left;animation:progress-in 800ms var(--ease-out) both}
-[dir="rtl"] .bb-progress>i{transform-origin:right}
-@keyframes progress-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-/* Skeleton shimmer (moving highlight, transform only) */
-.bb-skeleton{position:relative;overflow:hidden}
-.bb-skeleton::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-100%);animation:shimmer 1.4s ease-in-out infinite}
-[dir="rtl"] .bb-skeleton::after{animation-name:shimmer-rtl}
-@keyframes shimmer{to{transform:translateX(100%)}}
-@keyframes shimmer-rtl{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
-/* Toast + dialog + sheet entrances */
-[data-sonner-toast]{animation:toast-in 340ms var(--ease-pop) both}
-@keyframes toast-in{from{opacity:0;transform:translateY(-14px) scale(.96)}to{opacity:1;transform:none}}
-[role="dialog"]{animation:dialog-in 300ms var(--ease-out) both}
-@keyframes dialog-in{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
-/* Success check draw */
-.bb-success-check circle{stroke-dasharray:166;stroke-dashoffset:166;animation:draw 500ms var(--ease-out) forwards}
-.bb-success-check path{stroke-dasharray:48;stroke-dashoffset:48;animation:draw 350ms 380ms var(--ease-out) forwards}
-@keyframes draw{to{stroke-dashoffset:0}}
-/* Mobile drawer (Phase 1): slides from the reading-start edge —
-   right in Arabic RTL, left in English LTR — with a fading
-   backdrop. Transform/opacity only; ~260ms in, ~200ms out. */
-aside.bb-drawer-panel{animation:bb-drawer-in 260ms var(--ease-out) both}
-[dir="rtl"] aside.bb-drawer-panel{animation-name:bb-drawer-in-rtl}
-aside.bb-drawer-panel-out{animation:bb-drawer-out 200ms ease-in both}
-[dir="rtl"] aside.bb-drawer-panel-out{animation-name:bb-drawer-out-rtl}
-@keyframes bb-drawer-in{from{transform:translateX(-100%)}to{transform:none}}
-@keyframes bb-drawer-in-rtl{from{transform:translateX(100%)}to{transform:none}}
-@keyframes bb-drawer-out{from{transform:none}to{transform:translateX(-100%)}}
-@keyframes bb-drawer-out-rtl{from{transform:none}to{transform:translateX(100%)}}
-.bb-drawer-backdrop{animation:bb-backdrop-in 220ms ease-out both}
-.bb-drawer-backdrop-out{animation:bb-backdrop-out 200ms ease-in both}
-@keyframes bb-backdrop-in{from{opacity:0}to{opacity:1}}
-@keyframes bb-backdrop-out{from{opacity:1}to{opacity:0}}
-@media (prefers-reduced-motion: reduce){
-  .page-enter,.page-enter>*,.grid>.ui-card,.space-y-4>.ui-card,.bb-progress>i,.bb-nav-active,.bb-nav-active svg,[data-sonner-toast],[role="dialog"],aside.bb-drawer-panel,.bb-drawer-backdrop{animation:none!important}
-  .bb-skeleton::after{display:none}
-  .ui-button:active,.bb-chip:active,.bb-dock a:active,nav a:active,.ui-card:hover{transform:none}
+@media print {
+  header, nav, .dock { display: none !important; }
+  body { background: #ffffff; }
+  .hero-card { box-shadow: none; }
 }
-
-/* Medium density (Dec 13, owner: everything too big — Orix
-   proportions). Type/spacing scale down ~8-12%, hero/padding
-   tighter, icons smaller; touch targets stay >=48px by explicit
-   px floors overriding the rem scale. */
-html{font-size:15px}
-.min-h-12{min-height:48px}.min-h-14{min-height:52px}.h-12{height:48px}.w-12{width:48px}
-.admin-daylight .ui-card.p-4,.student-cinema .ui-card.p-4{padding:1rem}
-.admin-daylight .ui-card.p-5,.student-cinema .ui-card.p-5,.ui-card.p-6{padding:1.15rem}
-.bb-hero.p-6,.bb-hero.p-8{padding:1.15rem}
-@media(min-width:640px){.bb-hero.sm\:p-8{padding:1.5rem}.admin-daylight .ui-card.p-4,.student-cinema .ui-card.p-4{padding:1.15rem}}
-h1{letter-spacing:-.01em}
-.text-2xl{font-size:1.35rem;line-height:1.9rem}
-.text-3xl{font-size:1.6rem;line-height:2.1rem}
-.text-xl{font-size:1.12rem;line-height:1.65rem}
-.text-lg{font-size:1.02rem;line-height:1.55rem}
-svg.lucide{transform:scale(.92)}
-.bb-dock svg.lucide{transform:scale(1)}
-.admin-daylight .space-y-4>:not([hidden])~:not([hidden]),.student-cinema .space-y-4>:not([hidden])~:not([hidden]){margin-block-start:1.1rem}
-.admin-daylight .space-y-6>:not([hidden])~:not([hidden]),.student-cinema .space-y-6>:not([hidden])~:not([hidden]){margin-block-start:1.4rem}
-.admin-daylight .gap-4,.student-cinema .gap-4{gap:1rem}
-.admin-daylight .mb-4,.student-cinema .mb-4{margin-bottom:1.1rem}
-.admin-daylight .mt-6,.student-cinema .mt-6{margin-top:1.4rem}
-main.page-enter{padding-top:1.1rem}
-
-/* Perf pass (low-end Android): backdrop blur over scrolling content
-   is the most expensive paint in the shell — the fixed dock
-   re-blurs on every scroll frame. On coarse pointers (phones/
-   tablets) halve the radius; the glass look survives, the GPU
-   cost drops sharply. Desktop keeps the full 14/16px. */
-@media (pointer: coarse) {
-  .bb-glass {
-    backdrop-filter: blur(8px) saturate(1.2);
-    -webkit-backdrop-filter: blur(8px) saturate(1.2);
-  }
-  .bb-dock {
-    backdrop-filter: blur(8px) saturate(1.2);
-    -webkit-backdrop-filter: blur(8px) saturate(1.2);
-  }
-}
-
-/* Below-fold cards: skip layout/paint until near the viewport.
-   `auto` intrinsic size remembers the real height after first
-   render, so the scrollbar does not jump on revisit. */
-.bb-cv {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
-}
-
-/* RTL/Arabic typography + heading hierarchy (audit fixes).
-   Arabic is a joined script: any letter-spacing (tracking-*)
-   breaks letter joining, so it is forced to 0 in RTL — except
-   inside explicitly LTR islands (codes, phone/OTP, Latin marks),
-   which keep their tracking. */
-[dir="rtl"] *:not([dir="ltr"], [dir="ltr"] *) {
-  letter-spacing: 0 !important;
-}
-
-/* h2/h3 hierarchy: many section headings carry only font-bold, so
-   without a base size they rendered at body size (15px), flat
-   against h1. Base layer, so an explicit text-* utility on a
-   heading still wins. Sizes match the medium-density scale
-   (.text-xl / .text-lg above). */
-@layer base {
-  h2 {
-    font-size: 1.12rem;
-    line-height: 1.65rem;
-  }
-  h3 {
-    font-size: 1.02rem;
-    line-height: 1.55rem;
-  }
-}
-
-/* Dialog title Arabic leading is set in the primitive itself
-   (components/ui/dialog.tsx); pe here keeps a long title clear of
-   the absolute close button at the inline-end edge. */
-.ui-dialog > div > h2 {
-  padding-inline-end: 3rem;
-}
-
-/* Champion entrance (leaderboard hero): walks in through a shining
-   spotlight holding the trophy, stops centre, name pops above.
-   Transform/opacity only; ~2.2s once, then a gentle idle bob. */
-.bb-champion{position:relative;height:210px;overflow:hidden;border-radius:1.5rem;background:linear-gradient(180deg,#2E2A4A,#49426C 70%,#5A5284);margin-bottom:1rem}
-.bb-champion-spot{position:absolute;top:-30%;left:50%;width:220px;height:260px;transform:translateX(-50%);background:conic-gradient(from 180deg at 50% 0%,transparent 42%,rgba(255,227,160,.5) 50%,transparent 58%);animation:bb-spot-in 900ms var(--ease-out) both}
-.bb-champion-floor{position:absolute;bottom:14px;left:50%;width:170px;height:26px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse,rgba(255,227,160,.55),transparent 70%);animation:bb-spot-in 900ms var(--ease-out) both}
-.bb-champion-figure{position:absolute;bottom:16px;left:50%;width:104px;height:122px;animation:bb-champion-walk 1.6s var(--ease-out) both,bb-champion-bob 2.4s ease-in-out 1.7s 3}
-[dir="rtl"] .bb-champion-figure{animation-name:bb-champion-walk-rtl,bb-champion-bob}
-.bb-champion-leg-a{transform-origin:46px 78px;animation:bb-leg-swing .32s ease-in-out 5 alternate}
-.bb-champion-leg-b{transform-origin:60px 78px;animation:bb-leg-swing .32s ease-in-out 5 alternate-reverse}
-.bb-champion-wave{transform-origin:40px 52px;animation:bb-wave .5s ease-in-out 1.7s 4 alternate}
-.bb-champion-trophy{transform-origin:86px 20px;animation:bb-trophy-shine 1.6s ease-in-out 1.7s 4}
-.bb-champion-name{position:absolute;top:12px;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;animation:bb-champion-name-in 600ms var(--ease-pop) 1.25s both}
-.bb-champion-title{font-size:.72rem;font-weight:800;letter-spacing:.04em;color:#F0C18D}
-.bb-champion-hero{font-size:clamp(1rem,5vw,1.3rem);font-weight:900;line-height:1.25;color:#FFF8EC;text-shadow:0 2px 14px rgba(0,0,0,.35);max-width:92%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.bb-champion-points{font-size:.75rem;font-weight:700;color:#E7E0FF}
-.bb-champion-spark{position:absolute;width:7px;height:7px;border-radius:50%;background:#FFE3A0;opacity:0;animation:bb-spark 1.4s ease-out 1.4s both}
-.bb-champion-spark-1{top:64px;left:32%}
-.bb-champion-spark-2{top:44px;left:62%;animation-delay:1.6s}
-.bb-champion-spark-3{top:88px;left:55%;animation-delay:1.8s}
-@keyframes bb-champion-walk{0%{transform:translateX(-190%) translateY(0);opacity:0}12%{opacity:1}55%{transform:translateX(-95%) translateY(-4px)}80%{transform:translateX(-58%) translateY(0)}100%{transform:translateX(-50%) translateY(0);opacity:1}}
-@keyframes bb-champion-walk-rtl{0%{transform:translateX(90%) translateY(0);opacity:0}12%{opacity:1}55%{transform:translateX(-5%) translateY(-4px)}80%{transform:translateX(-42%) translateY(0)}100%{transform:translateX(-50%) translateY(0);opacity:1}}
-@keyframes bb-champion-bob{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-4px)}}
-@keyframes bb-leg-swing{from{transform:rotate(-13deg)}to{transform:rotate(13deg)}}
-@keyframes bb-wave{from{transform:rotate(0)}to{transform:rotate(-16deg)}}
-@keyframes bb-trophy-shine{0%,100%{transform:rotate(0) scale(1)}50%{transform:rotate(-4deg) scale(1.07)}}
-@keyframes bb-champion-name-in{from{opacity:0;transform:translateY(-12px) scale(.92)}to{opacity:1;transform:none}}
-@keyframes bb-spot-in{from{opacity:0}to{opacity:1}}
-@keyframes bb-spark{0%{opacity:0;transform:translateY(8px) scale(.5)}35%{opacity:1}100%{opacity:0;transform:translateY(-22px) scale(1.15)}}
-@media (prefers-reduced-motion: reduce){
-  .bb-champion-figure,.bb-champion-name,.bb-champion-spot,.bb-champion-floor,.bb-champion-leg-a,.bb-champion-leg-b,.bb-champion-wave,.bb-champion-trophy{animation:none!important}
-  .bb-champion-figure{transform:translateX(-50%)}
-  .bb-champion-spark{display:none}
-}
-
-/*
- * Phase D readability layer (designer review P0/P1):
- * - Field text is a real 16px: the 15px root made text-base
- *   render at 15px, so iOS zoomed on every field focus. This
- *   unlayered rule wins over layered text-* utilities, so a
- *   caller passing text-sm cannot reintroduce the zoom.
- * - DataTable (components/DataTable.tsx): sticky header, sticky
- *   identity column, strong row dividers, edge scroll shadows
- *   toggled by data attributes from the component.
- */
-.ui-input {
-  font-size: 16px;
-}
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-select,
-textarea {
-  font-size: 16px;
-}
-
-.bb-datatable-scroll {
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.bb-datatable thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #2b124c;
-  color: #ffffff;
-  border-bottom: 1px solid var(--border-strong);
-}
-.bb-datatable tbody tr {
-  border-bottom: 1px solid var(--border-strong);
-}
-.bb-datatable-sticky-1 :is(th, td):first-child,
-.bb-datatable-sticky-2 :is(th, td):nth-child(2) {
-  position: sticky;
-  inset-inline-start: 0;
-  background: var(--surface);
-  box-shadow: 6px 0 8px -6px rgb(36 31 62 / 0.25);
-}
-[dir="rtl"] .bb-datatable-sticky-1 :is(th, td):first-child,
-[dir="rtl"] .bb-datatable-sticky-2 :is(th, td):nth-child(2) {
-  box-shadow: -6px 0 8px -6px rgb(36 31 62 / 0.25);
-}
-.bb-datatable thead th:first-child,
-.bb-datatable-sticky-2 thead th:nth-child(2) {
-  z-index: 3;
-  background: #2b124c;
-  color: #ffffff;
-}
-.bb-datatable tbody :is(td:first-child) {
-  z-index: 1;
-}
-.bb-datatable-sticky-2 tbody td:nth-child(2) {
-  z-index: 1;
-}
-/* Edge shadows: shown only while more table hides that way. */
-.bb-datatable-shadow {
-  position: absolute;
-  inset-block: 0;
-  width: 18px;
-  pointer-events: none;
-  z-index: 4;
-  opacity: 0;
-  transition: opacity var(--motion-fast, 140ms) ease-out;
-}
-.bb-datatable-shadow-start {
-  inset-inline-start: 0;
-  background: linear-gradient(to right, rgb(36 31 62 / 0.16), transparent);
-}
-.bb-datatable-shadow-end {
-  inset-inline-end: 0;
-  background: linear-gradient(to left, rgb(36 31 62 / 0.16), transparent);
-}
-[dir="rtl"] .bb-datatable-shadow-start {
-  background: linear-gradient(to left, rgb(36 31 62 / 0.16), transparent);
-}
-[dir="rtl"] .bb-datatable-shadow-end {
-  background: linear-gradient(to right, rgb(36 31 62 / 0.16), transparent);
-}
-.bb-datatable[data-can-scroll-start="true"] .bb-datatable-shadow-start,
-.bb-datatable[data-can-scroll-end="true"] .bb-datatable-shadow-end {
-  opacity: 1;
-}
-
-/* Purple identity hero internals: primary action becomes peach ticket,
-   translucent chips stay readable on deep purple. */
-.bb-hero .bg-accent { background: var(--peach); color: #190019; }
-.bb-hero .bg-accent:hover { background: var(--peach-soft); }
-.bb-hero [class*="bg-surface/"] { background: rgba(251,228,216,.16); color: #ffffff; }
-.bb-hero .bg-accent-soft { background: rgba(251,228,216,.18); color: #fbe4d8; }
-/* Solid-surface controls inside a hero (secondary export/import
-   buttons in PageHeader, inputs, chips): the hero text overrides
-   above (.text-text -> white) must NOT repaint their ink, or a
-   white button carries white text and vanishes on the purple. */
-.bb-hero .bg-surface { color: var(--text); }
-/* Primary CTA inside dark hero: peach ticket, never purple-on-purple. */
-.bb-hero .ui-button.bg-accent { background: var(--peach); color: var(--on-peach); }
-.bb-hero .ui-button.bg-accent:hover { background: var(--peach-soft); color: var(--on-peach); }
-.bb-hero .bg-surface:hover { color: var(--text); }
-/* Ghost buttons in a hero hover onto a light surface-muted fill;
-   their hero-muted ink would vanish there too. */
-.bb-hero .ui-button.bg-transparent:hover { color: var(--text); }
-
-/*
- * Role identities (owner-approved Dec 15, charter §3): one BE BRAND
- * DNA (white base, deep purple, peach ticket, Alexandria/Outfit,
- * capsules, >=48px targets), six stable role worlds. The shell
- * (Layout) carries .role-id-* from the CURRENT membership role;
- * tokens below recolor/re-shape every screen, card, hero, dock and
- * nav inside it. Org white-label name/logo render inside the role
- * world unchanged. Light values are scoped :root:not(.dark) so the
- * staff dark toggle keeps its deep-purple tokens; student/parent
- * stay pinned light by .student-cinema as before.
- */
-.bb-role-signature { background: var(--accent-soft); color: var(--accent-soft-text); }
-.bb-role-dot { background: var(--peach); box-shadow: 0 0 0 2px var(--surface); }
-[class*="role-id-"] .bb-dock { background: var(--role-dock, #190019); border-color: var(--role-dock, #190019); }
-[class*="role-id-"] .ui-card { border-radius: var(--radius-card); box-shadow: var(--role-card-shadow, none); }
-[class*="role-id-"] .bb-hero { border-radius: var(--radius-card); }
-
-/* Owner — command room: deep purple owns the hero, peach ticket
-   once, black dock frame, big decisive numbers. */
-:root:not(.dark) .role-id-owner {
-  --background:#f8f4fb; --surface-muted:#f3e8f0; --border:#e8d7e2;
-  --accent:#2b124c; --accent-soft:#efe4f7; --accent-soft-text:#2b124c;
-  --hero-bg:#2b124c; --role-dock:#190019; --radius-card:1.75rem;
-  --role-card-shadow:0 14px 30px -22px rgba(43,18,76,.55);
-}
-
-/* Teacher — living board: lavender field, active violet, wavy
-   ribbon hero linking the day's lessons, capsule search. */
-:root:not(.dark) .role-id-teacher {
-  --background:#f5f2ff; --surface-muted:#e9e2fb; --border:#ddd2f5;
-  --border-strong:#4a2a7a; --muted:#4b3a6b; --faint:#5d4a7d;
-  --accent:#4a2a7a; --accent-strong:#2b124c; --accent-soft:#e9e2fb;
-  --accent-soft-text:#3b1d66; --focus-ring:#4a2a7a;
-  --hero-bg:#3b1d66; --role-dock:#2b124c; --radius-card:2rem;
-  --role-card-shadow:0 14px 30px -22px rgba(74,42,122,.55);
-}
-.role-id-owner .bb-hero { box-shadow:inset 0 -6px 0 var(--peach),0 22px 44px -20px rgba(25,0,25,.55); }
-.role-id-teacher .bb-hero {
-  box-shadow:inset 0 -6px 0 var(--pastel-lavender),0 22px 44px -20px rgba(74,42,122,.5);
-  background:
-    radial-gradient(90% 140% at 90% -30%, rgba(223,182,178,.55), transparent 55%),
-    radial-gradient(70% 120% at 0% 120%, rgba(201,168,200,.5), transparent 60%),
-    linear-gradient(135deg,#3b1d66,var(--hero-bg) 45%,#6a439e);
-}
-
-/* Student — hero journey: purple-to-peach gradient hero, giant
-   type, circles and segmented progress (reward moments only). */
-:root:not(.dark) .role-id-student, .dark .role-id-student {
-  --background:#fff7f2; --surface-muted:#fdeee6; --border:#f3d9cf;
-  --border-strong:#5b21b6; --muted:#5b3a5e; --faint:#6d4a63;
-  --accent:#5b21b6; --accent-strong:#3b1d66; --accent-soft:#efe4fb;
-  --accent-soft-text:#4c1d95; --focus-ring:#5b21b6;
-  --hero-bg:#4c1d95; --role-dock:#2b124c; --radius-card:2.25rem;
-  --role-card-shadow:0 16px 34px -22px rgba(91,33,182,.5);
-}
-.role-id-student .bb-hero {
-  background:linear-gradient(135deg,#2b124c 0%,#5b21b6 55%,#8e3b52 100%);
-}
-.role-id-student main h1 { font-size:1.75rem; line-height:2.3rem; font-weight:900; }
-.role-id-student .bb-progress > i { background:linear-gradient(90deg,#5b21b6,#dfb6b2); }
-
-/* Parent — calm notebook: warm peach field, larger calmer text,
-   simple timeline rhythm, one clear confirmation. */
-:root:not(.dark) .role-id-parent, .dark .role-id-parent {
-  --background:#fff8f3; --surface-muted:#fbeadd; --border:#f0d8c8;
-  --border-strong:#8a3b2e; --muted:#6b4038; --faint:#7a4a3f;
-  --accent:#8a3b2e; --accent-strong:#6d2a20; --accent-soft:#fbeadd;
-  --accent-soft-text:#6d2a20; --focus-ring:#8a3b2e;
-  --hero-bg:#7c3428; --hero-muted:#fbe4d8; --role-dock:#3d1d16;
-  --radius-card:1.5rem; --role-card-shadow:0 12px 26px -20px rgba(138,59,46,.5);
-}
-.role-id-parent { line-height:1.8; }
-.role-id-parent main { font-size:1.03rem; }
-.role-id-parent .bb-hero {
-  background:linear-gradient(135deg,#5f271c,var(--hero-bg) 60%,#a0522d);
-}
-
-/* Assistant — done list: task green inside the BE BRAND frame,
-   queue circles, instant completion, payment STATUS only. */
-:root:not(.dark) .role-id-assistant {
-  --background:#f3f8f3; --surface-muted:#e2f0e4; --border:#cfe3d2;
-  --border-strong:#14532d; --muted:#33513d; --faint:#40634c;
-  --accent:#14532d; --accent-strong:#0f4023; --accent-soft:#e2f0e4;
-  --accent-soft-text:#14532d; --focus-ring:#14532d;
-  --hero-bg:#14532d; --hero-muted:#d9f2df; --role-dock:#0f2e1a;
-  --radius-card:1.25rem; --role-card-shadow:0 10px 24px -20px rgba(20,83,45,.55);
-}
-.role-id-assistant .bb-hero {
-  background:linear-gradient(135deg,#0f4023,var(--hero-bg) 60%,#1d6b3c);
-}
-
-/* Admin/supervisor — precise control room: black/white mono,
-   calmer corners, clear tables; never dressed as the owner. */
-:root:not(.dark) .role-id-admin {
-  --background:#f4f4f5; --surface-muted:#e7e7ea; --border:#d4d4d8;
-  --border-strong:#111827; --text:#111827; --muted:#3f3f46; --faint:#52525b;
-  --accent:#111827; --accent-strong:#000000; --accent-soft:#e7e7ea;
-  --accent-soft-text:#111827; --focus-ring:#111827;
-  --hero-bg:#111827; --hero-muted:#e7e7ea; --role-dock:#000000;
-  --radius-card:.9rem; --radius-control:.9rem;
-  --role-card-shadow:0 8px 20px -18px rgba(17,24,39,.6);
-}
-.role-id-admin .bb-hero { background:linear-gradient(135deg,#000,var(--hero-bg) 65%,#27272a); }
-.role-id-admin .bb-dock a.bb-nav-active { background:#ffffff; color:#111827; }
-
-/* Platform/support context: visibly not an owned org — dashed
-   signature, black frame, peach outline on the hero. */
-:root:not(.dark) .role-id-platform {
-  --background:#f7f4f8; --accent:#190019; --accent-soft:#f3e8f0;
-  --accent-soft-text:#190019; --hero-bg:#190019; --role-dock:#190019;
-  --radius-card:1.25rem;
-}
-.role-id-platform .bb-role-signature { outline:2px dashed var(--peach); outline-offset:1px; }
-.role-id-platform .bb-hero { outline:2px dashed rgba(223,182,178,.7); outline-offset:-6px; }
-
-/* Dark toggle (staff): keep deep-purple tokens, role signature and
-   dock/hero tint still tell the worlds apart. */
-.dark .role-id-teacher { --role-dock:#1d0b38; }
-.dark .role-id-assistant { --role-dock:#0a2413; --accent-soft:#173d28; --accent-soft-text:#86efac; }
-.dark .role-id-admin { --role-dock:#000000; --accent-soft:#27272a; --accent-soft-text:#f4f4f5; }
-
-/*
- * 3D soul everywhere (charter §3, owner Dec 15): layered depth +
- * living motion on every screen, like the reference
- * videos — built cheap: SVG/CSS gradients, transform/opacity
- * animations only, no 3D library, no blur filters, no layout
- * thrash. Reduced-motion freezes everything in its final pose.
- * Ambient layers never take touches or cover actions.
- * No mascot shape (owner removed it Dec 15); role identity stays.
- */
-:root { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
-.role-id-owner { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
-.role-id-teacher { --depth-a:#8b6fd6; --depth-b:#3b1d66; --depth-hi:#efe9ff; }
-.role-id-student { --depth-a:#b45a6d; --depth-b:#5b21b6; --depth-hi:#ffe3d9; }
-.role-id-parent { --depth-a:#c97a5a; --depth-b:#7c3428; --depth-hi:#ffead9; }
-.role-id-assistant { --depth-a:#3f9e5f; --depth-b:#14532d; --depth-hi:#dcf5e2; }
-.role-id-admin { --depth-a:#52525b; --depth-b:#111827; --depth-hi:#f4f4f5; }
-.role-id-platform { --depth-a:#5b21b6; --depth-b:#190019; --depth-hi:#f3e8f0; }
-
-.bb-depth-ambient { position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
-.bb-depth-orb { position:absolute; border-radius:9999px; opacity:.5;
-  background:radial-gradient(circle at 32% 28%, var(--depth-hi,#fff), var(--depth-a,#7a55b8) 55%, var(--depth-b,#2b124c));
-  box-shadow:inset -10px -14px 24px rgba(0,0,0,.18), 0 24px 40px -24px var(--depth-b,#2b124c); }
-.bb-depth-orb-a { width:150px; height:150px; inset-inline-end:-56px; top:64px; animation:bb-depth-float 7s ease-in-out infinite; }
-.bb-depth-orb-b { width:84px; height:84px; inset-inline-start:-34px; bottom:120px; opacity:.38; animation:bb-depth-float 9s ease-in-out -3s infinite reverse; }
-.bb-depth-ring { position:absolute; width:210px; height:210px; border-radius:9999px;
-  border:14px solid var(--depth-a,#7a55b8); opacity:.12;
-  inset-inline-end:-92px; bottom:56px; transform:rotateX(62deg); }
-@keyframes bb-depth-float { 0%,100%{transform:translateY(0) rotate(-2deg)} 50%{transform:translateY(-13px) rotate(2deg)} }
-
-/* Depth in the daily components themselves, not only decoration. */
-[class*="role-id-"] .ui-card {
-  box-shadow:var(--role-card-shadow,none), inset 0 1px 0 rgba(255,255,255,.65); }
-[class*="role-id-"] .bb-hero { position:relative; overflow:hidden;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.35), inset 0 -14px 28px rgba(0,0,0,.22), 0 26px 48px -24px var(--depth-b,#2b124c); }
-[class*="role-id-"] .bb-hero::after { content:""; position:absolute; width:190px; height:190px;
-  border-radius:9999px; inset-inline-end:-64px; top:-84px; pointer-events:none; opacity:.5;
-  background:radial-gradient(circle at 32% 28%, var(--depth-hi,#fff), var(--depth-a,#7a55b8) 58%, transparent 72%); }
-[class*="role-id-"] .bb-dock { box-shadow:0 -10px 30px -14px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.28); }
-[class*="role-id-"] .ui-button { box-shadow:0 8px 18px -10px var(--depth-b,#2b124c), inset 0 1px 0 rgba(255,255,255,.35); }
-[class*="role-id-"] .ui-button:active { transform:translateY(1px) scale(.985); }
-@media (hover:hover) and (pointer:fine){
-  [class*="role-id-"] .ui-card { transition:transform .25s ease, box-shadow .25s ease; }
-  [class*="role-id-"] .ui-card:hover { transform:perspective(900px) rotateX(1.6deg) translateY(-3px); }
-}
-[class*="role-id-"] .bb-hero > * { position:relative; z-index:1; }
-.role-id-owner .bb-hero { box-shadow:inset 0 -6px 0 var(--peach),inset 0 1px 0 rgba(255,255,255,.35),0 26px 48px -24px var(--depth-b,#2b124c); }
-.role-id-teacher .bb-hero { box-shadow:inset 0 -6px 0 var(--pastel-lavender),inset 0 1px 0 rgba(255,255,255,.35),0 26px 48px -24px var(--depth-b,#3b1d66); }
-.role-id-parent .text-sm { font-size:.95rem; line-height:1.65rem; }
-@media (prefers-reduced-motion: reduce){
-  .bb-depth-orb{ animation:none !important; }
-  [class*="role-id-"] .ui-button:active{ transform:none !important; }
-  [class*="role-id-"] .ui-card{ transition:none; }
-  [class*="role-id-"] .ui-card:hover{ transform:none; }
-}
-
-/*
- * ============================================================
- * SOUL REDESIGN (Dec 15, owner: primitive UI is rejected)
- * Pinterest charter distilled, not copied:
- *  #1 glass pill nav + semantic status   #2 capsule->panel liquid
- *  #5 wave/success morph                 #11 search+hero+quick
- *  #12 lavender cards                    #15 skeleton->design
- *  #16 ribbon journey                    #18 spring sheet
- *  #23 logo splash glyph                 #24 streak celebration
- *  #25 quiet done state                  #28 collectible progress
- * One hero color per moment, white/black anchor, peach ticket
- * once, role world stable, NO mascot shape (owner removed it).
- * Motion = transform/opacity only; no library, no blur stacks,
- * no layout animation. Cheap Android is the judge.
- * ============================================================
- */
-@view-transition { navigation: auto; }
-::selection { background: var(--peach); color: var(--on-peach); }
-:root{
-  --soul-ease:cubic-bezier(.22,1,.36,1);
-  --soul-pop:cubic-bezier(.2,.9,.25,1.25);
-  --soul-card:0 1px 0 rgba(255,255,255,.9) inset,0 18px 38px -24px var(--depth-b,#2b124c),0 3px 10px -6px rgba(25,0,25,.14);
-  --soul-lift:0 1px 0 rgba(255,255,255,.95) inset,0 30px 54px -28px var(--depth-b,#2b124c),0 6px 16px -8px rgba(25,0,25,.18);
-}
-/* Living field: role-tinted wash + two soft pools of light.
-   Fixed pseudo on body scope containers via ambient layer only;
-   background itself is a static gradient (zero per-frame cost). */
-[class*="role-id-"]{
-  background:
-    radial-gradient(560px 340px at 88% -60px,color-mix(in srgb,var(--depth-a) 16%,transparent),transparent 65%),
-    radial-gradient(480px 320px at -80px 38%,color-mix(in srgb,var(--peach) 20%,transparent),transparent 65%),
-    linear-gradient(180deg,var(--background),color-mix(in srgb,var(--background) 72%,var(--surface-muted)));
-  min-height:100dvh;
-}
-.dark [class*="role-id-"]{background:var(--background)}
-/* Typography hierarchy: display title, quiet subtitle, tabular nums */
-main h1{font-weight:900;letter-spacing:-.015em;text-wrap:balance}
-main h2{font-weight:850;text-wrap:balance}
-main :is(.text-2xl,.text-3xl){font-variant-numeric:tabular-nums}
-.bb-page-hero h1{font-size:clamp(1.55rem,6.2vw,2.35rem);line-height:1.22}
-.bb-page-hero p{max-width:42ch}
-/* HERO: saturated field, orbital rings, wave floor, ticket edge.
-   The one loud moment per screen; everything else stays calm. */
-.bb-hero,.bb-page-hero{
-  position:relative;isolation:isolate;overflow:hidden;
-  border:0;border-radius:calc(var(--radius-card) + .35rem);
-  padding:1.35rem 1.25rem 1.5rem;
-  background:
-    radial-gradient(120% 150% at 92% -30%,color-mix(in srgb,var(--peach) 55%,transparent),transparent 52%),
-    radial-gradient(90% 130% at -10% 115%,color-mix(in srgb,var(--depth-a) 65%,transparent),transparent 58%),
-    linear-gradient(132deg,var(--depth-b,#2b124c),var(--hero-bg) 52%,color-mix(in srgb,var(--hero-bg) 62%,var(--depth-a)));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -18px 34px rgba(0,0,0,.24),0 30px 56px -28px var(--depth-b,#2b124c);
-}
-.bb-hero::before,.bb-page-hero::before{
-  content:"";position:absolute;z-index:0;pointer-events:none;
-  width:300px;height:300px;border-radius:50%;
-  inset-inline-end:-118px;top:-168px;
-  border:34px solid rgba(255,255,255,.13);
-  box-shadow:0 0 0 26px rgba(255,255,255,.05),inset 0 0 0 2px rgba(255,255,255,.12);
-  animation:soul-orbit 14s ease-in-out infinite alternate;
-}
-.bb-hero::after,.bb-page-hero::after{
-  content:"";position:absolute;z-index:0;pointer-events:none;
-  width:230px;height:230px;border-radius:50%;
-  inset-inline-end:-52px;bottom:-158px;opacity:.55;
-  background:radial-gradient(circle at 34% 28%,var(--depth-hi,#fff),var(--depth-a,#7a55b8) 56%,transparent 72%);
-}
-@keyframes soul-orbit{from{transform:translateY(0) rotate(-4deg)}to{transform:translateY(16px) rotate(5deg)}}
-.bb-hero>*{position:relative;z-index:1}
-.bb-page-hero .bb-stat-bar{width:52px;height:7px;border-radius:99px;background:linear-gradient(90deg,var(--peach),#fff3e2);box-shadow:0 6px 16px -6px rgba(0,0,0,.45)}
-/* CARDS: layered paper, hairline top light, role-tinted depth.
-   Hierarchy: first card in a stat grid is the hero stat. */
-.ui-card{
-  position:relative;border:1px solid color-mix(in srgb,var(--border) 78%,#fff);
-  background:linear-gradient(180deg,#fff,color-mix(in srgb,var(--surface) 88%,var(--surface-muted)));
-  box-shadow:var(--soul-card);
-}
-.dark .ui-card{background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 92%,#fff 8%),var(--surface))}
-.ui-card:has(> .bb-stat-bar){overflow:hidden}
-.bb-stat{transition:transform .28s var(--soul-ease),box-shadow .28s var(--soul-ease)}
-.bb-stat .bb-stat-bar{width:6px;border-radius:99px;background:linear-gradient(180deg,var(--peach),var(--depth-a));box-shadow:0 0 18px color-mix(in srgb,var(--depth-a) 55%,transparent)}
-.grid:has(> .bb-stat) > .bb-stat:first-child{
-  background:linear-gradient(140deg,var(--depth-b,#2b124c),var(--hero-bg) 60%,color-mix(in srgb,var(--hero-bg) 55%,var(--depth-a)));
-  color:#fff;border-color:transparent;
-}
-.grid:has(> .bb-stat) > .bb-stat:first-child :is(p,.text-muted,.text-faint,.text-text){color:#fff}
-.grid:has(> .bb-stat) > .bb-stat:first-child .text-faint{color:var(--hero-muted)}
-@media(hover:hover) and (pointer:fine){
-  .ui-card:hover{transform:translateY(-4px);box-shadow:var(--soul-lift)}
-  .bb-stat:hover{transform:translateY(-4px) scale(1.008)}
-}
-/* BUTTONS: capsule with liquid shine; primary = hero color,
-   peach ticket inside hero. Press = squash, release = spring. */
-.ui-button{position:relative;overflow:hidden;font-weight:800;letter-spacing:0;
-  box-shadow:0 12px 24px -12px var(--depth-b,#2b124c),inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.14);
-  transition:transform .18s var(--soul-pop),box-shadow .22s var(--soul-ease),background-color .18s,opacity .18s}
-.ui-button::after{content:"";position:absolute;inset:0;pointer-events:none;
-  background:linear-gradient(105deg,transparent 32%,rgba(255,255,255,.34) 50%,transparent 68%);
-  transform:translateX(-130%);transition:transform .55s var(--soul-ease)}
-[dir="rtl"] .ui-button::after{transform:translateX(130%)}
-.ui-button:hover::after{transform:translateX(130%)}
-[dir="rtl"] .ui-button:hover::after{transform:translateX(-130%)}
-.ui-button:active:not(:disabled){transform:scale(.955);box-shadow:0 5px 12px -8px var(--depth-b,#2b124c),inset 0 2px 6px rgba(0,0,0,.18)}
-.ui-button.bg-accent{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 82%,#fff 18%),var(--accent) 55%,var(--depth-b,#2b124c));color:var(--on-accent)}
-.bb-hero .ui-button.bg-accent{background:linear-gradient(135deg,#fff0dd,var(--peach) 55%,color-mix(in srgb,var(--peach) 78%,#b45a6d));color:var(--on-peach)}
-.ui-button.bg-surface,.ui-button.border{background:linear-gradient(180deg,#fff,var(--surface-muted));box-shadow:var(--soul-card)}
-/* INPUTS: soft inset wells, focus = expanding ring + lift */
-.ui-input{background:linear-gradient(180deg,color-mix(in srgb,var(--surface-muted) 55%,#fff),#fff);
-  border-color:color-mix(in srgb,var(--border-strong) 55%,transparent);
-  box-shadow:inset 0 2px 6px rgba(25,0,25,.07),0 1px 0 #fff;
-  transition:border-color .18s,box-shadow .22s var(--soul-ease),transform .18s}
-.ui-input:focus{border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent),0 12px 24px -16px var(--depth-b,#2b124c);transform:translateY(-1px)}
-.dark .ui-input{background:var(--surface)}
-.ui-field-label{font-weight:800}
-/* CHIPS / BADGES: status dot + pill depth (semantic, #1) */
-.bb-chip{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 6px 14px -10px rgba(25,0,25,.4);font-weight:750}
-span[class*="rounded-full"][class*="bg-"]{box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
-/* DOCK: floating glass capsule, active item expands (#1/#2).
-   Solid fallback kept for no-backdrop / reduced transparency. */
-.bb-dock{
-  background:color-mix(in srgb,var(--role-dock,#190019) 88%,transparent);
-  border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:.4rem;
-  box-shadow:0 24px 48px -20px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28);
-}
-.bb-dock a{border-radius:999px;transition:flex .3s var(--soul-ease),background-color .22s,color .22s,transform .18s var(--soul-pop)}
-.bb-dock a.bb-nav-active{background:linear-gradient(135deg,#fff0dd,var(--peach));color:var(--on-peach);box-shadow:0 10px 22px -10px rgba(0,0,0,.55),inset 0 1px 0 #fff}
-.bb-dock a:active{transform:scale(.94)}
-/* SIDEBAR + HEADER: glass frame, travelling active pill */
-aside{box-shadow:24px 0 48px -36px var(--depth-b,#2b124c)}
-[dir="rtl"] aside{box-shadow:-24px 0 48px -36px var(--depth-b,#2b124c)}
-nav a{border-radius:999px;transition:background-color .2s,color .2s,transform .18s var(--soul-pop)}
-nav a.bb-nav-active{background:linear-gradient(135deg,var(--accent),var(--depth-b,#2b124c));color:var(--on-accent);box-shadow:0 14px 28px -16px var(--depth-b,#2b124c),inset 0 1px 0 rgba(255,255,255,.35)}
-header{backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2)}
-/* TABLES: hero header, zebra breath, row lift */
-.bb-datatable thead th{background:linear-gradient(135deg,var(--depth-b,#2b124c),var(--hero-bg));letter-spacing:0}
-.bb-datatable tbody tr{transition:background-color .16s}
-.bb-datatable tbody tr:nth-child(even){background:color-mix(in srgb,var(--surface-muted) 42%,transparent)}
-.bb-datatable tbody tr:hover{background:var(--accent-soft)}
-/* DIALOG = spring sheet (#18): rises, settles, scrim fades */
-[role="dialog"]{border-radius:calc(var(--radius-card) + .25rem);box-shadow:0 40px 80px -32px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.7);animation:soul-sheet .38s var(--soul-pop) both}
-@keyframes soul-sheet{from{opacity:0;transform:translateY(34px) scale(.975)}to{opacity:1;transform:none}}
-/* TABS / segmented pills */
-[role="tablist"]{background:var(--surface-muted);border-radius:999px;padding:.3rem;box-shadow:inset 0 2px 6px rgba(25,0,25,.08)}
-[role="tab"]{border-radius:999px;min-height:48px;font-weight:800;transition:background-color .2s,color .2s,transform .18s var(--soul-pop)}
-[role="tab"][aria-selected="true"]{background:linear-gradient(135deg,var(--accent),var(--depth-b,#2b124c));color:var(--on-accent);box-shadow:0 12px 24px -14px var(--depth-b,#2b124c)}
-/* EMPTY / ERROR / DONE: quiet brand moment, abstract rings only */
-.bb-empty{position:relative;overflow:hidden;border-radius:var(--radius-card);
-  background:radial-gradient(320px 190px at 50% -40px,color-mix(in srgb,var(--depth-a) 18%,transparent),transparent 70%),linear-gradient(180deg,#fff,var(--surface-muted));
-  border:1px dashed color-mix(in srgb,var(--border-strong) 45%,transparent);padding:2.4rem 1.25rem}
-.bb-empty::before{content:"";display:block;width:74px;height:74px;margin:0 auto 1rem;border-radius:50%;
-  border:13px solid color-mix(in srgb,var(--depth-a) 34%,transparent);
-  box-shadow:0 0 0 12px color-mix(in srgb,var(--peach) 30%,transparent),inset 0 0 0 3px #fff;
-  animation:soul-breathe 3.6s ease-in-out infinite}
-@keyframes soul-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
-.bb-error{border-radius:var(--radius-card);box-shadow:var(--soul-card)}
-/* SKELETON: wireframe -> design (#15), role-tinted shimmer */
-.bb-skeleton{border-radius:1.4rem;background:linear-gradient(120deg,var(--surface-muted),color-mix(in srgb,var(--accent-soft) 70%,#fff),var(--surface-muted))}
-/* PROGRESS: collectible ring/bar energy (#24/#28), peach knob */
-.bb-progress{height:16px;background:color-mix(in srgb,var(--surface-muted) 80%,#fff);box-shadow:inset 0 2px 6px rgba(25,0,25,.12)}
-.bb-progress>i{background:linear-gradient(90deg,var(--depth-a),var(--accent) 60%,var(--peach));box-shadow:0 6px 16px -6px var(--depth-b,#2b124c)}
-/* PAGE ENTER: staggered rise with slight scale (spring, not fade) */
-.page-enter{animation:soul-page .5s var(--soul-ease) both}
-@keyframes soul-page{from{opacity:0;transform:translateY(18px) scale(.994)}to{opacity:1;transform:none}}
-/* LOGIN / SPLASH glyph moment (#23): hero card gets orbit + glow */
-.cinema-glow{filter:none;opacity:.8}
-/* Role signatures: student bigger type, parent calmer, admin precise */
-.role-id-student .bb-page-hero h1{font-size:clamp(1.8rem,7vw,2.6rem)}
-.role-id-student .ui-card{border-radius:2.25rem}
-.role-id-parent .ui-button{min-height:54px;font-size:1rem}
-.role-id-admin .ui-card{box-shadow:0 1px 0 #fff inset,0 12px 26px -22px rgba(17,24,39,.7)}
-.role-id-admin .bb-hero::before{border-radius:1.2rem}
-.role-id-assistant .bb-progress>i{background:linear-gradient(90deg,#3f9e5f,#14532d)}
-/* Focus: visible ring that grows, never removed */
-:focus-visible{outline:3px solid color-mix(in srgb,var(--focus-ring) 75%,#fff);outline-offset:3px;border-radius:999px}
-@media (prefers-reduced-motion: reduce){
-  .bb-hero::before,.bb-empty::before{animation:none!important}
-  .ui-button::after{display:none}
-  .page-enter,[role="dialog"]{animation:none!important}
-  .ui-card:hover,.bb-stat:hover,.ui-input:focus{transform:none}
-}
-@media (prefers-reduced-transparency: reduce){
-  .bb-dock{background:var(--role-dock,#190019)}
-  header{backdrop-filter:none;-webkit-backdrop-filter:none}
-}
-
-/* ============================================================
-   v7 — owner-approved Dec 15 (design-images-v7). REPLACES the
-   old shape: restraint is the luxury. Flat color, one giant
-   hero, hairlines instead of cards, quiet text nav with a dot.
-   No purple gradient, no glass, no glow, no mascot, no depth
-   balls. Role worlds: owner white money clarity, teacher
-   saturated green + white sheet, student black streak, parent
-   cream calm ring, assistant quiet list + yellow, admin black
-   rings. This layer is last on purpose: it wins over every
-   earlier soul/depth rule without touching logic or tokens API.
-   ============================================================ */
-:root{
-  --v7-ink:#111111; --v7-paper:#ffffff; --v7-mut:#8a8a8a;
-  --v7-line:#ececec; --v7-vio:#3b1470; --v7-grn:#0a7a4b;
-  --v7-yel:#ffd60a; --v7-org:#ff6b35; --v7-cream:#faf3ea;
-  --v7-black:#0d0d0f; --v7-track:#f0e2d2; --v7-seg-off:#2a2a2e;
-  --v7-mut-dark:#999999; --v7-mut-strong:#6b6b6b;
-  --background:#ffffff; --surface:#ffffff; --surface-muted:#f4f4f4;
-  --border:#ececec; --border-strong:#111111;
-  --text:#111111; --muted:#6b6b6b; --faint:#8a8a8a;
-  --accent:#111111; --accent-strong:#111111;
-  --accent-soft:#f4f4f4; --accent-soft-text:#111111;
-  --focus-ring:#111111; --peach:#f2b8a0; --peach-soft:#fbe4d8;
-  --glass-bg:#ffffff; --glass-border:#ececec; --glass-shadow:none;
-  --capsule-shadow:none; --glow:transparent;
-  --hero-bg:#111111; --hero-text:#ffffff; --hero-muted:#bdbdbd;
-  --radius-card:1.25rem; --radius-control:999px;
-  --scrim:rgb(17 17 17 / .48);
-}
-body{background:var(--v7-paper);color:var(--v7-ink)}
-/* Flat cards: hairline border, no shadow, no gradient, no lift */
-.ui-card,.bb-stat,.bb-error{
-  background:var(--v7-paper)!important;border:1px solid var(--v7-line)!important;
-  border-radius:var(--radius-card)!important;box-shadow:none!important}
-.ui-card:hover,.bb-stat:hover{transform:none!important;box-shadow:none!important}
-/* Hero: flat ink field, no orbit/glow pseudo layers */
-.bb-hero,.bb-page-hero{background:var(--v7-ink)!important;border-radius:1.75rem!important;box-shadow:none!important}
-.bb-hero::before,.bb-hero::after,.bb-page-hero::before,.bb-page-hero::after{display:none!important}
-.bb-hero .ui-button.bg-accent{background:var(--v7-yel)!important;color:#111!important;box-shadow:none!important}
-/* Buttons: ink pill, press feedback only */
-.ui-button{border-radius:999px!important;box-shadow:none!important;min-height:48px}
-.ui-button.bg-accent{background:var(--v7-ink)!important;color:#fff!important}
-.ui-button:active{transform:scale(.965)}
-/* Quiet text dock with a dot (v7 nav) */
-.bb-dock{background:var(--v7-paper)!important;border:0!important;border-top:1px solid var(--v7-line)!important;
-  border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;
-  left:0!important;right:0!important;bottom:0!important}
-.bb-dock a{border-radius:0!important;color:var(--v7-mut)!important;background:transparent!important;
-  box-shadow:none!important;position:relative;min-height:52px}
-.bb-dock a.bb-nav-active{background:transparent!important;color:var(--v7-ink)!important;font-weight:800}
-.bb-dock a.bb-nav-active::after{content:'';position:absolute;bottom:6px;inset-inline-start:50%;
-  transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:var(--v7-org)}
-[dir="rtl"] .bb-dock a.bb-nav-active::after{transform:translateX(50%)}
-/* Tabs / progress / empty: flat, one accent */
-[role="tab"][aria-selected="true"]{background:var(--v7-ink)!important;color:#fff!important;box-shadow:none!important}
-.bb-progress{height:8px;background:#f0f0f0!important;box-shadow:none!important}
-.bb-progress>i{background:var(--v7-yel)!important;box-shadow:none!important}
-.role-id-assistant .bb-progress>i{background:var(--v7-yel)!important}
-.bb-empty{background:var(--v7-paper)!important;border:1px solid var(--v7-line)!important;box-shadow:none!important}
-.bb-empty::before{border-color:var(--v7-line)!important;box-shadow:none!important;animation:none!important}
-.bb-skeleton{background:#f0f0f0!important;border-radius:1rem!important}
-/* Role worlds (stable per role, charter §3) */
-.role-id-parent{background:var(--v7-cream)}
-.role-id-student,.role-id-admin{background:#0d0d0f}
-.role-id-student .ui-card,.role-id-admin .ui-card{background:#16161a!important;border-color:#26262b!important;color:#fff}
-.role-id-teacher .bb-hero{background:var(--v7-grn)!important}
-.role-id-owner .bb-hero{background:var(--v7-ink)!important}
-.role-id-parent .ui-button{min-height:54px}
-:focus-visible{outline:3px solid var(--v7-ink);outline-offset:3px}
-@media (prefers-reduced-motion: reduce){
-  .page-enter{animation:none!important}
-  .ui-button:active{transform:none}
-}
-
-/* v7 completion Dec15: kill remaining soul/depth on every page */
-:root{--depth-a:#111111;--depth-b:#111111;--depth-hi:#ffffff}
-[class*="role-id-"]{background-image:none!important}
-.role-id-platform,.role-id-assistant,.role-id-owner,.role-id-teacher{background:var(--v7-paper)}
-.bb-datatable thead th,table thead th{background:var(--v7-paper)!important;background-image:none!important;color:var(--v7-mut-strong)!important;border-bottom:1px solid var(--v7-line)!important;box-shadow:none!important}
-.ui-input,.bb-chip{background:var(--v7-paper)!important;background-image:none!important;box-shadow:none!important;border:1px solid var(--v7-line)!important}
-nav a.bb-nav-active{background:var(--v7-ink)!important;background-image:none!important;box-shadow:none!important}
-[role="dialog"],[role="tablist"]{box-shadow:none!important;background-image:none!important}
-.grid:has(> .bb-stat) > .bb-stat:first-child{background:var(--v7-ink)!important;background-image:none!important;color:#fff!important}
-.grid:has(> .bb-stat) > .bb-stat:first-child *{color:#fff!important}
-@media (max-width:640px){
-  .bb-datatable table{min-width:0!important}
-  .bb-hero,.bb-page-hero{border-radius:1.25rem!important}
-  .ui-button{white-space:normal}
-}
-
-/* ============================================================
-   Cocktail v8 (owner-approved Dec 15): white bg, giant title,
-   purple perforated ticket + orange ring, one orange CTA,
-   lavender today card, black capsule dock. Flat, no glow
-   except the ticket's soft lift; 48px+ targets; RTL-safe
-   (logical properties only).
-   ============================================================ */
-:root{--ck-vio:#3b1470;--ck-vio-deep:#2a0e52;--ck-org:#f05623;--ck-org-soft:#ff8a5c;
-  --ck-peach:#f2b8a0;--ck-lav:#f1ebfb;--ck-lav-line:#e2d6f7;--ck-ink:#17102b;--ck-mut:#7a7390}
-.bb-cocktail-head{padding:.25rem 0 1rem}
-.bb-cocktail-brand{font-weight:900;letter-spacing:.22em;color:var(--ck-vio);font-size:.95rem}
-.bb-cocktail-brand span{color:var(--ck-org)}
-.bb-cocktail-chip{background:var(--ck-lav);color:var(--ck-vio);font-weight:800;
-  border-radius:999px;padding:.55rem 1.1rem;font-size:.9rem;min-height:48px;
-  display:inline-flex;align-items:center}
-.bb-cocktail-title{font-size:clamp(2.4rem,11vw,3.6rem);font-weight:900;line-height:1.15;
-  color:var(--ck-ink);margin:.9rem 0 .4rem}
-.bb-cocktail-accent{color:var(--ck-org)}
-.bb-cocktail-sub{color:var(--ck-mut);font-size:1rem;line-height:1.7}
-.bb-cocktail-offline{margin-top:.6rem;background:#fff4e8;color:#8a3b00;border:1px solid #ffd9ae;
-  border-radius:1rem;padding:.7rem 1rem;font-weight:700}
-.bb-cocktail-ticket{position:relative;background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep));
-  color:#fff;border-radius:2rem;padding:1.4rem 1.3rem 1.2rem;
-  box-shadow:0 24px 44px -22px rgb(59 20 112 / .55)}
-.bb-cocktail-ticket-top{display:flex;align-items:center;gap:1.1rem}
-.bb-cocktail-ticket-label{color:#d9cdf5;font-size:.95rem;margin-bottom:.2rem}
-.bb-cocktail-ticket-big{font-size:clamp(2.2rem,10vw,3.2rem);font-weight:900;line-height:1.1;
-  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.bb-cocktail-ticket-unit{font-size:1.1rem;color:var(--ck-peach);margin-inline-start:.5rem;font-weight:800}
-.bb-cocktail-ring{position:relative;width:104px;height:104px;flex:0 0 auto}
-.bb-cocktail-ring svg{width:100%;height:100%}
-.bb-cocktail-ring-track{fill:none;stroke:rgb(255 255 255 / .18);stroke-width:10}
-.bb-cocktail-ring-fill{fill:none;stroke-width:10;stroke-linecap:round}
-.bb-cocktail-ring-orange{stroke:var(--ck-org-soft)}
-.bb-cocktail-ring-green{stroke:#2fbf71}
-.bb-cocktail-ring-red{stroke:#ff5c5c}
-.bb-cocktail-ring-center{position:absolute;inset:0;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;text-align:center;padding:.4rem}
-.bb-cocktail-ring-center strong{font-size:1.35rem;font-weight:900;line-height:1.1}
-.bb-cocktail-ring-center span{font-size:.72rem;color:#d9cdf5;line-height:1.3}
-.bb-cocktail-perf{position:relative;border-top:2px dashed rgb(255 255 255 / .35);margin:1.15rem 0 1rem}
-.bb-cocktail-notch{position:absolute;top:-14px;width:28px;height:28px;border-radius:50%;
-  background:var(--v7-paper,#fff)}
-.bb-cocktail-notch-start{inset-inline-start:-2.15rem}
-.bb-cocktail-notch-end{inset-inline-end:-2.15rem}
-.bb-cocktail-ticket-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;text-align:start}
-.bb-cocktail-ticket-stats dd{font-size:1.25rem;white-space:nowrap;font-weight:900;font-variant-numeric:tabular-nums;
-  overflow-wrap:anywhere}
-.bb-cocktail-ticket-stats dt{color:#cfc2ee;font-size:.85rem;margin-top:.25rem;line-height:1.5}
-.bb-cocktail-cta{display:flex;align-items:center;justify-content:center;min-height:64px;
-  margin-top:1.1rem;border-radius:999px;background:linear-gradient(135deg,var(--ck-org-soft),var(--ck-org));
-  color:#fff;font-weight:900;font-size:1.15rem;text-decoration:none;
-  box-shadow:0 18px 34px -16px rgb(240 86 35 / .65);transition:transform var(--motion-fast,.15s)}
-.bb-cocktail-cta:active{transform:scale(.98)}
-.bb-cocktail-today{margin-top:1.1rem;background:var(--ck-lav);border:1px solid var(--ck-lav-line);
-  border-radius:1.8rem;padding:1.25rem 1.3rem}
-.bb-cocktail-today h2{font-size:1.3rem;font-weight:900;color:var(--ck-ink)}
-.bb-cocktail-today p{color:var(--ck-mut);margin-top:.35rem;line-height:1.7}
-.bb-cocktail-segs{display:flex;gap:.45rem;margin-top:1rem}
-.bb-cocktail-segs span{flex:1;height:12px;border-radius:999px;background:#ddd0f5}
-.bb-cocktail-segs span.is-filled{background:linear-gradient(90deg,var(--ck-org-soft),var(--ck-org))}
-/* Black capsule dock (cocktail) — replaces quiet white v7 dock */
-.bb-dock{background:#17102b!important;border:0!important;border-radius:999px!important;
-  left:.75rem!important;right:.75rem!important;bottom:.75rem!important;
-  box-shadow:0 20px 40px -18px rgb(23 16 43 / .7)!important;padding:.35rem!important}
-.bb-dock a{border-radius:999px!important;color:#cfc8e6!important;min-height:56px}
-.bb-dock a.bb-nav-active{background:transparent!important;color:#fff!important}
-.bb-dock a.bb-nav-active::after{background:var(--ck-org);bottom:4px}
-@media (prefers-reduced-motion: reduce){.bb-cocktail-cta{transition:none}.bb-cocktail-cta:active{transform:none}}
-
-/* ============================================================
-   COCKTAIL IDENTITY — COMPLETE (owner Dec 15: every slide,
-   every detail). White back everywhere, giant title + orange
-   word, ONE purple ticket hero, hairline rows, black capsule
-   dock, lavender today/soft surfaces, orange CTA. Role accent
-   is a fixed touch inside the one identity, never a new world.
-   Last layer on purpose: wins over v7/soul/depth without
-   touching logic, API or data. Dark toggle keeps shapes with
-   deep-purple surfaces (owner default = white).
-   ============================================================ */
-:root{
-  --background:#ffffff;--surface:#ffffff;--surface-muted:#f7f3fc;
-  --border:#ece5f5;--border-strong:#3b1470;
-  --text:#17102b;--muted:#6f6790;--faint:#8b84a8;
-  --accent:#3b1470;--accent-strong:#2a0e52;
-  --accent-soft:#f1ebfb;--accent-soft-text:#3b1470;
-  --focus-ring:#f05623;--peach:#f2b8a0;--peach-soft:#fbe4d8;
-  --hero-bg:#3b1470;--hero-text:#ffffff;--hero-muted:#d9cdf5;
-  --radius-card:1.6rem;--radius-control:999px;
-  --role-accent:#f05623;
-}
-body{background:#ffffff;color:var(--ck-ink)}
-/* Role accent touches (stable per role) */
-.role-id-owner{--role-accent:#f05623}
-.role-id-teacher{--role-accent:#0a7a4b}
-.role-id-student{--role-accent:#f05623}
-.role-id-parent{--role-accent:#e08a5a}
-.role-id-assistant{--role-accent:#159947}
-.role-id-admin{--role-accent:#17102b}
-.role-id-platform{--role-accent:#7a55b8}
-/* White back for EVERY role (kills v7 black/cream worlds) */
-[class*="role-id-"],.role-id-student,.role-id-admin,.role-id-parent,
-.admin-daylight,.student-cinema{background:#ffffff!important;background-image:none!important;color:var(--ck-ink)}
-.dark [class*="role-id-"],.dark .admin-daylight,.dark .student-cinema{background:#190019!important;color:#fbe4d8}
-.bb-depth-ambient{display:none!important}
-/* Identity head (PageHeader) */
-.bb-identity-head{padding:.25rem 0 .25rem}
-.bb-identity-title{font-size:clamp(2.1rem,9.5vw,3.2rem);margin:.7rem 0 .35rem}
-.bb-identity-dot{width:14px;height:14px;border-radius:50%;background:var(--role-accent);
-  box-shadow:0 0 0 6px var(--ck-lav);flex:0 0 auto}
-/* Cards = hairline paper; first stat = purple ticket */
-.ui-card,.bb-error{background:#ffffff!important;border:1px solid var(--border)!important;
-  border-radius:var(--radius-card)!important;box-shadow:0 14px 30px -24px rgb(59 20 112/.35)!important;color:var(--ck-ink)}
-.dark .ui-card{background:#2b124c!important;color:#fbe4d8}
-.bb-stat{background:#ffffff!important;border:1px solid var(--border)!important;border-radius:1.6rem!important;box-shadow:none!important}
-.bb-stat .bb-stat-bar{background:linear-gradient(180deg,var(--ck-org-soft),var(--ck-org))!important;box-shadow:none!important}
-.grid:has(> .bb-stat) > .bb-stat:first-child{
-  background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important;color:#fff!important;border-color:transparent!important;
-  box-shadow:0 24px 44px -22px rgb(59 20 112/.55)!important}
-.grid:has(> .bb-stat) > .bb-stat:first-child *{color:#fff!important}
-.grid:has(> .bb-stat) > .bb-stat:first-child .text-faint{color:#d9cdf5!important}
-/* Hero = purple ticket everywhere (login, public, watch, dialogs) */
-.bb-hero,.bb-page-hero{
-  background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important;color:#fff!important;
-  border:0!important;border-radius:2rem!important;box-shadow:0 24px 44px -22px rgb(59 20 112/.55)!important}
-.bb-hero::before,.bb-hero::after{display:none!important}
-.bb-hero :is(h1,h2,h3,.text-text){color:#fff!important}
-.bb-hero :is(p,.text-muted,.text-faint){color:#d9cdf5!important}
-.bb-hero .ui-button.bg-accent{background:linear-gradient(135deg,var(--ck-org-soft),var(--ck-org))!important;color:#fff!important}
-.bb-hero .ui-input{background:#fff!important;color:var(--ck-ink)!important}
-/* Buttons: primary orange CTA, secondary lavender, ghost quiet */
-.ui-button{border-radius:999px!important;min-height:48px;font-weight:850;box-shadow:none!important}
-.ui-button.bg-accent{background:linear-gradient(135deg,var(--ck-org-soft),var(--ck-org))!important;color:#fff!important;
-  box-shadow:0 16px 30px -16px rgb(240 86 35/.65)!important}
-.ui-button.bg-surface,.ui-button.border{background:var(--ck-lav)!important;color:var(--ck-vio)!important;border:1px solid var(--ck-lav-line)!important}
-.ui-button.bg-danger{background:#c81e1e!important;color:#fff!important}
-.ui-button:active:not(:disabled){transform:scale(.965)}
-/* Forms: white wells, lavender border, purple focus, 16px no-zoom */
-.ui-input{background:#ffffff!important;border:1.5px solid var(--ck-lav-line)!important;border-radius:999px!important;
-  color:var(--ck-ink)!important;box-shadow:none!important;min-height:52px}
-textarea.ui-input{border-radius:1.4rem!important}
-.ui-input:focus{border-color:var(--ck-vio)!important;box-shadow:0 0 0 4px rgb(59 20 112/.14)!important;outline:none}
-.ui-input[aria-invalid="true"]{border-color:#c81e1e!important}
-.ui-field-label{font-weight:850;color:var(--ck-ink)}
-input[type="checkbox"],input[type="radio"]{accent-color:var(--ck-org);width:22px;height:22px}
-input[type="range"]{accent-color:var(--ck-org)}
-select.ui-input{appearance:none}
-/* Chips/badges/tabs: lavender pills, selected purple */
-.bb-chip{background:var(--ck-lav)!important;color:var(--ck-vio)!important;border:1px solid var(--ck-lav-line)!important;
-  border-radius:999px!important;font-weight:800;box-shadow:none!important}
-[role="tablist"]{background:var(--ck-lav)!important;border-radius:999px!important;padding:.3rem;box-shadow:none!important}
-[role="tab"]{border-radius:999px!important;min-height:48px;font-weight:850;color:var(--ck-vio)}
-[role="tab"][aria-selected="true"]{background:var(--ck-vio)!important;color:#fff!important;box-shadow:none!important}
-/* Tables: lavender head, hairline rows, no forced mobile width */
-.bb-datatable,table{border-collapse:separate;border-spacing:0}
-.bb-datatable thead th,table thead th{background:var(--ck-lav)!important;color:var(--ck-vio)!important;
-  font-weight:850;border-bottom:1px solid var(--ck-lav-line)!important;box-shadow:none!important}
-.bb-datatable tbody td,table tbody td{border-bottom:1px solid var(--border);color:var(--ck-ink)}
-.bb-datatable tbody tr:hover,table tbody tr:hover{background:#faf7ff}
-@media (max-width:640px){.bb-datatable table,table{min-width:0!important}}
-/* Dialogs/drawers/sheets: white, big radius, purple title zone */
-[role="dialog"]{background:#ffffff!important;color:var(--ck-ink)!important;border:1px solid var(--border)!important;
-  border-radius:2rem!important;box-shadow:0 40px 80px -32px rgb(23 16 43/.5)!important}
-[role="dialog"] h2{font-weight:900;color:var(--ck-ink)}
-[role="menu"],[data-radix-popper-content-wrapper]>div{background:#ffffff!important;border:1px solid var(--border)!important;
-  border-radius:1.4rem!important;box-shadow:0 24px 48px -24px rgb(23 16 43/.4)!important;color:var(--ck-ink)!important}
-aside{background:#ffffff!important;border-inline-end:1px solid var(--border)!important;box-shadow:none!important}
-header{background:rgb(255 255 255/.94)!important;border-bottom:1px solid var(--border)!important;backdrop-filter:blur(8px)}
-nav a{border-radius:999px!important;color:var(--ck-mut);font-weight:750;min-height:48px}
-nav a.bb-nav-active{background:var(--ck-lav)!important;color:var(--ck-vio)!important;box-shadow:none!important}
-nav a.bb-nav-active svg{color:var(--ck-org)}
-/* States: empty lavender ring, error in place, skeleton lavender */
-.bb-empty{background:var(--ck-lav)!important;border:1.5px dashed var(--ck-lav-line)!important;
-  border-radius:1.8rem!important;box-shadow:none!important;padding:2.2rem 1.25rem}
-.bb-empty::before{border-color:var(--ck-org-soft)!important;box-shadow:0 0 0 12px #fff!important;animation:none!important}
-.bb-error{background:#fff5f5!important;border:1px solid #f3c2c2!important;border-radius:1.6rem!important;color:#a31212!important}
-.bb-skeleton{background:linear-gradient(120deg,var(--ck-lav),#fff,var(--ck-lav))!important;border-radius:1.2rem!important}
-.bb-progress{height:12px;background:var(--ck-lav)!important;border-radius:999px;box-shadow:none!important}
-.bb-progress>i{background:linear-gradient(90deg,var(--ck-org-soft),var(--ck-org))!important;border-radius:999px;box-shadow:none!important}
-::selection{background:var(--ck-peach);color:var(--ck-ink)}
-:focus-visible{outline:3px solid var(--ck-org);outline-offset:3px}
-a{color:var(--ck-vio)}
-/* Student/parent v7 leftovers on white */
-.role-id-student .ui-card,.role-id-admin .ui-card{background:#ffffff!important;border-color:var(--border)!important;color:var(--ck-ink)!important}
-.role-id-teacher .bb-hero,.role-id-owner .bb-hero{background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important}
-.role-id-parent .ui-button{min-height:54px}
-@media (prefers-reduced-motion: reduce){
-  .ui-button:active{transform:none}
-  .page-enter,[role="dialog"]{animation:none!important}
-}
-/* v7 variable remap: legacy student/parent/v7 helpers speak cocktail */
-:root{--v7-ink:#17102b;--v7-paper:#ffffff;--v7-mut:#7a7390;--v7-line:#ece5f5;
-  --v7-vio:#3b1470;--v7-org:#f05623;--v7-yel:#f05623;--v7-cream:#f1ebfb;
-  --v7-black:#3b1470;--v7-track:#e2d6f7;--v7-seg-off:#e2d6f7;
-  --v7-mut-dark:#d9cdf5;--v7-mut-strong:#6f6790}

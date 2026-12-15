@@ -3,26 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111111" />
-    <meta name="be-brand-build" content="v7-live-bugs-dec15" />
+    <meta name="theme-color" content="#1d6ff2" />
+    <meta name="be-brand-build" content="blue-identity-dec15" />
     <style>body{background:#ffffff}</style>
     <title>Be Brand — لوحة تحكم الأدمن</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;700;800&family=Outfit:wght@600;800&display=swap"
       rel="stylesheet"
     />
-    <!-- Phase H4: apply the saved theme before React mounts so the
-         page never flashes light on a dark-mode user. -->
-    <script>
-      try {
-        var t = localStorage.getItem('be-brand-theme')
-        if (t === 'dark') {
-          document.documentElement.classList.add('dark')
-        }
-      } catch (e) {}
-    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -9,17 +9,16 @@ teacher group ids + exam-mode deadline checks.
 import calendar as _cal
 import json
 import logging
-import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, or_, select
 
 from app.audit import log_audit
 from app.config import settings
 from app.errors import ApiError
 from app.models import (
     Exam,
+    ExamResult,
     Fee,
     Group,
     GroupEnrollment,
@@ -51,7 +50,7 @@ def _forbidden(msg="You do not have permission for this organization."):
 
 
 async def active_delegated_group_ids(session, organization_id, user_id, now=None):
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     rows = (await session.execute(
         select(SubstituteDelegation.group_id).where(
             SubstituteDelegation.organization_id == organization_id,
@@ -105,10 +104,57 @@ async def calendar_events(session, *, user, organization_id, year, month):
     def group_ok(gid):
         return group_ids is None or gid is None or gid in group_ids
 
+    # Mono identity: timeline cards need end_time + counts without
+    # extra requests. Counts are batch queries (one per kind), and
+    # times that are not stored (exam/homework have a date only)
+    # travel as None — never invented.
+    # Smoothness: when the caller sees only some groups (teacher /
+    # student / parent), scope every load to those groups in SQL —
+    # never load the whole org and filter in Python.
+    enrolled_stmt = (
+        select(GroupEnrollment.group_id, func.count())
+        .join(Student, Student.id == GroupEnrollment.student_id)
+        .where(
+            GroupEnrollment.organization_id == organization_id,
+            GroupEnrollment.ended_at.is_(None),
+            Student.deleted_at.is_(None),
+            Student.archived_at.is_(None),
+        )
+        .group_by(GroupEnrollment.group_id)
+    )
+    if group_ids is not None:
+        enrolled_stmt = enrolled_stmt.where(
+            GroupEnrollment.group_id.in_(group_ids)
+            if group_ids else GroupEnrollment.group_id.is_(None)
+        )
+    enrolled_counts = {
+        group_id: int(count)
+        for group_id, count in (await session.execute(enrolled_stmt)).all()
+    }
+
+    def _time(value):
+        return value.strftime("%H:%M") if value is not None else None
+
     # Sessions: expand weekly schedules over the month.
-    sched = (await session.execute(scoped_select(GroupSchedule, organization_id))).scalars().all()
-    names = {g.id: g.name for g in (await session.execute(
-        scoped_select(Group, organization_id))).scalars().all()}
+    sched_stmt = scoped_select(GroupSchedule, organization_id)
+    names_stmt = select(Group.id, Group.name).where(
+        Group.organization_id == organization_id,
+        Group.deleted_at.is_(None),
+    )
+    if group_ids is not None:
+        scope = (
+            GroupSchedule.group_id.in_(group_ids)
+            if group_ids else GroupSchedule.group_id.is_(None)
+        )
+        sched_stmt = sched_stmt.where(scope)
+        names_stmt = names_stmt.where(
+            Group.id.in_(group_ids) if group_ids else Group.id.is_(None)
+        )
+    sched = (await session.execute(sched_stmt)).scalars().all()
+    names = {
+        group_id: name
+        for group_id, name in (await session.execute(names_stmt)).all()
+    }
     for s in sched:
         if not group_ok(s.group_id):
             continue
@@ -116,19 +162,80 @@ async def calendar_events(session, *, user, organization_id, year, month):
         while d <= last:
             if (d.weekday() + 1) % 7 == s.weekday:  # JS getDay: 0=Sun
                 events.append({"type": "session", "date": d.isoformat(),
-                               "title": names.get(s.group_id, ""), "group_id": str(s.group_id),
-                               "start_time": s.start_time.isoformat() if s.start_time else None})
+                               "title": names.get(s.group_id, ""),
+                               "group_id": str(s.group_id),
+                               "group_name": names.get(s.group_id, ""),
+                               "start_time": _time(s.start_time),
+                               "end_time": _time(s.end_time),
+                               "student_count": enrolled_counts.get(s.group_id, 0)})
             d += timedelta(days=1)
-    for e in (await session.execute(scoped_select(Exam, organization_id).where(
-            Exam.exam_date >= first, Exam.exam_date <= last))).scalars().all():
-        if group_ok(e.group_id):
-            events.append({"type": "exam", "date": e.exam_date.isoformat(), "title": e.title,
-                           "group_id": str(e.group_id) if e.group_id else None, "id": str(e.id)})
-    for h in (await session.execute(scoped_select(Homework, organization_id).where(
-            Homework.due_date >= first, Homework.due_date <= last))).scalars().all():
-        if group_ok(h.group_id):
-            events.append({"type": "homework", "date": h.due_date.isoformat(), "title": h.title,
-                           "group_id": str(h.group_id), "id": str(h.id)})
+    exam_stmt = scoped_select(Exam, organization_id).where(
+        Exam.exam_date >= first, Exam.exam_date <= last)
+    if group_ids is not None:
+        exam_stmt = exam_stmt.where(
+            or_(Exam.group_id.is_(None), Exam.group_id.in_(group_ids))
+            if group_ids else Exam.group_id.is_(None)
+        )
+    exams = (await session.execute(exam_stmt)).scalars().all()
+    results_counts: dict = {}
+    if exams:
+        results_counts = {
+            exam_id: int(count)
+            for exam_id, count in (await session.execute(
+                select(ExamResult.exam_id, func.count())
+                .where(
+                    ExamResult.organization_id == organization_id,
+                    ExamResult.exam_id.in_([e.id for e in exams]),
+                )
+                .group_by(ExamResult.exam_id)
+            )).all()
+        }
+    for e in exams:
+        events.append({"type": "exam", "date": e.exam_date.isoformat(), "title": e.title,
+                       "group_id": str(e.group_id) if e.group_id else None,
+                       "group_name": names.get(e.group_id) if e.group_id else None,
+                       "id": str(e.id),
+                       "start_time": None, "end_time": None,
+                       "duration_minutes": e.time_limit_minutes,
+                       "student_count": (
+                           enrolled_counts.get(e.group_id, 0)
+                           if e.group_id else None),
+                       "results_count": results_counts.get(e.id, 0)})
+    homework_stmt = scoped_select(Homework, organization_id).where(
+        Homework.due_date >= first, Homework.due_date <= last)
+    if group_ids is not None:
+        homework_stmt = homework_stmt.where(
+            Homework.group_id.in_(group_ids)
+            if group_ids else Homework.group_id.is_(None)
+        )
+    homeworks = (await session.execute(homework_stmt)).scalars().all()
+    submission_counts: dict = {}
+    graded_counts: dict = {}
+    if homeworks:
+        for homework_id, status, count in (await session.execute(
+            select(HomeworkSubmission.homework_id,
+                   HomeworkSubmission.status, func.count())
+            .where(
+                HomeworkSubmission.organization_id == organization_id,
+                HomeworkSubmission.homework_id.in_([h.id for h in homeworks]),
+                HomeworkSubmission.status.in_(("submitted", "graded")),
+            )
+            .group_by(HomeworkSubmission.homework_id,
+                      HomeworkSubmission.status)
+        )).all():
+            submission_counts[homework_id] = (
+                submission_counts.get(homework_id, 0) + int(count))
+            if status == "graded":
+                graded_counts[homework_id] = int(count)
+    for h in homeworks:
+        events.append({"type": "homework", "date": h.due_date.isoformat(), "title": h.title,
+                       "group_id": str(h.group_id),
+                       "group_name": names.get(h.group_id),
+                       "id": str(h.id),
+                       "start_time": None, "end_time": None,
+                       "student_count": enrolled_counts.get(h.group_id, 0),
+                       "submissions_count": submission_counts.get(h.id, 0),
+                       "graded_count": graded_counts.get(h.id, 0)})
     # Fees (Dec 12 payment privacy): supervision sees fee DUE
     # events (status) with amount_piasters=None; only the owner
     # and a student/parent on their own fees see the amount. A
@@ -152,11 +259,26 @@ async def calendar_events(session, *, user, organization_id, year, month):
         else:
             fee_stmt = fee_stmt.where(Fee.student_id.in_(student_ids))
     if fee_stmt is not None:
-        for f in (await session.execute(fee_stmt)).scalars().all():
+        fees = (await session.execute(fee_stmt)).scalars().all()
+        student_names = {}
+        if fees:
+            student_names = {
+                student_id: full_name
+                for student_id, full_name in (await session.execute(
+                    select(Student.id, Student.full_name).where(
+                        Student.organization_id == organization_id,
+                        Student.id.in_({f.student_id for f in fees}),
+                    )
+                )).all()
+            }
+        for f in fees:
             events.append({"type": "fee", "date": f.due_date.isoformat(),
                            "title": f.description or "Fee due",
                            "amount_piasters": f.amount if show_amounts else None,
                            "student_id": str(f.student_id),
+                           "student_name": student_names.get(f.student_id),
+                           "status": f.status,
+                           "start_time": None, "end_time": None,
                            "id": str(f.id)})
     events.sort(key=lambda x: (x["date"], x.get("start_time") or "", x["type"]))
     return {"year": year, "month": month, "events": events}
@@ -315,7 +437,7 @@ async def send_push_to_users(session, *, organization_id, user_ids, title, body)
 # --- substitute delegations ----------------------------------------------
 
 def _delegation_out(d, group_name=None, sub_name=None):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return {"id": d.id, "organization_id": d.organization_id, "group_id": d.group_id,
             "group_name": group_name, "substitute_user_id": d.substitute_user_id,
             "substitute_name": sub_name, "granted_by": d.granted_by,
@@ -378,7 +500,7 @@ async def revoke_delegation(session, *, user, organization_id, delegation_id):
     if membership.role not in MANAGE and row.granted_by != user.id:
         raise _forbidden()
     if row.revoked_at is None:
-        row.revoked_at = datetime.now(timezone.utc)
+        row.revoked_at = datetime.now(UTC)
         await log_audit(session, action="substitute_delegation.revoked", actor_user_id=user.id,
                         organization_id=organization_id, target_type="substitute_delegation",
                         target_id=row.id, details={"group_id": str(row.group_id)})

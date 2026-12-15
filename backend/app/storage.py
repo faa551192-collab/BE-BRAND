@@ -28,7 +28,7 @@ HONEST LIMITS:
 
 import io
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -48,6 +48,8 @@ KIND_MAX_BYTES = {
     "homework": 10 * 1024 * 1024,
     # Vodafone Cash claim screenshot (Dec 12): image cap like logo.
     "payment_screenshot": 2 * 1024 * 1024,
+    # User avatar (Dec 15 mono identity): image cap like logo.
+    "user_avatar": 2 * 1024 * 1024,
 }
 
 
@@ -63,6 +65,7 @@ _IMAGE_MAX_DIMENSION = {
     "student_photo": 800,
     "payment_screenshot": 1600,
     "homework": 1920,
+    "user_avatar": 512,
 }
 _IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
 
@@ -277,7 +280,7 @@ async def purge_expired_homework_files(
     )
     if not days or days <= 0:
         return 0
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
     rows = (
         await session.execute(
             select(StoredFile).where(
