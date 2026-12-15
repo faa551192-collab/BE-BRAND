@@ -46,6 +46,10 @@ const item = (id: string) => NAV.find((i) => i.id === id)!
 describe('super-admin WITH org membership lands on owner home', () => {
   it('login does not restore /platform over the owner home', () => {
     expect(landingPathFor(me('ORGANIZATION_OWNER', true), '/platform')).toBe('/')
+    // Live Dec 15: cocktail home existed but login restored the
+    // stored /organizations route, hiding home again.
+    expect(landingPathFor(me('ORGANIZATION_OWNER', true), '/organizations')).toBe('/')
+    expect(landingPathFor(me('ORGANIZATION_OWNER'), '/organizations')).toBe('/')
     expect(landingPathFor(me('ORGANIZATION_OWNER', true), '/students')).toBe('/students')
     // Super admin with no org: platform restore still works.
     expect(landingPathFor(me(null, true), '/platform')).toBe('/platform')

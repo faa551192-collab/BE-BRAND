@@ -359,13 +359,22 @@ export function canAccessPath(me: Me | null, path: string): boolean {
  *  /platform (the old HomeRoute landing), which would keep hiding
  *  the v7 owner home after the HomeRoute fix. /platform stays one
  *  tap away in the drawer; a platform-only super admin still
- *  restores it. */
+ *  restores it. Same live lesson for /organizations: the cocktail
+ *  home existed, but login restored the stored organizations page
+ *  and hid it — an owner always lands home; organizations stays
+ *  one tap away in the drawer. Other restored routes still win. */
 export function landingPathFor(me: Me | null, restored: string | null): string {
   if (
     me &&
     restored === '/platform' &&
     me.is_super_admin &&
     me.memberships.length > 0
+  )
+    return '/'
+  if (
+    me &&
+    restored === '/organizations' &&
+    me.memberships.some((m) => m.role === 'ORGANIZATION_OWNER')
   )
     return '/'
   if (me && restored && canAccessPath(me, restored)) return restored
