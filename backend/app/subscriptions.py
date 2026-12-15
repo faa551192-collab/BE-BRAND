@@ -368,7 +368,18 @@ async def get_or_create_subscription(
         current_period_end=trial_end,
     )
     session.add(sub)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except Exception:
+        # Unique organization_id: a concurrent/lazy creation (or a row
+        # hidden by a stale RLS context) already created it. Recover
+        # the existing row instead of surfacing generic record-exists.
+        session.expunge(sub)
+        existing = await get_subscription(session, organization_id)
+        if existing is None:
+            raise
+        return existing
     org = await session.get(Organization, organization_id)
     if org is not None:
         org.subscription_status = "trial"

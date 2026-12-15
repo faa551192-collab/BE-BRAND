@@ -8,3 +8,32 @@ def test_trial_days_ceil_int():
     plan=SimpleNamespace(name='Silver',slug='silver',grade_level=None,trial_days=30,max_students=250,max_groups=None,max_teachers=None,max_assistants=2,max_video_lessons=None,max_storage_mb=None,identity_level='basic',reports_enabled=False,extra_student_price_piasters=100)
     out=subscription_out(sub,plan,{},now=now)
     assert out['trial_days_left']==1 and isinstance(out['trial_days_left'],int)
+
+import uuid
+from sqlalchemy import select, update
+from app.models import User
+from tests.helpers import STRONG_PASSWORD, auth_headers, client, login, make_member, make_org, make_user, unique_email  # noqa: F401
+from tests.helpers import _reset_rate_limiter  # noqa: F401
+
+async def test_add_member_all_roles_super_owner_phone(client, session):
+    org = await make_org(session)
+    owner = await make_user(session, email=unique_email('owner'), is_super_admin=True)
+    await make_member(session, org=org, user=owner, role='ORGANIZATION_OWNER')
+    tokens = await login(client, owner.email)
+    roles = ['STUDENT','PARENT','TEACHER','ADMIN','ORGANIZATION_OWNER','ASSISTANT']
+    for i, role in enumerate(roles):
+        body = {'phone': f'0109999001{i}', 'role': role, 'password': STRONG_PASSWORD, 'full_name': f'Test {role}'}
+        if role == 'ASSISTANT': body['assistant_job'] = 'attendance'
+        r = await client.post(f"/api/v1/organizations/{org.id}/members", json=body, headers=auth_headers(tokens))
+        assert r.status_code == 201, (role, r.text)
+
+async def test_add_member_duplicate_specific_not_record_exists(client, session):
+    org = await make_org(session)
+    owner = await make_user(session, email=unique_email('owner2'), is_super_admin=True)
+    await make_member(session, org=org, user=owner, role='ORGANIZATION_OWNER')
+    tokens = await login(client, owner.email)
+    body = {'phone':'01099990020','role':'TEACHER','password':STRONG_PASSWORD,'full_name':'Dup Teacher'}
+    r1 = await client.post(f"/api/v1/organizations/{org.id}/members", json=body, headers=auth_headers(tokens))
+    assert r1.status_code == 201, r1.text
+    r2 = await client.post(f"/api/v1/organizations/{org.id}/members", json=body, headers=auth_headers(tokens))
+    assert r2.status_code == 409 and 'already a member' in r2.text, r2.text

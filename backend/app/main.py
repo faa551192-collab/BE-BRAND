@@ -9,6 +9,8 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+logger = logging.getLogger(__name__)
+
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -153,9 +155,17 @@ async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
 
 @app.exception_handler(IntegrityError)
 async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONResponse:
+    constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+    logger.warning("integrity conflict constraint=%s path=%s", constraint, request.url.path)
+    messages = {
+        "uq_memberships_organization_user": "This user is already a member.",
+        "uq_subscriptions_organization_id": "This organization already has a subscription.",
+        "users_phone_key": "An account with this phone number already exists.",
+        "users_email_key": "An account with this email already exists.",
+    }
     return JSONResponse(
         status_code=409,
-        content={"error": {"code": "conflict", "message": "This record already exists."}},
+        content={"error": {"code": "conflict", "message": messages.get(constraint, "This record already exists.")}},
     )
 
 
