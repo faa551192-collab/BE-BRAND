@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarCheck, ChevronDown, GraduationCap, NotebookPen, Users, Wallet } from 'lucide-react'
+import { Ring, Rise } from '../components/v7'
 import { useAuth } from '../lib/auth'
 import { apiErrorLabel, displayTextLabel, fmt, gradeLabel, useLang } from '../lib/i18n'
 import type { Fee, Student } from '../lib/types'
@@ -16,10 +17,8 @@ import {
 import { Button, Card, EmptyState, ErrorBox, HomeSkeleton, PageHeader } from '../components/ui'
 import { VodafoneCashPayDialog } from '../components/VodafoneCash'
 import { ParentConsentCard } from '../components/Consent'
-import { OrgMark } from '../components/OrgIdentityMark'
 import {
   identityFromOrg,
-  orgHeroIdentity,
   orgNameOrNeutral,
 } from '../lib/whiteLabel'
 
@@ -138,7 +137,6 @@ export default function ParentHome() {
   // identity (one source, lib/whiteLabel) — brand org unchanged,
   // another org's parent sees their own teacher, never Mostafa.
   const identity = identityFromOrg(orgQ.data)
-  const hero = orgHeroIdentity(identity)
   const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
   const loading = !!orgId && (childrenQ.isPending || (!!childrenQ.data && filesQ.isPending))
   const loadError = childrenQ.isError
@@ -170,40 +168,24 @@ export default function ParentHome() {
 
   return (
     <div className="space-y-6">
-      {/* Warm hero: peach card, teacher photo on a light disc */}
-      <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
-        {hero.watermarkWord && (
-          <span className="cinema-word absolute -bottom-4 start-0 max-w-full truncate whitespace-nowrap text-[84px] leading-none sm:text-[120px]" aria-hidden="true">
-            {hero.watermarkWord}
-          </span>
-        )}
-        <div className="relative flex flex-wrap items-center gap-5">
-          <OrgMark
-            identity={identity}
-            className="h-20 w-20 p-1 text-3xl sm:h-24 sm:w-24"
-          />
-          <div className="min-w-0">
-            <h1 className="text-4xl font-black leading-[1.15] text-text sm:text-5xl">
-              {t.parentHome}<span className="text-accent" aria-hidden="true">.</span>
-            </h1>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
-              {fmt(t.parentSubtitle, { name: user?.full_name ?? '', org: orgName })}
-            </p>
-            {children.length > 0 && (
-              <div className="bb-avatars mt-4" aria-hidden="true">
-                {children.map((child) => (
-                  <span
-                    key={child.student.id}
-                    className="flex h-11 w-11 items-center justify-center bg-accent text-base font-black text-on-accent"
-                  >
-                    {child.student.full_name.trim().charAt(0)}
-                  </span>
-                ))}
-              </div>
-            )}
+      {/* v7 parent world (owner-approved Dec 15): cream calm,
+          one attendance ring that draws itself, real child data. */}
+      <section className="rounded-[1.75rem] bg-[var(--v7-cream)] px-6 py-9">
+        <Rise>
+          <h1 className="text-[32px] font-black leading-snug text-[var(--v7-ink)]">{t.parentHome}</h1>
+          <p className="mt-2 text-[15px] leading-relaxed text-[var(--v7-mut-strong)]">
+            {fmt(t.parentSubtitle, { name: user?.full_name ?? '', org: orgName })}
+          </p>
+        </Rise>
+        {children.length > 0 && children[0].attendanceRate !== null && (
+          <div className="mt-9">
+            <Ring
+              pct={Math.round(children[0].attendanceRate * 100)}
+              label={`${children[0].student.full_name} · ${t.attendanceRateLabel}`}
+            />
           </div>
-        </div>
-      </div>
+        )}
+      </section>
 
       {/* Launch blocker: guardian consent per child
           (grant / renew / withdraw from the parent account). */}

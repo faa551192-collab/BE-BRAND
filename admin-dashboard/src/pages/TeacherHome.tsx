@@ -37,7 +37,8 @@ import type {
   TeacherHub,
 } from '../lib/teacherHub'
 import { OnboardingChecklist } from '../components/OnboardingChecklist'
-import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, PercentText, Select, Skeleton, SkeletonRows, Stat, Textarea } from '../components/ui'
+import { CountUp, HairRow, Rise } from '../components/v7'
+import { Button, Card, EmptyState, ErrorBox, Field, Input, PageHeader, PercentText, Select, Skeleton, SkeletonRows, Textarea } from '../components/ui'
 import {
   Dialog,
   DialogContent,
@@ -373,18 +374,40 @@ export default function TeacherHome() {
         }
       />
 
+      {/* v7 hero (owner-approved Dec 15): one giant number, hairline
+          rows, real hub data only. Owner = money clarity, teacher =
+          students waiting, assistant = quiet task count. */}
+      <Rise>
+        <section aria-label={title} className="mb-2">
+          <p className="text-sm text-[var(--v7-mut)]">
+            {canManageOrg && business?.collected_piasters != null ? t.collectedMoney : t.myStudentsStat}
+          </p>
+          <p className="text-[64px] font-black leading-[1.05] tracking-tight text-[var(--v7-ink)]">
+            {canManageOrg && business?.collected_piasters != null ? (
+              <CountUp value={Math.round(business.collected_piasters / 100)} />
+            ) : (
+              <CountUp value={totalStudents} />
+            )}
+          </p>
+          <HairRow title={t.myGroupsLabel} end={<span dir="ltr">{groups.length}</span>} delay={0.15} />
+          <HairRow
+            title={t.todayAttendanceStat}
+            sub={groups.length === 0 ? t.noGroupsStat : t.recordedTodaySub}
+            end={<span dir="ltr">{recordedCount} / {groups.length}</span>}
+            delay={0.25}
+          />
+          {business && (
+            <HairRow
+              title={t.unpaidStudentsLabel}
+              end={<span dir="ltr">{business.unpaid_students}</span>}
+              delay={0.35}
+            />
+          )}
+        </section>
+      </Rise>
+
       <OnboardingChecklist onboarding={hub.onboarding} />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Stat label={t.myGroupsLabel} value={String(groups.length)} />
-        <Stat label={t.myStudentsStat} value={String(totalStudents)} />
-        <Stat label={t.examsCount} value={exams ? String(exams.total) : '—'} />
-        <Stat
-          label={t.todayAttendanceStat}
-          value={`${recordedCount} / ${groups.length}`}
-          sub={groups.length === 0 ? t.noGroupsStat : t.recordedTodaySub}
-        />
-      </div>
 
       {/* Business overview — Dec 12 payment privacy: only the
           owner sees amounts; supervision sees paid/unpaid counts

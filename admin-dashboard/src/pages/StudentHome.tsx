@@ -12,6 +12,7 @@ import {
   Trophy,
   Wallet,
 } from 'lucide-react'
+import { CountUp, Rise, WeekSegments } from '../components/v7'
 import { useAuth } from '../lib/auth'
 import { ApiError } from '../lib/api'
 import { apiErrorLabel, fmt, paymentMethodLabel, useLang, type Strings, gradeLabel } from '../lib/i18n'
@@ -54,10 +55,8 @@ import {
   Textarea,
 } from '../components/ui'
 import ExamTakeDialog from '../components/ExamTakeDialog'
-import { OrgMark } from '../components/OrgIdentityMark'
 import {
   identityFromOrg,
-  orgHeroIdentity,
   orgNameOrNeutral,
 } from '../lib/whiteLabel'
 import { ChampionEntrance } from '../components/ChampionEntrance'
@@ -346,7 +345,6 @@ export default function StudentHome() {
   // keeps its exact cinematic hero; another org's student sees
   // their own teacher's name/logo (or a neutral initial).
   const identity = identityFromOrg(orgQ.data)
-  const hero = orgHeroIdentity(identity)
   const orgName = orgNameOrNeutral(identity, t.orgFallbackName)
 
   const coreQs = [
@@ -464,7 +462,6 @@ export default function StudentHome() {
     )
   }
 
-  const myGradeLabel = gradeLabel(t, me.grade_level)
   const firstName = me.full_name.split(' ')[0]
   // Phase 21C: revision quizzes are exam rows with kind='revision' —
   // they get their own section; the exams card keeps regular exams.
@@ -494,75 +491,40 @@ export default function StudentHome() {
           <span className="text-accent" aria-hidden="true">.</span>
         </h1>
       )}
-      {/* Warm hero: peach card, giant type, teacher photo, live streak */}
+      {/* v7 student world (owner-approved Dec 15): black field,
+          streak is the hero, Wrapped type, week segments. Real
+          streak/points/lesson data only. */}
       {tab === 'overview' && (
-      <div className="bb-hero animate-fade-up relative overflow-hidden p-6 sm:p-8">
-        {hero.watermarkWord && (
-          <span className="cinema-word absolute -bottom-4 start-0 max-w-full truncate whitespace-nowrap text-[92px] leading-none sm:text-[140px]" aria-hidden="true">
-            {hero.watermarkWord}
-          </span>
-        )}
-        <div className="relative">
-          <div className="flex flex-wrap items-start justify-between gap-5">
-            <div className="min-w-0">
-              <p className="inline-flex items-center gap-2 text-xs font-black tracking-widest text-muted">
-                <span className="h-2 w-8 rounded-full bg-accent" />
-                {hero.watermarkWord ?? orgName} · {myGradeLabel}
-              </p>
-              <h1 className="mt-4 text-4xl font-black leading-[1.1] text-text sm:text-5xl">
-                {fmt(t.helloName, { name: firstName })}
-                <span className="text-accent" aria-hidden="true">.</span>
-              </h1>
-              {streak === 0 && (
-                <p className="mt-3 max-w-md text-sm leading-relaxed text-muted sm:text-base">
-                  {t.startStreak}
-                </p>
-              )}
-              {board?.me && (
-                <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-surface/70 px-3.5 py-1.5 text-sm font-extrabold text-text">
-                  <Star className="h-4 w-4 text-warning" />
-                  {t.myPoints}: <bdi dir="ltr">{board.me.points}</bdi> {t.pointsUnit}
-                  {board.me.rank !== null ? <> · {t.myRank}: <bdi dir="ltr">{board.me.rank}</bdi></> : null}
-                </p>
-              )}
-              <div className="mt-5 flex flex-wrap gap-2">
-              {lessons.length > 0 && (
-                <Link to={`/watch/${lessons[0].id}`} className="inline-block">
-                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-on-accent transition hover:bg-accent-strong">
-                    <PlayCircle className="h-5 w-5" />
-                    {t.startFirstLesson}
-                  </span>
-                </Link>
-              )}
-              {lessons.length === 0 && (
-                <Link to="/calendar" className="inline-block">
-                  <span className="bb-capsule bb-glow inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-6 py-3 text-base font-extrabold text-on-accent transition hover:bg-accent-strong">
-                    <CalendarCheck className="h-5 w-5" />
-                    {t.calendar}
-                  </span>
-                </Link>
-              )}
-              </div>
-            </div>
-            <div className="flex flex-col items-center gap-3">
-              <div className="bb-glass animate-pop flex items-center gap-3 px-5 py-4">
-                <Flame className="h-10 w-10 text-flame" />
-                <div>
-                  <p className="text-3xl font-black leading-7 text-text ltr" dir="ltr">{streak}</p>
-                  <p className="mt-1 text-xs font-medium text-muted">{t.consecutiveDays}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5 rounded-full bg-surface/70 py-1.5 pe-4 ps-1.5">
-                <OrgMark identity={identity} className="h-11 w-11" />
-                <span className="max-w-40 truncate text-xs font-bold text-text">
-                  {hero.isBrandOrg ? t.teacherName : orgName}
-                </span>
-              </div>
-            </div>
+      <section className="rounded-[1.75rem] bg-[var(--v7-black)] px-6 py-10 text-center text-white">
+        <Rise>
+          <div className="mx-auto grid h-21 w-21 place-items-center rounded-full bg-[var(--v7-org)]" style={{width:86,height:86}}>
+            <Flame className="h-11 w-11 text-white" aria-hidden="true" />
           </div>
+        </Rise>
+        <p className="mt-4 text-[118px] font-black leading-none tracking-tight">
+          <CountUp value={streak} />
+        </p>
+        <h1 className="text-[27px] font-black leading-snug">
+          {fmt(t.helloName, { name: firstName })}
+        </h1>
+        <p className="mt-2 text-sm font-bold text-[var(--v7-yel)]">{orgName}</p>
+        <p className="mt-1 text-[15px] text-[var(--v7-mut-dark)]">
+          {streak === 0 ? t.startStreak : t.consecutiveDays}
+          {board?.me ? <> · {t.myPoints}: <bdi dir="ltr">{board.me.points}</bdi> {t.pointsUnit}</> : null}
+        </p>
+        <div className="mt-9"><WeekSegments done={Math.min(7, streak)} /></div>
+        <div className="mt-9">
+          {lessons.length > 0 ? (
+            <Link to={`/watch/${lessons[0].id}`} className="block min-h-14 rounded-full bg-[var(--v7-yel)] px-6 py-4 text-[17px] font-extrabold text-[var(--v7-ink)]">
+              {t.startFirstLesson}
+            </Link>
+          ) : (
+            <Link to="/calendar" className="block min-h-14 rounded-full bg-[var(--v7-yel)] px-6 py-4 text-[17px] font-extrabold text-[var(--v7-ink)]">
+              {t.calendar}
+            </Link>
+          )}
         </div>
-      </div>
-
+      </section>
       )}
 
       {/* Step 5: next session with a REAL date + calendar link. */}

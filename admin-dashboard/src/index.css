@@ -974,3 +974,262 @@ textarea {
   [class*="role-id-"] .ui-card{ transition:none; }
   [class*="role-id-"] .ui-card:hover{ transform:none; }
 }
+
+/*
+ * ============================================================
+ * SOUL REDESIGN (Dec 15, owner: primitive UI is rejected)
+ * Pinterest charter distilled, not copied:
+ *  #1 glass pill nav + semantic status   #2 capsule->panel liquid
+ *  #5 wave/success morph                 #11 search+hero+quick
+ *  #12 lavender cards                    #15 skeleton->design
+ *  #16 ribbon journey                    #18 spring sheet
+ *  #23 logo splash glyph                 #24 streak celebration
+ *  #25 quiet done state                  #28 collectible progress
+ * One hero color per moment, white/black anchor, peach ticket
+ * once, role world stable, NO mascot shape (owner removed it).
+ * Motion = transform/opacity only; no library, no blur stacks,
+ * no layout animation. Cheap Android is the judge.
+ * ============================================================
+ */
+@view-transition { navigation: auto; }
+::selection { background: var(--peach); color: var(--on-peach); }
+:root{
+  --soul-ease:cubic-bezier(.22,1,.36,1);
+  --soul-pop:cubic-bezier(.2,.9,.25,1.25);
+  --soul-card:0 1px 0 rgba(255,255,255,.9) inset,0 18px 38px -24px var(--depth-b,#2b124c),0 3px 10px -6px rgba(25,0,25,.14);
+  --soul-lift:0 1px 0 rgba(255,255,255,.95) inset,0 30px 54px -28px var(--depth-b,#2b124c),0 6px 16px -8px rgba(25,0,25,.18);
+}
+/* Living field: role-tinted wash + two soft pools of light.
+   Fixed pseudo on body scope containers via ambient layer only;
+   background itself is a static gradient (zero per-frame cost). */
+[class*="role-id-"]{
+  background:
+    radial-gradient(560px 340px at 88% -60px,color-mix(in srgb,var(--depth-a) 16%,transparent),transparent 65%),
+    radial-gradient(480px 320px at -80px 38%,color-mix(in srgb,var(--peach) 20%,transparent),transparent 65%),
+    linear-gradient(180deg,var(--background),color-mix(in srgb,var(--background) 72%,var(--surface-muted)));
+  min-height:100dvh;
+}
+.dark [class*="role-id-"]{background:var(--background)}
+/* Typography hierarchy: display title, quiet subtitle, tabular nums */
+main h1{font-weight:900;letter-spacing:-.015em;text-wrap:balance}
+main h2{font-weight:850;text-wrap:balance}
+main :is(.text-2xl,.text-3xl){font-variant-numeric:tabular-nums}
+.bb-page-hero h1{font-size:clamp(1.55rem,6.2vw,2.35rem);line-height:1.22}
+.bb-page-hero p{max-width:42ch}
+/* HERO: saturated field, orbital rings, wave floor, ticket edge.
+   The one loud moment per screen; everything else stays calm. */
+.bb-hero,.bb-page-hero{
+  position:relative;isolation:isolate;overflow:hidden;
+  border:0;border-radius:calc(var(--radius-card) + .35rem);
+  padding:1.35rem 1.25rem 1.5rem;
+  background:
+    radial-gradient(120% 150% at 92% -30%,color-mix(in srgb,var(--peach) 55%,transparent),transparent 52%),
+    radial-gradient(90% 130% at -10% 115%,color-mix(in srgb,var(--depth-a) 65%,transparent),transparent 58%),
+    linear-gradient(132deg,var(--depth-b,#2b124c),var(--hero-bg) 52%,color-mix(in srgb,var(--hero-bg) 62%,var(--depth-a)));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -18px 34px rgba(0,0,0,.24),0 30px 56px -28px var(--depth-b,#2b124c);
+}
+.bb-hero::before,.bb-page-hero::before{
+  content:"";position:absolute;z-index:0;pointer-events:none;
+  width:300px;height:300px;border-radius:50%;
+  inset-inline-end:-118px;top:-168px;
+  border:34px solid rgba(255,255,255,.13);
+  box-shadow:0 0 0 26px rgba(255,255,255,.05),inset 0 0 0 2px rgba(255,255,255,.12);
+  animation:soul-orbit 14s ease-in-out infinite alternate;
+}
+.bb-hero::after,.bb-page-hero::after{
+  content:"";position:absolute;z-index:0;pointer-events:none;
+  width:230px;height:230px;border-radius:50%;
+  inset-inline-end:-52px;bottom:-158px;opacity:.55;
+  background:radial-gradient(circle at 34% 28%,var(--depth-hi,#fff),var(--depth-a,#7a55b8) 56%,transparent 72%);
+}
+@keyframes soul-orbit{from{transform:translateY(0) rotate(-4deg)}to{transform:translateY(16px) rotate(5deg)}}
+.bb-hero>*{position:relative;z-index:1}
+.bb-page-hero .bb-stat-bar{width:52px;height:7px;border-radius:99px;background:linear-gradient(90deg,var(--peach),#fff3e2);box-shadow:0 6px 16px -6px rgba(0,0,0,.45)}
+/* CARDS: layered paper, hairline top light, role-tinted depth.
+   Hierarchy: first card in a stat grid is the hero stat. */
+.ui-card{
+  position:relative;border:1px solid color-mix(in srgb,var(--border) 78%,#fff);
+  background:linear-gradient(180deg,#fff,color-mix(in srgb,var(--surface) 88%,var(--surface-muted)));
+  box-shadow:var(--soul-card);
+}
+.dark .ui-card{background:linear-gradient(180deg,color-mix(in srgb,var(--surface) 92%,#fff 8%),var(--surface))}
+.ui-card:has(> .bb-stat-bar){overflow:hidden}
+.bb-stat{transition:transform .28s var(--soul-ease),box-shadow .28s var(--soul-ease)}
+.bb-stat .bb-stat-bar{width:6px;border-radius:99px;background:linear-gradient(180deg,var(--peach),var(--depth-a));box-shadow:0 0 18px color-mix(in srgb,var(--depth-a) 55%,transparent)}
+.grid:has(> .bb-stat) > .bb-stat:first-child{
+  background:linear-gradient(140deg,var(--depth-b,#2b124c),var(--hero-bg) 60%,color-mix(in srgb,var(--hero-bg) 55%,var(--depth-a)));
+  color:#fff;border-color:transparent;
+}
+.grid:has(> .bb-stat) > .bb-stat:first-child :is(p,.text-muted,.text-faint,.text-text){color:#fff}
+.grid:has(> .bb-stat) > .bb-stat:first-child .text-faint{color:var(--hero-muted)}
+@media(hover:hover) and (pointer:fine){
+  .ui-card:hover{transform:translateY(-4px);box-shadow:var(--soul-lift)}
+  .bb-stat:hover{transform:translateY(-4px) scale(1.008)}
+}
+/* BUTTONS: capsule with liquid shine; primary = hero color,
+   peach ticket inside hero. Press = squash, release = spring. */
+.ui-button{position:relative;overflow:hidden;font-weight:800;letter-spacing:0;
+  box-shadow:0 12px 24px -12px var(--depth-b,#2b124c),inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.14);
+  transition:transform .18s var(--soul-pop),box-shadow .22s var(--soul-ease),background-color .18s,opacity .18s}
+.ui-button::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(105deg,transparent 32%,rgba(255,255,255,.34) 50%,transparent 68%);
+  transform:translateX(-130%);transition:transform .55s var(--soul-ease)}
+[dir="rtl"] .ui-button::after{transform:translateX(130%)}
+.ui-button:hover::after{transform:translateX(130%)}
+[dir="rtl"] .ui-button:hover::after{transform:translateX(-130%)}
+.ui-button:active:not(:disabled){transform:scale(.955);box-shadow:0 5px 12px -8px var(--depth-b,#2b124c),inset 0 2px 6px rgba(0,0,0,.18)}
+.ui-button.bg-accent{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 82%,#fff 18%),var(--accent) 55%,var(--depth-b,#2b124c));color:var(--on-accent)}
+.bb-hero .ui-button.bg-accent{background:linear-gradient(135deg,#fff0dd,var(--peach) 55%,color-mix(in srgb,var(--peach) 78%,#b45a6d));color:var(--on-peach)}
+.ui-button.bg-surface,.ui-button.border{background:linear-gradient(180deg,#fff,var(--surface-muted));box-shadow:var(--soul-card)}
+/* INPUTS: soft inset wells, focus = expanding ring + lift */
+.ui-input{background:linear-gradient(180deg,color-mix(in srgb,var(--surface-muted) 55%,#fff),#fff);
+  border-color:color-mix(in srgb,var(--border-strong) 55%,transparent);
+  box-shadow:inset 0 2px 6px rgba(25,0,25,.07),0 1px 0 #fff;
+  transition:border-color .18s,box-shadow .22s var(--soul-ease),transform .18s}
+.ui-input:focus{border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent),0 12px 24px -16px var(--depth-b,#2b124c);transform:translateY(-1px)}
+.dark .ui-input{background:var(--surface)}
+.ui-field-label{font-weight:800}
+/* CHIPS / BADGES: status dot + pill depth (semantic, #1) */
+.bb-chip{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 6px 14px -10px rgba(25,0,25,.4);font-weight:750}
+span[class*="rounded-full"][class*="bg-"]{box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+/* DOCK: floating glass capsule, active item expands (#1/#2).
+   Solid fallback kept for no-backdrop / reduced transparency. */
+.bb-dock{
+  background:color-mix(in srgb,var(--role-dock,#190019) 88%,transparent);
+  border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:.4rem;
+  box-shadow:0 24px 48px -20px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.28);
+}
+.bb-dock a{border-radius:999px;transition:flex .3s var(--soul-ease),background-color .22s,color .22s,transform .18s var(--soul-pop)}
+.bb-dock a.bb-nav-active{background:linear-gradient(135deg,#fff0dd,var(--peach));color:var(--on-peach);box-shadow:0 10px 22px -10px rgba(0,0,0,.55),inset 0 1px 0 #fff}
+.bb-dock a:active{transform:scale(.94)}
+/* SIDEBAR + HEADER: glass frame, travelling active pill */
+aside{box-shadow:24px 0 48px -36px var(--depth-b,#2b124c)}
+[dir="rtl"] aside{box-shadow:-24px 0 48px -36px var(--depth-b,#2b124c)}
+nav a{border-radius:999px;transition:background-color .2s,color .2s,transform .18s var(--soul-pop)}
+nav a.bb-nav-active{background:linear-gradient(135deg,var(--accent),var(--depth-b,#2b124c));color:var(--on-accent);box-shadow:0 14px 28px -16px var(--depth-b,#2b124c),inset 0 1px 0 rgba(255,255,255,.35)}
+header{backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2)}
+/* TABLES: hero header, zebra breath, row lift */
+.bb-datatable thead th{background:linear-gradient(135deg,var(--depth-b,#2b124c),var(--hero-bg));letter-spacing:0}
+.bb-datatable tbody tr{transition:background-color .16s}
+.bb-datatable tbody tr:nth-child(even){background:color-mix(in srgb,var(--surface-muted) 42%,transparent)}
+.bb-datatable tbody tr:hover{background:var(--accent-soft)}
+/* DIALOG = spring sheet (#18): rises, settles, scrim fades */
+[role="dialog"]{border-radius:calc(var(--radius-card) + .25rem);box-shadow:0 40px 80px -32px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.7);animation:soul-sheet .38s var(--soul-pop) both}
+@keyframes soul-sheet{from{opacity:0;transform:translateY(34px) scale(.975)}to{opacity:1;transform:none}}
+/* TABS / segmented pills */
+[role="tablist"]{background:var(--surface-muted);border-radius:999px;padding:.3rem;box-shadow:inset 0 2px 6px rgba(25,0,25,.08)}
+[role="tab"]{border-radius:999px;min-height:48px;font-weight:800;transition:background-color .2s,color .2s,transform .18s var(--soul-pop)}
+[role="tab"][aria-selected="true"]{background:linear-gradient(135deg,var(--accent),var(--depth-b,#2b124c));color:var(--on-accent);box-shadow:0 12px 24px -14px var(--depth-b,#2b124c)}
+/* EMPTY / ERROR / DONE: quiet brand moment, abstract rings only */
+.bb-empty{position:relative;overflow:hidden;border-radius:var(--radius-card);
+  background:radial-gradient(320px 190px at 50% -40px,color-mix(in srgb,var(--depth-a) 18%,transparent),transparent 70%),linear-gradient(180deg,#fff,var(--surface-muted));
+  border:1px dashed color-mix(in srgb,var(--border-strong) 45%,transparent);padding:2.4rem 1.25rem}
+.bb-empty::before{content:"";display:block;width:74px;height:74px;margin:0 auto 1rem;border-radius:50%;
+  border:13px solid color-mix(in srgb,var(--depth-a) 34%,transparent);
+  box-shadow:0 0 0 12px color-mix(in srgb,var(--peach) 30%,transparent),inset 0 0 0 3px #fff;
+  animation:soul-breathe 3.6s ease-in-out infinite}
+@keyframes soul-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+.bb-error{border-radius:var(--radius-card);box-shadow:var(--soul-card)}
+/* SKELETON: wireframe -> design (#15), role-tinted shimmer */
+.bb-skeleton{border-radius:1.4rem;background:linear-gradient(120deg,var(--surface-muted),color-mix(in srgb,var(--accent-soft) 70%,#fff),var(--surface-muted))}
+/* PROGRESS: collectible ring/bar energy (#24/#28), peach knob */
+.bb-progress{height:16px;background:color-mix(in srgb,var(--surface-muted) 80%,#fff);box-shadow:inset 0 2px 6px rgba(25,0,25,.12)}
+.bb-progress>i{background:linear-gradient(90deg,var(--depth-a),var(--accent) 60%,var(--peach));box-shadow:0 6px 16px -6px var(--depth-b,#2b124c)}
+/* PAGE ENTER: staggered rise with slight scale (spring, not fade) */
+.page-enter{animation:soul-page .5s var(--soul-ease) both}
+@keyframes soul-page{from{opacity:0;transform:translateY(18px) scale(.994)}to{opacity:1;transform:none}}
+/* LOGIN / SPLASH glyph moment (#23): hero card gets orbit + glow */
+.cinema-glow{filter:none;opacity:.8}
+/* Role signatures: student bigger type, parent calmer, admin precise */
+.role-id-student .bb-page-hero h1{font-size:clamp(1.8rem,7vw,2.6rem)}
+.role-id-student .ui-card{border-radius:2.25rem}
+.role-id-parent .ui-button{min-height:54px;font-size:1rem}
+.role-id-admin .ui-card{box-shadow:0 1px 0 #fff inset,0 12px 26px -22px rgba(17,24,39,.7)}
+.role-id-admin .bb-hero::before{border-radius:1.2rem}
+.role-id-assistant .bb-progress>i{background:linear-gradient(90deg,#3f9e5f,#14532d)}
+/* Focus: visible ring that grows, never removed */
+:focus-visible{outline:3px solid color-mix(in srgb,var(--focus-ring) 75%,#fff);outline-offset:3px;border-radius:999px}
+@media (prefers-reduced-motion: reduce){
+  .bb-hero::before,.bb-empty::before{animation:none!important}
+  .ui-button::after{display:none}
+  .page-enter,[role="dialog"]{animation:none!important}
+  .ui-card:hover,.bb-stat:hover,.ui-input:focus{transform:none}
+}
+@media (prefers-reduced-transparency: reduce){
+  .bb-dock{background:var(--role-dock,#190019)}
+  header{backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+
+/* ============================================================
+   v7 — owner-approved Dec 15 (design-images-v7). REPLACES the
+   old shape: restraint is the luxury. Flat color, one giant
+   hero, hairlines instead of cards, quiet text nav with a dot.
+   No purple gradient, no glass, no glow, no mascot, no depth
+   balls. Role worlds: owner white money clarity, teacher
+   saturated green + white sheet, student black streak, parent
+   cream calm ring, assistant quiet list + yellow, admin black
+   rings. This layer is last on purpose: it wins over every
+   earlier soul/depth rule without touching logic or tokens API.
+   ============================================================ */
+:root{
+  --v7-ink:#111111; --v7-paper:#ffffff; --v7-mut:#8a8a8a;
+  --v7-line:#ececec; --v7-vio:#3b1470; --v7-grn:#0a7a4b;
+  --v7-yel:#ffd60a; --v7-org:#ff6b35; --v7-cream:#faf3ea;
+  --v7-black:#0d0d0f; --v7-track:#f0e2d2; --v7-seg-off:#2a2a2e;
+  --v7-mut-dark:#999999; --v7-mut-strong:#6b6b6b;
+  --background:#ffffff; --surface:#ffffff; --surface-muted:#f4f4f4;
+  --border:#ececec; --border-strong:#111111;
+  --text:#111111; --muted:#6b6b6b; --faint:#8a8a8a;
+  --accent:#111111; --accent-strong:#111111;
+  --accent-soft:#f4f4f4; --accent-soft-text:#111111;
+  --focus-ring:#111111; --peach:#f2b8a0; --peach-soft:#fbe4d8;
+  --glass-bg:#ffffff; --glass-border:#ececec; --glass-shadow:none;
+  --capsule-shadow:none; --glow:transparent;
+  --hero-bg:#111111; --hero-text:#ffffff; --hero-muted:#bdbdbd;
+  --radius-card:1.25rem; --radius-control:999px;
+  --scrim:rgb(17 17 17 / .48);
+}
+body{background:var(--v7-paper);color:var(--v7-ink)}
+/* Flat cards: hairline border, no shadow, no gradient, no lift */
+.ui-card,.bb-stat,.bb-error{
+  background:var(--v7-paper)!important;border:1px solid var(--v7-line)!important;
+  border-radius:var(--radius-card)!important;box-shadow:none!important}
+.ui-card:hover,.bb-stat:hover{transform:none!important;box-shadow:none!important}
+/* Hero: flat ink field, no orbit/glow pseudo layers */
+.bb-hero,.bb-page-hero{background:var(--v7-ink)!important;border-radius:1.75rem!important;box-shadow:none!important}
+.bb-hero::before,.bb-hero::after,.bb-page-hero::before,.bb-page-hero::after{display:none!important}
+.bb-hero .ui-button.bg-accent{background:var(--v7-yel)!important;color:#111!important;box-shadow:none!important}
+/* Buttons: ink pill, press feedback only */
+.ui-button{border-radius:999px!important;box-shadow:none!important;min-height:48px}
+.ui-button.bg-accent{background:var(--v7-ink)!important;color:#fff!important}
+.ui-button:active{transform:scale(.965)}
+/* Quiet text dock with a dot (v7 nav) */
+.bb-dock{background:var(--v7-paper)!important;border:0!important;border-top:1px solid var(--v7-line)!important;
+  border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;
+  left:0!important;right:0!important;bottom:0!important}
+.bb-dock a{border-radius:0!important;color:var(--v7-mut)!important;background:transparent!important;
+  box-shadow:none!important;position:relative;min-height:52px}
+.bb-dock a.bb-nav-active{background:transparent!important;color:var(--v7-ink)!important;font-weight:800}
+.bb-dock a.bb-nav-active::after{content:'';position:absolute;bottom:6px;inset-inline-start:50%;
+  transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:var(--v7-org)}
+[dir="rtl"] .bb-dock a.bb-nav-active::after{transform:translateX(50%)}
+/* Tabs / progress / empty: flat, one accent */
+[role="tab"][aria-selected="true"]{background:var(--v7-ink)!important;color:#fff!important;box-shadow:none!important}
+.bb-progress{height:8px;background:#f0f0f0!important;box-shadow:none!important}
+.bb-progress>i{background:var(--v7-yel)!important;box-shadow:none!important}
+.role-id-assistant .bb-progress>i{background:var(--v7-yel)!important}
+.bb-empty{background:var(--v7-paper)!important;border:1px solid var(--v7-line)!important;box-shadow:none!important}
+.bb-empty::before{border-color:var(--v7-line)!important;box-shadow:none!important;animation:none!important}
+.bb-skeleton{background:#f0f0f0!important;border-radius:1rem!important}
+/* Role worlds (stable per role, charter §3) */
+.role-id-parent{background:var(--v7-cream)}
+.role-id-student,.role-id-admin{background:#0d0d0f}
+.role-id-student .ui-card,.role-id-admin .ui-card{background:#16161a!important;border-color:#26262b!important;color:#fff}
+.role-id-teacher .bb-hero{background:var(--v7-grn)!important}
+.role-id-owner .bb-hero{background:var(--v7-ink)!important}
+.role-id-parent .ui-button{min-height:54px}
+:focus-visible{outline:3px solid var(--v7-ink);outline-offset:3px}
+@media (prefers-reduced-motion: reduce){
+  .page-enter{animation:none!important}
+  .ui-button:active{transform:none}
+}

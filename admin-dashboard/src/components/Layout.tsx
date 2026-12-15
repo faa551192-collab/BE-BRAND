@@ -7,7 +7,6 @@ import { OrgMark } from './OrgIdentityMark'
 import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import { useTheme } from '../lib/theme'
 import { roleIdentity } from '../lib/roleIdentity'
-import { DepthAmbient } from './DepthAmbient'
 // Perf pass: shell widgets that are not first paint load lazily —
 // the command palette (only on Ctrl+K / search tap), the support
 // button (SmartWidgets also carries the bundled dictionary), and
@@ -640,7 +639,6 @@ export default function Layout({ children }: { children?: ReactNode }) {
       {/* 3D soul (charter §3): ambient depth on every screen;
           decorative, never takes touches. No mascot shape —
           owner removed it Dec 15; role identity stays. */}
-      <DepthAmbient />
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
