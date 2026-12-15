@@ -26,7 +26,6 @@ import {
 } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import { cn } from '../lib/utils'
-import { DepthMascot } from './DepthMascot'
 
 /**
  * Shared UI primitives — ONE contract (internals wave, FRONTEND_PLAN
@@ -524,11 +523,6 @@ export function PhoneText({
   )
 }
 
-function currentDepthVariant() {
-  const key = typeof document !== 'undefined' ? document.body?.dataset.roleIdentity : undefined
-  return (key as Parameters<typeof DepthMascot>[0]['variant']) || 'orb'
-}
-
 export function EmptyState({
   message,
   action,
@@ -542,8 +536,7 @@ export function EmptyState({
   // who finds nothing must still feel Be Brand, not a dead app.
   return (
     <div className="bb-empty px-4 py-8 text-center">
-      <DepthMascot variant={currentDepthVariant()} className="mx-auto h-20 w-20" />
-      <p className="mt-4 text-sm font-medium leading-6 text-muted">{message ?? t.empty}</p>
+      <p className="text-sm font-medium leading-6 text-muted">{message ?? t.empty}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   )
@@ -587,10 +580,9 @@ export function PageHeader({
         <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-2.5">
-        {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
-        <DepthMascot variant={currentDepthVariant()} className="h-12 w-12 sm:h-16 sm:w-16" />
-      </div>
+      {actions && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div>
+      )}
     </div>
   )
 }

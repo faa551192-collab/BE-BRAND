@@ -922,11 +922,12 @@ textarea {
 
 /*
  * 3D soul everywhere (charter §3, owner Dec 15): layered depth +
- * role mascot + living motion on every screen, like the reference
+ * living motion on every screen, like the reference
  * videos — built cheap: SVG/CSS gradients, transform/opacity
  * animations only, no 3D library, no blur filters, no layout
  * thrash. Reduced-motion freezes everything in its final pose.
- * Ambient/mascot layers never take touches or cover actions.
+ * Ambient layers never take touches or cover actions.
+ * No mascot shape (owner removed it Dec 15); role identity stays.
  */
 :root { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
 .role-id-owner { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
@@ -948,15 +949,6 @@ textarea {
   inset-inline-end:-92px; bottom:56px; transform:rotateX(62deg); }
 @keyframes bb-depth-float { 0%,100%{transform:translateY(0) rotate(-2deg)} 50%{transform:translateY(-13px) rotate(2deg)} }
 
-.bb-depth-mascot { display:inline-block; pointer-events:none; perspective:420px; }
-.bb-depth-svg { width:100%; height:100%; overflow:visible; }
-.bb-depth-body { transform-origin:32px 32px; animation:bb-depth-bob 4.6s ease-in-out infinite; }
-.bb-depth-shadow { fill:rgba(25,0,25,.22); transform-origin:32px 57px; animation:bb-depth-shadow 4.6s ease-in-out infinite; }
-@keyframes bb-depth-bob { 0%,100%{transform:translateY(0) rotate(-2.5deg)} 50%{transform:translateY(-4px) rotate(2.5deg)} }
-@keyframes bb-depth-shadow { 0%,100%{transform:scaleX(1);opacity:.9} 50%{transform:scaleX(.82);opacity:.6} }
-.bb-depth-peek { position:fixed; z-index:15; inset-inline-start:10px; bottom:calc(96px + env(safe-area-inset-bottom)); opacity:.96; pointer-events:none; }
-@media (min-width:1024px){ .bb-depth-peek{ bottom:22px; inset-inline-start:276px; } }
-
 /* Depth in the daily components themselves, not only decoration. */
 [class*="role-id-"] .ui-card {
   box-shadow:var(--role-card-shadow,none), inset 0 1px 0 rgba(255,255,255,.65); }
@@ -977,7 +969,7 @@ textarea {
 .role-id-teacher .bb-hero { box-shadow:inset 0 -6px 0 var(--pastel-lavender),inset 0 1px 0 rgba(255,255,255,.35),0 26px 48px -24px var(--depth-b,#3b1d66); }
 .role-id-parent .text-sm { font-size:.95rem; line-height:1.65rem; }
 @media (prefers-reduced-motion: reduce){
-  .bb-depth-orb,.bb-depth-body,.bb-depth-shadow{ animation:none !important; }
+  .bb-depth-orb{ animation:none !important; }
   [class*="role-id-"] .ui-button:active{ transform:none !important; }
   [class*="role-id-"] .ui-card{ transition:none; }
   [class*="role-id-"] .ui-card:hover{ transform:none; }
