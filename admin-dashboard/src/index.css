@@ -1319,3 +1319,129 @@ nav a.bb-nav-active{background:var(--v7-ink)!important;background-image:none!imp
 .bb-dock a.bb-nav-active{background:transparent!important;color:#fff!important}
 .bb-dock a.bb-nav-active::after{background:var(--ck-org);bottom:4px}
 @media (prefers-reduced-motion: reduce){.bb-cocktail-cta{transition:none}.bb-cocktail-cta:active{transform:none}}
+
+/* ============================================================
+   COCKTAIL IDENTITY — COMPLETE (owner Dec 15: every slide,
+   every detail). White back everywhere, giant title + orange
+   word, ONE purple ticket hero, hairline rows, black capsule
+   dock, lavender today/soft surfaces, orange CTA. Role accent
+   is a fixed touch inside the one identity, never a new world.
+   Last layer on purpose: wins over v7/soul/depth without
+   touching logic, API or data. Dark toggle keeps shapes with
+   deep-purple surfaces (owner default = white).
+   ============================================================ */
+:root{
+  --background:#ffffff;--surface:#ffffff;--surface-muted:#f7f3fc;
+  --border:#ece5f5;--border-strong:#3b1470;
+  --text:#17102b;--muted:#6f6790;--faint:#8b84a8;
+  --accent:#3b1470;--accent-strong:#2a0e52;
+  --accent-soft:#f1ebfb;--accent-soft-text:#3b1470;
+  --focus-ring:#f05623;--peach:#f2b8a0;--peach-soft:#fbe4d8;
+  --hero-bg:#3b1470;--hero-text:#ffffff;--hero-muted:#d9cdf5;
+  --radius-card:1.6rem;--radius-control:999px;
+  --role-accent:#f05623;
+}
+body{background:#ffffff;color:var(--ck-ink)}
+/* Role accent touches (stable per role) */
+.role-id-owner{--role-accent:#f05623}
+.role-id-teacher{--role-accent:#0a7a4b}
+.role-id-student{--role-accent:#f05623}
+.role-id-parent{--role-accent:#e08a5a}
+.role-id-assistant{--role-accent:#159947}
+.role-id-admin{--role-accent:#17102b}
+.role-id-platform{--role-accent:#7a55b8}
+/* White back for EVERY role (kills v7 black/cream worlds) */
+[class*="role-id-"],.role-id-student,.role-id-admin,.role-id-parent,
+.admin-daylight,.student-cinema{background:#ffffff!important;background-image:none!important;color:var(--ck-ink)}
+.dark [class*="role-id-"],.dark .admin-daylight,.dark .student-cinema{background:#190019!important;color:#fbe4d8}
+.bb-depth-ambient{display:none!important}
+/* Identity head (PageHeader) */
+.bb-identity-head{padding:.25rem 0 .25rem}
+.bb-identity-title{font-size:clamp(2.1rem,9.5vw,3.2rem);margin:.7rem 0 .35rem}
+.bb-identity-dot{width:14px;height:14px;border-radius:50%;background:var(--role-accent);
+  box-shadow:0 0 0 6px var(--ck-lav);flex:0 0 auto}
+/* Cards = hairline paper; first stat = purple ticket */
+.ui-card,.bb-error{background:#ffffff!important;border:1px solid var(--border)!important;
+  border-radius:var(--radius-card)!important;box-shadow:0 14px 30px -24px rgb(59 20 112/.35)!important;color:var(--ck-ink)}
+.dark .ui-card{background:#2b124c!important;color:#fbe4d8}
+.bb-stat{background:#ffffff!important;border:1px solid var(--border)!important;border-radius:1.6rem!important;box-shadow:none!important}
+.bb-stat .bb-stat-bar{background:linear-gradient(180deg,var(--ck-org-soft),var(--ck-org))!important;box-shadow:none!important}
+.grid:has(> .bb-stat) > .bb-stat:first-child{
+  background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important;color:#fff!important;border-color:transparent!important;
+  box-shadow:0 24px 44px -22px rgb(59 20 112/.55)!important}
+.grid:has(> .bb-stat) > .bb-stat:first-child *{color:#fff!important}
+.grid:has(> .bb-stat) > .bb-stat:first-child .text-faint{color:#d9cdf5!important}
+/* Hero = purple ticket everywhere (login, public, watch, dialogs) */
+.bb-hero,.bb-page-hero{
+  background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important;color:#fff!important;
+  border:0!important;border-radius:2rem!important;box-shadow:0 24px 44px -22px rgb(59 20 112/.55)!important}
+.bb-hero::before,.bb-hero::after{display:none!important}
+.bb-hero :is(h1,h2,h3,.text-text){color:#fff!important}
+.bb-hero :is(p,.text-muted,.text-faint){color:#d9cdf5!important}
+.bb-hero .ui-button.bg-accent{background:linear-gradient(135deg,var(--ck-org-soft),var(--ck-org))!important;color:#fff!important}
+.bb-hero .ui-input{background:#fff!important;color:var(--ck-ink)!important}
+/* Buttons: primary orange CTA, secondary lavender, ghost quiet */
+.ui-button{border-radius:999px!important;min-height:48px;font-weight:850;box-shadow:none!important}
+.ui-button.bg-accent{background:linear-gradient(135deg,var(--ck-org-soft),var(--ck-org))!important;color:#fff!important;
+  box-shadow:0 16px 30px -16px rgb(240 86 35/.65)!important}
+.ui-button.bg-surface,.ui-button.border{background:var(--ck-lav)!important;color:var(--ck-vio)!important;border:1px solid var(--ck-lav-line)!important}
+.ui-button.bg-danger{background:#c81e1e!important;color:#fff!important}
+.ui-button:active:not(:disabled){transform:scale(.965)}
+/* Forms: white wells, lavender border, purple focus, 16px no-zoom */
+.ui-input{background:#ffffff!important;border:1.5px solid var(--ck-lav-line)!important;border-radius:999px!important;
+  color:var(--ck-ink)!important;box-shadow:none!important;min-height:52px}
+textarea.ui-input{border-radius:1.4rem!important}
+.ui-input:focus{border-color:var(--ck-vio)!important;box-shadow:0 0 0 4px rgb(59 20 112/.14)!important;outline:none}
+.ui-input[aria-invalid="true"]{border-color:#c81e1e!important}
+.ui-field-label{font-weight:850;color:var(--ck-ink)}
+input[type="checkbox"],input[type="radio"]{accent-color:var(--ck-org);width:22px;height:22px}
+input[type="range"]{accent-color:var(--ck-org)}
+select.ui-input{appearance:none}
+/* Chips/badges/tabs: lavender pills, selected purple */
+.bb-chip{background:var(--ck-lav)!important;color:var(--ck-vio)!important;border:1px solid var(--ck-lav-line)!important;
+  border-radius:999px!important;font-weight:800;box-shadow:none!important}
+[role="tablist"]{background:var(--ck-lav)!important;border-radius:999px!important;padding:.3rem;box-shadow:none!important}
+[role="tab"]{border-radius:999px!important;min-height:48px;font-weight:850;color:var(--ck-vio)}
+[role="tab"][aria-selected="true"]{background:var(--ck-vio)!important;color:#fff!important;box-shadow:none!important}
+/* Tables: lavender head, hairline rows, no forced mobile width */
+.bb-datatable,table{border-collapse:separate;border-spacing:0}
+.bb-datatable thead th,table thead th{background:var(--ck-lav)!important;color:var(--ck-vio)!important;
+  font-weight:850;border-bottom:1px solid var(--ck-lav-line)!important;box-shadow:none!important}
+.bb-datatable tbody td,table tbody td{border-bottom:1px solid var(--border);color:var(--ck-ink)}
+.bb-datatable tbody tr:hover,table tbody tr:hover{background:#faf7ff}
+@media (max-width:640px){.bb-datatable table,table{min-width:0!important}}
+/* Dialogs/drawers/sheets: white, big radius, purple title zone */
+[role="dialog"]{background:#ffffff!important;color:var(--ck-ink)!important;border:1px solid var(--border)!important;
+  border-radius:2rem!important;box-shadow:0 40px 80px -32px rgb(23 16 43/.5)!important}
+[role="dialog"] h2{font-weight:900;color:var(--ck-ink)}
+[role="menu"],[data-radix-popper-content-wrapper]>div{background:#ffffff!important;border:1px solid var(--border)!important;
+  border-radius:1.4rem!important;box-shadow:0 24px 48px -24px rgb(23 16 43/.4)!important;color:var(--ck-ink)!important}
+aside{background:#ffffff!important;border-inline-end:1px solid var(--border)!important;box-shadow:none!important}
+header{background:rgb(255 255 255/.94)!important;border-bottom:1px solid var(--border)!important;backdrop-filter:blur(8px)}
+nav a{border-radius:999px!important;color:var(--ck-mut);font-weight:750;min-height:48px}
+nav a.bb-nav-active{background:var(--ck-lav)!important;color:var(--ck-vio)!important;box-shadow:none!important}
+nav a.bb-nav-active svg{color:var(--ck-org)}
+/* States: empty lavender ring, error in place, skeleton lavender */
+.bb-empty{background:var(--ck-lav)!important;border:1.5px dashed var(--ck-lav-line)!important;
+  border-radius:1.8rem!important;box-shadow:none!important;padding:2.2rem 1.25rem}
+.bb-empty::before{border-color:var(--ck-org-soft)!important;box-shadow:0 0 0 12px #fff!important;animation:none!important}
+.bb-error{background:#fff5f5!important;border:1px solid #f3c2c2!important;border-radius:1.6rem!important;color:#a31212!important}
+.bb-skeleton{background:linear-gradient(120deg,var(--ck-lav),#fff,var(--ck-lav))!important;border-radius:1.2rem!important}
+.bb-progress{height:12px;background:var(--ck-lav)!important;border-radius:999px;box-shadow:none!important}
+.bb-progress>i{background:linear-gradient(90deg,var(--ck-org-soft),var(--ck-org))!important;border-radius:999px;box-shadow:none!important}
+::selection{background:var(--ck-peach);color:var(--ck-ink)}
+:focus-visible{outline:3px solid var(--ck-org);outline-offset:3px}
+a{color:var(--ck-vio)}
+/* Student/parent v7 leftovers on white */
+.role-id-student .ui-card,.role-id-admin .ui-card{background:#ffffff!important;border-color:var(--border)!important;color:var(--ck-ink)!important}
+.role-id-teacher .bb-hero,.role-id-owner .bb-hero{background:linear-gradient(160deg,var(--ck-vio),var(--ck-vio-deep))!important}
+.role-id-parent .ui-button{min-height:54px}
+@media (prefers-reduced-motion: reduce){
+  .ui-button:active{transform:none}
+  .page-enter,[role="dialog"]{animation:none!important}
+}
+/* v7 variable remap: legacy student/parent/v7 helpers speak cocktail */
+:root{--v7-ink:#17102b;--v7-paper:#ffffff;--v7-mut:#7a7390;--v7-line:#ece5f5;
+  --v7-vio:#3b1470;--v7-org:#f05623;--v7-yel:#f05623;--v7-cream:#f1ebfb;
+  --v7-black:#3b1470;--v7-track:#e2d6f7;--v7-seg-off:#e2d6f7;
+  --v7-mut-dark:#d9cdf5;--v7-mut-strong:#6f6790}

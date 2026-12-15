@@ -26,6 +26,7 @@ import {
 } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import { cn } from '../lib/utils'
+import { useOnline } from './cocktail'
 
 /**
  * Shared UI primitives — ONE contract (internals wave, FRONTEND_PLAN
@@ -573,17 +574,42 @@ export function PageHeader({
   subtitle?: string
   actions?: ReactNode
 }) {
+  // Cocktail identity (owner Dec 15): every screen opens on white
+  // with a giant title, its last word orange, quiet subtitle,
+  // actions below, explicit offline banner — never silent failure.
+  const online = useOnline()
+  const { t } = useLang()
+  const words = title.trim().split(/\s+/)
+  const accent = words.pop() ?? null
   return (
-    <div className="bb-hero bb-page-hero mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-5 sm:p-6">
-      <div className="min-w-0">
-        <span className="bb-stat-bar mb-2.5 block h-1.5 w-10" aria-hidden="true" />
-        <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
-        {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
+    <header className="bb-identity-head mb-7">
+      <div className="flex items-center justify-between gap-3">
+        <span className="bb-cocktail-brand" dir="ltr">
+          BE<span aria-hidden>•</span>BRAND
+        </span>
+        <span className="bb-identity-dot" aria-hidden="true" />
       </div>
-      {actions && (
-        <div className="flex w-full flex-wrap items-center gap-2.5 [&>*]:flex-1 sm:w-auto sm:[&>*]:flex-none">{actions}</div>
+      <h1 className="bb-cocktail-title bb-identity-title">
+        {words.join(' ')}
+        {accent ? (
+          <>
+            {' '}
+            <span className="bb-cocktail-accent">{accent}</span>
+          </>
+        ) : null}
+      </h1>
+      {subtitle && <p className="bb-cocktail-sub">{subtitle}</p>}
+      {!online && (
+        <p role="status" className="bb-cocktail-offline">
+          {t.offlineNow}
+        </p>
       )}
-    </div>
+      {actions && (
+        <div className="mt-4 flex w-full flex-wrap items-center gap-2.5 [&>*]:flex-1 sm:w-auto sm:[&>*]:flex-none">
+          {actions}
+        </div>
+      )}
+    </header>
   )
 }
 
