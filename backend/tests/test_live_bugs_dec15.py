@@ -37,3 +37,24 @@ async def test_add_member_duplicate_specific_not_record_exists(client, session):
     assert r1.status_code == 201, r1.text
     r2 = await client.post(f"/api/v1/organizations/{org.id}/members", json=body, headers=auth_headers(tokens))
     assert r2.status_code == 409 and 'already a member' in r2.text, r2.text
+
+def test_integrity_details_asyncpg_direct_constraint():
+    from app.main import _integrity_details
+    orig = SimpleNamespace(
+        constraint_name='users_phone_key', table_name='users',
+        column_name='phone', sqlstate='23505',
+    )
+    exc = SimpleNamespace(orig=orig, driver_exception=orig)
+    assert _integrity_details(exc) == {
+        'constraint': 'users_phone_key', 'table': 'users',
+        'column': 'phone', 'pgcode': '23505',
+    }
+
+def test_integrity_details_not_null_email():
+    from app.main import _integrity_details
+    orig = SimpleNamespace(
+        constraint_name=None, table_name='users',
+        column_name='email', sqlstate='23502',
+    )
+    exc = SimpleNamespace(orig=orig, driver_exception=orig)
+    assert _integrity_details(exc)['pgcode'] == '23502'

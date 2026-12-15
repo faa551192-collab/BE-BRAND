@@ -153,19 +153,69 @@ async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
     )
 
 
+def _integrity_details(exc: IntegrityError) -> dict[str, str | None]:
+    """Extract PostgreSQL diagnostics across asyncpg/psycopg wrappers.
+
+    asyncpg exposes constraint_name/table_name/column_name/sqlstate
+    directly (and SQLAlchemy may expose it as driver_exception);
+    psycopg exposes them under diag. Reading only diag made every
+    asyncpg conflict generic and hid the exact live constraint.
+    """
+    candidates = [getattr(exc, "driver_exception", None), exc.orig]
+    details: dict[str, str | None] = {}
+    for field, attrs in {
+        "constraint": ("constraint_name",),
+        "table": ("table_name",),
+        "column": ("column_name",),
+        "pgcode": ("sqlstate", "pgcode"),
+    }.items():
+        value = None
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            for source in (candidate, getattr(candidate, "diag", None)):
+                if source is None:
+                    continue
+                for attr in attrs:
+                    value = getattr(source, attr, None)
+                    if value:
+                        break
+                if value:
+                    break
+            if value:
+                break
+        details[field] = str(value) if value else None
+    return details
+
+
 @app.exception_handler(IntegrityError)
 async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONResponse:
-    constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-    logger.warning("integrity conflict constraint=%s path=%s", constraint, request.url.path)
+    details = _integrity_details(exc)
+    constraint = details["constraint"]
+    logger.warning(
+        "integrity conflict constraint=%s pgcode=%s table=%s column=%s path=%s",
+        constraint,
+        details["pgcode"],
+        details["table"],
+        details["column"],
+        request.url.path,
+    )
     messages = {
         "uq_memberships_organization_user": "This user is already a member.",
         "uq_subscriptions_organization_id": "This organization already has a subscription.",
         "users_phone_key": "An account with this phone number already exists.",
         "users_email_key": "An account with this email already exists.",
     }
+    message = messages.get(constraint)
+    if message is None and details["pgcode"] == "23502":
+        # NOT NULL has no constraint name. Phone-only member creation
+        # must never be reported as a duplicate record.
+        message = "A required field is missing."
+        if details["table"] == "users" and details["column"] == "email":
+            message = "Email is required by the current database schema."
     return JSONResponse(
         status_code=409,
-        content={"error": {"code": "conflict", "message": messages.get(constraint, "This record already exists.")}},
+        content={"error": {"code": "conflict", "message": message or "This record already exists."}},
     )
 
 
