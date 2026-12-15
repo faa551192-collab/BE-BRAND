@@ -420,7 +420,8 @@ async def list_members(
             "role": membership.role,
             # Phase 18: the assistant's ONE job (None otherwise).
             "assistant_job": membership.assistant_job,
-            "joined_at": membership.created_at,
+            "is_active": member.is_active,
+                "joined_at": membership.created_at,
         }
         for membership, member in rows
     ]
@@ -449,6 +450,12 @@ async def add_member(
     caller_membership = await _require_manage_access(session, user, organization_id)
     if role not in ORG_ROLES:
         raise ApiError(422, "validation_error", "Invalid role.")
+    if role == "ASSISTANT" and assistant_job not in ASSISTANT_JOBS:
+        raise ApiError(
+            422,
+            "validation_error",
+            "An assistant must have exactly one job: attendance, grades, fees, or all.",
+        )
     if assistant_job is not None and (
         role != "ASSISTANT" or assistant_job not in ASSISTANT_JOBS
     ):
@@ -488,6 +495,14 @@ async def add_member(
             422, "validation_error", "A valid mobile number is required."
         )
     existing_user = await user_by_identifier(session, identifier)
+    if existing_user is not None and (
+        not existing_user.is_active or existing_user.is_super_admin
+    ):
+        raise ApiError(
+            422,
+            "validation_error",
+            "This account is inactive and cannot be added as a member.",
+        )
     if existing_user is not None:
         already = (
             await session.execute(
@@ -526,7 +541,7 @@ async def add_member(
             "role": role,
             "assistant_job": assistant_job,
         }
-    if password is None or full_name is None:
+    if password is None or not (full_name or "").strip():
         raise ApiError(
             422,
             "validation_error",
@@ -666,8 +681,29 @@ async def change_member_role(
         )
     if new_role == "ASSISTANT" and membership.role != "ASSISTANT":
         await check_limit(session, organization_id, "assistants")
+    if new_role == "TEACHER" and membership.role != "TEACHER":
+        await check_limit(session, organization_id, "teachers")
     old_role = membership.role
     membership.role = new_role
+    if new_role == "ASSISTANT" and not membership.assistant_job:
+        membership.assistant_job = "attendance"
+    if old_role in ("STUDENT", "PARENT") and new_role != old_role:
+        from sqlalchemy import delete as _delete
+
+        from app.models import GuardianLink, StudentLink
+
+        await session.execute(
+            _delete(StudentLink).where(
+                StudentLink.organization_id == organization_id,
+                StudentLink.user_id == target_user_id,
+            )
+        )
+        await session.execute(
+            _delete(GuardianLink).where(
+                GuardianLink.organization_id == organization_id,
+                GuardianLink.parent_user_id == target_user_id,
+            )
+        )
     if new_role != "ASSISTANT":
         # Phase 18: a job belongs to an ASSISTANT membership only —
         # leaving a stale job on a TEACHER would silently widen access.
@@ -732,6 +768,22 @@ async def remove_member(
             "forbidden",
             "Only the organization owner can remove an owner.",
         )
+    from sqlalchemy import delete as _delete
+
+    from app.models import GuardianLink, StudentLink
+
+    await session.execute(
+        _delete(StudentLink).where(
+            StudentLink.organization_id == organization_id,
+            StudentLink.user_id == target_user_id,
+        )
+    )
+    await session.execute(
+        _delete(GuardianLink).where(
+            GuardianLink.organization_id == organization_id,
+            GuardianLink.parent_user_id == target_user_id,
+        )
+    )
     await session.delete(membership)
     await log_audit(
         session,
@@ -812,12 +864,18 @@ async def issue_member_password_reset(
             "and parents.",
         )
     target = await session.get(User, target_user_id)
-    if target is None or not target.is_active or target.is_super_admin:
+    if target is None or target.is_super_admin:
         raise ApiError(
             403,
             "forbidden",
             "Password reset links can only be issued for students "
             "and parents.",
+        )
+    if not target.is_active:
+        raise ApiError(
+            422,
+            "validation_error",
+            "This account is inactive, so a password reset link cannot be issued.",
         )
     # Cross-org privilege check (see header): under the platform
     # sentinel, list every role the target holds anywhere.

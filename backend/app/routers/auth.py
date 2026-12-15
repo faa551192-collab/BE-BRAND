@@ -437,9 +437,9 @@ async def password_reset_request(
     if not limited:
         record_failed_login(email_key)
         record_failed_login(ip_key)
-        await auth_service.request_password_reset(
-            session, email=payload.email
-        )
+        # No email delivery is wired: do NOT mint (minting burns
+        # staff-issued links and the token would be discarded).
+        pass
     return {
         "status": "ok",
         "message": "If an account exists for this email, a reset link "

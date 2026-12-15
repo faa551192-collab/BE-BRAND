@@ -73,6 +73,7 @@ export interface Member {
   role: Role
   /** Phase 18: the assistant's ONE job (null for other roles). */
   assistant_job?: string | null
+  is_active?: boolean
   joined_at: string | null
 }
 

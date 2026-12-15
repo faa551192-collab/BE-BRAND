@@ -14,6 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
@@ -150,6 +151,14 @@ async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
     )
 
 
+@app.exception_handler(IntegrityError)
+async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={"error": {"code": "conflict", "message": "This record already exists."}},
+    )
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(
     request: Request, exc: RequestValidationError
@@ -160,7 +169,10 @@ async def validation_error_handler(
             "error": {
                 "code": "validation_error",
                 "message": "Validation failed.",
-                "details": jsonable_encoder(exc.errors()),
+                "details": [
+                    {k: v for k, v in e.items() if k != "input"}
+                    for e in jsonable_encoder(exc.errors())
+                ],
             }
         },
     )
@@ -185,6 +197,7 @@ async def http_error_handler(
 
 @app.exception_handler(Exception)
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger(__name__).exception("unhandled error", exc_info=exc)
     if settings.debug:
         raise exc
     return JSONResponse(

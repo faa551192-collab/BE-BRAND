@@ -53,7 +53,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'ui-card rounded-[2rem] border border-border bg-surface shadow-sm',
+        'ui-card rounded-[2rem] border border-border bg-surface',
         variant === 'glass' && 'bb-glass',
         variant === 'hero' && 'bb-hero',
         className,
@@ -551,7 +551,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
   const text = message.trim()
   const shown = !text || text === t.error || text === t.unknownError ? t.error : text
   return (
-    <div role="alert" className="rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger-soft-text">
+    <div role="alert" className="bb-error rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm leading-6 text-danger-soft-text">
       <p dir="auto" className="text-start font-semibold">
         {shown}
       </p>
@@ -574,14 +574,14 @@ export function PageHeader({
   actions?: ReactNode
 }) {
   return (
-    <div className="bb-hero mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-5 sm:p-6">
+    <div className="bb-hero bb-page-hero mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-5 sm:p-6">
       <div className="min-w-0">
         <span className="bb-stat-bar mb-2.5 block h-1.5 w-10" aria-hidden="true" />
         <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
       </div>
       {actions && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div>
+        <div className="flex w-full flex-wrap items-center gap-2.5 [&>*]:flex-1 sm:w-auto sm:[&>*]:flex-none">{actions}</div>
       )}
     </div>
   )
@@ -629,7 +629,7 @@ export function Stat({
   sub?: string
 }) {
   return (
-    <Card className="relative overflow-hidden p-4 sm:p-5">
+    <Card className="bb-stat relative overflow-hidden p-4 sm:p-5">
       <span
         className="bb-stat-bar absolute inset-y-4 start-0 w-1.5"
         aria-hidden="true"

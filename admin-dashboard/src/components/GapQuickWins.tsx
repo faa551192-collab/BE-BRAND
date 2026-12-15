@@ -88,6 +88,7 @@ export function StudentLinksPanel({
     }
   }
 
+  if (membersQ.isError || guardiansQ.isError) return <p role="alert" className="text-sm text-danger-text">{t.unknownError}</p>
   return (
     <div>
       <h3 className="mb-2 font-semibold text-text">{t.guardiansTitle}</h3>

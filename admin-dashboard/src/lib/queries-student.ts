@@ -1062,8 +1062,7 @@ export function useStudentGuardians(orgId: string, studentId: string) {
         api<Guardian[]>(
           `/students/${studentId}/guardians${qs({ organization_id: orgId })}`,
         )
-          .then((d) => (Array.isArray(d) ? d : []))
-          .catch(() => [] as Guardian[]),
+          .then((d) => (Array.isArray(d) ? d : [])),
     },
     queryClient,
   )
@@ -1076,7 +1075,7 @@ export function useStudentAccountLink(orgId: string, studentId: string) {
       queryFn: () =>
         api<StudentLink>(
           `/students/${studentId}/student-link${qs({ organization_id: orgId })}`,
-        ).catch(() => null as StudentLink | null),
+        ),
     },
     queryClient,
   )
@@ -1086,12 +1085,17 @@ export function useOrgMembersList(orgId: string) {
   return useQuery(
     {
       queryKey: ['org-members', orgId, 'per100'],
-      queryFn: () =>
-        api<Page<Member>>(
-          `/organizations/${orgId}/members${qs({ page: 1, per_page: 50 })}`,
-        )
-          .then((d) => d.items ?? [])
-          .catch(() => [] as Member[]),
+      queryFn: async () => {
+        const all: Member[] = []
+        for (let page = 1; page <= 200; page++) {
+          const d = await api<Page<Member>>(
+            `/organizations/${orgId}/members${qs({ page, per_page: 50 })}`,
+          )
+          all.push(...(d.items ?? []))
+          if (all.length >= (d.total ?? all.length) || !(d.items?.length)) break
+        }
+        return all.filter((m) => m.is_active !== false)
+      },
     },
     queryClient,
   )

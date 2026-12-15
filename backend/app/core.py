@@ -1898,12 +1898,15 @@ async def link_guardian(
             OrganizationMembership.user_id == parent_user_id,
         )
     )
-    if membership.scalar_one_or_none() is None:
+    membership_row = membership.scalar_one_or_none()
+    if membership_row is None or membership_row.role != "PARENT":
         raise ApiError(
             422,
             "validation_error",
-            "The parent must be a member of this organization.",
+            "The parent must hold the PARENT role in this organization.",
         )
+    if not parent.is_active or parent.is_super_admin:
+        raise ApiError(422, "validation_error", "The parent account is not active.")
     existing = (
         await session.execute(
             select(GuardianLink).where(
@@ -10524,13 +10527,20 @@ async def link_student_user(
     existing = (
         await session.execute(
             select(StudentLink).where(
-                StudentLink.user_id == student_user_id,
-                StudentLink.student_id == student_id,
+                StudentLink.organization_id == organization_id,
+                (StudentLink.user_id == student_user_id)
+                | (StudentLink.student_id == student_id),
             )
         )
-    ).scalar_one_or_none()
+    ).scalars().first()
     if existing is not None:
-        raise ApiError(409, "conflict", "This user is already linked.")
+        raise ApiError(
+            409,
+            "conflict",
+            "This student account or student record is already linked.",
+        )
+    if not linked_user.is_active or linked_user.is_super_admin:
+        raise ApiError(422, "validation_error", "The student account is not active.")
     link = StudentLink(
         organization_id=organization_id,
         user_id=student_user_id,

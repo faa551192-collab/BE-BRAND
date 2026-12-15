@@ -52,7 +52,7 @@ export default function Organizations() {
   const { user, org, canManageOrg } = useAuth()
   const { t } = useLang()
   const [page, setPage] = useState(1)
-  const [formError, setFormError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<{section:string;message:string}|null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'member' | 'branch'; id: string } | null>(null)
   // Staff-issued one-time password-reset link (student/parent only,
   // backend enforces): shown ONCE here to hand over on WhatsApp;
@@ -84,12 +84,12 @@ export default function Organizations() {
     removeMemberM.isPending ||
     updateBranchM.isPending
 
-  const onError = (err: unknown) =>
-    setFormError(err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError)
+  const onError = (section: string) => (err: unknown) =>
+    setFormError({section, message: err instanceof Error ? apiErrorLabel(t, err.message) : t.unknownError})
 
   // Zod schemas (messages from i18n).
   const required = z.string().trim().min(1, t.fieldRequired)
-  const email = required.refine((v) => /^[+0-9\s-]{10,}$/.test(v), t.loginIdentifierInvalid)
+  const email = required.refine((v) => /^[+0-9\u0660-\u0669\s-]{10,}$/.test(v) && /[0-9\u0660-\u0669]/.test(v), t.loginIdentifierInvalid)
   const password = z.string().min(10, t.passwordTooShort)
 
   const createOrgForm = useForm({
@@ -109,11 +109,12 @@ export default function Organizations() {
       z.object({
         email,
         password,
-        full_name: z.string(),
+        full_name: required,
         role: z.enum(ROLES),
+        assistant_job: z.string(),
       }),
     ),
-    defaultValues: { email: '', password: '', full_name: '', role: 'TEACHER' as const },
+    defaultValues: { email: '', password: '', full_name: '', role: 'TEACHER' as const, assistant_job: 'attendance' },
   })
   const createBranchForm = useForm({
     resolver: zodResolver(
@@ -129,7 +130,7 @@ export default function Organizations() {
       createOrgForm.reset()
       toast.success(t.orgCreated)
     } catch (err) {
-      onError(err)
+      onError('createOrg')(err)
     }
   })
 
@@ -142,11 +143,12 @@ export default function Organizations() {
         password: values.password,
         full_name: values.full_name || undefined,
         role: values.role,
+        ...(values.role === 'ASSISTANT' ? { assistant_job: values.assistant_job } : {}),
       })
       addMemberForm.reset()
       toast.success(t.memberAdded)
     } catch (err) {
-      onError(err)
+      onError('member')(err)
     }
   })
 
@@ -157,7 +159,7 @@ export default function Organizations() {
       await changeRoleM.mutateAsync({ userId, role })
       toast.success(t.roleUpdated)
     } catch (err) {
-      onError(err)
+      onError('member')(err)
     }
   }
 
@@ -172,7 +174,7 @@ export default function Organizations() {
         url: `${window.location.origin}${res.reset_path}`,
       })
     } catch (err) {
-      onError(err)
+      onError('member')(err)
     } finally {
       setResetBusyId(null)
     }
@@ -185,7 +187,7 @@ export default function Organizations() {
       await removeMemberM.mutateAsync(userId)
       toast.success(t.memberRemoved)
     } catch (err) {
-      onError(err)
+      onError('member')(err)
     }
   }
 
@@ -201,7 +203,7 @@ export default function Organizations() {
       createBranchForm.reset()
       toast.success(t.branchCreated)
     } catch (err) {
-      onError(err)
+      onError('branch')(err)
     }
   })
 
@@ -216,7 +218,7 @@ export default function Organizations() {
       })
       toast.success(t.branchUpdated)
     } catch (err) {
-      onError(err)
+      onError('branch')(err)
     }
   }
 
@@ -227,7 +229,7 @@ export default function Organizations() {
       await updateBranchM.mutateAsync({ branchId, method: 'DELETE' })
       toast.success(t.branchUpdated)
     } catch (err) {
-      onError(err)
+      onError('branch')(err)
     }
   }
 
@@ -262,7 +264,7 @@ export default function Organizations() {
               <Button type="submit" disabled={busy}>{t.createOrgBtn}</Button>
             </div>
           </form>
-          {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
+          {formError?.section === 'createOrg' && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError.message}</p>}
         </Card>
       )}
 
@@ -379,7 +381,7 @@ export default function Organizations() {
                 </Button>
               </form>
             )}
-            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
+            {formError?.section === 'branch' && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError.message}</p>}
           </Card>
 
           <Card className="p-5">
@@ -452,7 +454,7 @@ export default function Organizations() {
                           <td className="py-2">
                             <div className="flex flex-wrap gap-2">
                               {canManageOrg &&
-                                (m.role === 'STUDENT' || m.role === 'PARENT') && (
+                                (m.role === 'STUDENT' || m.role === 'PARENT') && m.is_active !== false && (
                                   <Button
                                     variant="ghost"
                                     className="min-h-12"
@@ -503,13 +505,23 @@ export default function Organizations() {
                       ))}
                     </Select>
                   </Field>
+                  {addMemberForm.watch('role') === 'ASSISTANT' && (
+                    <Field label={t.roleHeader}>
+                      <Select {...addMemberForm.register('assistant_job')}>
+                        <option value="attendance">attendance</option>
+                        <option value="grades">grades</option>
+                        <option value="fees">fees</option>
+                        <option value="all">all</option>
+                      </Select>
+                    </Field>
+                  )}
                 </div>
                 <Button type="submit" className="mt-3" disabled={busy}>
                   {t.addMemberBtn}
                 </Button>
               </form>
             )}
-            {formError && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError}</p>}
+            {formError?.section === 'member' && <p role="alert" className="mt-3 text-sm font-medium text-danger-text">{formError.message}</p>}
           </Card>
         </>
       )}

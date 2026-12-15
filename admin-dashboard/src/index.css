@@ -1233,3 +1233,19 @@ body{background:var(--v7-paper);color:var(--v7-ink)}
   .page-enter{animation:none!important}
   .ui-button:active{transform:none}
 }
+
+/* v7 completion Dec15: kill remaining soul/depth on every page */
+:root{--depth-a:#111111;--depth-b:#111111;--depth-hi:#ffffff}
+[class*="role-id-"]{background-image:none!important}
+.role-id-platform,.role-id-assistant,.role-id-owner,.role-id-teacher{background:var(--v7-paper)}
+.bb-datatable thead th,table thead th{background:var(--v7-paper)!important;background-image:none!important;color:var(--v7-mut-strong)!important;border-bottom:1px solid var(--v7-line)!important;box-shadow:none!important}
+.ui-input,.bb-chip{background:var(--v7-paper)!important;background-image:none!important;box-shadow:none!important;border:1px solid var(--v7-line)!important}
+nav a.bb-nav-active{background:var(--v7-ink)!important;background-image:none!important;box-shadow:none!important}
+[role="dialog"],[role="tablist"]{box-shadow:none!important;background-image:none!important}
+.grid:has(> .bb-stat) > .bb-stat:first-child{background:var(--v7-ink)!important;background-image:none!important;color:#fff!important}
+.grid:has(> .bb-stat) > .bb-stat:first-child *{color:#fff!important}
+@media (max-width:640px){
+  .bb-datatable table{min-width:0!important}
+  .bb-hero,.bb-page-hero{border-radius:1.25rem!important}
+  .ui-button{white-space:normal}
+}

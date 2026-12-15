@@ -124,6 +124,7 @@ export interface AddMemberInput {
   password: string
   full_name?: string
   role: string
+  assistant_job?: string
 }
 
 export function useAddMember(orgId: string | undefined) {

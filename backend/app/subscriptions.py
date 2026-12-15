@@ -1094,7 +1094,7 @@ def subscription_out(
     trial_days_left = None
     if eff == "trial" and subscription.trial_ends_at is not None:
         delta = subscription.trial_ends_at - now
-        trial_days_left = max(0, delta.days)
+        trial_days_left = int(max(0, -(-delta.total_seconds() // 86400)))
     return {
         "id": subscription.id,
         "organization_id": subscription.organization_id,
@@ -1217,6 +1217,14 @@ async def change_subscription(
             sub.cancelled_at = now
             sub.cancel_at_period_end = False
         elif old_status == "cancelled":
+            sub.cancelled_at = None
+        if status == "trial":
+            plan_row = await session.get(SubscriptionPlan, sub.plan_id)
+            trial_days = plan_row.trial_days if plan_row else 30
+            sub.trial_ends_at = now + timedelta(days=max(1, trial_days))
+            sub.current_period_start = now
+            sub.current_period_end = sub.trial_ends_at
+            sub.cancel_at_period_end = False
             sub.cancelled_at = None
         if status == "active":
             sub.current_period_start = now

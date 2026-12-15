@@ -139,6 +139,7 @@ class MemberOut(BaseModel):
     role: str
     # Phase 18: the assistant's ONE job (None otherwise).
     assistant_job: str | None = None
+    is_active: bool = True
     # Present on list responses; create/update responses omit it.
     joined_at: str | None = None
 
@@ -261,7 +262,7 @@ async def list_members(
                 email=item["email"], phone=item.get("phone"),
                 full_name=item["full_name"],
                 role=item["role"],
-                assistant_job=item.get("assistant_job"),
+                assistant_job=item.get("assistant_job"), is_active=item.get("is_active", True),
                 joined_at=item["joined_at"].isoformat(),
             )
             for item in items
