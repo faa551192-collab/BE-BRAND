@@ -917,3 +917,60 @@ textarea {
 .dark .role-id-teacher { --role-dock:#1d0b38; }
 .dark .role-id-assistant { --role-dock:#0a2413; --accent-soft:#173d28; --accent-soft-text:#86efac; }
 .dark .role-id-admin { --role-dock:#000000; --accent-soft:#27272a; --accent-soft-text:#f4f4f5; }
+
+/*
+ * 3D soul everywhere (charter §3, owner Dec 15): layered depth +
+ * role mascot + living motion on every screen, like the reference
+ * videos — built cheap: SVG/CSS gradients, transform/opacity
+ * animations only, no 3D library, no blur filters, no layout
+ * thrash. Reduced-motion freezes everything in its final pose.
+ * Ambient/mascot layers never take touches or cover actions.
+ */
+.role-id-owner { --depth-a:#7a55b8; --depth-b:#2b124c; --depth-hi:#e9ddff; }
+.role-id-teacher { --depth-a:#8b6fd6; --depth-b:#3b1d66; --depth-hi:#efe9ff; }
+.role-id-student { --depth-a:#b45a6d; --depth-b:#5b21b6; --depth-hi:#ffe3d9; }
+.role-id-parent { --depth-a:#c97a5a; --depth-b:#7c3428; --depth-hi:#ffead9; }
+.role-id-assistant { --depth-a:#3f9e5f; --depth-b:#14532d; --depth-hi:#dcf5e2; }
+.role-id-admin { --depth-a:#52525b; --depth-b:#111827; --depth-hi:#f4f4f5; }
+.role-id-platform { --depth-a:#5b21b6; --depth-b:#190019; --depth-hi:#f3e8f0; }
+
+.bb-depth-ambient { position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
+.bb-depth-orb { position:absolute; border-radius:9999px; opacity:.5;
+  background:radial-gradient(circle at 32% 28%, var(--depth-hi,#fff), var(--depth-a,#7a55b8) 55%, var(--depth-b,#2b124c));
+  box-shadow:inset -10px -14px 24px rgba(0,0,0,.18), 0 24px 40px -24px var(--depth-b,#2b124c); }
+.bb-depth-orb-a { width:150px; height:150px; inset-inline-end:-56px; top:64px; animation:bb-depth-float 7s ease-in-out infinite; }
+.bb-depth-orb-b { width:84px; height:84px; inset-inline-start:-34px; bottom:120px; opacity:.38; animation:bb-depth-float 9s ease-in-out -3s infinite reverse; }
+.bb-depth-ring { position:absolute; width:210px; height:210px; border-radius:9999px;
+  border:14px solid var(--depth-a,#7a55b8); opacity:.12;
+  inset-inline-end:-92px; bottom:56px; transform:rotateX(62deg); }
+@keyframes bb-depth-float { 0%,100%{transform:translateY(0) rotate(-2deg)} 50%{transform:translateY(-13px) rotate(2deg)} }
+
+.bb-depth-mascot { display:inline-block; pointer-events:none; perspective:420px; }
+.bb-depth-svg { width:100%; height:100%; overflow:visible; }
+.bb-depth-body { transform-origin:32px 32px; animation:bb-depth-bob 4.6s ease-in-out infinite; }
+.bb-depth-shadow { fill:rgba(25,0,25,.22); transform-origin:32px 57px; animation:bb-depth-shadow 4.6s ease-in-out infinite; }
+@keyframes bb-depth-bob { 0%,100%{transform:translateY(0) rotate(-2.5deg)} 50%{transform:translateY(-4px) rotate(2.5deg)} }
+@keyframes bb-depth-shadow { 0%,100%{transform:scaleX(1);opacity:.9} 50%{transform:scaleX(.82);opacity:.6} }
+.bb-depth-peek { position:fixed; z-index:15; inset-inline-end:10px; bottom:104px; opacity:.96; pointer-events:none; }
+@media (min-width:1024px){ .bb-depth-peek{ bottom:26px; inset-inline-end:22px; } }
+
+/* Depth in the daily components themselves, not only decoration. */
+[class*="role-id-"] .ui-card { transform:translateZ(0);
+  box-shadow:var(--role-card-shadow,none), inset 0 1px 0 rgba(255,255,255,.65); }
+[class*="role-id-"] .bb-hero { position:relative; overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35), inset 0 -14px 28px rgba(0,0,0,.22), 0 26px 48px -24px var(--depth-b,#2b124c); }
+[class*="role-id-"] .bb-hero::after { content:""; position:absolute; width:190px; height:190px;
+  border-radius:9999px; inset-inline-end:-64px; top:-84px; pointer-events:none; opacity:.5;
+  background:radial-gradient(circle at 32% 28%, var(--depth-hi,#fff), var(--depth-a,#7a55b8) 58%, transparent 72%); }
+[class*="role-id-"] .bb-dock { box-shadow:0 -10px 30px -14px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.28); }
+[class*="role-id-"] .ui-button { box-shadow:0 8px 18px -10px var(--depth-b,#2b124c), inset 0 1px 0 rgba(255,255,255,.35); }
+[class*="role-id-"] .ui-button:active { transform:translateY(1px) scale(.985); }
+@media (hover:hover) and (pointer:fine){
+  [class*="role-id-"] .ui-card { transition:transform .25s ease, box-shadow .25s ease; }
+  [class*="role-id-"] .ui-card:hover { transform:perspective(900px) rotateX(1.6deg) translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce){
+  .bb-depth-orb,.bb-depth-body,.bb-depth-shadow{ animation:none !important; }
+  [class*="role-id-"] .ui-card{ transition:none; }
+  [class*="role-id-"] .ui-card:hover{ transform:none; }
+}

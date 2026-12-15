@@ -7,6 +7,7 @@ import { OrgMark } from './OrgIdentityMark'
 import { orgNameOrNeutral, useCurrentOrgIdentity } from '../lib/whiteLabel'
 import { useTheme } from '../lib/theme'
 import { roleIdentity } from '../lib/roleIdentity'
+import { DepthAmbient, DepthMascot } from './DepthMascot'
 // Perf pass: shell widgets that are not first paint load lazily —
 // the command palette (only on Ctrl+K / search tap), the support
 // button (SmartWidgets also carries the bundled dictionary), and
@@ -623,6 +624,12 @@ export default function Layout({ children }: { children?: ReactNode }) {
         identity.className,
       )}
     >
+      {/* 3D soul (charter §3): ambient depth + role mascot peek on
+          every screen; decorative, never takes touches. */}
+      <DepthAmbient />
+      <span className="bb-depth-peek" aria-hidden="true">
+        <DepthMascot variant={identity.key} className="h-16 w-16 sm:h-20 sm:w-20" />
+      </span>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-border bg-surface lg:block">
         <SidebarContent />
@@ -673,7 +680,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col lg:ps-64">
         <header className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-border bg-surface/95 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-3">
           <button
             ref={menuButtonRef}

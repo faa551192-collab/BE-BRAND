@@ -26,6 +26,7 @@ import {
 } from '../lib/i18n'
 import { formatDate, formatDateTime, formatMoney, formatPercent } from '../lib/format'
 import { cn } from '../lib/utils'
+import { DepthMascot } from './DepthMascot'
 
 /**
  * Shared UI primitives — ONE contract (internals wave, FRONTEND_PLAN
@@ -536,12 +537,7 @@ export function EmptyState({
   // who finds nothing must still feel Be Brand, not a dead app.
   return (
     <div className="bb-empty px-4 py-8 text-center">
-      <span
-        className="bb-empty-mark mx-auto flex h-14 w-14 items-center justify-center rounded-full"
-        aria-hidden="true"
-      >
-        <span className="h-2.5 w-2.5 rounded-full bg-accent" />
-      </span>
+      <DepthMascot className="mx-auto h-20 w-20" />
       <p className="mt-4 text-sm font-medium leading-6 text-muted">{message ?? t.empty}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
@@ -586,7 +582,10 @@ export function PageHeader({
         <h1 className="text-2xl font-extrabold leading-9 text-text">{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+      <div className="flex shrink-0 items-center gap-2.5">
+        {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+        <DepthMascot className="hidden h-16 w-16 min-[420px]:block" />
+      </div>
     </div>
   )
 }
