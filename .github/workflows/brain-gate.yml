@@ -37,9 +37,9 @@ jobs:
       - name: Run Brain Gate
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          # deepseek-chat supports JSON mode; switch to deepseek-reasoner
+          # deepseek-flash supports JSON mode; switch to deepseek-v4-pro
           # only after confirming response_format support for the account.
-          BRAIN_GATE_MODEL: deepseek-chat
+          BRAIN_GATE_MODEL: deepseek-flash
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             node scripts/brain-gate.mjs \
