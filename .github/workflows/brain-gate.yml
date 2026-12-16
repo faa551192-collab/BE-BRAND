@@ -8,9 +8,10 @@ name: Brain Gate (DeepSeek reviewer)
 # it never silently passes. Fork PRs do not receive secrets and will block;
 # review those manually (Method A) instead of weakening this gate.
 
+# Manual only: owner declined API top-up Dec 16, 2026 (402 fail-closed);
+# manual Supreme Mode relay is the working gate. Re-add pull_request
+# trigger only after balance is topped up and a test run passes.
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
