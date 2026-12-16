@@ -23,7 +23,7 @@ const cfgs: Record<string, ResourceCfg> = {
     canCreate:true, canDelete:true, statusFilter:['open','closed'],
     fields:[F('title','عنوان الواجب'),F('due_date','تاريخ التسليم','date',false)] },
   lessons: { nameFallback:'درس بدون عنوان', title:'دروسك محمية ومنظمة', sub:'روابط دروس بعلامة مائية', endpoint:'/learning-materials', heroLabel:'إجمالي الدروس',
-    cols:[C('title','الدرس'),C('kind','النوع'),C('grade_level','الصف'),C('created_at','أُنشئ','date')], canDelete:true },
+    cols:[C('title','الدرس'),C('type','النوع'),C('grade_level','الصف'),C('created_at','أُنشئ','date')], canDelete:true },
   finance: { nameFallback:'طالب بدون اسم', title:'فلوسك قدامك على طول', sub:'المحصّل والمتبقي والمتأخرين', endpoint:'/fees', heroLabel:'فواتير الشهر',
     cols:[C('student_name','الطالب'),C('amount_piasters','المبلغ','money'),C('due_date','الاستحقاق','date'),C('status','الحالة','status')],
     feeFilter:true, avatar:true },
@@ -38,7 +38,7 @@ const cfgs: Record<string, ResourceCfg> = {
   organizations: { nameFallback:'منظمة بدون اسم', title:'منظماتك وهويتها', sub:'الأعضاء والفروع والهوية', endpoint:'/organizations', orgParam:false, heroLabel:'منظماتك',
     cols:[C('name','المنظمة'),C('slug','الرابط'),C('phone','الهاتف'),C('subscription_status','الاشتراك','status')], canCreate:true, avatar:true,
     fields:[F('name','اسم المنظمة'),F('phone','الهاتف','tel',false),F('address','العنوان','text',false)] },
-  notifications: { nameFallback:'إشعار', title:'إشعاراتك من غير دوشة', sub:'كل جديد يهمك', endpoint:'/notifications', orgParam:false, heroLabel:'إشعارات',
+  notifications: { nameFallback:'إشعار', title:'إشعاراتك من غير دوشة', sub:'كل جديد يهمك', endpoint:'/notifications', heroLabel:'إشعارات',
     cols:[C('title','الإشعار'),C('created_at','الوقت','date'),C('kind','النوع'),C('is_read','قُرئ','status')] },
 }
 export const Students = () => <ResourcePage cfg={cfgs.students}/>
@@ -56,7 +56,7 @@ export function Smart() {
   const [activity, setActivity] = useState<ActivityEntry[]>([])
   useEffect(() => {
     let live = true
-    void activityFeed(orgId).then(a => { if (live) setActivity(a) }).catch(() => {})
+    void activityFeed(orgId, true).then(a => { if (live) setActivity(a) }).catch(() => {})
     return () => { live = false }
   }, [orgId])
   return <div>

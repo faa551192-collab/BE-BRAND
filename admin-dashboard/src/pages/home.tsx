@@ -6,7 +6,7 @@ import { qs } from '../lib/api'
 import { money, num, roleLabel, text } from '../lib/format'
 import { useLang } from '../lib/i18n'
 import {
-  BarChart3, Bell, CalendarDays, ClipboardCheck, FilePenLine,
+  BarChart3, Bell, CalendarDays, CircleUserRound, ClipboardCheck, FilePenLine,
   GraduationCap, Trophy, Users, Wallet, type LucideIcon,
 } from 'lucide-react'
 import type { Row } from '../lib/types'
@@ -21,22 +21,24 @@ const STAFF_TILES: [string, string, LucideIcon][] = [
 ]
 const MEMBER_TILES: [string, string, LucideIcon][] = [
   ['/calendar', 'التقويم', CalendarDays], ['/leaderboard', 'الأبطال', Trophy],
-  ['/notifications', 'الإشعارات', Bell], ['/reports', 'التقارير', BarChart3],
+  ['/notifications', 'الإشعارات', Bell], ['/profile', 'حسابي', CircleUserRound],
 ]
 export function Home() {
   const { user, orgId, role, isOwner, isStudent, isParent } = useAuth()
   const { lang } = useLang()
-  const fin = useApi<Row>(isOwner && orgId ? `/finance/monthly-summary${qs({ organization_id: orgId })}` : null)
+  const now = new Date()
+  const fin = useApi<Row>(isOwner && orgId ? `/finance/monthly-summary${qs({ organization_id: orgId, year: now.getFullYear(), month: now.getMonth() + 1 })}` : null)
   const att = useApi<Row>(orgId && !isStudent && !isParent ? `/attendance/summary${qs({ organization_id: orgId })}` : null)
-  const me = useApi<Row>(isStudent ? '/me/student' : isParent ? '/me/children' : null)
+  const me = useApi<Row>(orgId && isStudent ? `/me/student${qs({ organization_id: orgId })}`
+    : orgId && isParent ? `/me/children${qs({ organization_id: orgId })}` : null)
   const [activity, setActivity] = useState<ActivityEntry[]>([])
   useEffect(() => {
     let live = true
-    void activityFeed(orgId).then(a => { if (live) setActivity(a) }).catch(() => {})
+    void activityFeed(orgId, !isStudent && !isParent).then(a => { if (live) setActivity(a) }).catch(() => {})
     return () => { live = false }
-  }, [orgId])
-  const collected = Number(fin.data?.collected_piasters ?? fin.data?.collected ?? 0)
-  const expected = Number(fin.data?.expected_piasters ?? fin.data?.expected ?? 0)
+  }, [orgId, isStudent, isParent])
+  const collected = Number(fin.data?.total_collected_piasters ?? fin.data?.collected_piasters ?? fin.data?.collected ?? 0)
+  const expected = Number(fin.data?.total_expected_piasters ?? fin.data?.expected_piasters ?? fin.data?.expected ?? 0)
   const pct = expected > 0 ? Math.round(collected / expected * 100) : 0
   const title = isStudent ? 'رحلتك تبدأ هنا' : isParent ? 'ابنك في أمان هنا' : 'فلوس الشهر قدامك'
   const tiles = isStudent || isParent ? MEMBER_TILES : STAFF_TILES

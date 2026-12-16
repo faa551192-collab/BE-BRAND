@@ -84,12 +84,12 @@ export function Reset() {
     {msg && <div role="status" className="mb-4 font-bold">{msg}</div>}<button className="btn btn-primary w-full">ابعت رابط الاستعادة</button></form></AuthShell>
 }
 export function Watch() {
-  const { materialId } = useParams(); const { orgId, user } = useAuth()
+  const { materialId } = useParams(); const { orgId, user, isStudent } = useAuth()
   const mat = useApi<Row>(materialId && orgId ? `/learning-materials/${materialId}?organization_id=${orgId}` : null)
   const isUpload = !mat.data || mat.data.source_type === 'upload' || !mat.data.source_type
   const watch = useApi<Row>(materialId && orgId && mat.data && isUpload
     ? `/learning-materials/${materialId}/watch?organization_id=${orgId}` : null)
-  const me = useApi<Row>(orgId ? `/me/student?organization_id=${orgId}` : null)
+  const me = useApi<Row>(orgId && isStudent ? `/me/student?organization_id=${orgId}` : null)
   const org = useApi<Row>(orgId ? `/organizations/${orgId}` : null)
   const studentName = text(me.data?.full_name) !== '—' ? text(me.data?.full_name) : (user?.full_name ?? '')
   const orgName = org.data?.is_brand_org ? 'Be Brand' : text(org.data?.name)

@@ -68,7 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <span aria-hidden className="h-9 w-9 rounded-full bg-ink text-white grid place-items-center font-black">B</span>
         <span className="!hidden sm:!inline">BE•BRAND</span></Link>
       <div className="flex-1"/>
-      <button className="filter-circle" aria-label="بحث شامل" onClick={() => setSearchOpen(true)}><Search size={21} strokeWidth={2.4} aria-hidden/></button>
+      {staff && <button className="filter-circle" aria-label="بحث شامل" onClick={() => setSearchOpen(true)}><Search size={21} strokeWidth={2.4} aria-hidden/></button>}
       {user && user.memberships.length > 1 && <select aria-label="organization" className="input !w-auto !min-h-11" value={orgId ?? ''} onChange={e => setOrg(e.target.value)}>
         {user.memberships.map(m => <option key={m.organization_id} value={m.organization_id}>{roleLabel(m.role, lang)}</option>)}</select>}
       <button className={`chip !hidden sm:!inline-flex ${sound ? 'chip-on' : ''}`} role="switch" aria-checked={sound} aria-label="أصوات الواجهة"

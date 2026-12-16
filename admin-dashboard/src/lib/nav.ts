@@ -18,7 +18,7 @@ export const NAV: NavItem[] = [
   { to:'/homework', key:'homework', icon:NotebookPen, roles:STAFF },
   { to:'/lessons', key:'lessons', icon:PlayCircle, roles:STAFF },
   { to:'/finance', key:'finance', icon:Wallet, roles:['ORGANIZATION_OWNER','ADMIN','ASSISTANT'] },
-  { to:'/reports', key:'reports', icon:BarChart3, roles:[...STAFF,'STUDENT','PARENT'] },
+  { to:'/reports', key:'reports', icon:BarChart3, roles:STAFF },
   { to:'/revision', key:'revision', icon:RefreshCcw, roles:STAFF },
   { to:'/smart', key:'smart', icon:Sparkles, roles:STAFF },
   { to:'/platform', key:'platform', icon:Crown, roles:['SUPER'] },

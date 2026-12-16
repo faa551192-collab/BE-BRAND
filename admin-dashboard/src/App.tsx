@@ -74,7 +74,7 @@ export default function App() {
     <Route path="/lessons" element={<Guard roles={STAFF}><S.Lessons/></Guard>}/>
     <Route path="/watch/:materialId" element={<Guard><P.Watch/></Guard>}/>
     <Route path="/finance" element={<Guard roles={['ORGANIZATION_OWNER','ADMIN','ASSISTANT']}><S.Finance/></Guard>}/>
-    <Route path="/reports" element={<Guard><S.Reports/></Guard>}/>
+    <Route path="/reports" element={<Guard roles={STAFF}><S.Reports/></Guard>}/>
     <Route path="/revision" element={<Guard roles={STAFF}><S.Revision/></Guard>}/>
     <Route path="/smart" element={<Guard roles={STAFF}><S.Smart/></Guard>}/>
     <Route path="/platform" element={<Guard roles={['SUPER']}><A.Platform/></Guard>}/>

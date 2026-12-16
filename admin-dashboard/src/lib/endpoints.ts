@@ -51,13 +51,18 @@ export async function globalSearch(q: string, orgId: string | null): Promise<Sea
 
 /* Activity feed: GET /smart/activity, fallback notifications, then today. */
 export interface ActivityEntry { id: string; title: string; sub?: string; when?: string }
-export async function activityFeed(orgId: string | null): Promise<ActivityEntry[]> {
-  const org = { organization_id: orgId ?? undefined }
-  const d = await tryFirst<unknown>([
-    `/smart/activity${qs({ ...org, per_page: 10 })}`,
-    `/notifications${qs({ per_page: 10 })}`,
-    `/smart/today${qs(org)}`,
-  ]).catch(() => null)
+export async function activityFeed(orgId: string | null, staff = false): Promise<ActivityEntry[]> {
+  if (!orgId) return []
+  const org = { organization_id: orgId }
+  // /smart/activity + /smart/today are staff-only (403 for student/
+  // parent); members read only their own notifications, which need
+  // organization_id like every other endpoint.
+  const paths = staff
+    ? [`/smart/activity${qs({ ...org, limit: 10 })}`,
+       `/notifications${qs({ ...org, per_page: 10 })}`,
+       `/smart/today${qs(org)}`]
+    : [`/notifications${qs({ ...org, per_page: 10 })}`]
+  const d = await tryFirst<unknown>(paths).catch(() => null)
   return rowsOf(d).slice(0, 8).map((r, i) => ({
     id: String(r.id ?? i),
     title: typeof (r.title ?? r.message ?? r.text) === 'string'
