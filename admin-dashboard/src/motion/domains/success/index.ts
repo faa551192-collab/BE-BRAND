@@ -1,0 +1,11 @@
+// domains/success — لحظات النجاح العشر من وظيفة الشاشة.
+export * from './SuccessEnter'
+export * from './SuccessPress'
+export * from './SuccessHighlight'
+export * from './SuccessSuccess'
+export * from './SuccessError'
+export * from './SuccessLoading'
+export * from './SuccessEmpty'
+export * from './SuccessExit'
+export * from './SuccessIdle'
+export * from './SuccessProgress'

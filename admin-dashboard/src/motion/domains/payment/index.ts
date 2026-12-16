@@ -1,0 +1,11 @@
+// domains/payment — لحظات الدفع العشر من وظيفة الشاشة.
+export * from './PaymentEnter'
+export * from './PaymentPress'
+export * from './PaymentHighlight'
+export * from './PaymentSuccess'
+export * from './PaymentError'
+export * from './PaymentLoading'
+export * from './PaymentEmpty'
+export * from './PaymentExit'
+export * from './PaymentIdle'
+export * from './PaymentProgress'

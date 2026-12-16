@@ -57,6 +57,7 @@ describe('live blue params + staff guards', () => {
     expect(src('pages/screens.tsx')).not.toContain("endpoint:'/notifications', orgParam:false")
     expect(src('App.tsx')).toContain('path="/reports" element={<Guard roles={STAFF}>')
     expect(src('lib/nav.ts')).toContain("to:'/reports', key:'reports', icon:BarChart3, roles:STAFF")
-    expect(src('components/shell.tsx')).toContain('{staff && <button className="filter-circle"')
+    expect(src('components/shell.tsx')).toContain('{staff && <SearchPress')
+    expect(src('components/shell.tsx')).toContain('aria-label="بحث شامل"')
   })
 })

@@ -1,0 +1,11 @@
+// domains/feedback — لحظات رد الفعل العشر من وظيفة الشاشة.
+export * from './FeedbackEnter'
+export * from './FeedbackPress'
+export * from './FeedbackHighlight'
+export * from './FeedbackSuccess'
+export * from './FeedbackError'
+export * from './FeedbackLoading'
+export * from './FeedbackEmpty'
+export * from './FeedbackExit'
+export * from './FeedbackIdle'
+export * from './FeedbackProgress'

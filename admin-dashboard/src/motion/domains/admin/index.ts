@@ -1,0 +1,11 @@
+// domains/admin — لحظات المشرف العشر من وظيفة الشاشة.
+export * from './AdminEnter'
+export * from './AdminPress'
+export * from './AdminHighlight'
+export * from './AdminSuccess'
+export * from './AdminError'
+export * from './AdminLoading'
+export * from './AdminEmpty'
+export * from './AdminExit'
+export * from './AdminIdle'
+export * from './AdminProgress'

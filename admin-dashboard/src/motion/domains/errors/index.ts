@@ -1,0 +1,11 @@
+// domains/errors — لحظات الأخطاء العشر من وظيفة الشاشة.
+export * from './ErrorsEnter'
+export * from './ErrorsPress'
+export * from './ErrorsHighlight'
+export * from './ErrorsSuccess'
+export * from './ErrorsError'
+export * from './ErrorsLoading'
+export * from './ErrorsEmpty'
+export * from './ErrorsExit'
+export * from './ErrorsIdle'
+export * from './ErrorsProgress'

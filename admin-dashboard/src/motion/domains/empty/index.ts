@@ -1,0 +1,11 @@
+// domains/empty — لحظات الفاضي العشر من وظيفة الشاشة.
+export * from './EmptyEnter'
+export * from './EmptyPress'
+export * from './EmptyHighlight'
+export * from './EmptySuccess'
+export * from './EmptyError'
+export * from './EmptyLoading'
+export * from './EmptyEmpty'
+export * from './EmptyExit'
+export * from './EmptyIdle'
+export * from './EmptyProgress'

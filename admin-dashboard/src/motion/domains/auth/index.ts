@@ -1,0 +1,11 @@
+// domains/auth — لحظات الدخول العشر من وظيفة الشاشة.
+export * from './AuthEnter'
+export * from './AuthPress'
+export * from './AuthHighlight'
+export * from './AuthSuccess'
+export * from './AuthError'
+export * from './AuthLoading'
+export * from './AuthEmpty'
+export * from './AuthExit'
+export * from './AuthIdle'
+export * from './AuthProgress'

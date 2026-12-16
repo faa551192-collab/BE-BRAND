@@ -1,0 +1,11 @@
+// domains/platform — لحظات المنصة العشر من وظيفة الشاشة.
+export * from './PlatformEnter'
+export * from './PlatformPress'
+export * from './PlatformHighlight'
+export * from './PlatformSuccess'
+export * from './PlatformError'
+export * from './PlatformLoading'
+export * from './PlatformEmpty'
+export * from './PlatformExit'
+export * from './PlatformIdle'
+export * from './PlatformProgress'

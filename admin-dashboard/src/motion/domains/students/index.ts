@@ -1,0 +1,11 @@
+// domains/students — لحظات الطلاب العشر من وظيفة الشاشة.
+export * from './StudentsEnter'
+export * from './StudentsPress'
+export * from './StudentsHighlight'
+export * from './StudentsSuccess'
+export * from './StudentsError'
+export * from './StudentsLoading'
+export * from './StudentsEmpty'
+export * from './StudentsExit'
+export * from './StudentsIdle'
+export * from './StudentsProgress'

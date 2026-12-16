@@ -1,0 +1,11 @@
+// domains/parent — لحظات ولي الأمر العشر من وظيفة الشاشة.
+export * from './ParentEnter'
+export * from './ParentPress'
+export * from './ParentHighlight'
+export * from './ParentSuccess'
+export * from './ParentError'
+export * from './ParentLoading'
+export * from './ParentEmpty'
+export * from './ParentExit'
+export * from './ParentIdle'
+export * from './ParentProgress'

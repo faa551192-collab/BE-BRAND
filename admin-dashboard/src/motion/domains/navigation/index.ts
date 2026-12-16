@@ -1,0 +1,11 @@
+// domains/navigation — لحظات التنقل العشر من وظيفة الشاشة.
+export * from './NavigationEnter'
+export * from './NavigationPress'
+export * from './NavigationHighlight'
+export * from './NavigationSuccess'
+export * from './NavigationError'
+export * from './NavigationLoading'
+export * from './NavigationEmpty'
+export * from './NavigationExit'
+export * from './NavigationIdle'
+export * from './NavigationProgress'

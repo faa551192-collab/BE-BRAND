@@ -1,0 +1,11 @@
+// domains/groups — لحظات المجموعات العشر من وظيفة الشاشة.
+export * from './GroupsEnter'
+export * from './GroupsPress'
+export * from './GroupsHighlight'
+export * from './GroupsSuccess'
+export * from './GroupsError'
+export * from './GroupsLoading'
+export * from './GroupsEmpty'
+export * from './GroupsExit'
+export * from './GroupsIdle'
+export * from './GroupsProgress'

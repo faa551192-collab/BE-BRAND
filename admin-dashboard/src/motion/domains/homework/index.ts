@@ -1,0 +1,11 @@
+// domains/homework — لحظات الواجب العشر من وظيفة الشاشة.
+export * from './HomeworkEnter'
+export * from './HomeworkPress'
+export * from './HomeworkHighlight'
+export * from './HomeworkSuccess'
+export * from './HomeworkError'
+export * from './HomeworkLoading'
+export * from './HomeworkEmpty'
+export * from './HomeworkExit'
+export * from './HomeworkIdle'
+export * from './HomeworkProgress'

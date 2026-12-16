@@ -1,0 +1,11 @@
+// domains/teacher — لحظات المدرس العشر من وظيفة الشاشة.
+export * from './TeacherEnter'
+export * from './TeacherPress'
+export * from './TeacherHighlight'
+export * from './TeacherSuccess'
+export * from './TeacherError'
+export * from './TeacherLoading'
+export * from './TeacherEmpty'
+export * from './TeacherExit'
+export * from './TeacherIdle'
+export * from './TeacherProgress'

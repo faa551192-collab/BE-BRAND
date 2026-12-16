@@ -1,0 +1,11 @@
+// domains/forms — لحظات النماذج العشر من وظيفة الشاشة.
+export * from './FormsEnter'
+export * from './FormsPress'
+export * from './FormsHighlight'
+export * from './FormsSuccess'
+export * from './FormsError'
+export * from './FormsLoading'
+export * from './FormsEmpty'
+export * from './FormsExit'
+export * from './FormsIdle'
+export * from './FormsProgress'

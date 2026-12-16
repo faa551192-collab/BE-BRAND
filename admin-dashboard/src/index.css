@@ -277,6 +277,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: #1d6ff2; }
 .mark-pop { animation: markPop .5s var(--spring); }
 @keyframes markPop { from { transform: scale(.6); } to { transform: scale(1); } }
 
+
+/* Motion-library wrappers are block divs; as grid/flex items their
+   automatic minimum size is their content's min-content, which pushed
+   rows wider than the viewport (students rows measured 386px in a
+   358px column). They must always be allowed to shrink. Note the
+   wrappers also hardcode inline position:relative, so never pass
+   fixed/absolute/sticky to them — position a plain parent instead. */
+[data-motion] { min-width: 0; }
+
+/* ---- motion-library highlight sweep (Highlight moments) ---- */
+.motion-sweep { position: absolute; inset: 0; border-radius: inherit;
+  transform-origin: right center; z-index: -1; pointer-events: none; }
+[dir="ltr"] .motion-sweep { transform-origin: left center; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;

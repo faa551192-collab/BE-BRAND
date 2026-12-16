@@ -1,0 +1,11 @@
+// domains/loading — لحظات التحميل العشر من وظيفة الشاشة.
+export * from './LoadingEnter'
+export * from './LoadingPress'
+export * from './LoadingHighlight'
+export * from './LoadingSuccess'
+export * from './LoadingError'
+export * from './LoadingLoading'
+export * from './LoadingEmpty'
+export * from './LoadingExit'
+export * from './LoadingIdle'
+export * from './LoadingProgress'

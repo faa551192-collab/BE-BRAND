@@ -1,0 +1,11 @@
+// domains/qr — لحظات رمز QR العشر من وظيفة الشاشة.
+export * from './QrEnter'
+export * from './QrPress'
+export * from './QrHighlight'
+export * from './QrSuccess'
+export * from './QrError'
+export * from './QrLoading'
+export * from './QrEmpty'
+export * from './QrExit'
+export * from './QrIdle'
+export * from './QrProgress'

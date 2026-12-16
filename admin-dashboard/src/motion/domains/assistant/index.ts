@@ -1,0 +1,11 @@
+// domains/assistant — لحظات المساعد العشر من وظيفة الشاشة.
+export * from './AssistantEnter'
+export * from './AssistantPress'
+export * from './AssistantHighlight'
+export * from './AssistantSuccess'
+export * from './AssistantError'
+export * from './AssistantLoading'
+export * from './AssistantEmpty'
+export * from './AssistantExit'
+export * from './AssistantIdle'
+export * from './AssistantProgress'

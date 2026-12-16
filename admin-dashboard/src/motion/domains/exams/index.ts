@@ -1,0 +1,11 @@
+// domains/exams — لحظات الامتحانات العشر من وظيفة الشاشة.
+export * from './ExamsEnter'
+export * from './ExamsPress'
+export * from './ExamsHighlight'
+export * from './ExamsSuccess'
+export * from './ExamsError'
+export * from './ExamsLoading'
+export * from './ExamsEmpty'
+export * from './ExamsExit'
+export * from './ExamsIdle'
+export * from './ExamsProgress'

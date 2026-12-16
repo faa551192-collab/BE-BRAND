@@ -1,0 +1,3 @@
+// hooks/useSoundCue — إشارات صوتية قصيرة بلا ملفات، مطفية افتراضيًا للمالك.
+import { useCallback, useRef } from 'react'
+export function useSoundCue(enabled=false){ const ctx=useRef<AudioContext|null>(null); return useCallback((freq=660)=>{ if(!enabled) return; try{ ctx.current ??= new AudioContext(); const o=ctx.current.createOscillator(); const g=ctx.current.createGain(); o.frequency.value=freq; g.gain.setValueAtTime(.05,ctx.current.currentTime); g.gain.exponentialRampToValueAtTime(.0001,ctx.current.currentTime+.18); o.connect(g).connect(ctx.current.destination); o.start(); o.stop(ctx.current.currentTime+.2) }catch{ /* audio unavailable */ } },[enabled]) }

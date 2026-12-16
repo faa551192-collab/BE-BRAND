@@ -1,0 +1,11 @@
+// domains/dialogs — لحظات النوافذ العشر من وظيفة الشاشة.
+export * from './DialogsEnter'
+export * from './DialogsPress'
+export * from './DialogsHighlight'
+export * from './DialogsSuccess'
+export * from './DialogsError'
+export * from './DialogsLoading'
+export * from './DialogsEmpty'
+export * from './DialogsExit'
+export * from './DialogsIdle'
+export * from './DialogsProgress'

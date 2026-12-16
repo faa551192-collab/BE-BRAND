@@ -1,0 +1,11 @@
+// domains/identity — لحظات الهوية العشر من وظيفة الشاشة.
+export * from './IdentityEnter'
+export * from './IdentityPress'
+export * from './IdentityHighlight'
+export * from './IdentitySuccess'
+export * from './IdentityError'
+export * from './IdentityLoading'
+export * from './IdentityEmpty'
+export * from './IdentityExit'
+export * from './IdentityIdle'
+export * from './IdentityProgress'

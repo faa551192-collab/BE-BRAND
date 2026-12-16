@@ -1,0 +1,11 @@
+// domains/attendance — لحظات الحضور العشر من وظيفة الشاشة.
+export * from './AttendanceEnter'
+export * from './AttendancePress'
+export * from './AttendanceHighlight'
+export * from './AttendanceSuccess'
+export * from './AttendanceError'
+export * from './AttendanceLoading'
+export * from './AttendanceEmpty'
+export * from './AttendanceExit'
+export * from './AttendanceIdle'
+export * from './AttendanceProgress'

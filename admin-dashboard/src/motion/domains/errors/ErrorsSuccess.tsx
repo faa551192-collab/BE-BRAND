@@ -1,0 +1,29 @@
+// ErrorsSuccess — نجاح الأخطاء: الفشل وإعادة المحاولة. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
+// transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
+import { m, useReducedMotion } from 'motion/react'
+import { TriangleAlert } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { MotionPreset } from '../../types'
+
+export const ErrorsSuccessPreset: MotionPreset = {
+  id: 'errors-success', domain: 'errors', moment: 'success', kind: 'pop',
+  labelAr: 'نجاح الأخطاء', spring: { stiffness: 248, damping: 28, mass: .9 },
+  delay: 0.04, accent: '#1D6FF2', sound: 'pop',
+}
+
+export function ErrorsSuccess({ children, className, showMark = false }:
+  { children: ReactNode; className?: string; showMark?: boolean }) {
+  const reduce = useReducedMotion()
+  return (
+    <m.div data-motion="errors-success" className={className}
+      style={{ position: 'relative' }}
+      initial={reduce ? false : { opacity: 0, scale: .6, rotate: -3 }}
+      animate={{ opacity: 1, scale: 1, rotate: 0 }}
+      
+      transition={reduce ? { duration: 0 }
+        : { type: 'spring', stiffness: 248, damping: 28, mass: .9, delay: 0.04 }}>
+      {showMark && <TriangleAlert aria-hidden size={18} color="#0B4FBE" />}
+      {children}
+    </m.div>
+  )
+}

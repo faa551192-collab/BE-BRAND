@@ -1,0 +1,11 @@
+// domains/home — لحظات الرئيسية العشر من وظيفة الشاشة.
+export * from './HomeEnter'
+export * from './HomePress'
+export * from './HomeHighlight'
+export * from './HomeSuccess'
+export * from './HomeError'
+export * from './HomeLoading'
+export * from './HomeEmpty'
+export * from './HomeExit'
+export * from './HomeIdle'
+export * from './HomeProgress'

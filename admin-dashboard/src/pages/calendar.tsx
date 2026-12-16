@@ -4,6 +4,15 @@ import { PageHead, HeroCard, States, DayStrip, Timeline } from '../components/ui
 import { calendarEvents, type CalEvent } from '../lib/endpoints'
 import { enumLabel } from '../lib/format'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { CalendarEnter } from '../motion/domains/calendar/CalendarEnter'
+import { CalendarPress } from '../motion/domains/calendar/CalendarPress'
+import { CalendarHighlight } from '../motion/domains/calendar/CalendarHighlight'
+import { CalendarLoading } from '../motion/domains/calendar/CalendarLoading'
+import { CalendarEmpty } from '../motion/domains/calendar/CalendarEmpty'
+import { CalendarError } from '../motion/domains/calendar/CalendarError'
+import { CalendarIdle } from '../motion/domains/calendar/CalendarIdle'
+import { CalendarProgress } from '../motion/domains/calendar/CalendarProgress'
+import { ArrowDraw } from '../motion/highlighters/ArrowDraw'
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const kindLabel = (kind: string) => enumLabel(kind) || 'حدث'
@@ -46,28 +55,29 @@ export function Calendar() {
   const shift = (n: number) => {
     const d = new Date(center); d.setDate(d.getDate() + n); setDay(iso(d))
   }
-  return <div>
+  return <CalendarEnter><div>
     <PageHead title="تقويمك من غير لخبطة" sub="حصص وامتحانات ومواعيد في خط واحد"/>
-    <HeroCard label={center.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}
+    <CalendarHighlight><HeroCard label={center.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}
       value={String(todays.length)}>
-      <span>حدث في اليوم المختار · {events.length} حدث حوالين الشهر ده</span>
-    </HeroCard>
+      <CalendarIdle className="inline-block"><span>حدث في اليوم المختار · {events.length} حدث حوالين الشهر ده</span></CalendarIdle>
+    </HeroCard></CalendarHighlight>
     <div className="flex items-center gap-2">
-      <button className="chip !min-h-11" aria-label="أسبوع قبل" onClick={() => shift(-7)}><ChevronRight size={20} strokeWidth={2.4} aria-hidden/></button>
+      <CalendarPress className="inline-block"><button className="chip !min-h-12" aria-label="أسبوع قبل" onClick={() => shift(-7)}><ArrowDraw className="inline-block"><ChevronRight size={20} strokeWidth={2.4} aria-hidden/></ArrowDraw></button></CalendarPress>
       <div className="flex-1 min-w-0">
         <DayStrip days={days} selected={day} onSelect={setDay} marked={marked}/>
       </div>
-      <button className="chip !min-h-11" aria-label="أسبوع بعد" onClick={() => shift(7)}><ChevronLeft size={20} strokeWidth={2.4} aria-hidden/></button>
+      <CalendarPress className="inline-block"><button className="chip !min-h-12" aria-label="أسبوع بعد" onClick={() => shift(7)}><ArrowDraw className="inline-block"><ChevronLeft size={20} strokeWidth={2.4} aria-hidden/></ArrowDraw></button></CalendarPress>
     </div>
     <States loading={loading} error={error} empty={!loading && todays.length === 0}
-      reload={() => void load()}>
+      reload={() => void load()}
+      moments={{ loading: CalendarLoading, error: CalendarError, empty: CalendarEmpty }}>
       <Timeline entries={todays.map((e, i) => ({
         id: e.id, title: e.title, strong: i === 0,
         sub: [kindLabel(e.kind), e.sub].filter(Boolean).join(' · '),
         when: e.time,
       }))}/>
     </States>
-    {upcoming.length > 0 && <section className="mt-8" aria-label="اللي جاي">
+    {upcoming.length > 0 && <CalendarProgress><section className="mt-8" aria-label="اللي جاي">
       <h2 className="text-2xl font-extrabold mb-4">اللي جاي</h2>
       <Timeline entries={upcoming.map(e => ({
         id: e.id, title: e.title,
@@ -75,6 +85,6 @@ export function Calendar() {
         when: new Date(`${e.date}T12:00:00`).toLocaleDateString('ar-EG',
           { weekday: 'long', day: 'numeric', month: 'long' }) + (e.time ? ` · ${e.time}` : ''),
       }))}/>
-    </section>}
-  </div>
+    </section></CalendarProgress>}
+  </div></CalendarEnter>
 }

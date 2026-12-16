@@ -1,0 +1,11 @@
+// domains/whatsapp — لحظات واتساب العشر من وظيفة الشاشة.
+export * from './WhatsAppEnter'
+export * from './WhatsAppPress'
+export * from './WhatsAppHighlight'
+export * from './WhatsAppSuccess'
+export * from './WhatsAppError'
+export * from './WhatsAppLoading'
+export * from './WhatsAppEmpty'
+export * from './WhatsAppExit'
+export * from './WhatsAppIdle'
+export * from './WhatsAppProgress'

@@ -1,0 +1,11 @@
+// domains/settings — لحظات الإعدادات العشر من وظيفة الشاشة.
+export * from './SettingsEnter'
+export * from './SettingsPress'
+export * from './SettingsHighlight'
+export * from './SettingsSuccess'
+export * from './SettingsError'
+export * from './SettingsLoading'
+export * from './SettingsEmpty'
+export * from './SettingsExit'
+export * from './SettingsIdle'
+export * from './SettingsProgress'

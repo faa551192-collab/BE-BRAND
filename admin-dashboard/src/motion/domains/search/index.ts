@@ -1,0 +1,11 @@
+// domains/search — لحظات البحث العشر من وظيفة الشاشة.
+export * from './SearchEnter'
+export * from './SearchPress'
+export * from './SearchHighlight'
+export * from './SearchSuccess'
+export * from './SearchError'
+export * from './SearchLoading'
+export * from './SearchEmpty'
+export * from './SearchExit'
+export * from './SearchIdle'
+export * from './SearchProgress'
