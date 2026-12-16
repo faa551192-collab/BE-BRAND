@@ -1,0 +1,61 @@
+name: Brain Gate (DeepSeek reviewer)
+
+# Automated pre-merge Brain Gate (Supreme Mode, Method B).
+# Activation requires ONE owner step: add DEEPSEEK_API_KEY under
+# GitHub repo Settings -> Secrets and variables -> Actions.
+# The key must never live in code, chat, or a committed .env.
+# Until the secret exists this workflow FAILS CLOSED (PARTIAL, exit 2) —
+# it never silently passes. Fork PRs do not receive secrets and will block;
+# review those manually (Method A) instead of weakening this gate.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brain-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  brain-gate:
+    name: Brain Gate verdict (PASS required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: admin-dashboard/.nvmrc
+
+      - name: Run Brain Gate
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          # deepseek-chat supports JSON mode; switch to deepseek-reasoner
+          # only after confirming response_format support for the account.
+          BRAIN_GATE_MODEL: deepseek-chat
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node scripts/brain-gate.mjs \
+              --base "origin/${{ github.base_ref }}" \
+              --head "${{ github.sha }}" \
+              --out HANDS_EVIDENCE_GATE.json
+          else
+            node scripts/brain-gate.mjs \
+              --base "HEAD~1" --head "HEAD" \
+              --out HANDS_EVIDENCE_GATE.json
+          fi
+
+      - name: Upload gate verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hands-evidence-gate
+          path: HANDS_EVIDENCE_GATE.json
+          if-no-files-found: warn
