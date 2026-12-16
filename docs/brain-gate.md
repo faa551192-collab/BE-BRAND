@@ -43,6 +43,6 @@ node --test tests/brain-gate.test.mjs                # اختبارات المن
   النهائي يفضل للمراجعة اليدوية (الطريقة A) لحد ما البوابة تثبت نفسها.
 - الـdiff بيُقتطع عند 60 ألف حرف وبيتعلّم `diff_truncated` في الحكم.
 - ملفات حساسة (`.env`، مفاتيح) جسمها ما بيتبعتش أصلًا وبتتعلّم Blocking.
-- النموذج الافتراضي `deepseek-chat` عشان وضع JSON؛ `deepseek-reasoner`
+- النموذج الافتراضي `deepseek-flash` عشان وضع JSON؛ `deepseek-v4-pro`
   يتعيّن بـ`BRAIN_GATE_MODEL` بعد التأكد من دعم `response_format`.
 - PR من Fork ما بيوصلهاش الـsecret فهتبلوك — تتراجع يدويًا، ما تضعفش البوابة.

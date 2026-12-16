@@ -21,7 +21,7 @@
  *   --prompt <path>       prompt file (default: scripts/brain-gate.prompt.txt)
  * Env:
  *   DEEPSEEK_API_KEY      required unless --mock/--dry-run
- *   BRAIN_GATE_MODEL      default deepseek-chat (JSON mode); deepseek-reasoner
+ *   BRAIN_GATE_MODEL      default deepseek-flash (JSON mode); deepseek-v4-pro
  *                         may not support response_format — override knowingly.
  *   BRAIN_GATE_API_URL    default https://api.deepseek.com/chat/completions
  * Exit codes: 0 = PASS, 1 = PARTIAL/FAIL (push blocked), 2 = gate could not run.
@@ -196,7 +196,7 @@ async function callDeepSeek({ prompt, payload }) {
   const key = process.env.DEEPSEEK_API_KEY;
   if (!key) return null;
   const url = process.env.BRAIN_GATE_API_URL || 'https://api.deepseek.com/chat/completions';
-  const model = process.env.BRAIN_GATE_MODEL || 'deepseek-chat';
+  const model = process.env.BRAIN_GATE_MODEL || 'deepseek-flash';
   let lastError;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -291,7 +291,7 @@ export async function main(argv = process.argv.slice(2)) {
   } else if (local.length) {
     verdict.blocking_issues = [...local, ...(verdict.blocking_issues ?? [])];
   }
-  verdict.meta = { ...payload.meta, mock: Boolean(args.mock), model: args.mock ? 'mock' : (process.env.BRAIN_GATE_MODEL || 'deepseek-chat') };
+  verdict.meta = { ...payload.meta, mock: Boolean(args.mock), model: args.mock ? 'mock' : (process.env.BRAIN_GATE_MODEL || 'deepseek-flash') };
   writeVerdict(args.out, verdict);
   console.log(`BRAIN GATE: ${verdict.verdict} -> ${args.out}`);
   if (verdict.verdict !== 'PASS') {
