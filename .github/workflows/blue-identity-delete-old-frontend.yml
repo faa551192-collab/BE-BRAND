@@ -1,0 +1,230 @@
+name: blue-identity-delete-old-frontend
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/blue-identity-delete-old-frontend.yml']
+permissions:
+  contents: write
+jobs:
+  delete-old-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete exactly the 195 remaining old frontend files
+        run: |
+          set -euo pipefail
+          cat > /tmp/delete-list.txt <<'EOF'
+            admin-dashboard/src/__tests__/audit-fixes.test.tsx
+            admin-dashboard/src/__tests__/branches.test.tsx
+            admin-dashboard/src/__tests__/cache.test.ts
+            admin-dashboard/src/__tests__/calendar-hooks.test.tsx
+            admin-dashboard/src/__tests__/calendar-mobile.test.tsx
+            admin-dashboard/src/__tests__/champion-entrance.test.tsx
+            admin-dashboard/src/__tests__/cocktail-v8.test.tsx
+            admin-dashboard/src/__tests__/color-guard.test.ts
+            admin-dashboard/src/__tests__/cookies-csrf.test.tsx
+            admin-dashboard/src/__tests__/copy-parity.test.ts
+            admin-dashboard/src/__tests__/dashboard-hooks.test.tsx
+            admin-dashboard/src/__tests__/exams-create.test.tsx
+            admin-dashboard/src/__tests__/filled-button-contrast.test.tsx
+            admin-dashboard/src/__tests__/forgot-password-otp.test.tsx
+            admin-dashboard/src/__tests__/gap-quick-wins.test.tsx
+            admin-dashboard/src/__tests__/homework.test.tsx
+            admin-dashboard/src/__tests__/identity-complete.test.tsx
+            admin-dashboard/src/__tests__/identity-leak.test.tsx
+            admin-dashboard/src/__tests__/image-upload.test.tsx
+            admin-dashboard/src/__tests__/internals-group-b.test.tsx
+            admin-dashboard/src/__tests__/internals-group-c.test.tsx
+            admin-dashboard/src/__tests__/internals-wave.test.tsx
+            admin-dashboard/src/__tests__/language-switch-failure.test.tsx
+            admin-dashboard/src/__tests__/launch-consent-2fa.test.tsx
+            admin-dashboard/src/__tests__/live-bugs-dec15.test.tsx
+            admin-dashboard/src/__tests__/login-identifier.test.ts
+            admin-dashboard/src/__tests__/look-motion-h4.test.tsx
+            admin-dashboard/src/__tests__/mobile-overflow.test.tsx
+            admin-dashboard/src/__tests__/money-config-readiness.test.tsx
+            admin-dashboard/src/__tests__/money-whatsapp-polish.test.tsx
+            admin-dashboard/src/__tests__/notifications-reports.test.tsx
+            admin-dashboard/src/__tests__/onboarding-checklist.test.tsx
+            admin-dashboard/src/__tests__/payment-methods.test.tsx
+            admin-dashboard/src/__tests__/phase-d-design.test.tsx
+            admin-dashboard/src/__tests__/phase1-frontend.test.tsx
+            admin-dashboard/src/__tests__/phase1-nav.test.tsx
+            admin-dashboard/src/__tests__/phase19.test.tsx
+            admin-dashboard/src/__tests__/phase20a.test.ts
+            admin-dashboard/src/__tests__/phase20b.test.tsx
+            admin-dashboard/src/__tests__/phase20c.test.tsx
+            admin-dashboard/src/__tests__/phase21b.test.tsx
+            admin-dashboard/src/__tests__/phase21c.test.ts
+            admin-dashboard/src/__tests__/phase22a.test.tsx
+            admin-dashboard/src/__tests__/phase22b.test.tsx
+            admin-dashboard/src/__tests__/phase22c.test.tsx
+            admin-dashboard/src/__tests__/phase23a.test.tsx
+            admin-dashboard/src/__tests__/phase23b.test.tsx
+            admin-dashboard/src/__tests__/platform-plan-price.test.tsx
+            admin-dashboard/src/__tests__/prelaunch-screens-audit.test.tsx
+            admin-dashboard/src/__tests__/profile-discoverability.test.tsx
+            admin-dashboard/src/__tests__/profile-sound-toggle.test.tsx
+            admin-dashboard/src/__tests__/public-platform-audit.test.tsx
+            admin-dashboard/src/__tests__/purple-identity.test.tsx
+            admin-dashboard/src/__tests__/quality-h5.test.tsx
+            admin-dashboard/src/__tests__/role-identities.test.tsx
+            admin-dashboard/src/__tests__/rtl-h2.test.tsx
+            admin-dashboard/src/__tests__/sabry-frontend-fixes.test.tsx
+            admin-dashboard/src/__tests__/scale-3000.test.tsx
+            admin-dashboard/src/__tests__/screens-gap-audit.test.tsx
+            admin-dashboard/src/__tests__/security-gate-roles.test.tsx
+            admin-dashboard/src/__tests__/silent-failures.test.tsx
+            admin-dashboard/src/__tests__/slice-audit-student-parent.test.tsx
+            admin-dashboard/src/__tests__/soul-redesign.test.tsx
+            admin-dashboard/src/__tests__/sounds.test.ts
+            admin-dashboard/src/__tests__/speed-h1.test.tsx
+            admin-dashboard/src/__tests__/step5-shell.test.tsx
+            admin-dashboard/src/__tests__/step9-localization.test.tsx
+            admin-dashboard/src/__tests__/student-exam-ux.test.tsx
+            admin-dashboard/src/__tests__/student-hooks.test.tsx
+            admin-dashboard/src/__tests__/student-sections-nav.test.tsx
+            admin-dashboard/src/__tests__/student.test.tsx
+            admin-dashboard/src/__tests__/studentForm.test.ts
+            admin-dashboard/src/__tests__/students-hooks.test.tsx
+            admin-dashboard/src/__tests__/subscriptions.test.tsx
+            admin-dashboard/src/__tests__/sw-cache.test.ts
+            admin-dashboard/src/__tests__/teacher-h3.test.tsx
+            admin-dashboard/src/__tests__/teacher-hub-assistants.test.tsx
+            admin-dashboard/src/__tests__/teacher-hub.test.tsx
+            admin-dashboard/src/__tests__/teacher.test.tsx
+            admin-dashboard/src/__tests__/trial-applications.test.tsx
+            admin-dashboard/src/__tests__/ui-visibility-dec15.test.tsx
+            admin-dashboard/src/__tests__/v7-design.test.tsx
+            admin-dashboard/src/__tests__/video-upload-flag.test.tsx
+            admin-dashboard/src/__tests__/visual-hero.test.tsx
+            admin-dashboard/src/__tests__/visual-layer.test.tsx
+            admin-dashboard/src/__tests__/vodafone-cash.test.tsx
+            admin-dashboard/src/__tests__/warm-theme.test.tsx
+            admin-dashboard/src/__tests__/whatsapp-addon.test.tsx
+            admin-dashboard/src/__tests__/whatsapp-settings.test.tsx
+            admin-dashboard/src/__tests__/whatsapp.test.ts
+            admin-dashboard/src/__tests__/whiteLabel.test.tsx
+            admin-dashboard/src/components/ChampionEntrance.tsx
+            admin-dashboard/src/components/ChangePasswordForm.tsx
+            admin-dashboard/src/components/CheatingFlagsPanel.tsx
+            admin-dashboard/src/components/CommandPalette.tsx
+            admin-dashboard/src/components/ConfirmDialog.tsx
+            admin-dashboard/src/components/Consent.tsx
+            admin-dashboard/src/components/DataTable.tsx
+            admin-dashboard/src/components/ErrorBoundary.tsx
+            admin-dashboard/src/components/ExamTakeDialog.tsx
+            admin-dashboard/src/components/ForgotPasswordPanel.tsx
+            admin-dashboard/src/components/GapQuickWins.tsx
+            admin-dashboard/src/components/Layout.tsx
+            admin-dashboard/src/components/McqEditor.tsx
+            admin-dashboard/src/components/OnboardingChecklist.tsx
+            admin-dashboard/src/components/OnlinePayment.tsx
+            admin-dashboard/src/components/OrgBrandHeader.tsx
+            admin-dashboard/src/components/OrgIdentityForm.tsx
+            admin-dashboard/src/components/OrgIdentityMark.tsx
+            admin-dashboard/src/components/OwnerAdminOverview.tsx
+            admin-dashboard/src/components/PhoneLink.tsx
+            admin-dashboard/src/components/PrintSheetDialog.tsx
+            admin-dashboard/src/components/QrCardDialog.tsx
+            admin-dashboard/src/components/QrCardsPrintDialog.tsx
+            admin-dashboard/src/components/QrScanner.tsx
+            admin-dashboard/src/components/ReceiptDialog.tsx
+            admin-dashboard/src/components/Retention.tsx
+            admin-dashboard/src/components/SmartWidgets.tsx
+            admin-dashboard/src/components/StudentFileDialog.tsx
+            admin-dashboard/src/components/StudentPicker.tsx
+            admin-dashboard/src/components/StudentReportPrintDialog.tsx
+            admin-dashboard/src/components/TrialApplicationsPanel.tsx
+            admin-dashboard/src/components/TwoFactorCard.tsx
+            admin-dashboard/src/components/UploadField.tsx
+            admin-dashboard/src/components/VodafoneCash.tsx
+            admin-dashboard/src/components/WhatsAppAddonCard.tsx
+            admin-dashboard/src/components/WhatsAppSettingsCard.tsx
+            admin-dashboard/src/components/cocktail.tsx
+            admin-dashboard/src/components/ui/dialog.tsx
+            admin-dashboard/src/components/ui/dropdown-menu.tsx
+            admin-dashboard/src/components/ui/tabs.tsx
+            admin-dashboard/src/lib/api-types.generated.ts
+            admin-dashboard/src/lib/cache.ts
+            admin-dashboard/src/lib/dictionary.ts
+            admin-dashboard/src/lib/featureFlags.ts
+            admin-dashboard/src/lib/i18n-tables.ts
+            admin-dashboard/src/lib/imageUpload.ts
+            admin-dashboard/src/lib/launch.ts
+            admin-dashboard/src/lib/lessonEmbed.ts
+            admin-dashboard/src/lib/offlineQueue.ts
+            admin-dashboard/src/lib/onlinePayment.ts
+            admin-dashboard/src/lib/phase19.ts
+            admin-dashboard/src/lib/phase20a.ts
+            admin-dashboard/src/lib/phase21b.ts
+            admin-dashboard/src/lib/phase21c.ts
+            admin-dashboard/src/lib/phase23a.ts
+            admin-dashboard/src/lib/phase23b.ts
+            admin-dashboard/src/lib/qrSvg.ts
+            admin-dashboard/src/lib/queries-admin.ts
+            admin-dashboard/src/lib/queries-components.ts
+            admin-dashboard/src/lib/queries-finance.ts
+            admin-dashboard/src/lib/queries-student.ts
+            admin-dashboard/src/lib/queries-students.ts
+            admin-dashboard/src/lib/queries.ts
+            admin-dashboard/src/lib/queryClient.ts
+            admin-dashboard/src/lib/roleIdentity.ts
+            admin-dashboard/src/lib/routeChunks.ts
+            admin-dashboard/src/lib/strings-ar.ts
+            admin-dashboard/src/lib/strings-en.ts
+            admin-dashboard/src/lib/studentForm.ts
+            admin-dashboard/src/lib/teacherHub.ts
+            admin-dashboard/src/lib/theme.tsx
+            admin-dashboard/src/lib/tokenColors.ts
+            admin-dashboard/src/lib/trialApplications.ts
+            admin-dashboard/src/lib/utils.ts
+            admin-dashboard/src/lib/vodafoneCash.ts
+            admin-dashboard/src/lib/whatsapp.ts
+            admin-dashboard/src/lib/whatsappSettings.ts
+            admin-dashboard/src/lib/whiteLabel.ts
+            admin-dashboard/src/pages/Attendance.tsx
+            admin-dashboard/src/pages/Calendar.tsx
+            admin-dashboard/src/pages/Exams.tsx
+            admin-dashboard/src/pages/Finance.tsx
+            admin-dashboard/src/pages/Groups.tsx
+            admin-dashboard/src/pages/Homework.tsx
+            admin-dashboard/src/pages/InviteRegister.tsx
+            admin-dashboard/src/pages/Lessons.tsx
+            admin-dashboard/src/pages/Login.tsx
+            admin-dashboard/src/pages/NotFound.tsx
+            admin-dashboard/src/pages/Notifications.tsx
+            admin-dashboard/src/pages/OrgLanding.tsx
+            admin-dashboard/src/pages/Organizations.tsx
+            admin-dashboard/src/pages/ParentHome.tsx
+            admin-dashboard/src/pages/Platform.tsx
+            admin-dashboard/src/pages/Profile.tsx
+            admin-dashboard/src/pages/Reports.tsx
+            admin-dashboard/src/pages/ResetPassword.tsx
+            admin-dashboard/src/pages/Revision.tsx
+            admin-dashboard/src/pages/SmartTools.tsx
+            admin-dashboard/src/pages/StudentHome.tsx
+            admin-dashboard/src/pages/Students.tsx
+            admin-dashboard/src/pages/Subscription.tsx
+            admin-dashboard/src/pages/TeacherHome.tsx
+            admin-dashboard/src/pages/TrialApply.tsx
+            admin-dashboard/src/pages/WatchLesson.tsx
+          EOF
+          sed -i 's/^ *//' /tmp/delete-list.txt
+          count=$(grep -c . /tmp/delete-list.txt)
+          echo "listed=$count"
+          test "$count" = "195"
+          missing=0
+          while IFS= read -r f; do
+            if [ ! -f "$f" ]; then echo "MISSING $f"; missing=1; fi
+          done < /tmp/delete-list.txt
+          test "$missing" = "0"
+          while IFS= read -r f; do git rm -q -- "$f"; done < /tmp/delete-list.txt
+          git rm -q -- .github/workflows/blue-identity-delete-old-frontend.yml
+          staged=$(git diff --cached --name-only | wc -l)
+          echo "staged=$staged"
+          test "$staged" = "196"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Remove remaining 195 old frontend files (blue identity rebuild)"
+          git push origin HEAD:main
