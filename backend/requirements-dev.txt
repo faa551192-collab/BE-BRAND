@@ -2,7 +2,7 @@
 # Install: pip install -r requirements.txt -r requirements-dev.txt
 # (pytest + fakeredis + their exclusive deps were moved here from
 # requirements.txt in the Phase B split; versions unchanged.)
-fakeredis==2.31.1
+fakeredis==2.41.0
 lupa==2.8  # fakeredis Lua (EVAL) support for rate-limit tests
 iniconfig==2.3.1
 pluggy==1.7.0
