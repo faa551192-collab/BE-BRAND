@@ -4,17 +4,17 @@ import { Title, HeroCard, Money, SearchCapsule, States, StatusChip, DayStrip } f
 import { date, enumLabel, gradeLabel, money, nameOr, roleLabel, text } from '../lib/format'
 import { NAV } from '../lib/nav'
 import { MemoryRouter } from 'react-router-dom'
-describe('blue/white identity', () => {
-  it('title last word royal pill', () => { render(<Title>فلوس الشهر قدامك</Title>); expect(screen.getByText('قدامك')).toHaveClass('bg-ink') })
+describe('visual DNA identity', () => {
+  it('title clean single colour no pill', () => { render(<Title>مالية الشهر</Title>); expect(screen.getByText('مالية الشهر')).toHaveClass('text-navy') })
   it('hero card renders value', () => { render(<MemoryRouter><HeroCard label="اتحصّل" value="250 ج.م"/></MemoryRouter>); expect(screen.getByText('250 ج.م')).toBeInTheDocument() })
-  it('status chip is blue-toned with arabic label', () => { render(<StatusChip value="overdue"/>); expect(screen.getByText('متأخر السداد')).toHaveClass('status-dashed') })
-  it('day strip selected day is royal capsule', () => {
+  it('status chip is semantic-toned with arabic label + icon', () => { const { container } = render(<StatusChip value="overdue"/>); expect(screen.getByText('متأخر السداد')).toHaveClass('status-error'); expect(container.querySelector('svg')).not.toBeNull() })
+  it('day strip selected day is filled capsule', () => {
     const days = [new Date('2026-12-15T12:00:00'), new Date('2026-12-16T12:00:00')]
     render(<DayStrip days={days} selected="2026-12-15" onSelect={() => {}}/>)
     expect(screen.getAllByRole('tab')[0]).toHaveClass('day-on')
     expect(screen.getAllByRole('tab')[1]).not.toHaveClass('day-on') })
   it('error state has retry', () => { const f = vi.fn(); render(<States loading={false} error="خطأ" reload={f}><div/></States>); screen.getByRole('button').click(); expect(f).toHaveBeenCalled() })
-  it('empty state', () => { render(<States loading={false} error={null} empty reload={() => {}}><div/></States>); expect(screen.getByText('لا توجد بيانات بعد')).toBeInTheDocument() })
+  it('empty state', () => { render(<States loading={false} error={null} empty reload={() => {}}><div/></States>); expect(screen.getByText('لا شيء هنا بعد')).toBeInTheDocument(); expect(screen.getByText(/ستظهر العناصر هنا/)).toBeInTheDocument() })
   it('money piasters', () => { expect(money(25000)).toContain('ج.م') })
   it('nav covers all screens', () => { expect(NAV.length).toBeGreaterThanOrEqual(17) })
   it('role codes localize, never raw', () => {
@@ -29,7 +29,7 @@ describe('blue/white identity', () => {
     expect(gradeLabel('prep9')).toBe('') })
   it('kind/status codes localize, unknown codes never leak', () => {
     expect(enumLabel('payment')).toBe('دفع مصروفات')
-    expect(text('SOME_NEW_CODE')).toBe('غير محدد')
+    expect(text('SOME_NEW_CODE')).toBe('')
     render(<StatusChip value="payment"/>)
     expect(screen.getByText('دفع مصروفات')).toBeInTheDocument() })
   it('money is a bidi-isolated latin-digit run with arabic unit', () => {
@@ -44,7 +44,7 @@ describe('blue/white identity', () => {
     expect(container.textContent).toContain('ج.م') })
   it('dates are isolated DD/MM/YYYY without locale RLM marks', () => {
     expect(date('2026-12-15T12:00:00')).toBe('\u206615/12/2026\u2069')
-    expect(date('not-a-date')).toBe('—') })
+    expect(date('not-a-date')).toBe('') })
   it('names fall back to words, never a dash', () => {
     expect(nameOr(undefined, 'طالب بدون اسم')).toBe('طالب بدون اسم')
     expect(nameOr('—', 'طالب بدون اسم')).toBe('طالب بدون اسم')

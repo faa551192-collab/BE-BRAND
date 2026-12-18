@@ -160,6 +160,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Rows written under the new schema must not block the old CHECK
+    # (same rule as mono00000001 downgrade; Wave 2A full-suite run).
+    op.execute(
+        "DELETE FROM stored_files WHERE kind = 'payment_screenshot'"
+    )
     op.execute(
         "ALTER TABLE stored_files DROP CONSTRAINT ck_stored_files_kind"
     )

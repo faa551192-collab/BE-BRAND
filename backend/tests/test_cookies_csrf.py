@@ -23,12 +23,12 @@ import uuid
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture, used by the tests below)
     login,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 

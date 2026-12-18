@@ -35,7 +35,7 @@ import os
 import re
 import shutil
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -185,7 +185,7 @@ async def money_overview(session: AsyncSession) -> dict:
       instead of a blank card.
     """
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     orgs = await _all_orgs(session)
     mrr = 0
     paid = 0
@@ -371,12 +371,12 @@ async def _org_signals(
     if last_attendance_date is not None:
         candidates.append(
             datetime.combine(
-                last_attendance_date, datetime.min.time(), tzinfo=timezone.utc
+                last_attendance_date, datetime.min.time(), tzinfo=UTC
             )
         )
     last_activity = max((c for c in candidates if c is not None), default=None)
     if last_activity is not None and last_activity.tzinfo is None:
-        last_activity = last_activity.replace(tzinfo=timezone.utc)
+        last_activity = last_activity.replace(tzinfo=UTC)
     sub = await get_or_create_subscription(session, org_id)
     return {
         "students": int(students),
@@ -430,7 +430,7 @@ async def org_health(session: AsyncSession, *, page: int = 1, per_page: int = 20
     """Every org with its health score, status, and the signals
     behind the score — the command center's org-health table."""
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = []
     for org in await _all_orgs(session):
         signals = await _org_signals(session, org, now)
@@ -459,7 +459,7 @@ async def churn_prediction(session: AsyncSession, *, page: int = 1, per_page: in
     """At-risk orgs with a reason and ONE suggested action each.
     A suggestion, not an automation — nothing here contacts an org."""
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = []
     for org in await _all_orgs(session):
         signals = await _org_signals(session, org, now)
@@ -517,7 +517,7 @@ async def onboarding_funnel(session: AsyncSession) -> dict:
     keeps the old exclusive distribution for anyone who wants it,
     and each org row still carries its own furthest ``stage``."""
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     furthest_stages = {stage: 0 for stage in _FUNNEL_STAGES}
     per_org = []
     for org in await _all_orgs(session):
@@ -571,7 +571,7 @@ async def star_teachers(session: AsyncSession, *, limit: int = 10) -> list[dict]
     because attendance is recorded per org and a multi-teacher org's
     rows do not carry a reliable per-teacher split."""
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     since = now - timedelta(days=30)
     rows = []
     for org in await _all_orgs(session):
@@ -781,9 +781,9 @@ async def update_ticket(
     if note is not None:
         row.note = note.strip() or None
     if reply is not None:  # Phase 23A: reply shown to the requester
-        from datetime import datetime as _dt, timezone as _tz
+        from datetime import datetime as _dt
         row.reply = reply.strip() or None
-        row.replied_at = _dt.now(_tz.utc) if row.reply else None
+        row.replied_at = _dt.now(UTC) if row.reply else None
     if subject is not None:
         if not subject.strip():
             raise ApiError(422, "validation_error", "Subject is required.")
@@ -819,7 +819,7 @@ async def active_support_grants(session: AsyncSession, *, page: int = 1, per_pag
     event per admin+org, auto-expired by ends_at). Read-only here:
     granting/revoking stays at POST /auth/support/grant|revoke."""
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = (
         await session.execute(
             select(AuditLog)
@@ -849,7 +849,7 @@ async def active_support_grants(session: AsyncSession, *, page: int = 1, per_pag
             continue
         end = datetime.fromisoformat(ends_at)
         if end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
+            end = end.replace(tzinfo=UTC)
         if now >= end:
             continue
         org = (
@@ -896,7 +896,7 @@ async def abuse_flags(session: AsyncSession) -> dict:
       IP is stored in them, see routers/auth.py).
     """
     await set_platform_context(session)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     counts = []
     flagged = []
     for org in await _all_orgs(session):
@@ -1003,7 +1003,7 @@ async def warn_org(
     reason = (reason or "").strip()
     if not reason:
         raise ApiError(422, "validation_error", "A reason is required.")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await log_audit(
         session,
         action="org_warned",
@@ -1270,8 +1270,9 @@ async def system_health(session: AsyncSession) -> dict:
       and scratch only (ephemeral — object storage is step 7).
     """
     await set_platform_context(session)
-    from app.config import settings
     from pathlib import Path
+
+    from app.config import settings
 
     db_ok = True
     try:

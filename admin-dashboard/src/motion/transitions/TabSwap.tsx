@@ -1,13 +1,13 @@
 // TabSwap — تبديل تبويب بانزلاق. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const TabSwapPreset: MotionPreset = {
   id: 'transitions-tabswap', domain: 'transitions', moment: 'press', kind: 'press',
   labelAr: 'تبديل تبويب بانزلاق', spring: { stiffness: 415, damping: 27, mass: .9 },
-  delay: 0.05, accent: '#1D6FF2', sound: 'press',
+  delay: 0.05, accent: 'var(--motion-accent)', sound: 'press',
 }
 
 export function TabSwap({ children, className, active = true }:

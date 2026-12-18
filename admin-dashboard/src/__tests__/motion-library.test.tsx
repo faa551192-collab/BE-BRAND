@@ -1,4 +1,4 @@
-// حارس مكتبة الحركة: عدد حقيقي، تفرد، ألوان زرقاء فقط، وكل preset سليم.
+// حارس مكتبة الحركة: عدد حقيقي، تفرد، رموز DNA فقط، وكل preset سليم.
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { MOTION_REGISTRY, MOTION_COUNT, motionByDomain } from '../motion/registry'
@@ -17,8 +17,8 @@ describe('motion library', () => {
     for (const d of ['home','attendance','exams','finance','leaderboard','payment','qr'])
       expect(motionByDomain(d)).toHaveLength(10)
   })
-  it('accent is blue identity only', () => {
-    for (const p of MOTION_REGISTRY) expect(p.accent).toBe('#1D6FF2')
+  it('accent is the per-world DNA motion token only', () => {
+    for (const p of MOTION_REGISTRY) expect(p.accent).toBe('var(--motion-accent)')
   })
   it('springs are damped and delays bounded (cheap-phone safe)', () => {
     for (const p of MOTION_REGISTRY) {

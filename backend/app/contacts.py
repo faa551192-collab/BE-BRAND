@@ -106,6 +106,8 @@ def normalize_phone(raw: str | None) -> str | None:
     rejected, because WhatsApp messages go to mobiles."""
     if raw is None:
         return None
+    # Arabic-Indic / Eastern Arabic digits typed on Arabic keyboards.
+    raw = raw.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
     cleaned = re.sub(r"[\s\-().]", "", raw.strip())
     if not cleaned:
         return None

@@ -1,13 +1,13 @@
 // SheetUp — ورقة تصعد من تحت. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SheetUpPreset: MotionPreset = {
   id: 'transitions-sheetup', domain: 'transitions', moment: 'pulse', kind: 'pulse',
   labelAr: 'ورقة تصعد من تحت', spring: { stiffness: 426, damping: 23, mass: .9 },
-  delay: 0.06, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.06, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function SheetUp({ children, className, active = true }:

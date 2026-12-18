@@ -30,7 +30,7 @@ import hashlib
 import re
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,8 +85,8 @@ async def submit_application(
     *,
     full_name: str,
     phone: str,
-    email: str,
-    password: str,
+    email: str | None = None,
+    password: str = '',
     subject: str,
     grades: list[str],
     area: str,
@@ -107,8 +107,9 @@ async def submit_application(
         identity_note, field="identity_note", max_len=1000
     )
     org_name = (org_name or "").strip()[:120] or None
-    email = (email or "").strip().lower()
-    if not _EMAIL_RE.match(email) or len(email) > 254:
+    # Phone is the login identifier; email optional legacy.
+    email = (email or "").strip().lower() or None
+    if email is not None and (not _EMAIL_RE.match(email) or len(email) > 254):
         raise ApiError(
             422, "validation_error", "A valid email is required."
         )
@@ -138,14 +139,17 @@ async def submit_application(
     # would have nothing to approve into) — say so plainly.
     existing_user = (
         await session.execute(
-            select(User.id).where(func.lower(User.email) == email)
+            select(User.id).where(
+                (User.phone == normalized_phone)
+                | ((func.lower(User.email) == email) if email else False)
+            )
         )
     ).scalar_one_or_none()
     if existing_user is not None:
         raise ApiError(
             409,
             "conflict",
-            "An account with this email already exists. "
+            "An account with this phone number already exists. "
             "Log in instead.",
         )
 
@@ -155,7 +159,7 @@ async def submit_application(
             select(TrialApplication.id).where(
                 TrialApplication.status == "pending",
                 (TrialApplication.phone == normalized_phone)
-                | (func.lower(TrialApplication.email) == email),
+                | ((func.lower(TrialApplication.email) == email) if email else False),
             )
         )
     ).scalar_one_or_none()
@@ -167,7 +171,7 @@ async def submit_application(
             "waiting for review.",
         )
 
-    since = datetime.now(timezone.utc) - timedelta(days=1)
+    since = datetime.now(UTC) - timedelta(days=1)
     ip_hash = _ip_hash(submitter_ip)
     if ip_hash is not None:
         per_ip = await _count_since(
@@ -246,6 +250,7 @@ async def check_status(
             row.rejection_reason if row.status == "rejected" else None
         ),
         "login_email": None,
+        "login_phone": None,
         "organization_name": None,
         "organization_slug": None,
     }
@@ -259,6 +264,7 @@ async def check_status(
         await set_platform_context(session)
         org = await session.get(Organization, row.organization_id)
         out["login_email"] = row.email
+        out["login_phone"] = row.phone
         if org is not None:
             out["organization_name"] = org.name
             out["organization_slug"] = org.slug
@@ -315,8 +321,8 @@ async def _pending_or_409(
     return row
 
 
-def _slug_base(email: str, application_id: uuid.UUID) -> str:
-    local = re.sub(r"[^a-z0-9]+", "-", email.split("@", 1)[0].lower())
+def _slug_base(email: str | None, application_id: uuid.UUID) -> str:
+    local = re.sub(r"[^a-z0-9]+", "-", (email or "").split("@", 1)[0].lower())
     local = local.strip("-")[:40].strip("-")
     return local or f"teacher-{application_id.hex[:8]}"
 
@@ -339,11 +345,13 @@ async def approve_application(
     row = await _pending_or_409(session, application_id)
     await set_platform_context(session)
 
-    existing_user = (
-        await session.execute(
-            select(User.id).where(func.lower(User.email) == row.email)
-        )
-    ).scalar_one_or_none()
+    existing_user = None
+    if row.email:
+        existing_user = (
+            await session.execute(
+                select(User.id).where(func.lower(User.email) == row.email)
+            )
+        ).scalar_one_or_none()
     if existing_user is not None:
         raise ApiError(
             409,
@@ -429,7 +437,7 @@ async def approve_application(
         )
         row.status = "approved"
         row.reviewed_by_user_id = super_admin.id
-        row.reviewed_at = datetime.now(timezone.utc)
+        row.reviewed_at = datetime.now(UTC)
         row.organization_id = org.id
         row.owner_user_id = owner.id
         await log_audit(
@@ -464,7 +472,7 @@ async def reject_application(
     row.status = "rejected"
     row.rejection_reason = reason
     row.reviewed_by_user_id = super_admin.id
-    row.reviewed_at = datetime.now(timezone.utc)
+    row.reviewed_at = datetime.now(UTC)
     await log_audit(
         session,
         action="trial_application.rejected",

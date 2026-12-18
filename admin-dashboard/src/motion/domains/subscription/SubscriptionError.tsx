@@ -1,6 +1,6 @@
 // SubscriptionError — خطأ الاشتراك: باقات المنصة والتجديد. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Crown } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const SubscriptionErrorPreset: MotionPreset = {
   id: 'subscription-error', domain: 'subscription', moment: 'error', kind: 'shake',
   labelAr: 'خطأ الاشتراك', spring: { stiffness: 274, damping: 30, mass: .9 },
-  delay: 0.10, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.10, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function SubscriptionError({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function SubscriptionError({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 274, damping: 30, mass: .9, delay: 0.10 }}>
-      {showMark && <Crown aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Crown aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

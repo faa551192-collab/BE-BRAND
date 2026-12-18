@@ -1,6 +1,6 @@
 // FinanceSuccess — نجاح المالية: التحصيل والفواتير. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Wallet } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const FinanceSuccessPreset: MotionPreset = {
   id: 'finance-success', domain: 'finance', moment: 'success', kind: 'pop',
   labelAr: 'نجاح المالية', spring: { stiffness: 398, damping: 26, mass: .9 },
-  delay: 0.02, accent: '#1D6FF2', sound: 'pop',
+  delay: 0.02, accent: 'var(--motion-accent)', sound: 'pop',
 }
 
 export function FinanceSuccess({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function FinanceSuccess({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 398, damping: 26, mass: .9, delay: 0.02 }}>
-      {showMark && <Wallet aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Wallet aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

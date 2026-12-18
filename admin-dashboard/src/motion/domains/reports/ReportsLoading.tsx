@@ -1,6 +1,6 @@
 // ReportsLoading — تحميل التقارير: تقارير الأداء والتصدير. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { ChartColumn } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ReportsLoadingPreset: MotionPreset = {
   id: 'reports-loading', domain: 'reports', moment: 'loading', kind: 'pulse',
   labelAr: 'تحميل التقارير', spring: { stiffness: 201, damping: 25, mass: .9 },
-  delay: 0.05, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.05, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function ReportsLoading({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ReportsLoading({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 201, damping: 25, mass: .9, delay: 0.05, repeat: Infinity, repeatDelay: 1.3 }}>
-      {showMark && <ChartColumn aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <ChartColumn aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

@@ -14,10 +14,11 @@ endpoints, so nothing here widens who can see what:
 - Search: students scoped like ``GET /students``, groups scoped
   like ``GET /groups``. Fee STATUS only, never amounts; group
   prices never travel.
-- Activity: staff only. Payment amounts are ORGANIZATION_OWNER
-  only (Dec 12 payment privacy); supervision sees that a payment
-  happened, with ``amount_piasters=None``. A teacher's feed is
-  scoped to their own (or delegated) groups/students.
+- Activity: staff only. Payment EVENTS are ORGANIZATION_OWNER
+  only (Batch F Wave 1 closure C1, Dec 16 2026): a payment event
+  is financial data even without an amount, so admin/assistant/
+  teacher feeds contain no payment/waiver/reversal events at all.
+  A teacher's feed is scoped to their own groups/students.
 """
 
 import uuid
@@ -327,8 +328,8 @@ async def activity_feed(
 ) -> dict:
     """Readable recent activity for the home timeline: payments,
     attendance sessions, exam grading, homework submissions/grading.
-    Staff only; amounts owner-only; teacher scoped to own students/
-    groups. Each source is fetched at ``limit`` rows and merged —
+    Staff only; payment events owner-only (C1); teacher scoped to
+    own students/groups. Each source is fetched at ``limit`` rows and merged —
     bounded work, never a full-table scan into Python."""
     role = await core_service._resolve_role(session, user, organization_id)
     if role not in _STAFF_ROLES:
@@ -347,39 +348,42 @@ async def activity_feed(
         )
     events: list[dict] = []
 
-    # Payments (append-only money rows; waiver = forgiven, not paid).
-    payment_stmt = (
-        select(Payment, Student.full_name)
-        .join(Student, Student.id == Payment.student_id)
-        .where(Payment.organization_id == organization_id)
-        .order_by(Payment.received_at.desc(), Payment.created_at.desc())
-        .limit(limit)
-    )
-    if teacher_student_ids is not None:
-        payment_stmt = payment_stmt.where(
-            Payment.student_id.in_(teacher_student_ids)
-            if teacher_student_ids
-            else Payment.student_id.is_(None)
+    if show_amounts:
+        # Payments (append-only money rows; waiver = forgiven, not paid).
+        # C1: only the owner ever receives payment-type events — a
+        # payment event is financial data even without an amount.
+        payment_stmt = (
+            select(Payment, Student.full_name)
+            .join(Student, Student.id == Payment.student_id)
+            .where(Payment.organization_id == organization_id)
+            .order_by(Payment.received_at.desc(), Payment.created_at.desc())
+            .limit(limit)
         )
-    for payment, student_name in (await session.execute(payment_stmt)).all():
-        if payment.method == "waiver":
-            kind, title = "fee_waived", f"إعفاء من رسوم {student_name}"
-        elif payment.amount < 0:
-            kind, title = "payment_reversal", f"استرجاع دفعة {student_name}"
-        else:
-            kind, title = "payment", f"دفعة من {student_name}"
-        events.append(
-            _event(
-                kind=kind,
-                event_id=f"{kind}:{payment.id}",
-                title=title,
-                created_at=payment.received_at,
-                student_id=payment.student_id,
-                student_name=student_name,
-                amount_piasters=payment.amount if show_amounts else None,
-                details={"method": payment.method},
+        if teacher_student_ids is not None:
+            payment_stmt = payment_stmt.where(
+                Payment.student_id.in_(teacher_student_ids)
+                if teacher_student_ids
+                else Payment.student_id.is_(None)
             )
-        )
+        for payment, student_name in (await session.execute(payment_stmt)).all():
+            if payment.method == "waiver":
+                kind, title = "fee_waived", f"إعفاء من رسوم {student_name}"
+            elif payment.amount < 0:
+                kind, title = "payment_reversal", f"استرجاع دفعة {student_name}"
+            else:
+                kind, title = "payment", f"دفعة من {student_name}"
+            events.append(
+                _event(
+                    kind=kind,
+                    event_id=f"{kind}:{payment.id}",
+                    title=title,
+                    created_at=payment.received_at,
+                    student_id=payment.student_id,
+                    student_name=student_name,
+                    amount_piasters=payment.amount if show_amounts else None,
+                    details={"method": payment.method},
+                )
+            )
 
     # Attendance sessions, aggregated per group + day.
     attendance_stmt = (

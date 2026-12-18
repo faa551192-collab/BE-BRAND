@@ -18,13 +18,13 @@ import uuid
 import pytest
 
 from tests.helpers import (
+    _reset_rate_limiter,
     auth_headers,
     client,
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,
 )
 
 
@@ -460,3 +460,60 @@ async def test_cross_org_student_isolation(session, client):
         headers=auth_headers(tokens_b),
     )
     assert after.status_code == 200 and after.json() == before, after.text
+
+
+@pytest.mark.asyncio
+async def test_me_children_fee_status_own_child_only(session, client):
+    """Wave 2b W2.7: /me/children carries fee_status + amounts for
+    the caller's OWN linked child (partial after a part payment);
+    an unlinked student's fees never appear."""
+    ctx = await _setup_org(session, client)
+    org = ctx["org"]
+    owner = auth_headers(ctx["tokens"]["ORGANIZATION_OWNER"])
+    pt = auth_headers(ctx["tokens"]["PARENT"])
+
+    # No fees yet: honest "none", zero amounts (not null/faked).
+    r = await client.get(
+        f"/api/v1/me/children?organization_id={org.id}", headers=pt
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["fee_status"] == "none"
+    assert r.json()[0]["fee_remaining_piasters"] == 0
+
+    # Fee 130 EGP, paid 50 -> partial, remaining 80 EGP in piasters.
+    fee = await client.post(
+        f"/api/v1/fees?organization_id={org.id}",
+        json={"student_id": ctx["student"]["id"], "amount": 13000,
+              "currency": None, "due_date": None, "description": None},
+        headers=owner,
+    )
+    assert fee.status_code in (200, 201), fee.text
+    pay = await client.post(
+        f"/api/v1/fees/{fee.json()['id']}/payments?organization_id={org.id}",
+        json={"amount": 5000, "method": "cash", "currency": None},
+        headers=owner,
+    )
+    assert pay.status_code in (200, 201), pay.text
+
+    # Another student's bigger fee must not leak into the parent view.
+    other = await make_student_via_api(
+        client, ctx["tokens"], org.id, full_name="Sara Omar"
+    )
+    await client.post(
+        f"/api/v1/fees?organization_id={org.id}",
+        json={"student_id": other["id"], "amount": 999900,
+              "currency": None, "due_date": None, "description": None},
+        headers=owner,
+    )
+
+    r = await client.get(
+        f"/api/v1/me/children?organization_id={org.id}", headers=pt
+    )
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert len(rows) == 1
+    assert rows[0]["fee_status"] == "partial"
+    assert rows[0]["fee_total_piasters"] == 13000
+    assert rows[0]["fee_paid_piasters"] == 5000
+    assert rows[0]["fee_remaining_piasters"] == 8000
+    assert "999900" not in r.text

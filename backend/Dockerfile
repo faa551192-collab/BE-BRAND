@@ -23,6 +23,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Production deps only — pytest/fakeredis/ruff/mypy live in
+# requirements-dev.txt (CI/local) and stay out of this image.
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 

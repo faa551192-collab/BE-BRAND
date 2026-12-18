@@ -315,9 +315,11 @@ async def today_digest(session, *, user, organization_id, today=None):
             Homework, Homework.id == HomeworkSubmission.homework_id).where(
             Homework.group_id.in_(group_ids)) if group_ids else ungraded_stmt.where(False)
     ungraded = (await session.execute(ungraded_stmt)).scalar_one()
+    # C1 (Wave 1 closure): overdue-fee counts are financial data —
+    # owner only, never admin/assistant/teacher.
     overdue_fees = (await session.execute(
         select(func.count()).select_from(fees_stmt.subquery()))).scalar_one() \
-        if membership.role in MANAGE else 0
+        if membership.role == "ORGANIZATION_OWNER" else 0
     items = []
     for s in sorted(sessions, key=lambda x: x.start_time or time.min):
         items.append({"kind": "session", "title": names.get(s.group_id, ""),

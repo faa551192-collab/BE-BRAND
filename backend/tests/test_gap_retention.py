@@ -12,7 +12,7 @@ Semantics under test (app/retention.py):
 """
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -91,7 +91,7 @@ async def test_group_delete_cascade_completeness_and_survival(
     await _enroll(client, tokens, org.id, group["id"], student["id"])
     await _enroll(client, tokens, org.id, other["id"], student["id"])
     owner_id = users["ORGANIZATION_OWNER"].id
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # Seed one of everything group-owned (+ student-owned survivors).
     hw = Homework(
@@ -155,7 +155,7 @@ async def test_group_delete_cascade_completeness_and_survival(
         ),
         StudentInvite(
             organization_id=org.id, group_id=gid, student_id=sid,
-            token=f"tok-{uuid.uuid4().hex}", created_by=owner_id,
+            token_hash=f"tok-{uuid.uuid4().hex}", created_by=owner_id,
         ),
         ExamResult(
             organization_id=org.id, exam_id=exam.id, student_id=sid,
@@ -448,7 +448,7 @@ async def test_month_end_job_archives_and_closes_elapsed(client, session):
 
     # Job as of next month: archives the manual close and
     # closes+archives last month. Idempotent on re-run.
-    future = datetime.now(timezone.utc) + timedelta(days=40)
+    future = datetime.now(UTC) + timedelta(days=40)
     changed = await close_elapsed_homework_months(session, now=future)
     assert changed >= 2  # + elapsed months from earlier tests
     assert await close_elapsed_homework_months(session, now=future) == 0

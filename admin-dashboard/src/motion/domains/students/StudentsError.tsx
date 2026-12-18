@@ -1,6 +1,6 @@
 // StudentsError — خطأ الطلاب: قائمة الطلاب وحالتهم. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { GraduationCap } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const StudentsErrorPreset: MotionPreset = {
   id: 'students-error', domain: 'students', moment: 'error', kind: 'shake',
   labelAr: 'خطأ الطلاب', spring: { stiffness: 284, damping: 24, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function StudentsError({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function StudentsError({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 284, damping: 24, mass: .9, delay: 0.00 }}>
-      {showMark && <GraduationCap aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <GraduationCap aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

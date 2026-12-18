@@ -14,6 +14,9 @@ export default defineConfig({
     // updates itself when a new build is deployed.
     VitePWA({
       registerType: 'prompt',
+      // main.tsx registers /sw.js itself; the plugin's injected
+      // registerSW.js was a duplicate registration + request.
+      injectRegister: false,
       // Phase 23A: custom SW (src/sw.ts) for Web Push handlers.
       // Still precache-only: no runtime API caching (Phase 21 fix).
       strategies: 'injectManifest',
@@ -21,7 +24,7 @@ export default defineConfig({
       filename: 'sw.ts',
       includeAssets: ['icons/*.png'],
       manifest: {
-        name: 'BE BRAND — English',
+        name: 'BE BRAND — إدارة المركز',
         short_name: 'BE BRAND',
         description: 'Be Brand • In English — إدارة المنظمة والطلاب والحضور والمالية',
         lang: 'ar',
@@ -30,7 +33,7 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         background_color: '#ffffff',
-        theme_color: '#1d6ff2',
+        theme_color: '#0C3538',
         icons: [
           { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
@@ -63,7 +66,13 @@ export default defineConfig({
         // default, so first install skips it; switching to English
         // fetches it once (then the HTTP cache keeps it). If that
         // fetch fails offline, the provider falls back to Arabic.
-        globIgnores: ['**/esm-*.js', '**/strings-en-*.js', '**/*.html'],
+        // Motion chunks are NOT ignored (Fix Round 3.1): excluding
+        // features-animation while precached chunks static-imported
+        // it blanked the app offline. Precache is not first load —
+        // it does not add to initial JS; it only makes the async
+        // animation features available offline. The lite m entry
+        // (lib/motion-lite) also makes feature failure non-fatal.
+        globIgnores: ['**/esm-*.js', '**/strings-en-*.js'],
         // Purge caches from older service workers (notably the old
         // 'be-brand-api' cache) when this worker activates — so
         // browsers that already installed the old worker drop the
@@ -72,6 +81,11 @@ export default defineConfig({
     }),
   ],
   build: {
+    // No modulepreload polyfill in the entry chunk (modern Android
+    // Chrome supports it natively); keeps initial JS lean.
+    modulePreload: { polyfill: false },
+    target: 'es2022',
+    reportCompressedSize: false,
     rollupOptions: {
       output: {
         // Vendor chunks (perf pass): libraries that change only on
@@ -84,6 +98,8 @@ export default defineConfig({
         // into a vendor chunk would pull it into first load.
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined
+          // NOTE: no manual motion chunk — forcing one pulls it into
+          // the entry modulepreload (measured 508 KiB initial).
           if (
             /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|@remix-run\/router)\//.test(
               id,
@@ -92,14 +108,8 @@ export default defineConfig({
             return 'vendor-react'
           if (id.includes('node_modules/@tanstack/react-query/') || id.includes('node_modules/@tanstack/query-core/'))
             return 'vendor-query'
-          if (
-            id.includes('node_modules/zod/') ||
-            id.includes('node_modules/react-hook-form/') ||
-            id.includes('node_modules/@hookform/')
-          )
-            return 'vendor-forms'
-          if (id.includes('node_modules/sonner/')) return 'vendor-sonner'
-          if (/node_modules\/(motion|motion-dom|motion-utils|framer-motion)\//.test(id)) return 'vendor-motion'
+          // zod/react-hook-form/motion/lucide stay in the lazy route
+          // chunks that use them — motion is 0 bytes initial.
           return undefined
         },
       },

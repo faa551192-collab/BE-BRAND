@@ -32,12 +32,12 @@ from app.video_watermark import (
     probe_video,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     ffmpeg_available,
     make_test_video_bytes,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 pytestmark = pytest.mark.skipif(

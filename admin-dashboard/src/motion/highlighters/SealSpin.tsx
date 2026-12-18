@@ -1,13 +1,13 @@
 // SealSpin — ختم يدور بهدوء. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SealSpinPreset: MotionPreset = {
   id: 'highlighters-sealspin', domain: 'highlighters', moment: 'fall', kind: 'fall',
   labelAr: 'ختم يدور بهدوء', spring: { stiffness: 210, damping: 17, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'fall',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'fall',
 }
 
 export function SealSpin({ children, className, active = true }:

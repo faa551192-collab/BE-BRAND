@@ -1,13 +1,13 @@
 // Pulse — نبض تحميل. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const PulsePreset: MotionPreset = {
   id: 'primitives-pulse', domain: 'primitives', moment: 'press', kind: 'press',
   labelAr: 'نبض تحميل', spring: { stiffness: 309, damping: 26, mass: .9 },
-  delay: 0.09, accent: '#1D6FF2', sound: 'press',
+  delay: 0.09, accent: 'var(--motion-accent)', sound: 'press',
 }
 
 export function Pulse({ children, className, active = true }:

@@ -1,6 +1,6 @@
 // FinanceLoading — تحميل المالية: التحصيل والفواتير. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Wallet } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const FinanceLoadingPreset: MotionPreset = {
   id: 'finance-loading', domain: 'finance', moment: 'loading', kind: 'pulse',
   labelAr: 'تحميل المالية', spring: { stiffness: 232, damping: 20, mass: .9 },
-  delay: 0.04, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.04, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function FinanceLoading({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function FinanceLoading({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 232, damping: 20, mass: .9, delay: 0.04, repeat: Infinity, repeatDelay: 2.4 }}>
-      {showMark && <Wallet aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Wallet aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

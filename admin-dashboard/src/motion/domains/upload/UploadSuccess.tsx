@@ -1,6 +1,6 @@
 // UploadSuccess — نجاح الرفع: رفع الملفات والصور. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { UploadCloud } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const UploadSuccessPreset: MotionPreset = {
   id: 'upload-success', domain: 'upload', moment: 'success', kind: 'pop',
   labelAr: 'نجاح الرفع', spring: { stiffness: 348, damping: 20, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'pop',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'pop',
 }
 
 export function UploadSuccess({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function UploadSuccess({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 348, damping: 20, mass: .9, delay: 0.00 }}>
-      {showMark && <UploadCloud aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <UploadCloud aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

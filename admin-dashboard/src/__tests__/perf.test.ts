@@ -26,7 +26,7 @@ describe('smoothness guard', () => {
   })
   it('routes are lazy and motion is LazyMotion/domAnimation', () => {
     expect(app).toContain('LazyMotion')
-    expect(app).toContain('domAnimation')
+    expect(app).toContain('motion-features')
     expect((app.match(/lazy\(\(\) => import/g) ?? []).length).toBeGreaterThanOrEqual(20)
     expect(app).toContain('PageSkeleton')
   })

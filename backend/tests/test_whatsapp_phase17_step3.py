@@ -40,10 +40,10 @@ from app.messaging import (
     ProviderMisconfigured,
     describe_active_provider,
 )
-from app.models import OrganizationWhatsAppConfig
+from app.models import GuardianLink, OrganizationWhatsAppConfig, Student, StudentLink
 from app.whatsapp_config import provider_for_organization
-from app.models import GuardianLink, Student, StudentLink
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     make_member,
@@ -52,7 +52,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 from tests.test_notifications_phase_e import (
     FakeProvider,
@@ -62,7 +61,6 @@ from tests.test_notifications_phase_e import (
     _parent_with_phone,
     _student_with_parent,
 )
-
 
 # --- Phone normalization -------------------------------------------------
 

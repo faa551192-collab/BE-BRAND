@@ -519,6 +519,77 @@ async def _load_own_scheduled(session, user, organization_id, message_id):
     return row
 
 
+async def update_scheduled_message(
+    session, *, user, organization_id, message_id, fields
+):
+    """Phase 3.5 Batch C: edit a scheduled message before it is
+    due/sent/cancelled. Same ownership scope as cancel/mark-sent;
+    a message that already surfaced or was sent is history and
+    cannot be rewritten (422)."""
+    row = await _load_own_scheduled(
+        session, user, organization_id, message_id
+    )
+    if row.status != "scheduled":
+        raise ApiError(
+            422, "validation_error",
+            "لا يمكن تعديل رسالة حان موعدها أو أُرسلت أو أُلغيت. "
+            "أنشئ رسالة جديدة بدلًا من ذلك.",
+        )
+    role = await _role(session, user, organization_id)
+    if fields.get("title") is not None:
+        title = fields["title"].strip()
+        if not title or len(title) > _MAX_MESSAGE_TITLE:
+            raise ApiError(
+                422, "validation_error",
+                "title must be 1-200 characters.",
+            )
+        row.title = title
+    if fields.get("body") is not None:
+        body = fields["body"].strip()
+        if not body or len(body) > _MAX_MESSAGE_BODY:
+            raise ApiError(
+                422, "validation_error",
+                "body must be 1-4000 characters.",
+            )
+        row.body = body
+    if fields.get("send_at") is not None:
+        send_at = fields["send_at"]
+        if send_at.tzinfo is None:
+            send_at = send_at.replace(tzinfo=CAIRO)
+        if send_at <= datetime.now(UTC):
+            raise ApiError(
+                422, "validation_error",
+                "send_at must be in the future.",
+            )
+        row.send_at = send_at
+    if "group_id" in fields and fields["group_id"] != row.group_id:
+        if fields["group_id"] is not None:
+            group = await load_org_row(
+                session, Group, fields["group_id"], organization_id
+            )
+            core_service._check_not_deleted(group, "Group")
+            if role == "TEACHER" and group.teacher_user_id != user.id:
+                raise _forbidden("schedule messages for this group")
+        row.group_id = fields["group_id"]
+    if "recipient_phone" in fields:
+        row.recipient_phone = normalize_phone_digits(
+            (fields["recipient_phone"] or "").strip()
+        ) or None
+    await require_writes_allowed(session, organization_id)
+    await session.flush()
+    await log_audit(
+        session, action="scheduled_message.updated",
+        actor_user_id=user.id, organization_id=organization_id,
+        target_type="scheduled_message", target_id=row.id,
+        details={"send_at": row.send_at.isoformat(),
+                 "fields": sorted(fields.keys())},
+    )
+    await session.commit()
+    await session.refresh(row)
+    await _enqueue_scheduled_surface(row)
+    return _scheduled_out(row)
+
+
 async def cancel_scheduled_message(session, *, user, organization_id, message_id):
     row = await _load_own_scheduled(session, user, organization_id, message_id)
     if row.status not in ("scheduled", "due"):

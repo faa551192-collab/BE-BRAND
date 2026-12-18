@@ -35,7 +35,7 @@ endpoints.
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Literal, Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
@@ -80,6 +80,13 @@ class ExamCreateRequest(BaseModel):
     # quiz — same builder, same take + auto-grade flow).
     kind: str = "exam"
     time_limit_minutes: int | None = None
+    # Phase 3.5 Batch B lifecycle; default published = old behavior.
+    status: str = "published"
+
+
+class ExamStatusRequest(BaseModel):
+    status: str
+    exam_date: date | None = None
 
 
 class ExamOut(BaseModel):
@@ -98,6 +105,8 @@ class ExamOut(BaseModel):
     question_count: int = 0
     # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
     kind: str = "exam"
+    status: Literal["draft", "published", "scheduled"] = "published"
+    available: bool = True
     time_limit_minutes: int | None = None
     created_at: datetime
     updated_at: datetime
@@ -292,6 +301,55 @@ async def create_exam(
         ),
         kind=payload.kind,
         time_limit_minutes=payload.time_limit_minutes,
+        status=payload.status,
+    )
+    return ExamOut(**exam)
+
+
+class ExamUpdateRequest(BaseModel):
+    title: str | None = None
+    total_marks: Decimal | None = Field(
+        default=None, gt=0, max_digits=8, decimal_places=2
+    )
+    group_id: uuid.UUID | None = None
+    exam_date: date | None = None
+    mode: str | None = None
+    forms_url: str | None = None
+    time_limit_minutes: int | None = None
+
+
+@router.patch("/{exam_id}", response_model=ExamOut)
+async def update_exam(
+    exam_id: uuid.UUID,
+    payload: ExamUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 3.5 Batch C: edit exam fields. Only fields present in
+    the request change (model_fields_set), so exam_date/group can
+    be cleared explicitly without touching the rest."""
+    exam = await core_service.update_exam(
+        session, user=user, organization_id=organization_id,
+        exam_id=exam_id,
+        fields=payload.model_dump(include=payload.model_fields_set),
+    )
+    return ExamOut(**exam)
+
+
+@router.patch("/{exam_id}/status", response_model=ExamOut)
+async def set_exam_status(
+    exam_id: uuid.UUID,
+    payload: ExamStatusRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Lifecycle transition: draft / published / scheduled."""
+    exam = await core_service.set_exam_status(
+        session, user=user, organization_id=organization_id,
+        exam_id=exam_id, status=payload.status,
+        exam_date=payload.exam_date,
     )
     return ExamOut(**exam)
 

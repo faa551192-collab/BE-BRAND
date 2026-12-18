@@ -1,9 +1,24 @@
 """Pre-launch simulation: real teacher, 200 students, Prep1/2/3, 9 groups.
 Daily work through real HTTP API on test DB. Prints timings."""
-import csv, io, time, uuid
+import csv
+import io
+import time
+import uuid
 from datetime import date, timedelta
-from tests.helpers import STRONG_PASSWORD, auth_headers, client, login, make_user, unique_email, _reset_rate_limiter, make_test_video_bytes, ffmpeg_available
+
 import pytest
+
+from tests.helpers import (
+    STRONG_PASSWORD,
+    _reset_rate_limiter,
+    auth_headers,
+    client,
+    ffmpeg_available,
+    login,
+    make_test_video_bytes,
+    make_user,
+    unique_email,
+)
 
 T={}
 def tick(name,t0): T[name]=round(time.perf_counter()-t0,2)
@@ -66,14 +81,14 @@ async def test_simulation_200(client, session):
         buckets=[[],[],[]]
         for idx,sid in enumerate(ids):
             if sid not in enrolled: buckets[idx%3].append(sid)
-        for gid,bucket in zip(gids,buckets):
+        for gid,bucket in zip(gids,buckets,strict=False):
             if not bucket: continue
             r=await client.post(f"/api/v1/groups/{gid}/enrollments/bulk?{q}",json={"student_ids":bucket},headers=H)
             print("bulk enroll",grade,r.status_code,r.text[:200]); assert r.status_code in (200,201),r.text
     tick("enroll 200",t)
     # attendance all groups today
     t=time.perf_counter(); total_att=0
-    for grade,gid in groups:
+    for _grade,gid in groups:
         r=await client.get(f"/api/v1/groups/{gid}/enrollments?{q}&per_page=50",headers=H); roster=r.json()
         recs=[{"student_id":e["student_id"],"status":"present" if i%10 else "absent"} for i,e in enumerate(roster)]
         r=await client.post(f"/api/v1/attendance?{q}",json={"group_id":gid,"session_date":date.today().isoformat(),"records":recs},headers=H)

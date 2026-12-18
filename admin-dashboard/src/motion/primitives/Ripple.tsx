@@ -1,13 +1,13 @@
 // Ripple — موجة لمس. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const RipplePreset: MotionPreset = {
   id: 'primitives-ripple', domain: 'primitives', moment: 'breathe', kind: 'breathe',
   labelAr: 'موجة لمس', spring: { stiffness: 227, damping: 19, mass: .9 },
-  delay: 0.07, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.07, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function Ripple({ children, className, active = true }:

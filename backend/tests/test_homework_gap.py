@@ -22,6 +22,7 @@ from sqlalchemy import select
 
 from app.models import Notification
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
@@ -31,7 +32,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64 + b"\xff\xd9"

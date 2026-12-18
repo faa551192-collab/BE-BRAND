@@ -1,6 +1,6 @@
 // AssistantLoading — تحميل المساعد: مهام المساعد اليومية. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { HandHelping } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const AssistantLoadingPreset: MotionPreset = {
   id: 'assistant-loading', domain: 'assistant', moment: 'loading', kind: 'pulse',
   labelAr: 'تحميل المساعد', spring: { stiffness: 259, damping: 31, mass: .9 },
-  delay: 0.11, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.11, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function AssistantLoading({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function AssistantLoading({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 259, damping: 31, mass: .9, delay: 0.11, repeat: Infinity, repeatDelay: 3.1 }}>
-      {showMark && <HandHelping aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <HandHelping aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

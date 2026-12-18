@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import core as core_service
 from app.auth import get_current_user
 from app.config import settings
-from app.errors import ApiError
 from app.db import get_session
+from app.errors import ApiError
 from app.jobs import job_session
 from app.models import User
 

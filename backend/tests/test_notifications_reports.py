@@ -33,13 +33,13 @@ from datetime import date
 import pytest
 
 from tests.helpers import (
+    _reset_rate_limiter,
     auth_headers,
     client,
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,
 )
 
 

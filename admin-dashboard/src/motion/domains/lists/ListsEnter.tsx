@@ -1,6 +1,6 @@
 // ListsEnter — دخول القوائم: الصفوف والترتيب والتمرير. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { ListChecks } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ListsEnterPreset: MotionPreset = {
   id: 'lists-enter', domain: 'lists', moment: 'enter', kind: 'rise',
   labelAr: 'دخول القوائم', spring: { stiffness: 391, damping: 31, mass: .9 },
-  delay: 0.11, accent: '#1D6FF2', sound: 'rise',
+  delay: 0.11, accent: 'var(--motion-accent)', sound: 'rise',
 }
 
 export function ListsEnter({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ListsEnter({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 391, damping: 31, mass: .9, delay: 0.11 }}>
-      {showMark && <ListChecks aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <ListChecks aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

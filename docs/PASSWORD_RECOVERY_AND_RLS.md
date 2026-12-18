@@ -129,3 +129,16 @@ DSN into chat/tickets).
   normalization, teacher fallback visible.
 - Existing: `test_whatsapp_otp_templates.py`, `test_rls.py`
   (direct-SQL isolation), `test_auth.py` (email reset).
+
+## BACKLOG — Phase 3 (Brain Gate closure, Dec 16 2026)
+
+- [ ] **Password reset delivery (email/SMS) + token mint/expiry +
+  E2E test.** The email reset-request endpoint
+  (`POST /api/v1/auth/password-reset/request`) is intentionally
+  silent and mints **no** token until a delivery channel is wired:
+  minting without delivery burns staff-issued links and creates
+  live tokens nobody receives. Current contract is proven by
+  `test_password_reset_request_rate_limited_silently` (success-shaped
+  response, zero live tokens, anti-enumeration, rate limiter still
+  engages). Phase 3 wires delivery first, then minting with expiry,
+  then an end-to-end test of request → delivery → confirm → expiry.

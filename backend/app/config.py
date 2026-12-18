@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 30
     # Password reset tokens are single-use, short-lived (SEC-AUTH-06: <= 1h).
     password_reset_expire_minutes: int = 60
+    # Recovery delivery provider (Phase 3.5 Batch D): empty = none
+    # configured, so the no-mint contract holds (zero live tokens).
+    # "mock" = in-memory outbox for test/break envs only, refused in
+    # production. The real provider (domain + Resend) is deferred to
+    # Pilot by owner decision — never set a fake sender here.
+    password_reset_delivery: str | None = None
     # Argon2id parameters (SEC-AUTH-01): memory-hard, never weak values.
     argon2_time_cost: int = 3
     argon2_memory_cost: int = 65536  # 64 MiB

@@ -1,0 +1,74 @@
+# BE BRAND backend tooling config (Phase B safety net, Dec 14 2026).
+# Ruff = linter (dead imports, unsorted imports, bug patterns).
+# Mypy = gradual type checker: enforced on clean modules, the dirty
+# ones are listed explicitly below and shrink over time — a NEW module
+# is checked by default, so the list can only get shorter honestly.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# Alembic migration history is generated/immutable; storage/ is runtime data.
+exclude = ["alembic/versions", "storage", "venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = [
+    # FastAPI idiom: Depends()/File()/Query() in parameter defaults is
+    # the framework's dependency-injection contract, not a bug (796 hits).
+    "B008",
+    # 81 pre-existing long lines (mostly Arabic copy/comments). Re-enable
+    # after a formatting pass; new code should still respect 100 cols.
+    "E501",
+    # Style-only, deliberate patterns: ApiError raises inside except
+    # (error envelope hides chaining anyway), nested-if guards, and
+    # try/except/pass around best-effort cleanup. Fixing = churn in
+    # core.py with zero behavior gain; revisit during the core split.
+    "B904",
+    "SIM102",
+    "SIM105",
+    "SIM108",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test modules import pytest fixtures (client, _reset_rate_limiter from
+# tests.helpers) purely to register them — F401/F811 there are false
+# positives (758 F811 = fixture parameters shadowing imports).
+# F841: seed assignments (org_b = await make_org(...)) have side effects
+# even when the name is never read. E701/E702/B017: compact test style.
+"tests/**" = ["F401", "F811", "F841", "E701", "E702", "B017", "E402", "SIM115"]
+# Mid-file imports are deliberate in these modules (circular-import
+# avoidance / section-local helpers). Keep visible, don't churn.
+"app/routers/payments.py" = ["E402"]
+"app/routers/subscriptions.py" = ["E402"]
+"app/finance_privacy.py" = ["E402"]
+"app/security.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+# Gradual: untyped function bodies are not checked yet; typed code is.
+check_untyped_defs = false
+warn_unused_ignores = false
+explicit_package_bases = true
+
+# Modules with pre-existing type errors (74 errors / 14 files at adoption,
+# Dec 14 2026). Remove a module from this list when it reaches zero;
+# never add a new module here without a dated note.
+[[tool.mypy.overrides]]
+module = [
+    "app.core",
+    "app.otp",
+    "app.teacher",
+    "app.subscriptions",
+    "app.whatsapp_config",
+    "app.phase23b",
+    "app.jobs",
+    "app.storage",
+    "app.platform_admin",
+    "app.payment_gateways",
+    "app.billing",
+    "app.routers.stream",
+    "app.routers.groups",
+    "app.routers.learning",
+]
+ignore_errors = true

@@ -4629,6 +4629,97 @@ async def _exam_read_scope(
     )
 
 
+EXAM_STATUSES = ("draft", "published", "scheduled")
+
+
+def _cairo_today() -> date:
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(UTC).astimezone(ZoneInfo("Africa/Cairo")).date()
+
+
+def _exam_available(exam: Exam) -> bool:
+    """Available to students/parents right now: published, or
+    scheduled whose exam_date has arrived (read-time check, no job).
+    Drafts and future-scheduled exams are staff-only."""
+    if exam.status == "draft":
+        return False
+    # Published/scheduled with a future exam_date opens on that date
+    # (preserves the pre-Batch-B future-exam security gate).
+    return exam.exam_date is None or exam.exam_date <= _cairo_today()
+
+
+def _exam_effective_status(exam: Exam) -> str:
+    if exam.status == "scheduled" and _exam_available(exam):
+        return "published"
+    if exam.status == "published" and not _exam_available(exam):
+        return "scheduled"
+    return exam.status
+
+
+def _validate_exam_status(status: str | None, exam_date: date | None) -> str:
+    value = (status or "published").strip().lower()
+    if value not in EXAM_STATUSES:
+        raise ApiError(
+            422, "validation_error",
+            "status must be one of: draft, published, scheduled.",
+        )
+    if value == "scheduled":
+        if exam_date is None:
+            raise ApiError(
+                422, "validation_error",
+                "A scheduled exam needs an exam_date.",
+            )
+        if exam_date <= _cairo_today():
+            raise ApiError(
+                422, "validation_error",
+                "A scheduled exam_date must be in the future; "
+                "publish it instead.",
+            )
+    return value
+
+
+async def _notify_exam_announced(
+    session, *, organization_id, exam, group, scheduled: bool
+) -> None:
+    """Announce a published/scheduled exam to its students+parents.
+    Drafts never call this."""
+    if group is not None:
+        student_ids = await _enrolled_student_ids(
+            session, organization_id, group.id
+        )
+    else:
+        rows = (
+            await session.execute(
+                select(Student.id).where(
+                    Student.organization_id == organization_id,
+                    Student.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        student_ids = set(rows)
+    when = (
+        f" بتاريخ {exam.exam_date.isoformat()}"
+        if scheduled and exam.exam_date else ""
+    )
+    for sid in student_ids:
+        await _notify_student_and_parents(
+            session,
+            organization_id=organization_id,
+            student_id=sid,
+            type="exam_created",
+            title=f"امتحان جديد — {exam.title}",
+            body=(
+                f"تم تحديد امتحان {exam.title}{when} "
+                f"(الدرجة الكلية {exam.total_marks})"
+                + (f" لمجموعة {group.name}." if group is not None
+                   else " لكل طلاب المنظمة.")
+            ),
+            entity_type="exam",
+            entity_id=exam.id,
+        )
+
+
 def _exam_out(
     exam: Exam,
     group_name: str | None = None,
@@ -4647,6 +4738,8 @@ def _exam_out(
         "forms_url": exam.forms_url,
         # Phase 21C: 'exam' (regular) or 'revision' (revision quiz).
         "kind": exam.kind,
+        "status": _exam_effective_status(exam),
+        "available": _exam_available(exam),
         "time_limit_minutes": exam.time_limit_minutes,
         "question_count": question_count,
         "created_at": exam.created_at,
@@ -4828,12 +4921,16 @@ def _validate_questions(raw: list | None) -> list[dict]:
                 f"Question {position + 1} needs 2-6 options.",
             )
         options = [str(o or "").strip() for o in options_raw]
-        if any(not o or len(o) > 500 for o in options):
-            raise ApiError(
-                422,
-                "validation_error",
-                f"Question {position + 1} has an empty or too-long option.",
-            )
+        for opt_index, option in enumerate(options):
+            if not option or len(option) > 500:
+                # Phase 3.5 B3: name the exact empty option — a blank
+                # option must never silently shift the correct answer.
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    f"السؤال {position + 1}، الخيار {opt_index + 1} فارغ. "
+                    "املأ كل خيار أو احذفه قبل الحفظ.",
+                )
         if len(set(options)) != len(options):
             raise ApiError(
                 422,
@@ -4876,6 +4973,7 @@ async def create_exam(
     questions: list[dict] | None = None,
     kind: str | None = None,
     time_limit_minutes: int | None = None,
+    status: str | None = None,
 ) -> dict:
     """Create an exam (API_SPECIFICATION.md §2 Exams & grades).
     group_id NULL = organization-wide exam. OWNER/ADMIN or the group's
@@ -4891,6 +4989,7 @@ async def create_exam(
     # Phase 21C: 'exam' (default) or 'revision' (revision quiz —
     # same builder, same take + auto-grade flow).
     kind = _validate_exam_kind(kind)
+    status = _validate_exam_status(status, exam_date)
     if time_limit_minutes is not None and not (1 <= time_limit_minutes <= 600):
         raise ApiError(422, "validation_error",
                        "time_limit_minutes must be between 1 and 600.")
@@ -4938,6 +5037,7 @@ async def create_exam(
         forms_url=clean_forms_url,
         kind=kind,
         time_limit_minutes=time_limit_minutes,
+        status=status,
     )
     session.add(exam)
     await session.flush()
@@ -4966,43 +5066,194 @@ async def create_exam(
             "total_marks": str(total),
             "mode": mode,
             "kind": kind,
+            "status": status,
         },
     )
-    # Phase 13: notify the students who will sit this exam (the
-    # group's enrolled students, or every student in the org for an
-    # organization-wide exam).
-    if group is not None:
-        exam_student_ids = await _enrolled_student_ids(
-            session, organization_id, group.id
+    # Phase 13 + Batch B: drafts notify nobody; published/scheduled
+    # announce to the group's students (or org-wide).
+    if status in ("published", "scheduled"):
+        await _notify_exam_announced(
+            session, organization_id=organization_id, exam=exam,
+            group=group, scheduled=status == "scheduled",
         )
-    else:
-        exam_rows = (
-            await session.execute(
-                select(Student.id).where(
-                    Student.organization_id == organization_id,
-                    Student.deleted_at.is_(None),
+    await session.commit()
+    await session.refresh(exam)
+    group_names = await _exam_names(session, organization_id, [exam])
+    counts = await _exam_question_counts(session, organization_id, [exam.id])
+    return _exam_out(
+        exam, group_names.get(exam.group_id), counts.get(exam.id, 0)
+    )
+
+
+async def set_exam_status(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    status: str | None,
+    exam_date: date | None = None,
+) -> dict:
+    """Lifecycle transition (Batch B): draft <-> published/scheduled.
+    Once any attempt/answer/result exists the exam can no longer go
+    back to draft or scheduled — hiding an exam students already sat
+    would corrupt their results; it stays published. Entering
+    published/scheduled announces to students+parents; entering
+    draft announces nothing."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    new_date = exam_date if exam_date is not None else exam.exam_date
+    new_status = _validate_exam_status(status, new_date)
+    if new_status in ("draft", "scheduled"):
+        activity = 0
+        for model in (ExamAttempt, ExamAnswer, ExamResult):
+            activity += (
+                await session.execute(
+                    select(func.count()).select_from(model).where(
+                        model.organization_id == organization_id,
+                        model.exam_id == exam.id,
+                    )
                 )
+            ).scalar_one()
+        if activity > 0:
+            raise ApiError(
+                422, "validation_error",
+                "This exam already has attempts or results and "
+                "cannot return to draft or scheduled.",
             )
-        ).scalars().all()
-        exam_student_ids = set(exam_rows)
-    for sid in exam_student_ids:
-        await _notify_student_and_parents(
-            session,
-            organization_id=organization_id,
-            student_id=sid,
-            type="exam_created",
-            title=f"امتحان جديد — {title}",
-            body=(
-                f"تم تحديد امتحان {title} (الدرجة الكلية {total})"
-                + (
-                    f" لمجموعة {group.name}."
-                    if group is not None
-                    else " لكل طلاب المنظمة."
-                )
-            ),
-            entity_type="exam",
-            entity_id=exam.id,
+    changed = new_status != exam.status or new_date != exam.exam_date
+    exam.status = new_status
+    exam.exam_date = new_date
+    await session.flush()
+    await log_audit(
+        session, action="exams.status_changed", actor_user_id=user.id,
+        organization_id=organization_id, target_type="exam",
+        target_id=exam.id,
+        details={"status": new_status,
+                 "exam_date": new_date.isoformat() if new_date else None},
+    )
+    if changed and new_status in ("published", "scheduled"):
+        await _notify_exam_announced(
+            session, organization_id=organization_id, exam=exam,
+            group=group, scheduled=new_status == "scheduled",
         )
+    await session.commit()
+    await session.refresh(exam)
+    group_names = await _exam_names(session, organization_id, [exam])
+    counts = await _exam_question_counts(session, organization_id, [exam.id])
+    return _exam_out(
+        exam, group_names.get(exam.group_id), counts.get(exam.id, 0)
+    )
+
+
+async def update_exam(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    fields: dict,
+) -> dict:
+    """Phase 3.5 Batch C: edit an exam's own fields (title, total
+    marks, group, date, mode/forms link, time limit). Same write
+    scope as creating it. Title/date/time-limit/forms-link may be
+    fixed any time (a typo must not need delete+recreate); total
+    marks, group and mode lock once any attempt/answer/result
+    exists — changing them would corrupt recorded results (422).
+    Questions keep their own Batch B lock (PUT .../questions)."""
+    exam, group = await _load_mcq_exam(
+        session, organization_id=organization_id, exam_id=exam_id
+    )
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    await require_writes_allowed(session, organization_id)
+    new_group = group
+    if "group_id" in fields and fields["group_id"] != exam.group_id:
+        if fields["group_id"] is None:
+            new_group = None
+        else:
+            new_group = await load_org_row(
+                session, Group, fields["group_id"], organization_id
+            )
+            _check_not_deleted(new_group, "Group")
+        # Moving an exam into another teacher's group needs write
+        # scope there too (a teacher cannot dump exams elsewhere).
+        await _exam_write_scope(
+            session, user=user, organization_id=organization_id,
+            group=new_group,
+        )
+    locked = []
+    if "total_marks" in fields and fields["total_marks"] is not None \
+            and Decimal(str(fields["total_marks"])) != exam.total_marks:
+        locked.append("total_marks")
+    if "group_id" in fields and fields["group_id"] != exam.group_id:
+        locked.append("group_id")
+    if "mode" in fields and fields["mode"] and fields["mode"] != exam.mode:
+        locked.append("mode")
+    if locked:
+        activity = 0
+        for model in (ExamAttempt, ExamAnswer, ExamResult):
+            activity += (
+                await session.execute(
+                    select(func.count()).select_from(model).where(
+                        model.organization_id == organization_id,
+                        model.exam_id == exam.id,
+                    )
+                )
+            ).scalar_one()
+        if activity > 0:
+            raise ApiError(
+                422, "validation_error",
+                "لا يمكن تعديل الدرجة الكلية أو المجموعة أو نوع "
+                "الامتحان بعد بدء محاولات الطلاب أو تسجيل نتائج. "
+                "يمكن تعديل العنوان والتاريخ والمدة فقط.",
+            )
+    if fields.get("title") is not None:
+        exam.title = _validate_name(fields["title"], "title")
+    if "total_marks" in fields and fields["total_marks"] is not None:
+        exam.total_marks = _validate_total_marks(fields["total_marks"])
+    if "group_id" in fields:
+        exam.group_id = new_group.id if new_group is not None else None
+    if "exam_date" in fields:
+        # A scheduled exam must keep a future date (Batch B rule).
+        if exam.status == "scheduled":
+            _validate_exam_status("scheduled", fields["exam_date"])
+        exam.exam_date = fields["exam_date"]
+    if fields.get("mode"):
+        if fields["mode"] not in ("mcq", "forms", "manual"):
+            raise ApiError(
+                422, "validation_error",
+                "mode must be one of: mcq, forms, manual.",
+            )
+        exam.mode = fields["mode"]
+    if "forms_url" in fields:
+        exam.forms_url = (fields["forms_url"] or "").strip() or None
+    if exam.mode == "forms" and not exam.forms_url:
+        raise ApiError(
+            422, "validation_error",
+            "أدخل رابط Google Forms لامتحان من نوع Forms.",
+        )
+    if "time_limit_minutes" in fields:
+        limit = fields["time_limit_minutes"]
+        if limit is not None and not (1 <= int(limit) <= 600):
+            raise ApiError(
+                422, "validation_error",
+                "time_limit_minutes must be between 1 and 600.",
+            )
+        exam.time_limit_minutes = limit
+    await session.flush()
+    await log_audit(
+        session, action="exams.updated", actor_user_id=user.id,
+        organization_id=organization_id, target_type="exam",
+        target_id=exam.id,
+        details={"fields": sorted(fields.keys()), "title": exam.title},
+    )
     await session.commit()
     await session.refresh(exam)
     group_names = await _exam_names(session, organization_id, [exam])
@@ -5043,6 +5294,11 @@ async def record_results(
     await _exam_write_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    if not _exam_available(exam):
+        raise ApiError(
+            422, "validation_error",
+            "Publish the exam before recording results.",
+        )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     if not results:
@@ -5213,6 +5469,11 @@ async def update_result(
     await _exam_write_scope(
         session, user=user, organization_id=organization_id, group=group
     )
+    if not _exam_available(exam):
+        raise ApiError(
+            422, "validation_error",
+            "Publish the exam before recording results.",
+        )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     row = (
@@ -5332,6 +5593,16 @@ async def list_exams(
             if own_groups
             else (Exam.group_id.is_(None))
         )
+    if role in ("STUDENT", "PARENT"):
+        # Batch B: drafts and future-scheduled exams are staff-only.
+        stmt = stmt.where(
+            ((Exam.status == "published")
+             & ((Exam.exam_date.is_(None))
+                | (Exam.exam_date <= _cairo_today())))
+            | ((Exam.status == "scheduled")
+               & (Exam.exam_date.is_not(None))
+               & (Exam.exam_date <= _cairo_today()))
+        )
     total = (
         await session.execute(
             select(func.count()).select_from(stmt.subquery())
@@ -5382,6 +5653,9 @@ async def get_exam(
         group=group,
         strict_group=True,
     )
+    role = await _resolve_role(session, user, organization_id)
+    if role in ("STUDENT", "PARENT") and not _exam_available(exam):
+        raise ApiError(403, "forbidden", "This exam is not available yet.")
     group_names = await _exam_names(session, organization_id, [exam])
     counts = await _exam_question_counts(session, organization_id, [exam.id])
     return _exam_out(
@@ -5586,18 +5860,12 @@ async def get_exam_take(
         )
     role = await _resolve_role(session, user, organization_id)
     student_id: uuid.UUID | None = None
-    if role == "STUDENT" and exam.exam_date is not None:
-        # Security gate C: a future-dated exam's questions must not
-        # leak to students before the exam day (staff preview ok).
-        from zoneinfo import ZoneInfo
-
-        _today = datetime.now(UTC).astimezone(
-            ZoneInfo("Africa/Cairo")
-        ).date()
-        if exam.exam_date > _today:
-            raise ApiError(
-                403, "forbidden", "This exam has not started yet."
-            )
+    if role == "STUDENT" and not _exam_available(exam):
+        # Batch B + security gate C: draft / future-scheduled exam
+        # questions must not leak to students (staff preview ok).
+        raise ApiError(
+            403, "forbidden", "This exam has not started yet."
+        )
     if role == "STUDENT":
         linked = await _linked_student_id(session, organization_id, user.id)
         if linked is None:
@@ -5804,16 +6072,10 @@ async def submit_exam(
                 "forbidden",
                 "You do not have permission to take this exam.",
             )
-    if exam.exam_date is not None:
-        from zoneinfo import ZoneInfo
-
-        _today = datetime.now(UTC).astimezone(
-            ZoneInfo("Africa/Cairo")
-        ).date()
-        if exam.exam_date > _today:
-            raise ApiError(
-                403, "forbidden", "This exam has not started yet."
-            )
+    if not _exam_available(exam):
+        raise ApiError(
+            403, "forbidden", "This exam has not started yet."
+        )
     # Phase 14: a suspended/cancelled subscription blocks every write.
     await require_writes_allowed(session, organization_id)
     # Phase 23A exam mode: server deadline is authoritative.
@@ -6116,6 +6378,8 @@ async def list_results(
         group=group,
     )
     role = await _resolve_role(session, user, organization_id)
+    if role in ("STUDENT", "PARENT") and not _exam_available(exam):
+        raise ApiError(403, "forbidden", "This exam is not available yet.")
     stmt = scoped_select(ExamResult, organization_id).where(
         ExamResult.exam_id == exam.id
     )
@@ -6205,6 +6469,16 @@ async def list_student_results(
             ExamResult.student_id == student.id,
         )
     )
+    role = await _resolve_role(session, user, organization_id)
+    if role in ("STUDENT", "PARENT"):
+        stmt = stmt.where(
+            ((Exam.status == "published")
+             & ((Exam.exam_date.is_(None))
+                | (Exam.exam_date <= _cairo_today())))
+            | ((Exam.status == "scheduled")
+               & (Exam.exam_date.is_not(None))
+               & (Exam.exam_date <= _cairo_today()))
+        )
     total = (
         await session.execute(
             select(func.count()).select_from(stmt.subquery())
@@ -6343,6 +6617,15 @@ async def grades_summary(
     if group_id is not None:
         results_stmt = results_stmt.where(
             (Exam.group_id == group_id) | (Exam.group_id.is_(None))
+        )
+    if role in ("STUDENT", "PARENT"):
+        results_stmt = results_stmt.where(
+            ((Exam.status == "published")
+             & ((Exam.exam_date.is_(None))
+                | (Exam.exam_date <= _cairo_today())))
+            | ((Exam.status == "scheduled")
+               & (Exam.exam_date.is_not(None))
+               & (Exam.exam_date <= _cairo_today()))
         )
     result_rows = (await session.execute(results_stmt)).all()
     by_student: dict[uuid.UUID, list] = {}
@@ -8603,6 +8886,75 @@ def _payment_out(
     return row if show_amounts else redact_money(row)
 
 
+async def update_fee(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    fee_id: uuid.UUID,
+    fields: dict,
+) -> dict:
+    """Phase 3.5 Batch C: edit a fee (invoice) row — amount, due
+    date, description. Payment rows stay append-only and are never
+    edited (a wrong payment is fixed by a reversal row). The amount
+    may never drop below what is already settled (paid + waived):
+    that would make the balance negative and break receipts (422).
+    Same finance write scope as creating a fee; amounts in the
+    response stay owner-only. Every edit writes an audit entry."""
+    role = await _finance_scope(
+        session, user=user, organization_id=organization_id
+    )
+    await require_writes_allowed(session, organization_id)
+    fee = await load_org_row(session, Fee, fee_id, organization_id)
+    await session.execute(
+        select(Fee)
+        .where(Fee.id == fee.id, Fee.organization_id == organization_id)
+        .with_for_update()
+    )
+    await session.refresh(fee)
+    paid_map = await _fee_paid_map(session, organization_id, [fee.id])
+    sums = paid_map.get(fee.id, {"paid": 0, "waived": 0})
+    settled = sums["paid"] + sums["waived"]
+    old = {"amount": fee.amount, "due_date": fee.due_date,
+           "description": fee.description}
+    if fields.get("amount") is not None:
+        amount = _validate_fee_amount(fields["amount"])
+        if amount < settled:
+            raise ApiError(
+                422, "validation_error",
+                "لا يمكن أن يقل مبلغ الفاتورة عن المبلغ المسدد "
+                "بالفعل. صحّح الدفعة بسجل عكسي أولًا.",
+            )
+        fee.amount = amount
+    if "due_date" in fields:
+        fee.due_date = fields["due_date"]
+    if "description" in fields:
+        fee.description = (fields["description"] or "").strip() or None
+    await session.flush()
+    await log_audit(
+        session, action="fees.updated", actor_user_id=user.id,
+        organization_id=organization_id, target_type="fee",
+        target_id=fee.id,
+        details={
+            "student_id": str(fee.student_id),
+            "old_amount": old["amount"], "new_amount": fee.amount,
+            "old_due_date": old["due_date"].isoformat()
+            if old["due_date"] else None,
+            "new_due_date": fee.due_date.isoformat()
+            if fee.due_date else None,
+            "description": fee.description,
+        },
+    )
+    await session.commit()
+    await session.refresh(fee)
+    names = await _student_names(session, organization_id, {fee.student_id})
+    return _fee_out(
+        fee, sums["paid"], names.get(fee.student_id),
+        waived=sums["waived"],
+        show_amounts=role == "ORGANIZATION_OWNER",
+    )
+
+
 async def create_fee(
     session: AsyncSession,
     *,
@@ -9807,6 +10159,43 @@ async def record_payment(
     amount = _validate_payment_amount(amount)
     method = _validate_method(method)
     currency = _validate_currency(currency)
+    original = None
+    if reversal_of is not None:
+        if amount >= 0:
+            raise ApiError(
+                422,
+                "validation_error",
+                "A reversal payment must have a negative amount.",
+            )
+        original = await load_org_row(
+            session, Payment, reversal_of, organization_id
+        )
+        if original.fee_id != fee.id:
+            raise ApiError(
+                422,
+                "validation_error",
+                "reversal_of must reference a payment of the same fee.",
+            )
+    elif amount < 0:
+        raise ApiError(
+            422,
+            "validation_error",
+            "A negative payment must reverse an existing payment "
+            "(reversal_of).",
+        )
+    # Lock the fee row (and the reversed row) before writing.
+    await session.execute(
+        select(Fee)
+        .where(
+            Fee.id == fee.id, Fee.organization_id == organization_id
+        )
+        .with_for_update()
+    )
+    # Idempotency check AFTER the fee lock: a concurrent identical
+    # replay (double-tap/retry racing the original) then sees the
+    # winner's committed row and returns it, instead of both
+    # missing a pre-lock check and the loser hitting the UNIQUE
+    # constraint as a 409.
     if idempotency_key is not None:
         existing = (
             await session.execute(
@@ -9843,38 +10232,6 @@ async def record_payment(
                 ),
                 False,
             )
-    original = None
-    if reversal_of is not None:
-        if amount >= 0:
-            raise ApiError(
-                422,
-                "validation_error",
-                "A reversal payment must have a negative amount.",
-            )
-        original = await load_org_row(
-            session, Payment, reversal_of, organization_id
-        )
-        if original.fee_id != fee.id:
-            raise ApiError(
-                422,
-                "validation_error",
-                "reversal_of must reference a payment of the same fee.",
-            )
-    elif amount < 0:
-        raise ApiError(
-            422,
-            "validation_error",
-            "A negative payment must reverse an existing payment "
-            "(reversal_of).",
-        )
-    # Lock the fee row (and the reversed row) before writing.
-    await session.execute(
-        select(Fee)
-        .where(
-            Fee.id == fee.id, Fee.organization_id == organization_id
-        )
-        .with_for_update()
-    )
     if original is not None:
         await session.execute(
             select(Payment).where(Payment.id == original.id).with_for_update()
@@ -10047,6 +10404,7 @@ async def arrears(
     *,
     user: User,
     organization_id: uuid.UUID,
+    sort: str = "due",
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], int, int]:
@@ -10080,13 +10438,14 @@ async def arrears(
             ).select_from(sub)
         )
     ).one()
+    order = (
+        (balance_col.desc(), Fee.due_date.asc().nulls_last())
+        if sort == "amount"
+        else (Fee.due_date.asc().nulls_last(), balance_col.desc())
+    )
     rows = (
         await session.execute(
-            base.order_by(
-                Fee.due_date.asc().nulls_last(),
-                Fee.created_at.desc(),
-                Fee.id.desc(),
-            )
+            base.order_by(*order, Fee.created_at.desc(), Fee.id.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -10125,7 +10484,14 @@ async def arrears(
                 "balance": fee.amount - paid - waived,
                 "due_date": fee.due_date,
                 "days_overdue": days_overdue,
-                "status": _derive_fee_status(fee.amount, paid, waived),
+                # Wave 2c: arrears distinguishes unpaid / partial /
+                # overdue (past due date with a balance) — same
+                # vocabulary as the fee status enum.
+                "status": (
+                    "overdue"
+                    if fee.due_date is not None and fee.due_date < today
+                    else _derive_fee_status(fee.amount, paid, waived)
+                ),
             }
         items.append(row if show_amounts else redact_money(row))
     return (
@@ -10165,7 +10531,9 @@ async def collection_history(
     user: User,
     organization_id: uuid.UUID,
     student_id: uuid.UUID | None = None,
+    group_id: uuid.UUID | None = None,
     method: str | None = None,
+    status: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     page: int = 1,
@@ -10204,6 +10572,30 @@ async def collection_history(
         base = base.where(Payment.student_id == student_id)
     if method is not None:
         base = base.where(Payment.method == method)
+    if group_id is not None:
+        base = base.where(
+            Payment.student_id.in_(
+                select(GroupEnrollment.student_id).where(
+                    GroupEnrollment.organization_id == organization_id,
+                    GroupEnrollment.group_id == group_id,
+                )
+            )
+        )
+    if status is not None:
+        if status == "waiver":
+            base = base.where(Payment.method == "waiver")
+        elif status == "reversed":
+            base = base.where(Payment.reversal_of.is_not(None))
+        elif status == "recorded":
+            base = base.where(
+                Payment.method != "waiver",
+                Payment.reversal_of.is_(None),
+            )
+        else:
+            raise ApiError(
+                422, "validation_error",
+                "status must be recorded, reversed or waiver.",
+            )
     if date_from is not None:
         base = base.where(
             Payment.received_at
@@ -10804,7 +11196,33 @@ async def my_children(
             )
         )
     ).scalars().all()
-    return [_student_out(s, viewer_role=role) for s in rows]
+    # Wave 2b W2.7: fee_status (+ own-child amounts) on /me/children,
+    # same one-query totals as the students list. Scope is already
+    # the caller's linked children in this org, so amounts are the
+    # parent's own child's only — never another family's.
+    totals = await _student_fee_totals(
+        session, organization_id, [s.id for s in rows]
+    )
+    items = []
+    for student in rows:
+        row = _student_out(student, viewer_role=role)
+        t = totals.get(student.id)
+        if t is None:
+            row.update({
+                "fee_total_piasters": 0,
+                "fee_paid_piasters": 0,
+                "fee_remaining_piasters": 0,
+                "fee_status": "none",
+            })
+        else:
+            row.update({
+                "fee_total_piasters": t["total_fees"],
+                "fee_paid_piasters": t["total_paid"],
+                "fee_remaining_piasters": t["remaining"],
+                "fee_status": t["status"],
+            })
+        items.append(row)
+    return items
 
 
 # --- learning materials / video protection (Phase 12) -----------------------
@@ -11250,6 +11668,92 @@ async def get_material(
     await _material_access(
         session, user=user, organization_id=organization_id, material=material
     )
+    group_name = None
+    if material.group_id is not None:
+        group = await load_org_row(
+            session, Group, material.group_id, organization_id
+        )
+        group_name = group.name
+    return _material_out(material, group_name)
+
+
+async def update_material(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    material_id: uuid.UUID,
+    fields: dict,
+) -> dict:
+    """Phase 3.5 Batch C: edit a lesson — title, group, and (for
+    link lessons) the external URL, re-validated like creation.
+    Uploaded lessons keep their file; only title/group change.
+    Same write scope as upload/delete."""
+    material = await load_org_row(
+        session, LearningMaterial, material_id, organization_id
+    )
+    await _material_access(
+        session, user=user, organization_id=organization_id,
+        material=material, write=True,
+    )
+    await require_writes_allowed(session, organization_id)
+    if "group_id" in fields and fields["group_id"] != material.group_id:
+        if fields["group_id"] is not None:
+            group = await load_org_row(
+                session, Group, fields["group_id"], organization_id
+            )
+            _check_not_deleted(group, "Group")
+            probe = LearningMaterial(
+                organization_id=organization_id, group_id=group.id
+            )
+            await _material_access(
+                session, user=user, organization_id=organization_id,
+                material=probe, write=True,
+            )
+        material.group_id = fields["group_id"]
+    if fields.get("title") is not None:
+        clean = fields["title"].strip()
+        if not clean:
+            raise ApiError(
+                422, "validation_error", "title must not be empty."
+            )
+        material.title = clean
+    if fields.get("external_url"):
+        if material.source_type not in ("drive", "youtube"):
+            raise ApiError(
+                422, "validation_error",
+                "هذا الدرس مرفوع كملف؛ لا يمكن تغيير رابطه. "
+                "يمكن تعديل العنوان والمجموعة فقط.",
+            )
+        url = fields["external_url"].strip()
+        ok = (
+            _parse_drive_url(url) is not None
+            if material.source_type == "drive"
+            else _parse_youtube_url(url) is not None
+        )
+        # Allow switching provider when the new link is the other
+        # kind (teacher pasted the wrong host first time).
+        if not ok:
+            if _parse_youtube_url(url) is not None:
+                material.source_type = "youtube"
+            elif _parse_drive_url(url) is not None:
+                material.source_type = "drive"
+            else:
+                raise ApiError(
+                    422, "validation_error",
+                    "That is not a YouTube or Google Drive lesson link.",
+                )
+        material.source_url = url
+    await session.flush()
+    await log_audit(
+        session, action="material.updated", actor_user_id=user.id,
+        organization_id=organization_id, target_type="learning_material",
+        target_id=material.id,
+        details={"title": material.title,
+                 "group_id": str(material.group_id)},
+    )
+    await session.commit()
+    await session.refresh(material)
     group_name = None
     if material.group_id is not None:
         group = await load_org_row(
@@ -11909,11 +12413,21 @@ async def list_notifications(
 ) -> tuple[list[dict], int]:
     """The caller's own notifications in this org, newest first. Any
     org member may read their own; nobody sees anyone else's."""
-    await _resolve_role(session, user, organization_id)
+    role = await _resolve_role(session, user, organization_id)
     base = select(Notification).where(
         Notification.organization_id == organization_id,
         Notification.user_id == user.id,
     )
+    # C1 (Wave 1 closure): financial notification types are owner /
+    # own-family only — admin/assistant/teacher never receive them,
+    # even if a row was mis-addressed to them.
+    if role in ("ADMIN", "ASSISTANT", "TEACHER"):
+        base = base.where(
+            Notification.type.notin_(
+                ("fee_due", "payment_received", "payment_reversed")),
+            or_(Notification.entity_type.is_(None),
+                Notification.entity_type.notin_(("fee", "payment"))),
+        )
     if unread_only:
         base = base.where(Notification.is_read.is_(False))
     total = (
@@ -11935,18 +12449,20 @@ async def unread_notifications_count(
     session: AsyncSession, *, user: User, organization_id: uuid.UUID
 ) -> int:
     """How many of the caller's notifications in this org are unread."""
-    await _resolve_role(session, user, organization_id)
-    return (
-        await session.execute(
-            select(func.count())
-            .select_from(Notification)
-            .where(
-                Notification.organization_id == organization_id,
-                Notification.user_id == user.id,
-                Notification.is_read.is_(False),
-            )
+    role = await _resolve_role(session, user, organization_id)
+    stmt = select(func.count()).select_from(Notification).where(
+        Notification.organization_id == organization_id,
+        Notification.user_id == user.id,
+        Notification.is_read.is_(False),
+    )
+    if role in ("ADMIN", "ASSISTANT", "TEACHER"):
+        stmt = stmt.where(
+            Notification.type.notin_(
+                ("fee_due", "payment_received", "payment_reversed")),
+            or_(Notification.entity_type.is_(None),
+                Notification.entity_type.notin_(("fee", "payment"))),
         )
-    ).scalar_one()
+    return (await session.execute(stmt)).scalar_one()
 
 
 async def mark_notification_read(
@@ -12755,6 +13271,9 @@ async def list_audit_logs(
     organization_id: uuid.UUID,
     action: str | None = None,
     actor_user_id: uuid.UUID | None = None,
+    target_type: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[dict], int]:
@@ -12778,6 +13297,18 @@ async def list_audit_logs(
         base = base.where(AuditLog.action == action)
     if actor_user_id is not None:
         base = base.where(AuditLog.actor_user_id == actor_user_id)
+    if target_type is not None:
+        base = base.where(AuditLog.target_type == target_type)
+    if date_from is not None:
+        base = base.where(
+            AuditLog.created_at
+            >= datetime.combine(date_from, time.min, tzinfo=UTC)
+        )
+    if date_to is not None:
+        base = base.where(
+            AuditLog.created_at
+            < datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=UTC)
+        )
     total = (
         await session.execute(
             select(func.count()).select_from(base.subquery())
@@ -12790,12 +13321,25 @@ async def list_audit_logs(
             .limit(per_page)
         )
     ).scalars().all()
+    actor_ids = {r.actor_user_id for r in rows if r.actor_user_id}
+    actor_names = {}
+    if actor_ids:
+        actor_names = dict(
+            (
+                await session.execute(
+                    select(User.id, User.full_name).where(
+                        User.id.in_(actor_ids)
+                    )
+                )
+            ).all()
+        )
     return (
         [
             {
                 "id": r.id,
                 "organization_id": r.organization_id,
                 "actor_user_id": r.actor_user_id,
+                "actor_name": actor_names.get(r.actor_user_id),
                 "action": r.action,
                 "target_type": r.target_type,
                 "target_id": r.target_id,
@@ -13377,6 +13921,82 @@ async def publish_revision_draft(
     await session.commit()
     await session.refresh(exam)
     return _exam_out(exam, group.name if group else None, len(questions))
+
+
+async def update_revision_draft(
+    session: AsyncSession,
+    *,
+    user: User,
+    organization_id: uuid.UUID,
+    draft_id: uuid.UUID,
+    fields: dict,
+) -> dict:
+    """Phase 3.5 Batch C: edit a revision draft's own fields
+    (title, lesson text, group, total marks) while it is still a
+    draft. A published draft is locked — the exam it became is
+    edited through the exam editor instead (422). Same write scope
+    as creating/deleting a draft."""
+    draft = await load_org_row(
+        session, RevisionQuizDraft, draft_id, organization_id
+    )
+    group = await _load_draft_group(session, organization_id, draft)
+    await _exam_write_scope(
+        session, user=user, organization_id=organization_id, group=group
+    )
+    if draft.status == "published":
+        raise ApiError(
+            422, "validation_error",
+            "نُشرت هذه المراجعة بالفعل؛ عدّل الامتحان المنشور "
+            "من محرر الامتحانات.",
+        )
+    await require_writes_allowed(session, organization_id)
+    if "group_id" in fields and fields["group_id"] != draft.group_id:
+        if fields["group_id"] is None:
+            group = None
+        else:
+            group = await load_org_row(
+                session, Group, fields["group_id"], organization_id
+            )
+            _check_not_deleted(group, "Group")
+        await _exam_write_scope(
+            session, user=user, organization_id=organization_id,
+            group=group,
+        )
+        draft.group_id = group.id if group is not None else None
+    if fields.get("title") is not None:
+        draft.title = _validate_name(fields["title"], "title")
+    if fields.get("lesson_text") is not None:
+        text = fields["lesson_text"].strip()
+        if not text:
+            raise ApiError(
+                422, "validation_error",
+                "lesson_text must not be empty.",
+            )
+        if len(text) > _MAX_LESSON_TEXT:
+            raise ApiError(
+                422, "validation_error",
+                f"lesson_text must be at most {_MAX_LESSON_TEXT} "
+                "characters.",
+            )
+        draft.lesson_text = text
+    if fields.get("total_marks") is not None:
+        draft.total_marks = _validate_total_marks(fields["total_marks"])
+    await session.flush()
+    await log_audit(
+        session, action="revision_drafts.updated",
+        actor_user_id=user.id, organization_id=organization_id,
+        target_type="revision_quiz_draft", target_id=draft.id,
+        details={"title": draft.title,
+                 "fields": sorted(fields.keys())},
+    )
+    await session.commit()
+    await session.refresh(draft)
+    counts = await _draft_question_counts(
+        session, organization_id, [draft.id]
+    )
+    return _draft_out(
+        draft, group.name if group else None, counts.get(draft.id, 0)
+    )
 
 
 async def delete_revision_draft(

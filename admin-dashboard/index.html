@@ -3,19 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1d6ff2" />
-    <meta name="be-brand-build" content="blue-identity-dec15" />
-    <style>body{background:#ffffff}</style>
+    <meta name="theme-color" content="#0C3538" />
+    <meta name="be-brand-build" content="visual-dna-wave1" />
+    <style>html,body{background:#F3F8F4;color-scheme:light}html[data-theme=dark],html[data-theme=dark] body{background:#0b1526;color-scheme:dark}</style>
+    <script>try{var t=localStorage.getItem('be-brand-theme'),l=localStorage.getItem('bb-lang')||localStorage.getItem('be-brand-lang');if(t)document.documentElement.dataset.theme=t;if(l){document.documentElement.lang=l;document.documentElement.dir=l==='en'?'ltr':'rtl'}}catch(e){}</script>
     <title>Be Brand — لوحة تحكم الأدمن</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;700;800&family=Outfit:wght@600;800&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>
+    <!-- Boot fallback (Fix Round 3.1): if the app bundle cannot load
+         or render (offline before first precache, stale deploy), the
+         user sees a clear Arabic message + reload instead of a
+         blank white screen. Hidden while the app boots normally;
+         removed as soon as #root has children. -->
+    <div id="boot-fallback" hidden role="alert"
+      style="max-width:26rem;margin:18vh auto 0;padding:1.5rem;text-align:center;font-family:system-ui,sans-serif">
+      <p style="font-size:1.25rem;font-weight:800;margin:0 0 .5rem">تعذّر تحميل التطبيق</p>
+      <p style="margin:0 0 1rem;line-height:1.7">يبدو أن الاتصال بالإنترنت انقطع أو أن هناك تحديثًا جديدًا. تحقق من الاتصال ثم حاول مرة أخرى — بياناتك سليمة.</p>
+      <button type="button" onclick="location.reload()"
+        style="min-height:48px;padding:.7rem 1.6rem;border:0;border-radius:999px;background:#16605A;color:#fff;font-weight:800;font-size:1rem;cursor:pointer">إعادة المحاولة</button>
+    </div>
+    <noscript><p style="text-align:center;padding:2rem;font-family:system-ui,sans-serif">هذا التطبيق يحتاج تفعيل JavaScript في المتصفح.</p></noscript>
+    <script>
+      (function () {
+        var shownAt = Date.now() + 8000
+        var timer = setInterval(function () {
+          var root = document.getElementById('root')
+          var fb = document.getElementById('boot-fallback')
+          if (root && root.childElementCount > 0) { clearInterval(timer); if (fb) fb.remove(); return }
+          if (fb && Date.now() >= shownAt) fb.hidden = false
+        }, 500)
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

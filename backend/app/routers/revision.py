@@ -236,6 +236,32 @@ async def publish_draft(
     return ExamOut(**exam)
 
 
+class DraftUpdateRequest(BaseModel):
+    group_id: uuid.UUID | None = None
+    title: str | None = None
+    lesson_text: str | None = None
+    total_marks: Decimal | None = Field(
+        default=None, gt=0, max_digits=8, decimal_places=2
+    )
+
+
+@router.patch("/{draft_id}", response_model=DraftOut)
+async def update_draft(
+    draft_id: uuid.UUID,
+    payload: DraftUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 3.5 Batch C: edit a revision draft before publishing."""
+    draft = await core_service.update_revision_draft(
+        session, user=user, organization_id=organization_id,
+        draft_id=draft_id,
+        fields=payload.model_dump(include=payload.model_fields_set),
+    )
+    return DraftOut(**draft)
+
+
 @router.delete("/{draft_id}")
 async def delete_draft(
     draft_id: uuid.UUID,

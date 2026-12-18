@@ -3,16 +3,16 @@
  *
  * The same spec runs in both projects: `chromium-rtl` (Arabic) and
  * `chromium-ltr` (English). Labels come from this table so one test
- * body covers both directions; the LTR run sets `be-brand-lang=en`
+ * body covers both directions; the LTR run sets `bb-lang=en`
  * before the app loads, which flips `dir` to `ltr`.
  *
- * Honest note: Phase H5 recorded these page-internal labels as
- * hardcoded Arabic (the H2 gap). Phase 17 Step 9 (localization)
- * translated them since — the table below now carries the real
- * English strings, verified against src/lib/i18n.tsx and the LTR
- * run's page snapshots. If a string below ever goes stale again,
- * the LTR run fails on the missing name and the snapshot shows the
- * real one.
+ * Fix Round 3.1: labels re-verified against the current UI
+ * (src/lib/i18n.tsx + shell/home/login). The login identifier field
+ * is phone-or-email with a real <label> (no placeholder); shell,
+ * role homes and login render real English under bb-lang=en.
+ * Wave 2A: deeper screens (attendance/finance/students/…) render
+ * real English too (tx() + lazy strings-en), so every journey runs
+ * in both projects — no language skips remain.
  */
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -29,6 +29,7 @@ export interface Seed {
   groupId: string
   studentNames: string[]
   feeId: string
+  roles: Record<string, { identifier: string; password: string }>
 }
 
 export function loadSeed(): Seed {
@@ -39,41 +40,49 @@ export type Lang = 'ar' | 'en'
 
 export const L: Record<Lang, Record<string, string>> = {
   ar: {
-    email: 'البريد الإلكتروني',
+    email: 'رقم الهاتف أو البريد',
     password: 'كلمة المرور',
-    loginButton: 'دخول',
+    loginButton: 'تسجيل الدخول',
     reports: 'التقارير',
     mainMenu: 'القائمة الرئيسية',
     attendance: 'الحضور',
     finance: 'المالية',
-    recordTab: 'تسجيل جلسة',
     group: 'المجموعة',
-    saveSession: 'حفظ حضور الجلسة',
-    feesTab: 'الرسوم',
-    amount: 'المبلغ (جنيه)',
-    recordPayment: 'تسجيل الدفعة',
+    saveSession: 'حفظ الحضور',
+    sessionDone: 'تم تسجيل حضور 3 طلاب',
+    recordPayment: 'تسجيل دفعة',
+    amountEgp: 'المبلغ بالجنيه',
     paymentDone: 'تم تسجيل الدفعة',
-    sessionDone: 'تم تسجيل حضور 2 طالب',
-    englishToggle: 'English',
+    financeDenied: 'لا تملك صلاحية هذه الصفحة',
+    studentsTitle: 'قائمة الطلاب',
+    present: 'حاضر',
+    view: 'عرض',
+    account: 'حسابي',
+    // The account-sheet language chip shows the OTHER language.
+    englishToggle: 'EN',
+    credentialsError: 'بيانات الدخول غير صحيحة',
   },
   en: {
-    email: 'Email',
+    email: 'Phone or email',
     password: 'Password',
     loginButton: 'Sign in',
     reports: 'Reports',
     mainMenu: 'Main menu',
     attendance: 'Attendance',
     finance: 'Finance',
-    // Translated in Phase 17 Step 9 — real English strings now.
-    recordTab: 'Record session',
     group: 'Group',
-    saveSession: 'Save session attendance',
-    feesTab: 'Fees',
-    amount: 'Amount (EGP)',
+    saveSession: 'Save attendance',
+    sessionDone: 'Attendance recorded for 3 students',
     recordPayment: 'Record payment',
+    amountEgp: 'Amount (EGP)',
     paymentDone: 'Payment recorded',
-    sessionDone: 'Recorded attendance for 2 students',
-    englishToggle: 'English',
+    financeDenied: 'You do not have access to this page',
+    studentsTitle: 'Students list',
+    present: 'Present',
+    view: 'View',
+    account: 'My account',
+    englishToggle: 'عربي',
+    credentialsError: 'Incorrect sign-in details',
   },
 }
 
@@ -82,18 +91,55 @@ export function langOf(projectName: string): Lang {
   return projectName === 'chromium-ltr' ? 'en' : 'ar'
 }
 
-/** Sign in as the seeded owner; lands on the dashboard. */
-export async function loginAsOwner(page: Page, lang: Lang): Promise<void> {
-  const seed = loadSeed()
+/** Sign in with any seeded identifier; lands on the role home. */
+export async function loginAs(
+  page: Page,
+  lang: Lang,
+  identifier: string,
+  password: string,
+): Promise<void> {
   const t = L[lang]
   if (lang === 'en') {
     await page.addInitScript(() => {
-      window.localStorage.setItem('be-brand-lang', 'en')
+      window.localStorage.setItem('bb-lang', 'en')
     })
   }
   await page.goto('/login')
-  await page.getByPlaceholder('name@example.com').fill(seed.email)
-  await page.getByLabel(t.password, { exact: true }).fill(seed.password)
+  await page.getByLabel(t.email, { exact: true }).fill(identifier)
+  await page.getByLabel(t.password, { exact: true }).fill(password)
   await page.getByRole('button', { name: t.loginButton }).click()
-  await page.getByRole('link', { name: t.reports }).waitFor()
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'))
+}
+
+/** Sign in as the seeded owner; lands on the dashboard. */
+export async function loginAsOwner(page: Page, lang: Lang): Promise<void> {
+  const seed = loadSeed()
+  await loginAs(page, lang, seed.email, seed.password)
+  // Home heading, not the reports link: on mobile the sidebar (and
+  // its exact 'Reports' link) is hidden behind the dock.
+  await page
+    .getByRole('heading', { name: HOME_TITLE[lang].ORGANIZATION_OWNER })
+    .waitFor()
+}
+
+/** Role-home heading per role (home.tsx title logic + i18n dict). */
+export const HOME_TITLE: Record<Lang, Record<string, string>> = {
+  ar: {
+    SUPER_ADMIN: 'إدارة المركز',
+    ORGANIZATION_OWNER: 'مالية الشهر',
+    ADMIN: 'إدارة المركز',
+    TEACHER: 'حصص اليوم',
+    ASSISTANT: 'إدارة المركز',
+    STUDENT: 'رحلة التعلم',
+    PARENT: 'متابعة الأبناء',
+  },
+  en: {
+    SUPER_ADMIN: 'Centre management',
+    ORGANIZATION_OWNER: "This month's finance",
+    ADMIN: 'Centre management',
+    TEACHER: "Today's sessions",
+    ASSISTANT: 'Centre management',
+    STUDENT: 'Learning journey',
+    PARENT: "Children's progress",
+  },
 }

@@ -1,6 +1,6 @@
 // ExamsLoading — تحميل الامتحانات: الأسئلة والنتائج. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { FilePenLine } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ExamsLoadingPreset: MotionPreset = {
   id: 'exams-loading', domain: 'exams', moment: 'loading', kind: 'pulse',
   labelAr: 'تحميل الامتحانات', spring: { stiffness: 312, damping: 28, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function ExamsLoading({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ExamsLoading({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 312, damping: 28, mass: .9, delay: 0.00, repeat: Infinity, repeatDelay: 2.4 }}>
-      {showMark && <FilePenLine aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <FilePenLine aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

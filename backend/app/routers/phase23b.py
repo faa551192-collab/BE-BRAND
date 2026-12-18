@@ -148,6 +148,34 @@ async def list_scheduled_messages(
     return [ScheduledMessageOut(**r) for r in rows]
 
 
+class ScheduledMessageUpdateRequest(BaseModel):
+    title: str | None = None
+    body: str | None = None
+    send_at: datetime | None = None
+    group_id: uuid.UUID | None = None
+    recipient_phone: str | None = None
+
+
+@router.patch(
+    "/scheduled-messages/{message_id}",
+    response_model=ScheduledMessageOut,
+)
+async def update_scheduled_message(
+    message_id: uuid.UUID,
+    payload: ScheduledMessageUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 3.5 Batch C: edit a scheduled message before due."""
+    row = await smart.update_scheduled_message(
+        session, user=user, organization_id=organization_id,
+        message_id=message_id,
+        fields=payload.model_dump(include=payload.model_fields_set),
+    )
+    return ScheduledMessageOut(**row)
+
+
 @router.post(
     "/scheduled-messages/{message_id}/cancel",
     response_model=ScheduledMessageOut,

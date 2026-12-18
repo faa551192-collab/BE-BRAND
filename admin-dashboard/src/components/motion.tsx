@@ -1,4 +1,4 @@
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../lib/motion-lite'
 import type { ReactNode } from 'react'
 import {
   CalendarDays, ClipboardCheck, FilePenLine, GraduationCap, Home,
@@ -52,7 +52,7 @@ export function HeroMark({ kind }: { kind: PageKind }) {
         : { scale: SPRING, opacity: { duration: .25 },
             rotate: { duration: 3.2, repeat: Infinity, ease: [...EASINGS.standard], delay: DURATIONS.hero / 1000 },
             y: { duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: .5 } }}>
-      <Icon size={40} strokeWidth={2.1} aria-hidden/>
+      <Icon size={40} strokeWidth={1.5} aria-hidden/>
     </m.div>
     {[0,1,2].map(i => <m.span key={i} className="hero-mark-dot"
       style={{ insetInlineStart: `${16 + i * 32}%`, top: `${6 + (i % 2) * 10}%`,

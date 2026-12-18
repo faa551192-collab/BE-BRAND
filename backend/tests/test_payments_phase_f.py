@@ -38,6 +38,7 @@ from app.payment_gateways import (
     paymob_webhook_hmac,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
@@ -47,7 +48,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 HMAC_SECRET = "test-hmac-secret"

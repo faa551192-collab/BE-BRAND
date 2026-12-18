@@ -1,13 +1,13 @@
 // CardExpand — كارت يتمدد لتفاصيله. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const CardExpandPreset: MotionPreset = {
   id: 'transitions-cardexpand', domain: 'transitions', moment: 'rise', kind: 'rise',
   labelAr: 'كارت يتمدد لتفاصيله', spring: { stiffness: 274, damping: 21, mass: .9 },
-  delay: 0.04, accent: '#1D6FF2', sound: 'rise',
+  delay: 0.04, accent: 'var(--motion-accent)', sound: 'rise',
 }
 
 export function CardExpand({ children, className, active = true }:

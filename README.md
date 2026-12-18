@@ -2,9 +2,12 @@
 
 **Multi-tenant educational platform for teachers and learning centers.**
 
-> Status: **PHASE 0 complete — PHASE 1 (Product Discovery) in progress.**
-> See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the verified state of every phase.
-> This repository is the single source of truth for the BE BRAND SaaS product.
+> Status: **live trial preview on Railway — NO-GO for real student data
+> or real money** until the pilot gate and external engineer re-test pass.
+> Local commits ahead of production are **not live** until pushed with the
+> owner's explicit go-ahead and verified on the live URLs.
+> See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the verified state and
+> [docs/RUNBOOK.md](docs/RUNBOOK.md) for operations.
 
 ## What this is
 
@@ -21,9 +24,9 @@ permissions enforced on the server.
 
 | Surface | Stack | Status |
 |---|---|---|
-| Backend API | Python · FastAPI · PostgreSQL · SQLAlchemy · Alembic · JWT · Argon2id | Not started |
-| Admin Dashboard | React · TypeScript (strict) · Vite · Tailwind CSS · Lucide · RTL/LTR | Not started |
-| Mobile app | Flutter · Dart · Arabic RTL (Alexandria / Outfit) | Not started (later phase) |
+| Backend API | Python · FastAPI · PostgreSQL · SQLAlchemy · Alembic · JWT · Argon2id | Live (trial) on Railway |
+| Admin Dashboard (PWA) | React · TypeScript (strict) · Vite · Tailwind CSS · Lucide · RTL/LTR | Live (trial) on Railway |
+| Mobile app | Flutter · Dart · Arabic RTL (Alexandria / Outfit) | Planned, not built |
 
 ## Repository layout
 
@@ -46,35 +49,48 @@ Permissions are enforced in the **backend**, never by hiding buttons in the UI.
 Every organization is isolated from every other organization (multi-tenant);
 cross-tenant access is tested explicitly and is a release blocker if it fails.
 
-## Build order (phases 0–16)
+## Quick start (local)
 
-0. Environment & Capability Audit ✅
-1. Product Discovery — in progress (see `PRODUCT_REQUIREMENTS.md`, DRAFT)
-2. Architecture & Threat Modeling
-3. Foundation (repo structure, DB, migrations, base tests)
-4. Authentication & Authorization
-5. Organization & Tenant Isolation
-6. Core Management (students, groups, import)
-7. Attendance
-8. Exams & Grades
-9. Finance
-10. Admin Web
-11. Teacher Experience
-12. Student & Parent Experience
-13. Notifications & Reports
-14. Subscription & Commercial Readiness
-15. Independent QA & Security Audit
-16. Deployment & Launch
+Prerequisites: Python 3.12, Node 22 (`.nvmrc`), PostgreSQL.
 
-No phase starts until the previous one has a gate report (real test results,
-real errors, what was NOT verified) and the owner approves it. `APPROVED` is
-the owner's call only.
+```bash
+# Backend
+cd backend
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env        # fill locally; never commit .env
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000
+
+# Frontend (second terminal)
+cd admin-dashboard
+npm ci
+npm run dev
+```
+
+Health: `GET /health` (liveness + integration booleans) and
+`GET /health/db` (readiness, 503 when the database is unreachable).
+
+## Operations
+
+- [docs/RUNBOOK.md](docs/RUNBOOK.md) — health checks, deploy, backup/restore, incidents, known limits
+- [docs/ROLLBACK_PLAN.md](docs/ROLLBACK_PLAN.md) — undoing a bad deploy (code, migration, restore)
+- [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) — variable **names only**, never values
+- [docs/BACKUP_AND_RESTORE.md](docs/BACKUP_AND_RESTORE.md) — daily age-encrypted backups outside Railway
+- [docs/MONITORING.md](docs/MONITORING.md) — Sentry (live in production) and uptime checks
+- [docs/REAL_DEVICE_MEASUREMENT_PLAN.md](docs/REAL_DEVICE_MEASUREMENT_PLAN.md) — owner-phone INP/PWA plan (**NOT_MEASURED** yet)
+
+Known limits: payments are Vodafone Cash and/or InstaPay only (card code
+dormant); WhatsApp goes from each teacher's own number, targeted, never
+bulk; password-recovery delivery is not wired yet (silent, later wave);
+web push and real Meta WhatsApp activation are not live.
 
 ## Security
 
 - No secrets, API keys, or passwords are ever committed to this repository.
-  Configuration uses environment variables; see `.env.example` (added in
-  Phase 3).
+  Configuration uses environment variables; see
+  [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) (names only)
+  and the `.env.example` templates.
 - Passwords are hashed with Argon2id. Sessions use JWT with expiry and
   revocation.
 - Security references: OWASP ASVS 5.0.0, OWASP Top 10:2025, OWASP API

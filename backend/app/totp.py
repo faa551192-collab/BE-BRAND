@@ -28,7 +28,7 @@ import secrets
 import struct
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from sqlalchemy import select
@@ -270,7 +270,7 @@ async def confirm(session: AsyncSession, *, user: User, code: str) -> dict:
         await session.rollback()
         raise ApiError(401, "unauthorized", "Invalid code.")
     row.enabled = True
-    row.confirmed_at = datetime.now(timezone.utc)
+    row.confirmed_at = datetime.now(UTC)
     await log_audit(
         session, action="auth.totp_enabled",
         actor_user_id=user.id, target_type="user", target_id=user.id,

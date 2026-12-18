@@ -36,11 +36,11 @@ from app.errors import ApiError
 from app.models import AuditLog, Payment, PaymentIntent, SubscriptionPlan
 from app.subscriptions import org_grade_price_piasters
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 from tests.test_payments_phase17_step4 import (
     FakeGateway,

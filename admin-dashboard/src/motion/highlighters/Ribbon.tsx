@@ -1,13 +1,13 @@
 // Ribbon — شريط بطل ينساب. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const RibbonPreset: MotionPreset = {
   id: 'highlighters-ribbon', domain: 'highlighters', moment: 'grow', kind: 'grow',
   labelAr: 'شريط بطل ينساب', spring: { stiffness: 237, damping: 29, mass: .9 },
-  delay: 0.07, accent: '#1D6FF2', sound: 'grow',
+  delay: 0.07, accent: 'var(--motion-accent)', sound: 'grow',
 }
 
 export function Ribbon({ children, className, active = true }:

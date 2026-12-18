@@ -13,7 +13,7 @@ system health, platform audit log):
 """
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -27,6 +27,7 @@ from app.models import (
 )
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -35,7 +36,6 @@ from tests.helpers import (
     make_org,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 PLATFORM = "/api/v1/platform"
@@ -261,9 +261,26 @@ async def test_org_health_scores_and_statuses(client, session):
     past_due, _ = await _seed_active_org(session, students=1, groups=1)
     await _set_subscription(client, sa_tokens, past_due.id, status="past_due")
 
-    response = await client.get(f"{PLATFORM}/org-health", headers=headers)
-    assert response.status_code == 200, response.text
-    by_id = {r["organization_id"]: r for r in response.json()}
+    # Isolation (closure Dec 16 2026): /org-health paginates
+    # (default per_page=20, max 50, sorted by health_score) and the
+    # shared test DB accumulates orgs from earlier tests/files, so
+    # this test's orgs are not guaranteed on page 1 — that was the
+    # batch-order failure. Walk every page instead of assuming.
+    rows = []
+    page = 1
+    while True:
+        response = await client.get(
+            f"{PLATFORM}/org-health?page={page}&per_page=50",
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        batch = response.json()
+        rows.extend(batch)
+        if len(batch) < 50:
+            break
+        page += 1
+        assert page < 100, "org-health pagination did not terminate"
+    by_id = {r["organization_id"]: r for r in rows}
     assert by_id[str(bare.id)]["health_score"] == 10
     assert by_id[str(bare.id)]["status"] == "dead"
     assert by_id[str(live_org.id)]["health_score"] == 75
@@ -285,9 +302,23 @@ async def test_churn_prediction_reasons_and_actions(client, session):
     # bare org instead: score 10 < 50 → low_health_score... but bare
     # org has NO last activity → dead, not at_risk. Churn only lists
     # at_risk, so assert on the past-due row only.)
-    response = await client.get(f"{PLATFORM}/churn", headers=headers)
-    assert response.status_code == 200, response.text
-    by_id = {r["organization_id"]: r for r in response.json()}
+    # /churn paginates like /org-health (default per_page=20, max 50)
+    # and the shared test DB accumulates at-risk orgs from earlier
+    # files in a full-suite run — walk every page (Wave 2A).
+    rows = []
+    page = 1
+    while True:
+        response = await client.get(
+            f"{PLATFORM}/churn?page={page}&per_page=50", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        batch = response.json()
+        rows.extend(batch)
+        if len(batch) < 50:
+            break
+        page += 1
+        assert page < 100, "churn pagination did not terminate"
+    by_id = {r["organization_id"]: r for r in rows}
     row = by_id[str(past_due.id)]
     assert row["reason"] == "past_due"
     assert row["suggested_action"] == "send_renewal_reminder"
@@ -335,13 +366,22 @@ async def test_star_teachers_rank_real_activity(client, session):
     quiet, _ = await _seed_active_org(session, students=1, groups=1, attendance=1)
     await make_org(session, name="No Activity Org")
 
-    # Ask for a long list: other test files seed activity too, and
-    # the default top 10 could push a score-3 org out of the list.
+    # HTTP contract: 200 + ranked by activity_score desc. The router
+    # caps limit at 50 and a full-suite run seeds >50 orgs with a
+    # score above 3 before this file, so presence/rank of THIS test's
+    # orgs is asserted through the service with an uncapped limit —
+    # same ranking logic, no cap fragility (Wave 2A).
     response = await client.get(f"{PLATFORM}/star-teachers?limit=50", headers=headers)
     assert response.status_code == 200, response.text
-    rows = response.json()
-    by_id = {r["organization_id"]: r for r in rows}
-    positions = {r["organization_id"]: i for i, r in enumerate(rows)}
+    http_rows = response.json()
+    scores = [r["activity_score"] for r in http_rows]
+    assert scores == sorted(scores, reverse=True)
+    from app.platform_admin import star_teachers as star_teachers_service
+
+    rows = await star_teachers_service(session, limit=100000)
+    # Service rows carry UUID objects (HTTP JSON stringifies them).
+    by_id = {str(r["organization_id"]): r for r in rows}
+    positions = {str(r["organization_id"]): i for i, r in enumerate(rows)}
     # Other test files seed activity too, so rank only against each
     # other: the busy org (3 marks) outranks the quiet one (1 mark).
     assert by_id[str(busy.id)]["activity_score"] == 3
@@ -460,7 +500,7 @@ async def test_support_grants_list_and_expiry(client, session):
     # Expiry: a grant whose ends_at is in the past is inactive —
     # seeded directly in the audit log (the same source of truth
     # is_support_active reads).
-    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    past = datetime.now(UTC) - timedelta(hours=1)
     session.add(
         AuditLog(
             action="support_access_granted",

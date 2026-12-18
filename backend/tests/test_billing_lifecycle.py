@@ -21,7 +21,7 @@ import hmac as hmac_lib
 import itertools
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -33,6 +33,7 @@ from app.models import Payment, PaymentIntent, Subscription
 from app.payment_gateways import PaymobGateway, paymob_webhook_hmac
 from app.subscriptions import effective_status, get_or_create_subscription
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -40,7 +41,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 HMAC_SECRET = "billing-test-hmac-secret"
@@ -53,7 +53,7 @@ def _sub(status, **kw):
 
 
 def test_effective_status_lifecycle_math():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # Trial: live -> grace past_due -> suspended.
     assert effective_status(
         _sub("trial", trial_ends_at=now + timedelta(days=1)), now
@@ -162,7 +162,7 @@ async def test_manual_pay_renews_stacking_replay_and_receipt(
     sa, sa_tokens = await _sa(client, session)
     sub = await get_or_create_subscription(session, org.id)
     # Active with 10 days left: renewal stacks to +40, not +30.
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     sub.status = "active"
     sub.current_period_start = now - timedelta(days=20)
     sub.current_period_end = now + timedelta(days=10)
@@ -412,7 +412,7 @@ async def test_cancel_at_period_end_and_immediate(session, client):
         update(Subscription)
         .where(Subscription.organization_id == org.id)
         .values(
-            trial_ends_at=datetime.now(timezone.utc)
+            trial_ends_at=datetime.now(UTC)
             - timedelta(days=1)
         )
     )
@@ -439,7 +439,7 @@ async def test_sweep_suspends_after_grace(session, client):
     org = ctx["org"]
     sub = await get_or_create_subscription(session, org.id)
     sub.status = "active"
-    sub.current_period_end = datetime.now(timezone.utc) - timedelta(
+    sub.current_period_end = datetime.now(UTC) - timedelta(
         days=30
     )
     sub.trial_ends_at = None

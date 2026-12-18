@@ -166,7 +166,8 @@ async def upload_material(
     import tempfile
     from pathlib import Path
 
-    tmp = tempfile.NamedTemporaryFile(
+    # delete=False: the path is handed to the transcoder after close.
+    tmp = tempfile.NamedTemporaryFile(  # noqa: SIM115
         prefix="bebrand-video-", delete=False
     )
     tmp_path = Path(tmp.name)
@@ -357,6 +358,30 @@ async def watch_material(
         user=user,
         organization_id=organization_id,
         material_id=material_id,
+    )
+
+
+class MaterialUpdateRequest(BaseModel):
+    title: str | None = None
+    group_id: uuid.UUID | None = None
+    external_url: str | None = None
+
+
+@router.patch("/{material_id}", response_model=MaterialOut)
+async def update_material(
+    material_id: uuid.UUID,
+    payload: MaterialUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 3.5 Batch C: edit a lesson (title/group/link)."""
+    return _with_embed_info(
+        await core_service.update_material(
+            session, user=user, organization_id=organization_id,
+            material_id=material_id,
+            fields=payload.model_dump(include=payload.model_fields_set),
+        )
     )
 
 

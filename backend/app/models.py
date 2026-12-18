@@ -1020,6 +1020,9 @@ class Group(Base, BaseMixin):
             name="fk_groups_branch",
         ),
         Index("ix_groups_branch_id", "branch_id"),
+        # Teacher scope lookup (_teacher_group_ids filters org +
+        # teacher_user_id on every teacher request).
+        Index("ix_groups_org_teacher", "organization_id", "teacher_user_id"),
         Index("ix_groups_org_created", "organization_id", "created_at"),
         Index("ix_groups_org_name", "organization_id", "name"),
     )
@@ -1201,6 +1204,12 @@ class Exam(Base, BaseMixin):
             "kind IN ('exam', 'revision')",
             name="ck_exams_kind_valid",
         ),
+        # Phase 3.5 Batch B: lifecycle. Existing rows default to
+        # 'published' (they were visible immediately before).
+        CheckConstraint(
+            "status IN ('draft', 'published', 'scheduled')",
+            name="ck_exams_status_valid",
+        ),
         ForeignKeyConstraint(
             ["group_id", "organization_id"],
             ["groups.id", "groups.organization_id"],
@@ -1236,6 +1245,13 @@ class Exam(Base, BaseMixin):
     # starts an ExamAttempt with a server deadline; late submits 422.
     time_limit_minutes: Mapped[int | None] = mapped_column(
         Integer, nullable=True
+    )
+    # Phase 3.5 Batch B: draft (staff only, no notifications) /
+    # published (available now) / scheduled (available from
+    # exam_date, checked at read time — no job needed).
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="published",
+        server_default="published",
     )
 
 

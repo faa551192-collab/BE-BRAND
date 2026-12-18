@@ -1,13 +1,13 @@
 // Parallax — عمق طبقي خفيف. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const ParallaxPreset: MotionPreset = {
   id: 'primitives-parallax', domain: 'primitives', moment: 'grow', kind: 'grow',
   labelAr: 'عمق طبقي خفيف', spring: { stiffness: 321, damping: 23, mass: .9 },
-  delay: 0.01, accent: '#1D6FF2', sound: 'grow',
+  delay: 0.01, accent: 'var(--motion-accent)', sound: 'grow',
 }
 
 export function Parallax({ children, className, active = true }:

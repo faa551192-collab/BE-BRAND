@@ -13,7 +13,7 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -36,10 +36,10 @@ from app.models import (
     Student,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 from tests.test_background_jobs import GOOD_CSV, _job_row, _setup_org_owner
 
@@ -87,7 +87,7 @@ async def _make_running_row(
     await session.commit()
     row.status = "running"
     row.attempts = attempts
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if lease_none:
         row.lease_expires_at = None
     elif lease_expired:
@@ -142,7 +142,7 @@ async def test_run_job_sets_lease_and_heartbeat_renews_it(
         "app.jobs.JOB_HEARTBEAT_INTERVAL_SECONDS", 0.05
     )
     monkeypatch.setattr("app.jobs.JOB_LEASE_SECONDS", 120)
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
 
     async def slow_work(work_session):
         await asyncio.sleep(0.4)
@@ -441,7 +441,7 @@ async def test_reaper_queue_unavailable_restores_running(session, client):
     directory = staging_dir(row.id)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "students.csv").write_bytes(GOOD_CSV)
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
 
     recovered = await reap_stuck_jobs(session, pool=FailingPool())
 

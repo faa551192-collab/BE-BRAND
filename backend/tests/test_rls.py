@@ -469,6 +469,25 @@ async def test_migration_downgrade_upgrade_round_trip(session):
         ).scalar_one()
 
     assert await _policy_count() == len(TENANT_TABLES)
+    # Downgrading past phonelogin0001 re-tightens email NOT NULL and
+    # fails loudly by design when phone-only (NULL email) accounts
+    # exist — in a full-suite run earlier files create such users.
+    # Backfill synthetic unique emails in the TEST db only so the
+    # round trip itself is what is being proven (Wave 2A).
+    await session.execute(
+        text(
+            "UPDATE users SET email = 'wave2a-' || id || '@example.invalid' "
+            "WHERE email IS NULL"
+        )
+    )
+    await session.execute(
+        text(
+            "UPDATE trial_applications "
+            "SET email = 'wave2a-' || id || '@example.invalid' "
+            "WHERE email IS NULL"
+        )
+    )
+    await session.commit()
     try:
         # Alembic's env.py runs migrations via asyncio.run, which
         # cannot be called from this test's running event loop — run

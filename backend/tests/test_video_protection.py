@@ -26,6 +26,7 @@ import pytest
 from app.core import _storage_root
 from app.signed_urls import sign_watch_token, verify_watch_token
 from tests.helpers import (
+    _reset_rate_limiter,
     auth_headers,
     client,
     ffmpeg_available,
@@ -33,7 +34,6 @@ from tests.helpers import (
     make_student_via_api,
     make_test_video_bytes,
     org_with_roles,
-    _reset_rate_limiter,
 )
 
 # Phase 17 Step 6: uploads are transcoded with ffmpeg at upload

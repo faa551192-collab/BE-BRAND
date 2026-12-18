@@ -16,6 +16,7 @@ from sqlalchemy import select, update
 
 from app.models import AttendanceRecord, AuditLog, Fee, Group, Payment, Student
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -26,7 +27,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 PLATFORM = "/api/v1/platform"

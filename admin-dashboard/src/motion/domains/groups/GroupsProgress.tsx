@@ -1,6 +1,6 @@
 // GroupsProgress — تقدم المجموعات: المجموعات والمواعيد. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const GroupsProgressPreset: MotionPreset = {
   id: 'groups-progress', domain: 'groups', moment: 'progress', kind: 'grow',
   labelAr: 'تقدم المجموعات', spring: { stiffness: 261, damping: 25, mass: .9 },
-  delay: 0.05, accent: '#1D6FF2', sound: 'grow',
+  delay: 0.05, accent: 'var(--motion-accent)', sound: 'grow',
 }
 
 export function GroupsProgress({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function GroupsProgress({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 261, damping: 25, mass: .9, delay: 0.05 }}>
-      {showMark && <Users aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Users aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

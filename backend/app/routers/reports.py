@@ -90,6 +90,7 @@ class AuditLogOut(BaseModel):
     id: uuid.UUID
     organization_id: uuid.UUID | None
     actor_user_id: uuid.UUID | None
+    actor_name: str | None = None
     action: str
     target_type: str | None
     target_id: uuid.UUID | None
@@ -368,6 +369,9 @@ async def audit_logs(
     organization_id: uuid.UUID = Query(...),
     action: str | None = Query(None),
     actor_user_id: uuid.UUID | None = Query(None),
+    target_type: str | None = Query(None),
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
     page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
@@ -380,6 +384,9 @@ async def audit_logs(
         organization_id=organization_id,
         action=action,
         actor_user_id=actor_user_id,
+        target_type=target_type,
+        date_from=date_from,
+        date_to=date_to,
         page=page,
         per_page=per_page,
     )

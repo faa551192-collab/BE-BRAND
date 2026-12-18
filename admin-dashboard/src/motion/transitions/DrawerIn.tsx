@@ -1,13 +1,13 @@
 // DrawerIn — درج يدخل من الجانب. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const DrawerInPreset: MotionPreset = {
   id: 'transitions-drawerin', domain: 'transitions', moment: 'breathe', kind: 'breathe',
   labelAr: 'درج يدخل من الجانب', spring: { stiffness: 331, damping: 18, mass: .9 },
-  delay: 0.01, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.01, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function DrawerIn({ children, className, active = true }:

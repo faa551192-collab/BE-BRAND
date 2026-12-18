@@ -33,7 +33,7 @@ still see no financial data at all.
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -89,6 +89,12 @@ class FeePage(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class FeeUpdateRequest(BaseModel):
+    amount: StrictInt | None = Field(default=None, gt=0)
+    due_date: date | None = None
+    description: str | None = None
 
 
 class PaymentCreateRequest(BaseModel):
@@ -214,6 +220,25 @@ async def create_fee(
         currency=payload.currency,
         due_date=payload.due_date,
         description=payload.description,
+    )
+    return FeeOut(**fee)
+
+
+@router.patch("/{fee_id}", response_model=FeeOut)
+async def update_fee(
+    fee_id: uuid.UUID,
+    payload: FeeUpdateRequest,
+    organization_id: uuid.UUID = Query(...),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Phase 3.5 Batch C: edit an invoice (amount/due/description).
+    Payment rows are append-only and never edited; the amount can
+    never drop below the settled sum (422 in core)."""
+    fee = await core_service.update_fee(
+        session, user=user, organization_id=organization_id,
+        fee_id=fee_id,
+        fields=payload.model_dump(include=payload.model_fields_set),
     )
     return FeeOut(**fee)
 
@@ -383,6 +408,7 @@ async def fee_receipt(
 @finance_router.get("/arrears", response_model=ArrearsOut)
 async def arrears(
     organization_id: uuid.UUID = Query(...),
+    sort: str = Query("due", pattern="^(due|amount)$"),
     page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
@@ -392,6 +418,7 @@ async def arrears(
         session,
         user=user,
         organization_id=organization_id,
+        sort=sort,
         page=page,
         per_page=per_page,
     )
@@ -410,7 +437,9 @@ async def arrears(
 async def collection_history(
     organization_id: uuid.UUID = Query(...),
     student_id: uuid.UUID | None = Query(None),
+    group_id: uuid.UUID | None = Query(None),
     method: str | None = Query(None),
+    status: str | None = Query(None),
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
     page: int = Query(1, ge=1, le=10000),
@@ -423,7 +452,9 @@ async def collection_history(
         user=user,
         organization_id=organization_id,
         student_id=student_id,
+        group_id=group_id,
         method=method,
+        status=status,
         date_from=date_from,
         date_to=date_to,
         page=page,
@@ -443,18 +474,21 @@ async def collection_history(
 @finance_router.get("/monthly-summary", response_model=MonthlySummaryOut)
 async def monthly_summary(
     organization_id: uuid.UUID = Query(...),
-    year: int = Query(...),
-    month: int = Query(...),
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Income this month (net payments received in the month) +
-    per-group money. OWNER/ADMIN (or a fees/all assistant) only."""
+    per-group money. Owner only. year/month are optional and
+    default to the current UTC year/month (Fix Round 3 item 08);
+    invalid values still 422."""
+    now = datetime.now(UTC)
     summary = await core_service.monthly_summary(
         session,
         user=user,
         organization_id=organization_id,
-        year=year,
-        month=month,
+        year=year if year is not None else now.year,
+        month=month if month is not None else now.month,
     )
     return MonthlySummaryOut(**summary)

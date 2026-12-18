@@ -1,13 +1,13 @@
 // Scale — تكبير من المركز. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const ScalePreset: MotionPreset = {
   id: 'primitives-scale', domain: 'primitives', moment: 'pop', kind: 'pop',
   labelAr: 'تكبير من المركز', spring: { stiffness: 410, damping: 22, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'pop',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'pop',
 }
 
 export function Scale({ children, className, active = true }:

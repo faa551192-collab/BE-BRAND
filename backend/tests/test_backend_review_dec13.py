@@ -7,7 +7,14 @@ import uuid
 import pytest
 
 from app.models import BackgroundJob
-from app.security import _api_buckets, _login_failures, check_api_rate_limit, record_failed_login, reset_api_rate_limits, reset_login_attempts
+from app.security import (
+    _api_buckets,
+    _login_failures,
+    check_api_rate_limit,
+    record_failed_login,
+    reset_api_rate_limits,
+    reset_login_attempts,
+)
 from tests.helpers import (
     STRONG_PASSWORD,
     auth_headers,

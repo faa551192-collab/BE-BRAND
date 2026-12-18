@@ -6,9 +6,9 @@ migrated with the real Alembic migration — not SQLite, not mocks.
 
 import asyncio
 
-from alembic import command
 from sqlalchemy import text
 
+from alembic import command
 from tests.conftest import _alembic_config, _table_names
 
 EXPECTED_TABLES = {
@@ -42,7 +42,7 @@ async def test_db_connection():
 
 async def test_all_tables_exist_after_migration():
     tables = await _table_names()
-    assert EXPECTED_TABLES <= tables, (
+    assert tables >= EXPECTED_TABLES, (
         f"missing tables: {EXPECTED_TABLES - tables}"
     )
 
@@ -60,6 +60,6 @@ async def test_migration_downgrade_and_upgrade():
     )
     await asyncio.to_thread(command.upgrade, _alembic_config(), "head")
     tables_after_up = await _table_names()
-    assert EXPECTED_TABLES <= tables_after_up, (
+    assert tables_after_up >= EXPECTED_TABLES, (
         f"missing tables after re-upgrade: {EXPECTED_TABLES - tables_after_up}"
     )

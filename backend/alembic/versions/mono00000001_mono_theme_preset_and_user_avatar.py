@@ -124,7 +124,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for index_name, _table, _columns in _INDEXES:
+    # NB: loop var must not shadow the _columns() helper used below
+    # (Wave 2A: downgrade crashed with "'str' object is not callable").
+    for index_name, _table, _index_columns in _INDEXES:
         op.execute(f"DROP INDEX IF EXISTS {index_name}")
     # Rows written under the new schema must not block the old CHECKs.
     op.execute(

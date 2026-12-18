@@ -14,12 +14,12 @@ from app.consent import CONSENT_VERSION
 from app.models import GuardianConsent, Student
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 CONSENT_OK = {

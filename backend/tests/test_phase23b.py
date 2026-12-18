@@ -8,7 +8,7 @@ pre-session alert idempotency, tenant isolation on new endpoints.
 
 import io
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import openpyxl
@@ -29,6 +29,7 @@ from app.phase23b import (
     surface_due_scheduled_messages,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -39,7 +40,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 CAIRO = ZoneInfo("Africa/Cairo")
@@ -169,7 +169,7 @@ async def test_contacts_preview_dedupe_and_import(session, client):
 async def test_scheduled_message_lifecycle(session, client):
     ctx = await _setup(client, session)
     org = ctx["org"]
-    send_at = datetime.now(timezone.utc) + timedelta(hours=2)
+    send_at = datetime.now(UTC) + timedelta(hours=2)
     r = await client.post(
         f"/api/v1/scheduled-messages?organization_id={org.id}",
         json={
@@ -192,7 +192,7 @@ async def test_scheduled_message_lifecycle(session, client):
         json={
             "title": "x",
             "body": "y",
-            "send_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+            "send_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
         },
         headers=_owner(ctx),
     )
@@ -293,7 +293,7 @@ async def test_model_answer_deadline_enforcement(session, client):
     assert r.json()["model_answer_available"] is True
 
     # Explicit visible_at in the future wins over a passed due date.
-    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     r = await client.patch(
         f"/api/v1/homework/{hw['id']}?organization_id={org.id}",
         json={"model_answer_visible_at": future},
@@ -532,7 +532,7 @@ async def test_pre_session_alert_idempotent(session, client):
         )
     await session.commit()
 
-    now = starts.astimezone(timezone.utc) - timedelta(minutes=20)
+    now = starts.astimezone(UTC) - timedelta(minutes=20)
     assert await send_pre_session_alerts(session, now=now) == 1
     # Second run: no duplicate (idempotent).
     assert await send_pre_session_alerts(session, now=now) == 0

@@ -36,12 +36,12 @@ from datetime import date, timedelta
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401  (fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (fixture)
 )
 
 

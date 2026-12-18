@@ -1,13 +1,13 @@
 // BarProgress — شريط تقدم يمتلئ. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const BarProgressPreset: MotionPreset = {
   id: 'highlighters-barprogress', domain: 'highlighters', moment: 'shake', kind: 'shake',
   labelAr: 'شريط تقدم يمتلئ', spring: { stiffness: 413, damping: 25, mass: .9 },
-  delay: 0.03, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.03, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function BarProgress({ children, className, active = true }:

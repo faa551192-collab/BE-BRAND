@@ -17,7 +17,7 @@ call is ever made.
 
 import re
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from urllib.parse import unquote
 
 import httpx
@@ -49,13 +49,13 @@ from app.models import (
 from app.security import verify_password
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     make_student_via_api,
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 from tests.test_notifications_phase_e import (
     FakeProvider,
@@ -65,6 +65,7 @@ from tests.test_notifications_phase_e import (
     _student_with_parent,
     _whatsapp_transport,
 )
+
 
 def _ip() -> str:
     # Unique per call: the OTP rate-limit ledger is DB-counted and
@@ -315,7 +316,7 @@ async def test_otp_expired_code_refused(session):
         client_ip=_ip(), provider=FakeProvider(),
     )
     row = await session.get(WhatsappOtpCode, prepared.otp_id)
-    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     await session.commit()
     assert (
         await otp_service.verify_otp(
@@ -603,7 +604,7 @@ async def test_withdrawn_consent_does_not_opt_in(session, client):
             guardian_name="Parent", guardian_phone="01022222222",
             consent_version="test", whatsapp_opt_in=True,
             source="staff_recorded",
-            withdrawn_at=datetime.now(timezone.utc),
+            withdrawn_at=datetime.now(UTC),
         )
     )
     await session.commit()

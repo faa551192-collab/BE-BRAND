@@ -1,6 +1,6 @@
 // TeacherIdle — خمول حي المدرس: حصص المدرس وطلابه. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Presentation } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const TeacherIdlePreset: MotionPreset = {
   id: 'teacher-idle', domain: 'teacher', moment: 'idle', kind: 'breathe',
   labelAr: 'خمول حي المدرس', spring: { stiffness: 223, damping: 27, mass: .9 },
-  delay: 0.03, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.03, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function TeacherIdle({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function TeacherIdle({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 223, damping: 27, mass: .9, delay: 0.03, repeat: Infinity, repeatDelay: 1.5 }}>
-      {showMark && <Presentation aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Presentation aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

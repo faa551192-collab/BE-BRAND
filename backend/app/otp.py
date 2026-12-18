@@ -44,7 +44,7 @@ import logging
 import secrets
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -184,7 +184,7 @@ async def prepare_otp(
     allowed, nothing is minted (``provider_off``)."""
     if purpose not in PURPOSES:
         raise ValueError(f"unknown OTP purpose: {purpose}")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     phone_e164 = normalize_phone(phone)
     phone_hash = _hmac_hex(f"phone:{phone_e164 or (phone or '').strip()}")
     ip_hash = _hmac_hex(f"ip:{client_ip or 'unknown'}")
@@ -388,7 +388,7 @@ async def verify_otp(
     indistinguishable to the caller."""
     if purpose not in PURPOSES:
         raise ValueError(f"unknown OTP purpose: {purpose}")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     phone_e164 = normalize_phone(phone)
     phone_hash = _hmac_hex(f"phone:{phone_e164 or (phone or '').strip()}")
     ip_hash = _hmac_hex(f"ip:{client_ip or 'unknown'}")
@@ -505,7 +505,7 @@ async def confirm_account_activation_otp(
     if user is None:
         return False
     user.phone = normalize_phone(phone)
-    user.phone_verified_at = datetime.now(timezone.utc)
+    user.phone_verified_at = datetime.now(UTC)
     await log_audit(
         session,
         action="auth.phone_verified_whatsapp",

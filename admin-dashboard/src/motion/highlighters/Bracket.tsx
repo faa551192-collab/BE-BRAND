@@ -1,13 +1,13 @@
 // Bracket — قوسان يحتضنان المحتوى. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const BracketPreset: MotionPreset = {
   id: 'highlighters-bracket', domain: 'highlighters', moment: 'pulse', kind: 'pulse',
   labelAr: 'قوسان يحتضنان المحتوى', spring: { stiffness: 277, damping: 24, mass: .9 },
-  delay: 0.07, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.07, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function Bracket({ children, className, active = true }:

@@ -1,13 +1,13 @@
 // Skeleton — هيكل انتظار. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SkeletonPreset: MotionPreset = {
   id: 'primitives-skeleton', domain: 'primitives', moment: 'shake', kind: 'shake',
   labelAr: 'هيكل انتظار', spring: { stiffness: 301, damping: 18, mass: .9 },
-  delay: 0.01, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.01, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function Skeleton({ children, className, active = true }:

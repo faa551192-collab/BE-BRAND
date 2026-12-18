@@ -31,6 +31,7 @@ from sqlalchemy import select
 
 from app.models import AuditLog
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
@@ -41,7 +42,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 

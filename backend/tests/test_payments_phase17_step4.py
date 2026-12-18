@@ -31,7 +31,7 @@ import hashlib
 import hmac as hmac_lib
 import itertools as _itertools
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -53,6 +53,7 @@ from app.payment_gateways import (
     paymob_webhook_hmac,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
@@ -62,7 +63,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 HMAC_SECRET = "test-hmac-secret-step4"
@@ -866,7 +866,7 @@ def test_trial_expiry_and_activation_period_math():
     period. Pure-function checks on effective_status."""
     from app.subscriptions import effective_status
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     trial = Subscription(
         status="trial",
         trial_ends_at=now - timedelta(days=1),
@@ -898,7 +898,7 @@ async def test_activation_sets_thirty_day_period(session, client):
     org = await make_org(session, name="Center Period")
     sub = await get_or_create_subscription(session, org.id)
     assert sub.status == "trial"
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     out = await change_subscription(
         session, super_admin=sa, organization_id=org.id, status="active"
     )

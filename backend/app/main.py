@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -64,7 +63,7 @@ from app.sentry_config import init_sentry, is_sentry_active
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
 configure_logging(settings.log_level)
-init_sentry(settings.sentry_dsn, settings.sentry_environment)
+init_sentry(settings.sentry_dsn, settings.sentry_environment, settings.app_version)
 
 
 @asynccontextmanager
@@ -143,9 +142,29 @@ app.add_middleware(RequestIdMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 
+def _message_key(code: str, status_code: int, path: str) -> str:
+    """Stable i18n key for the envelope (frontend localizes from it)."""
+    if status_code == 403 and "/finance" in path:
+        return "finance.forbidden"
+    return {
+        "validation_error": "validation.failed",
+        "unauthorized": "auth.unauthorized",
+        "forbidden": "auth.forbidden",
+        "not_found": "resource.not_found",
+        "conflict": "resource.conflict",
+        "rate_limited": "rate.limited",
+        "internal_error": "server.internal_error",
+    }.get(code, f"error.{code}")
+
+
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-    error: dict = {"code": exc.code, "message": exc.message}
+    error: dict = {
+        "code": exc.code,
+        "message_key": exc.message_key
+        or _message_key(exc.code, exc.status_code, request.url.path),
+        "message": exc.message,
+    }
     if exc.details is not None:
         error["details"] = exc.details
     return JSONResponse(
@@ -216,7 +235,7 @@ async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONRespo
             message = "Email is required by the current database schema."
     return JSONResponse(
         status_code=409,
-        content={"error": {"code": "conflict", "message": message or "This record already exists."}},
+        content={"error": {"code": "conflict", "message_key": "resource.conflict", "message": message or "This record already exists."}},
     )
 
 
@@ -224,16 +243,21 @@ async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONRespo
 async def validation_error_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
+    # Normalized [{field, code}] — never raw Pydantic {type, loc, msg}
+    # and never the submitted input value.
+    details = []
+    for e in exc.errors():
+        loc = [str(s) for s in e.get("loc", ()) if s not in ("body", "query", "path")]
+        details.append({"field": loc[-1] if loc else "", "code": e.get("type", "invalid")})
+    missing = any(d["code"] == "missing" for d in details)
     return JSONResponse(
         status_code=422,
         content={
             "error": {
                 "code": "validation_error",
+                "message_key": "validation.missing_field" if missing else "validation.failed",
                 "message": "Validation failed.",
-                "details": [
-                    {k: v for k, v in e.items() if k != "input"}
-                    for e in jsonable_encoder(exc.errors())
-                ],
+                "details": details,
             }
         },
     )
@@ -252,7 +276,7 @@ async def http_error_handler(
     }.get(exc.status_code, "error")
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": {"code": code, "message": str(exc.detail)}},
+        content={"error": {"code": code, "message_key": _message_key(code, exc.status_code, request.url.path), "message": str(exc.detail)}},
     )
 
 
@@ -266,6 +290,7 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
         content={
             "error": {
                 "code": "internal_error",
+                "message_key": "server.internal_error",
                 "message": "An internal error occurred.",
             }
         },

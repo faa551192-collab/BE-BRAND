@@ -10,13 +10,13 @@ data exists) and org B's data must be byte-for-byte unchanged.
 import pytest
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 # 403 (forbidden) or 404 (not found) are both acceptable refusals:

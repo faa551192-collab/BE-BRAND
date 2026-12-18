@@ -1,3 +1,3 @@
-// tokens/colors — أزرق الهوية ودرجاته — صفر دافئ وصفر بنفسجي.
-export const MOTION_COLORS = { blue:'#1D6FF2', deep:'#0B4FBE', tint:'#E3EEFE', ink:'#0B1B33', white:'#FFFFFF' } as const
-export const COLORS_LABEL_AR = 'أزرق الهوية ودرجاته — صفر دافئ وصفر بنفسجي'
+// tokens/colors — ألوان عالم الدور من رموز DNA — تتغير مع كل عالم.
+export const MOTION_COLORS = { blue:'var(--motion-accent)', deep:'var(--motion-deep)', tint:'var(--motion-tint)', ink:'var(--motion-ink)', white:'var(--bb-white)' } as const
+export const COLORS_LABEL_AR = 'ألوان عالم الدور من رموز DNA — تتغير مع كل عالم'

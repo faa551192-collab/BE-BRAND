@@ -15,11 +15,12 @@ import uuid
 import pytest
 
 from app.auth import grant_support
+from app.errors import ApiError
 from app.models import Group, OrganizationMembership, Student
 from app.tenancy import load_org_row, scoped_select
-from app.errors import ApiError
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_org,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 

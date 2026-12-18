@@ -1,13 +1,13 @@
 // DotTrail — نقط تتبع الحركة. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const DotTrailPreset: MotionPreset = {
   id: 'highlighters-dottrail', domain: 'highlighters', moment: 'grow', kind: 'grow',
   labelAr: 'نقط تتبع الحركة', spring: { stiffness: 227, damping: 19, mass: .9 },
-  delay: 0.07, accent: '#1D6FF2', sound: 'grow',
+  delay: 0.07, accent: 'var(--motion-accent)', sound: 'grow',
 }
 
 export function DotTrail({ children, className, active = true }:

@@ -26,6 +26,7 @@ from app.jobs import (
 )
 from app.models import BackgroundJob, Student
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
@@ -35,19 +36,18 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 GOOD_CSV = (
-    "full_name,grade_level,phone,parent_phone,notes\n"
-    "Ahmed Ali,prep1,01011111111,01022222222,\n"
-    "Sara Mohamed,prep2,01033333333,01044444444,\n"
-).encode()
+    b"full_name,grade_level,phone,parent_phone,notes\n"
+    b"Ahmed Ali,prep1,01011111111,01022222222,\n"
+    b"Sara Mohamed,prep2,01033333333,01044444444,\n"
+)
 
 BAD_CSV = (
-    "full_name,grade_level,phone,parent_phone,notes\n"
-    "Bad Student,prep9,01011111111,01022222222,\n"
-).encode()
+    b"full_name,grade_level,phone,parent_phone,notes\n"
+    b"Bad Student,prep9,01011111111,01022222222,\n"
+)
 
 
 async def _setup_org_owner(session, client):

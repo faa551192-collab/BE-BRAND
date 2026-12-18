@@ -1570,9 +1570,10 @@ async def revoke_invite(
 async def _load_invite_by_token(
     session: AsyncSession, token: str
 ) -> StudentInvite:
-    """Public lookup. A wrong token is a 404; a dead token (used /
-    revoked / expired) is a 410 — the token is random, so telling the
-    two apart leaks nothing enumerable."""
+    """Public lookup. A wrong token is a 404; a dead token is a 410
+    with a distinct code per state (used / revoked / expired) so the
+    invite page can show the right Fusha message — the token is
+    random, so telling the states apart leaks nothing enumerable."""
     row = (
         await session.execute(
             select(StudentInvite).where(
@@ -1581,14 +1582,14 @@ async def _load_invite_by_token(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise ApiError(404, "not_found", "Invite not found.")
+        raise ApiError(404, "invite_not_found", "Invite not found.")
     now = datetime.now(UTC)
-    if (
-        row.revoked_at is not None
-        or row.used_at is not None
-        or (row.expires_at is not None and row.expires_at < now)
-    ):
-        raise ApiError(410, "gone", "This invite link is no longer valid.")
+    if row.used_at is not None:
+        raise ApiError(410, "invite_used", "This invite was already used.")
+    if row.revoked_at is not None:
+        raise ApiError(410, "invite_revoked", "This invite was revoked.")
+    if row.expires_at is not None and row.expires_at < now:
+        raise ApiError(410, "invite_expired", "This invite has expired.")
     return row
 
 
@@ -1674,7 +1675,7 @@ async def redeem_invite(
         session, Group, invite.group_id, organization_id
     )
     if group.deleted_at is not None:
-        raise ApiError(410, "gone", "This invite link is no longer valid.")
+        raise ApiError(410, "invite_revoked", "This invite was revoked.")
     name = core_service._validate_name(full_name)
     # Lock the invite row so two concurrent redemptions cannot both
     # pass the used_at check.
@@ -1684,14 +1685,16 @@ async def redeem_invite(
         .with_for_update()
     )
     await session.refresh(invite)
-    if invite.used_at is not None or invite.revoked_at is not None:
-        raise ApiError(410, "gone", "This invite link is no longer valid.")
+    if invite.used_at is not None:
+        raise ApiError(410, "invite_used", "This invite was already used.")
+    if invite.revoked_at is not None:
+        raise ApiError(410, "invite_revoked", "This invite was revoked.")
     if invite.student_id is not None:
         student = await load_org_row(
             session, Student, invite.student_id, organization_id
         )
         if student.deleted_at is not None:
-            raise ApiError(410, "gone", "This invite link is no longer valid.")
+            raise ApiError(410, "invite_revoked", "This invite was revoked.")
     else:
         await require_growth_allowed(session, organization_id)
         await check_limit(session, organization_id, "students")
@@ -1872,6 +1875,8 @@ async def duplicate_exam(
         exam_date=exam_date,
         mode=exam.mode,
         forms_url=exam.forms_url,
+        # Batch B: a copy starts as a draft, never live by accident.
+        status="draft",
     )
     session.add(new_exam)
     await session.flush()

@@ -19,13 +19,14 @@ in these runs — this proves the APPLICATION layer holds on its own.
 """
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, text
 
 from app.models import AuditLog, BackgroundJob, Notification
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture)
     login,
@@ -36,7 +37,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
 
 BLOCKED = (403, 404)
@@ -170,14 +170,14 @@ async def _world(session, client):
         json={"group_id": group_b["id"], "student_id": student_b["id"]},
         headers=hb))
 
-    send_at = datetime.now(timezone.utc) + timedelta(hours=3)
+    send_at = datetime.now(UTC) + timedelta(hours=3)
     msg_b = await _must(await client.post(
         f"/api/v1/scheduled-messages?organization_id={org_b.id}",
         json={"title": f"{MARK} msg", "body": f"{MARK} body",
               "send_at": send_at.isoformat(),
               "student_id": student_b["id"]}, headers=hb))
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     delegation_b = await _must(await client.post(
         f"/api/v1/smart/delegations?organization_id={org_b.id}",
         json={"group_id": group_b["id"],
@@ -472,7 +472,7 @@ async def test_cross_org_body_id_creates_blocked(session, client):
     s, g = w["student_b"]["id"], w["group_b"]["id"]
     sa, ga = w["student_a"]["id"], w["group_a"]["id"]
     owner_a = auth_headers(w["tokens"]["ORGANIZATION_OWNER"])
-    send_at = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    send_at = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
     creates = [
         ("POST", "/fees", {"student_id": s, "amount": 100}),
         ("POST", "/exams", {"title": "x", "total_marks": 10,
@@ -506,13 +506,13 @@ async def test_cross_org_body_id_creates_blocked(session, client):
         ("POST", "/smart/delegations",
          {"group_id": g,
           "substitute_user_id": str(w["users"]["TEACHER"].id),
-          "starts_at": datetime.now(timezone.utc).isoformat(),
-          "ends_at": (datetime.now(timezone.utc)
+          "starts_at": datetime.now(UTC).isoformat(),
+          "ends_at": (datetime.now(UTC)
                       + timedelta(days=1)).isoformat()}),
         ("POST", "/smart/delegations",
          {"group_id": ga, "substitute_user_id": str(w["owner_b"].id),
-          "starts_at": datetime.now(timezone.utc).isoformat(),
-          "ends_at": (datetime.now(timezone.utc)
+          "starts_at": datetime.now(UTC).isoformat(),
+          "ends_at": (datetime.now(UTC)
                       + timedelta(days=1)).isoformat()}),
         ("POST", f"/students/{sa}/guardians",
          {"parent_user_id": str(w["parent_b"].id)}),
@@ -690,7 +690,7 @@ async def test_support_grant_expiry_and_revoke_enforced(session, client):
             AuditLog.action == "support_access_granted",
         ).order_by(AuditLog.created_at.desc()).limit(1)
     )).scalar_one()
-    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     row.details = {**(row.details or {}), "ends_at": past}
     await session.commit()
     r = await client.get(students_url, headers=headers)

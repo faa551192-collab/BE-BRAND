@@ -1,6 +1,6 @@
 // AttendanceError — خطأ الحضور: تسجيل الحضور والغياب. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { ClipboardCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const AttendanceErrorPreset: MotionPreset = {
   id: 'attendance-error', domain: 'attendance', moment: 'error', kind: 'shake',
   labelAr: 'خطأ الحضور', spring: { stiffness: 358, damping: 26, mass: .9 },
-  delay: 0.10, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.10, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function AttendanceError({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function AttendanceError({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 358, damping: 26, mass: .9, delay: 0.10 }}>
-      {showMark && <ClipboardCheck aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <ClipboardCheck aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

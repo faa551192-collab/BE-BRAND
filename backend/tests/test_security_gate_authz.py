@@ -21,6 +21,7 @@ import pytest
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -29,7 +30,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 HUGE = 10**15
@@ -561,8 +561,9 @@ async def test_import_async_filename_traversal(client, session, tmp_path):
     Queue is down in tests, so the endpoint 503s after staging —
     the traversal write (and the cleanup unlink) happen before that."""
     setup, org, group, s1 = await _setup(client, session)
-    from app.config import settings
     from pathlib import Path
+
+    from app.config import settings
 
     storage = Path(settings.storage_dir)
     escape = storage / "gate_c_escape.csv"

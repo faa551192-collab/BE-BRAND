@@ -1,5 +1,6 @@
 """Async SQLAlchemy engine + session factory (SQLAlchemy 2.0)."""
 
+import json
 from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import (
@@ -10,7 +11,31 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import settings
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+# Pool sizing (Fix Round 3, BRAIN_SPEC_02 item 04): the audit load
+# probe (50 concurrent, in-process) hit the SQLAlchemy default
+# ceiling (pool_size=5 + max_overflow=10 = 15 connections) at
+# p95 1280ms. 10 + 20 = 30 connections doubles headroom for a
+# single API replica while staying far under PostgreSQL's default
+# max_connections=100 even with the worker alongside. pool_timeout
+# 10s fails fast instead of queueing 30s; pool_recycle 30min drops
+# connections a proxy/Railway may have silently closed.
+# statement_timeout 30s (session-level via asyncpg server_settings)
+# caps a runaway query instead of holding a pooled connection.
+engine = create_async_engine(
+    settings.database_url,
+    # Arabic JSONB values (e.g. audit details with an Arabic org name)
+    # must travel as raw UTF-8, not \uXXXX escapes: PostgreSQL rejects
+    # unicode escapes it cannot translate to the server encoding
+    # ("unsupported Unicode escape sequence", found Dec 16 break-system
+    # seeding: creating an org with an Arabic name returned 500).
+    json_serializer=lambda obj: json.dumps(obj, ensure_ascii=False),
+    pool_pre_ping=True,
+    pool_size=10,
+    max_overflow=20,
+    pool_timeout=10,
+    pool_recycle=1800,
+    connect_args={"server_settings": {"statement_timeout": "30000"}},
+)
 AsyncSessionLocal = async_sessionmaker(
     engine, class_=AsyncSession, expire_on_commit=False
 )

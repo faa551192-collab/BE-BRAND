@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -29,7 +30,7 @@ from sqlalchemy import select, update
 
 from app.config import settings
 from app.models import PasswordReset, RefreshToken, User
-from app.security import hash_token
+from app.security import hash_token, is_login_locked
 from tests.helpers import (
     STRONG_PASSWORD,
     _reset_rate_limiter,  # noqa: F401
@@ -239,25 +240,74 @@ async def test_unauthenticated_register_does_not_leak_duplicate(
 
 
 async def test_password_reset_request_rate_limited_silently(client, session):
-    """HOLE: unlimited reset requests mint unlimited live tokens (and
-    would spam the victim once delivery is wired). Over the limit the
-    response stays the same generic 200 but no token is created."""
+    """No-mint contract (Brain Gate closure, Dec 16 2026): the email
+    reset-request endpoint is intentionally silent — no token is
+    minted until a delivery channel is wired (Phase 3 backlog:
+    password reset delivery + token mint/expiry + E2E). This test
+    proves all three legs together:
+    1. success-shaped response with ZERO live reset tokens in DB;
+    2. anti-enumeration: identical status/body and same timing
+       class for an existing vs a non-existing identifier;
+    3. the rate limiter still engages (per-email cooldown and
+       per-IP cap) even though nothing is minted.
+    """
     email = unique_email("reset-spam")
     user = await make_user(session, email=email)
-    bodies = []
-    for _ in range(8):
+    ghost = unique_email("reset-ghost")
+
+    async def _request(addr):
+        started = time.perf_counter()
         r = await client.post(
-            "/api/v1/auth/password-reset/request", json={"email": email}
+            "/api/v1/auth/password-reset/request", json={"email": addr}
         )
+        return r, time.perf_counter() - started
+
+    # Anti-enumeration pair first, before any limiter state builds.
+    r_real, t_real = await _request(email)
+    r_ghost, t_ghost = await _request(ghost)
+    assert r_real.status_code == r_ghost.status_code == 200
+    assert r_real.json() == r_ghost.json()
+    # Same timing class: both are the cheap silent path (no hashing,
+    # no delivery), well under a second and close to each other.
+    assert t_real < 1.0 and t_ghost < 1.0, (t_real, t_ghost)
+    assert abs(t_real - t_ghost) < 0.5, (t_real, t_ghost)
+
+    # Spam the real address past the per-email limit: every response
+    # stays the same generic success shape.
+    bodies = [r_real.json()]
+    for _ in range(7):
+        r, _elapsed = await _request(email)
         assert r.status_code == 200, r.text
         bodies.append(r.json())
     assert len({json.dumps(b, sort_keys=True) for b in bodies}) == 1
+
+    # Zero live tokens minted for the real user.
     rows = (
         await session.execute(
             select(PasswordReset).where(PasswordReset.user_id == user.id)
         )
     ).scalars().all()
-    assert 1 <= len(rows) <= 5, f"{len(rows)} live reset tokens minted"
+    assert len(rows) == 0, f"{len(rows)} live reset tokens minted"
+
+    # Rate limiter still engaged: per-email cooldown is locked...
+    assert is_login_locked(
+        f"reset-email:{email.strip().lower()}",
+        max_failures=settings.login_max_failures_per_account,
+    )
+    # ...and the per-IP cap engages under distinct identifiers
+    # (each below its own per-email limit).
+    for _ in range(30):
+        if is_login_locked(
+            "reset-ip:127.0.0.1",
+            max_failures=settings.login_max_failures_per_ip,
+        ):
+            break
+        r, _elapsed = await _request(unique_email("reset-ip-probe"))
+        assert r.status_code == 200, r.text
+    assert is_login_locked(
+        "reset-ip:127.0.0.1",
+        max_failures=settings.login_max_failures_per_ip,
+    )
 
 
 async def test_password_reset_confirm_brute_force_rate_limited(client):

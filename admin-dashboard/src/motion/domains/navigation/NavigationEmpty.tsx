@@ -1,6 +1,6 @@
 // NavigationEmpty — فاضي التنقل: الدوك والدرج والتبويبات. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Compass } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const NavigationEmptyPreset: MotionPreset = {
   id: 'navigation-empty', domain: 'navigation', moment: 'empty', kind: 'float',
   labelAr: 'فاضي التنقل', spring: { stiffness: 264, damping: 28, mass: .9 },
-  delay: 0.04, accent: '#1D6FF2', sound: 'float',
+  delay: 0.04, accent: 'var(--motion-accent)', sound: 'float',
 }
 
 export function NavigationEmpty({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function NavigationEmpty({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 264, damping: 28, mass: .9, delay: 0.04, repeat: Infinity, repeatDelay: 1.6 }}>
-      {showMark && <Compass aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Compass aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

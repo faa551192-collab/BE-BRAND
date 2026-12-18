@@ -21,6 +21,7 @@ from datetime import date, timedelta
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     ffmpeg_available,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_test_video_bytes,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 GRADES = ("prep1", "prep2", "prep3")

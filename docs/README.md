@@ -24,6 +24,10 @@ anything unimplemented is marked `NOT VERIFIED` / `NOT STARTED` inside the file.
 | KNOWN_ISSUES.md | 3+ | Not started (defects live here + Defect Register) |
 | DECISION_LOG.md | 1+ | Started — 9 decisions recorded (Phases 1–2) |
 | RELEASE_CHECKLIST.md | 15–16 | Not started |
+| RUNBOOK.md | Ops | Current — health, deploy, backup/restore, incidents, limits |
+| ROLLBACK_PLAN.md | Ops | Current — code/migration/restore rollback, drill NOT_MEASURED |
+| ENVIRONMENT_VARIABLES.md | Ops | Current — names only, never values |
+| REAL_DEVICE_MEASUREMENT_PLAN.md | QA | Plan only — real-device INP/PWA NOT_MEASURED |
 
 ## Historical decisions (records, not proof of code)
 

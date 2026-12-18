@@ -5,7 +5,7 @@ export interface MotionPreset {
   spring: { stiffness: number; damping: number; mass: number }
   delay: number; accent: string; sound: MotionKind
 }
-export const MOTION_BLUE = '#1D6FF2'
-export const MOTION_DEEP = '#0B4FBE'
-export const MOTION_TINT = '#E3EEFE'
-export const MOTION_INK = '#0B1B33'
+export const MOTION_BLUE = 'var(--motion-accent)'
+export const MOTION_DEEP = 'var(--motion-deep)'
+export const MOTION_TINT = 'var(--motion-tint)'
+export const MOTION_INK = 'var(--motion-ink)'

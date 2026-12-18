@@ -1,6 +1,6 @@
 // PaymentExit — خروج الدفع: فودافون كاش وإنستاباي. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Banknote } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const PaymentExitPreset: MotionPreset = {
   id: 'payment-exit', domain: 'payment', moment: 'exit', kind: 'fall',
   labelAr: 'خروج الدفع', spring: { stiffness: 375, damping: 19, mass: .9 },
-  delay: 0.11, accent: '#1D6FF2', sound: 'fall',
+  delay: 0.11, accent: 'var(--motion-accent)', sound: 'fall',
 }
 
 export function PaymentExit({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function PaymentExit({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 375, damping: 19, mass: .9, delay: 0.11 }}>
-      {showMark && <Banknote aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Banknote aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

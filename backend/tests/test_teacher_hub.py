@@ -9,7 +9,7 @@ attendance). All through the real API with real Argon2id logins.
 """
 
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -17,6 +17,7 @@ from sqlalchemy import select
 from app.consent import CONSENT_VERSION
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
@@ -26,7 +27,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 TODAY = date.today()
@@ -599,10 +599,13 @@ async def test_invite_expired_is_410(client, session):
     token = r.json()["token"]
     # Expire it directly (the API only issues 30-day invites).
     from app.models import StudentInvite
+    from app.security import hash_token
 
     row = (
         await session.execute(
-            select(StudentInvite).where(StudentInvite.token == token)
+            select(StudentInvite).where(
+                StudentInvite.token_hash == hash_token(token)
+            )
         )
     ).scalar_one()
     row.expires_at = datetime_now_minus_1h()
@@ -614,7 +617,7 @@ async def test_invite_expired_is_410(client, session):
 def datetime_now_minus_1h():
     from datetime import datetime, timedelta, timezone
 
-    return datetime.now(timezone.utc) - timedelta(hours=1)
+    return datetime.now(UTC) - timedelta(hours=1)
 
 
 # --- duplicate group / exam ------------------------------------------------------
@@ -898,7 +901,7 @@ async def test_student_file_homework_missing_submitted_and_history(
             GroupEnrollment.student_id == uuid.UUID(ctx["s1"]["id"]),
             GroupEnrollment.ended_at.is_(None),
         )
-        .values(ended_at=datetime.now(timezone.utc))
+        .values(ended_at=datetime.now(UTC))
     )
     await session.commit()
     after = await _homework(

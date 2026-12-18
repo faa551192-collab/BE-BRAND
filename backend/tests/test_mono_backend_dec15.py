@@ -2,8 +2,9 @@
 roster, global search, activity feed, students fee_status filter
 (incl. late), calendar event details, user avatar.
 
-Money rule throughout: amounts are ORGANIZATION_OWNER-only;
-supervision (admin/teacher/assistant) sees status with amounts None.
+Money rule throughout: amounts AND payment events are
+ORGANIZATION_OWNER-only (Batch F Wave 1 closure C1); supervision
+(admin/teacher/assistant) receives no payment-type activity at all.
 Tenant rule: org B never reads org A through any new surface.
 """
 
@@ -199,11 +200,34 @@ async def test_activity_feed_money_owner_only(client, session):
     assert payment["student_id"] == ahmed["id"]
     attendance = next(i for i in items if i["kind"] == "attendance")
     assert attendance["details"]["absent"] == 1
-    # Supervision sees the event, never the amount.
-    r = await client.get(url, headers=_h(s, "ADMIN"))
-    assert r.status_code == 200, r.text
-    payment = next(i for i in r.json()["items"] if i["kind"] == "payment")
-    assert payment["amount_piasters"] is None
+    # C1: supervision never receives the payment EVENT at all —
+    # a payment event is financial data even without an amount.
+    for role in ("ADMIN", "ASSISTANT", "TEACHER"):
+        r = await client.get(url, headers=_h(s, role))
+        assert r.status_code == 200, (role, r.text)
+        kinds = [i["kind"] for i in r.json()["items"]]
+        assert not [k for k in kinds if k.startswith("payment")
+                    or k == "fee_waived"], (role, kinds)
+        assert not [i for i in r.json()["items"]
+                    if "دفعة" in i["title"]], role
+    # Notifications surface: no financial types for non-owner staff.
+    for role in ("ADMIN", "ASSISTANT", "TEACHER"):
+        r = await client.get(
+            f"/api/v1/notifications?organization_id={org.id}&per_page=50",
+            headers=_h(s, role))
+        assert r.status_code == 200, (role, r.text)
+        types = [i["type"] for i in r.json()["items"]]
+        assert not [t for t in types if t in
+                    ("fee_due", "payment_received", "payment_reversed")], role
+    # Today digest: overdue-fee count is owner-only financial data.
+    for role in ("ADMIN", "ASSISTANT", "TEACHER"):
+        r = await client.get(
+            f"/api/v1/smart/today?organization_id={org.id}",
+            headers=_h(s, role))
+        assert r.status_code == 200, (role, r.text)
+        assert r.json()["counts"]["fees_due"] == 0, role
+        assert not [i for i in r.json()["items"]
+                    if i["kind"] == "fees_due"], role
     # Students/parents have no staff feed; org B is shut out.
     r = await client.get(url, headers=_h(s, "STUDENT"))
     assert r.status_code == 403

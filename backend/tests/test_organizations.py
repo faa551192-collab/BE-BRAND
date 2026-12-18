@@ -21,6 +21,7 @@ import pytest
 from app.auth import grant_support
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_org,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -87,6 +87,52 @@ async def test_create_organization_by_super_admin(client, session):
     assert members["total"] == 1
     assert members["items"][0]["email"] == owner_email
     assert members["items"][0]["role"] == "ORGANIZATION_OWNER"
+
+
+async def test_create_organization_arabic_name(client, session):
+    """Regression (Dec 16 break-system): an Arabic org name lands in
+    audit_logs.details JSONB; escaped \\uXXXX JSON made PostgreSQL
+    reject the insert ("unsupported Unicode escape sequence") and
+    org creation returned 500. The engine JSON serializer must send
+    raw UTF-8."""
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    sa, sa_tokens = await _super_admin(client, session)
+    response = await client.post(
+        "/api/v1/organizations",
+        json={
+            "name": "مركز الاختبار العربي",
+            "slug": _slug(),
+            "owner_email": unique_email("owner-ar"),
+            "owner_password": STRONG_PASSWORD,
+            "owner_full_name": "مالك عربي",
+        },
+        headers=auth_headers(sa_tokens),
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == "مركز الاختبار العربي"
+    row = (
+        await session.execute(
+            select(AuditLog).where(
+                AuditLog.action == "org.created",
+                AuditLog.organization_id
+                == uuid.UUID(response.json()["id"]),
+            )
+        )
+    ).scalars().first()
+    assert row is not None
+    assert row.details["name"] == "مركز الاختبار العربي"
+    # The serializer itself is the guard: on a UTF-8 test DB the
+    # escaped form would also insert, so assert raw Arabic output.
+    from app.db import engine
+
+    serialized = engine.dialect._json_serializer(
+        {"name": "مركز الاختبار العربي"}
+    )
+    assert "مركز الاختبار العربي" in serialized
+    assert "\\u" not in serialized
 
 
 async def test_create_organization_forbidden_for_org_member(client, session):
@@ -359,6 +405,9 @@ async def test_add_member_new_user(client, session):
         json={
             "email": email,
             "role": "ASSISTANT",
+            # ASSISTANT requires exactly one job (organizations.py);
+            # stale payload fixed Wave 2A.
+            "assistant_job": "all",
             "password": STRONG_PASSWORD,
             "full_name": "New Assistant",
         },

@@ -34,6 +34,7 @@ from sqlalchemy import update
 from app.models import Homework
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
@@ -43,7 +44,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 TODAY = date.today()

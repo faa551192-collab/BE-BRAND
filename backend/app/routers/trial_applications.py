@@ -38,7 +38,7 @@ admin_router = APIRouter(
 class SubmitApplicationRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
     phone: str = Field(min_length=5, max_length=32)
-    email: str = Field(min_length=3, max_length=254)
+    email: str | None = Field(default=None, max_length=254)
     password: str = Field(min_length=1, max_length=256)
     subject: str = Field(min_length=1, max_length=80)
     grades: list[str] = Field(min_length=1, max_length=12)
@@ -70,6 +70,7 @@ class StatusOut(BaseModel):
     reviewed_at: datetime | None
     rejection_reason: str | None
     login_email: str | None
+    login_phone: str | None = None
     organization_name: str | None
     organization_slug: str | None
 
@@ -81,7 +82,7 @@ class ApplicationOut(BaseModel):
     id: uuid.UUID
     full_name: str
     phone: str
-    email: str
+    email: str | None = None
     subject: str
     grades: list
     area: str

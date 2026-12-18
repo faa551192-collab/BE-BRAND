@@ -67,6 +67,12 @@ function testDbUrl(): string {
   )
 }
 
+// Wave 2A: ports are env-configurable so the suite can run beside a
+// dev/demo stack (or parallel agents) without reusing a stranger's
+// server via reuseExistingServer. Defaults unchanged (8001/4173).
+const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT ?? 8001)
+const FRONTEND_PORT = Number(process.env.E2E_FRONTEND_PORT ?? 4173)
+
 export default defineConfig({
   testDir: './e2e',
   globalSetup: './e2e/global.setup.ts',
@@ -80,7 +86,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   use: {
-    baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:4173',
+    baseURL: process.env.E2E_BASE_URL ?? `http://localhost:${FRONTEND_PORT}`,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     launchOptions: {
@@ -110,10 +116,10 @@ export default defineConfig({
       // Local dev uses backend/venv; CI installs into system Python
       // (no venv) — resolve whichever exists (Phase B e2e-in-CI).
       command: existsSync(join(__dirname, '..', 'backend', 'venv', 'bin', 'python'))
-        ? 'venv/bin/alembic upgrade head && venv/bin/python -m uvicorn app.main:app --port 8001'
-        : 'alembic upgrade head && python -m uvicorn app.main:app --port 8001',
+        ? `venv/bin/alembic upgrade head && venv/bin/python -m uvicorn app.main:app --port ${BACKEND_PORT}`
+        : `alembic upgrade head && python -m uvicorn app.main:app --port ${BACKEND_PORT}`,
       cwd: join(__dirname, '..', 'backend'),
-      url: 'http://localhost:8001/health',
+      url: `http://localhost:${BACKEND_PORT}/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       env: {
@@ -122,7 +128,7 @@ export default defineConfig({
         // the test backend must allow it explicitly — the local .env
         // sets no CORS_ALLOW_ORIGINS, and without this the browser
         // blocks every API call (login fails with a generic error).
-        CORS_ALLOW_ORIGINS: 'http://localhost:4173',
+        CORS_ALLOW_ORIGINS: `http://localhost:${FRONTEND_PORT}`,
       },
     },
     {
@@ -131,8 +137,8 @@ export default defineConfig({
       // demo/dev backend). The E2E backend runs on :8001 against
       // the TEST database — the seeded users exist nowhere else.
       command:
-        'VITE_API_URL=http://localhost:8001/api/v1 npm run build && npm run preview -- --port 4173 --strictPort',
-      url: 'http://localhost:4173',
+        `VITE_API_URL=http://localhost:${BACKEND_PORT}/api/v1 npm run build && npm run preview -- --port ${FRONTEND_PORT} --strictPort`,
+      url: `http://localhost:${FRONTEND_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
     },

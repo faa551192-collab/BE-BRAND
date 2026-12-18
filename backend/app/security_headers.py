@@ -23,10 +23,11 @@
 - The ``Server`` header (which leaks the server software) is removed.
 """
 
-from app.config import settings
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+
+from app.config import settings
 
 # Paths that serve the interactive API docs — they need their own
 # assets, so no Content-Security-Policy is set on them.

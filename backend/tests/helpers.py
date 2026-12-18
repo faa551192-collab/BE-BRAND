@@ -6,13 +6,13 @@ Argon2id hashes — nothing is mocked.
 
 import subprocess
 import uuid
-from functools import lru_cache
+from functools import cache, lru_cache
 
 import httpx
 import pytest
 
 
-@lru_cache(maxsize=None)
+@cache
 def make_test_video_bytes(duration: int = 2, size: str = "320x240") -> bytes:
     """A tiny REAL video (ffmpeg testsrc pattern, H.264 MP4) for
     upload tests. Phase 17 Step 6: uploads are transcoded with

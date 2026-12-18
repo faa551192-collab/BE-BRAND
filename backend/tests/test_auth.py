@@ -2,12 +2,11 @@
 rotation + reuse detection, logout, password reset, rate limiting, support
 mode. All against the real test PostgreSQL database (no mocks).
 
-NOTE: test order matters for the first test only — the bootstrap test must
-run before any other test creates a SUPER_ADMIN. It is defined first in this
-file, and this file sorts first alphabetically (test_auth.py).
+NOTE: the bootstrap test recreates its first-run precondition itself
+(demote/restore existing SUPER_ADMINs), so file order no longer matters.
 """
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -17,6 +16,7 @@ from app.models import AuditLog, PasswordReset, User
 from app.security import create_access_token
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
     auth_headers,
     client,  # noqa: F401  (fixture, used by the tests below)
     login,
@@ -25,14 +25,55 @@ from tests.helpers import (
     make_user,
     tokens_from_response,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (autouse fixture)
 )
-
 
 # --- registration ----------------------------------------------------------
 
-async def test_bootstrap_first_super_admin(client):
-    # No SUPER_ADMIN exists yet (fresh test DB): unauthenticated bootstrap works.
+async def test_bootstrap_first_super_admin(client, session):
+    # Isolation (closure Dec 16 2026): the shared test DB may already
+    # contain SUPER_ADMINs created by earlier files in the batch
+    # (platform/super-admin files run first in the 213 batch), which
+    # correctly closes unauthenticated bootstrap and made this test
+    # order-dependent. Recreate the first-run precondition locally:
+    # demote every existing super admin, free the bootstrap email if
+    # a previous run left it, then restore everything afterwards so
+    # later tests see the state they expect. The endpoint behaviour
+    # under test is unchanged.
+    existing = (
+        await session.execute(
+            select(User).where(User.is_super_admin.is_(True))
+        )
+    ).scalars().all()
+    existing_ids = [u.id for u in existing]
+    for u in existing:
+        u.is_super_admin = False
+    leftover = (
+        await session.execute(
+            select(User).where(User.email == "bootstrap@example.com")
+        )
+    ).scalar_one_or_none()
+    if leftover is not None:
+        leftover.email = unique_email("bootstrap-old")
+    await session.commit()
+    try:
+        await _bootstrap_flow(client)
+    finally:
+        boot = (
+            await session.execute(
+                select(User).where(User.email == "bootstrap@example.com")
+            )
+        ).scalar_one_or_none()
+        if boot is not None:
+            boot.is_super_admin = False
+        for uid in existing_ids:
+            restored = await session.get(User, uid)
+            if restored is not None:
+                restored.is_super_admin = True
+        await session.commit()
+
+
+async def _bootstrap_flow(client):
+    # No SUPER_ADMIN exists yet: unauthenticated bootstrap works.
     response = await client.post(
         "/api/v1/auth/register",
         json={
@@ -464,7 +505,7 @@ async def test_password_reset_expired_token_rejected(client, session):
     ).scalar_one()
     from datetime import datetime, timezone
 
-    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     await session.commit()
     response = await client.post(
         "/api/v1/auth/password-reset/confirm",
@@ -596,7 +637,7 @@ async def test_support_expired_grant_is_inactive(client, session):
     admin = await make_user(
         session, email=unique_email("supadmin3"), is_super_admin=True
     )
-    past = datetime.now(timezone.utc) - timedelta(minutes=10)
+    past = datetime.now(UTC) - timedelta(minutes=10)
     await log_audit(
         session,
         action="support_access_granted",

@@ -28,13 +28,13 @@ from datetime import date
 import pytest
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 TODAY = date.today()

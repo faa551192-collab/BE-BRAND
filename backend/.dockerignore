@@ -13,3 +13,6 @@ storage/
 backups/
 *.dump
 tests/
+
+# Phase B: dev/test deps never enter the production image.
+requirements-dev.txt

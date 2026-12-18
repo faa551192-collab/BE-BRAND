@@ -1,6 +1,6 @@
 // DialogsProgress — تقدم النوافذ: التأكيد والحذف والاختيار. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { MessageSquare } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const DialogsProgressPreset: MotionPreset = {
   id: 'dialogs-progress', domain: 'dialogs', moment: 'progress', kind: 'grow',
   labelAr: 'تقدم النوافذ', spring: { stiffness: 215, damping: 27, mass: .9 },
-  delay: 0.07, accent: '#1D6FF2', sound: 'grow',
+  delay: 0.07, accent: 'var(--motion-accent)', sound: 'grow',
 }
 
 export function DialogsProgress({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function DialogsProgress({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 215, damping: 27, mass: .9, delay: 0.07 }}>
-      {showMark && <MessageSquare aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <MessageSquare aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

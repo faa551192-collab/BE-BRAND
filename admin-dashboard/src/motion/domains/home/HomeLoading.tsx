@@ -1,6 +1,6 @@
 // HomeLoading — تحميل الرئيسية: بداية اليوم ونظرة المالك. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Home } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const HomeLoadingPreset: MotionPreset = {
   id: 'home-loading', domain: 'home', moment: 'loading', kind: 'pulse',
   labelAr: 'تحميل الرئيسية', spring: { stiffness: 274, damping: 18, mass: .9 },
-  delay: 0.02, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.02, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function HomeLoading({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function HomeLoading({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 274, damping: 18, mass: .9, delay: 0.02, repeat: Infinity, repeatDelay: 2.6 }}>
-      {showMark && <Home aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Home aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

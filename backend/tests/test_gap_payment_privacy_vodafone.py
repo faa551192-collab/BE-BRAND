@@ -12,12 +12,12 @@ reject frees the reference. Duplicate reference guard.
 """
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -107,7 +107,24 @@ async def test_fees_status_only_for_supervision(client, session):
         assert body["amount"] is None, role
         assert body["paid"] is None, role
         assert body["balance"] is None, role
-        assert "15000" not in r.text and "5000" not in r.text, role
+        # No money value anywhere in the parsed payload. (A raw
+        # substring scan of r.text is flaky: "5000" can occur inside
+        # a UUID hex segment, e.g. ...e50004ae..., which is not a
+        # leaked amount — closure Dec 16 2026.)
+        def _numbers(value):
+            if isinstance(value, bool):
+                return
+            if isinstance(value, (int, float)):
+                yield value
+            elif isinstance(value, dict):
+                for item in value.values():
+                    yield from _numbers(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from _numbers(item)
+
+        assert 15000 not in _numbers(body), role
+        assert 5000 not in _numbers(body), role
 
     for role in ("ORGANIZATION_OWNER", "STUDENT", "PARENT"):
         r = await client.get(

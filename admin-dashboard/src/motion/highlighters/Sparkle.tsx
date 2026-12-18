@@ -1,13 +1,13 @@
 // Sparkle — لمعات صغيرة حول النجاح. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SparklePreset: MotionPreset = {
   id: 'highlighters-sparkle', domain: 'highlighters', moment: 'press', kind: 'press',
   labelAr: 'لمعات صغيرة حول النجاح', spring: { stiffness: 239, damping: 31, mass: .9 },
-  delay: 0.09, accent: '#1D6FF2', sound: 'press',
+  delay: 0.09, accent: 'var(--motion-accent)', sound: 'press',
 }
 
 export function Sparkle({ children, className, active = true }:

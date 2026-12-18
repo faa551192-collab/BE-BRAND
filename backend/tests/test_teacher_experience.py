@@ -12,6 +12,7 @@ that a brand-new teacher gets empty lists (200), not 403s.
 from datetime import date
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401  (pytest fixture)
     auth_headers,
     client,  # noqa: F401  (pytest fixture)
     login,  # noqa: F401
@@ -21,7 +22,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401  (pytest fixture)
 )
 
 TODAY = date.today().isoformat()

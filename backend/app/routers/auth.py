@@ -93,9 +93,15 @@ class RefreshRequest(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    email: str
+    # Phone-first (Batch D): `identifier` is a phone number (any
+    # Egyptian format, Arabic-Indic digits included) or an email.
+    # `email` stays accepted for old clients.
+    identifier: str | None = None
+    email: str | None = None
 
-    _email = field_validator("email", mode="after")(_validate_email)
+    @property
+    def reset_identifier(self) -> str:
+        return (self.identifier or self.email or "").strip()
 
 
 class OtpRequest(BaseModel):
@@ -437,11 +443,24 @@ async def password_reset_request(
 ):
     # Generic response either way (SEC-AUTH-05): no account
     # enumeration — including when rate-limited. Over the limit
-    # (5/email or 20/IP per lockout window) the same 200 is
+    # (5/identifier or 20/IP per lockout window) the same 200 is
     # returned but NO token is minted, so the endpoint cannot be
-    # used to stockpile live tokens or spam the victim once
-    # delivery (WhatsApp/email) is wired.
-    email_key = f"reset-email:{payload.email.strip().lower()}"
+    # used to stockpile live tokens or spam the victim.
+    #
+    # Delivery (Batch D): a token is minted ONLY when a delivery
+    # provider is configured (app/recovery_delivery.py). With none
+    # configured — today's production state, real provider deferred
+    # to Pilot — the approved no-mint contract holds: zero live
+    # tokens, same uniform response. The message is conditional
+    # ("if an account exists...") and never claims a send happened.
+    from app.contacts import normalize_phone
+
+    identifier = payload.reset_identifier
+    if "@" in identifier:
+        normalized = identifier.lower()
+    else:
+        normalized = normalize_phone(identifier) or identifier
+    email_key = f"reset-email:{normalized}"
     ip_key = f"reset-ip:{client_ip(request)}"
     limited = is_login_locked(
         email_key, max_failures=settings.login_max_failures_per_account
@@ -451,13 +470,36 @@ async def password_reset_request(
     if not limited:
         record_failed_login(email_key)
         record_failed_login(ip_key)
-        # No email delivery is wired: do NOT mint (minting burns
-        # staff-issued links and the token would be discarded).
-        pass
+        from app.recovery_delivery import (
+            RecoveryMessage,
+            get_recovery_provider,
+        )
+
+        provider = get_recovery_provider()
+        if provider is not None and identifier:
+            user = await auth_service.user_by_identifier(
+                session, identifier
+            )
+            if user is not None and user.is_active:
+                raw, _expires = (
+                    await auth_service.mint_password_reset_token(
+                        session, user=user
+                    )
+                )
+                await session.commit()
+                # Addressed to the REGISTERED contact, never to a
+                # caller-supplied destination. The token travels
+                # only inside this message — never to logs.
+                await provider.send_password_reset(
+                    RecoveryMessage(
+                        destination=user.email or user.phone or "",
+                        reset_path=f"/reset-password?token={raw}",
+                    )
+                )
     return {
         "status": "ok",
-        "message": "If an account exists for this email, a reset link "
-        "has been sent.",
+        "message": "If an account exists for this phone number or "
+        "email, password recovery instructions will be sent.",
     }
 
 

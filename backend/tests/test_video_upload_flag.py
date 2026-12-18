@@ -19,6 +19,7 @@ import pytest
 from app.config import Settings, settings
 from app.video_links import VideoLinkError, validate_video_link
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     ffmpeg_available,
@@ -28,7 +29,6 @@ from tests.helpers import (
     make_student_via_api,
     make_test_video_bytes,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 YT = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"

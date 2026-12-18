@@ -3,7 +3,7 @@ budget, homework retention hook."""
 
 import io
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from PIL import Image
@@ -103,7 +103,7 @@ async def test_trial_org_storage_unlimited(session):
     await session.flush()
     session.add(Subscription(
         organization_id=org.id, plan_id=plan.id, status="trial",
-        trial_ends_at=datetime.now(timezone.utc) + timedelta(days=30),
+        trial_ends_at=datetime.now(UTC) + timedelta(days=30),
     ))
     await session.flush()
     row = await put_stored_file(
@@ -129,7 +129,7 @@ async def test_homework_retention_hook(session):
         session, organization_id=org.id, kind="homework",
         storage_key="new.pdf", mime_type="application/pdf", data=b"x" * 100,
     )
-    old.created_at = datetime.now(timezone.utc) - timedelta(days=400)
+    old.created_at = datetime.now(UTC) - timedelta(days=400)
     await session.flush()
 
     # Default (0 = keep forever) is a no-op.

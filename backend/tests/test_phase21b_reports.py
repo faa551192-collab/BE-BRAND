@@ -20,12 +20,12 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers import (
+    _reset_rate_limiter,
     auth_headers,
     client,
     make_group_via_api,
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,
 )
 
 

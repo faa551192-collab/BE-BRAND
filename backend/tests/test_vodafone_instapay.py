@@ -17,7 +17,7 @@ open, reference freed).
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -31,13 +31,13 @@ from app.vodafone_cash import (
     normalize_instapay_link,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 from tests.test_gap_payment_privacy_vodafone import _fee, _h, _setup
 
@@ -457,7 +457,7 @@ async def test_subscription_instapay_claim_super_admin_confirms(
     assert sub.status == "active"
     assert sub.provider == "instapay"
     assert sub.current_period_end > (
-        datetime.now(timezone.utc) + timedelta(days=29)
+        datetime.now(UTC) + timedelta(days=29)
     )
     # Confirming again: no pending claim, no double renewal.
     end = sub.current_period_end

@@ -1,13 +1,13 @@
 // Tilt — ميل ثلاثي خفيف. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const TiltPreset: MotionPreset = {
   id: 'primitives-tilt', domain: 'primitives', moment: 'breathe', kind: 'breathe',
   labelAr: 'ميل ثلاثي خفيف', spring: { stiffness: 371, damping: 28, mass: .9 },
-  delay: 0.01, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.01, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function Tilt({ children, className, active = true }:

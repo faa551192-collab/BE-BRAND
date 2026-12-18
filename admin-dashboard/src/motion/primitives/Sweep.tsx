@@ -1,13 +1,13 @@
 // Sweep — مسحة هايلايتر. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SweepPreset: MotionPreset = {
   id: 'primitives-sweep', domain: 'primitives', moment: 'pulse', kind: 'pulse',
   labelAr: 'مسحة هايلايتر', spring: { stiffness: 212, damping: 19, mass: .9 },
-  delay: 0.02, accent: '#1D6FF2', sound: 'pulse',
+  delay: 0.02, accent: 'var(--motion-accent)', sound: 'pulse',
 }
 
 export function Sweep({ children, className, active = true }:

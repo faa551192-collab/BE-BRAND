@@ -27,7 +27,7 @@ DECISION_LOG D-010):
 
 import io
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, update
@@ -35,6 +35,7 @@ from sqlalchemy import select, update
 from app.models import AuditLog, Subscription
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     ffmpeg_available,
@@ -47,7 +48,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -458,6 +458,8 @@ async def test_teacher_limit_enforced_on_add_member(client, session):
         json={
             "email": new_assistant.email,
             "role": "ASSISTANT",
+            # ASSISTANT requires exactly one job; stale payload Wave 2A.
+            "assistant_job": "all",
             "full_name": "Second Assistant",
         },
         headers=auth_headers(ctx["tokens"]["ORGANIZATION_OWNER"]),
@@ -489,10 +491,10 @@ async def test_import_respects_student_limit(client, session):
     )
     await _assign_plan(client, sa_tokens, org["id"], tiny["id"], status="active")
     csv_bytes = (
-        "full_name,grade_level,phone,parent_phone,notes\n"
-        "Ahmed Ali,prep1,01011111111,01022222222,\n"
-        "Sara Mohamed,prep2,01033333333,01044444444,\n"
-    ).encode()
+        b"full_name,grade_level,phone,parent_phone,notes\n"
+        b"Ahmed Ali,prep1,01011111111,01022222222,\n"
+        b"Sara Mohamed,prep2,01033333333,01044444444,\n"
+    )
     response = await client.post(
         f"/api/v1/students/import?organization_id={org['id']}",
         files={"file": ("students.csv", io.BytesIO(csv_bytes), "text/csv")},
@@ -661,7 +663,7 @@ async def test_expired_trial_is_effectively_past_due(client, session):
     await session.execute(
         update(Subscription)
         .where(Subscription.organization_id == uuid.UUID(org["id"]))
-        .values(trial_ends_at=datetime.now(timezone.utc) - timedelta(days=1))
+        .values(trial_ends_at=datetime.now(UTC) - timedelta(days=1))
     )
     await session.commit()
     sub = await _subscription(

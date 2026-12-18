@@ -15,13 +15,15 @@
  * require it). The old code read `access_token` from the login JSON,
  * which is `undefined` since Step 8, so every seeded call 401'd.
  */
-import { writeFileSync } from 'node:fs'
+import { writeFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { seedHeaders } from './seed-headers'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
-const API = process.env.E2E_API_URL ?? 'http://localhost:8001/api/v1'
+const API = process.env.E2E_API_URL ?? `http://localhost:${process.env.E2E_BACKEND_PORT ?? 8001}/api/v1`
 
 // Cookie names (see backend/app/cookies.py) — names, not secrets.
 const CSRF_COOKIE = 'be-brand-csrf'
@@ -35,6 +37,8 @@ interface Seed {
   groupId: string
   studentNames: string[]
   feeId: string
+  /** Wave 2A: one login per role (7 roles) for roles.spec.ts. */
+  roles: Record<string, { identifier: string; password: string }>
 }
 
 /** Minimal cookie jar: Node fetch does not persist cookies itself. */
@@ -49,7 +53,7 @@ function storeCookies(res: Response): void {
 }
 
 function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = seedHeaders()
   if (jar.size > 0) {
     headers.Cookie = [...jar.entries()]
       .map(([k, v]) => `${k}=${v}`)
@@ -103,7 +107,7 @@ async function globalSetup(): Promise<void> {
   const suffix = Date.now().toString(36)
   const email = `e2e-owner-${suffix}@example.com`
   const password = 'E2ePass123!'
-  const orgName = `E2E Center ${suffix}`
+  const orgName = 'مركز النور'
 
   // Org creation needs a SUPER_ADMIN caller. The e2e super admin is a
   // fixed throwaway account on the TEST database only (same pattern as
@@ -113,11 +117,11 @@ async function globalSetup(): Promise<void> {
   const adminPassword = 'E2eAdmin123!'
   const reg = await fetch(`${API}/auth/register`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: seedHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       email: adminEmail,
       password: adminPassword,
-      full_name: 'E2E Admin',
+      full_name: 'أستاذة منى حسن',
       is_super_admin: true,
     }),
   })
@@ -132,13 +136,13 @@ async function globalSetup(): Promise<void> {
     slug: `e2e-${suffix}`,
     owner_email: email,
     owner_password: password,
-    owner_full_name: 'E2E Owner',
+    owner_full_name: 'أستاذ كريم سامي',
   })
   const orgId: string = org.id
   await login(email, password)
   const qs = `?organization_id=${orgId}`
 
-  const studentNames = ['E2E Student One', 'E2E Student Two']
+  const studentNames = ['أحمد محمد', 'سارة علي']
   const studentIds: string[] = []
   for (const full_name of studentNames) {
     const { json: s } = await post(`/students${qs}`, {
@@ -149,7 +153,7 @@ async function globalSetup(): Promise<void> {
   }
 
   const { json: group } = await post(`/groups${qs}`, {
-    name: 'E2E Group',
+    name: 'مجموعة السبت',
     grade_level: 'prep1',
   })
   const groupId: string = group.id
@@ -161,7 +165,99 @@ async function globalSetup(): Promise<void> {
   const { json: fee } = await post(`/fees${qs}`, {
     student_id: studentIds[0],
     amount: 50000,
-    description: 'E2E fee',
+    description: 'رسوم شهرية',
+  })
+  // Distinctive second fee for finance-visibility assertions.
+  await post(`/fees${qs}`, {
+    student_id: studentIds[1],
+    amount: 888800,
+    description: 'رسوم شهرية',
+  })
+
+  // Wave 2A: one member per remaining role, phone-first like real
+  // accounts. Phones are suffix-unique per run so re-runs on the same
+  // test DB never collide and link_demo_accounts (env-overridden
+  // QA_*_PHONE) always sees exactly one shared org.
+  const rolePassword = 'E2eRole123!'
+  const phoneBase = `011${String(Date.now()).slice(-7)}`
+  const memberDefs: [string, string, string | undefined][] = [
+    ['ADMIN', `${phoneBase}1`, undefined],
+    ['TEACHER', `${phoneBase}3`, undefined],
+    ['ASSISTANT', `${phoneBase}4`, 'attendance'],
+    ['STUDENT', `${phoneBase}5`, undefined],
+    ['PARENT', `${phoneBase}6`, undefined],
+  ]
+  const roles: Seed['roles'] = {
+    SUPER_ADMIN: { identifier: adminEmail, password: adminPassword },
+    ORGANIZATION_OWNER: { identifier: email, password },
+  }
+  for (const [role, phone, assistant_job] of memberDefs) {
+    await post(`/organizations/${orgId}/members`, {
+      phone,
+      role,
+      password: rolePassword,
+      full_name: ({ ADMIN: 'أستاذة هبة عمر', TEACHER: 'أستاذ عمر خالد', ASSISTANT: 'أستاذة سارة محمود', STUDENT: 'يوسف أحمد', PARENT: 'محمد أحمد' } as Record<string, string>)[role],
+      ...(assistant_job ? { assistant_job } : {}),
+    })
+    roles[role] = { identifier: phone, password: rolePassword }
+  }
+
+  // Link the synthetic QA accounts to real records (student record +
+  // enrollment, guardian link, teacher on group + schedule) through
+  // the real backend script — the same one used for the demo org.
+  // Only against an explicit test database: never guess a DATABASE_URL.
+  const dbUrl = process.env.E2E_DATABASE_URL
+  if (!dbUrl) {
+    throw new Error(
+      'Wave 2A e2e seed needs E2E_DATABASE_URL (temp test DB) for link_demo_accounts',
+    )
+  }
+  const backendDir = join(__dirname, '..', '..', 'backend')
+  const python = existsSync(join(backendDir, 'venv', 'bin', 'python'))
+    ? join(backendDir, 'venv', 'bin', 'python')
+    : 'python3'
+  let linkOut: string
+  try {
+    linkOut = execFileSync(
+      python,
+      ['-m', 'scripts.link_demo_accounts', '--apply'],
+      {
+      cwd: backendDir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        DATABASE_URL: dbUrl,
+        DEMO_LINK_CONFIRM: 'yes',
+        // Phones are stored normalized (+20…); the link script
+        // compares User.phone verbatim, so pass the stored form.
+        QA_STUDENT_PHONE: `+2${roles.STUDENT.identifier}`,
+        QA_PARENT_PHONE: `+2${roles.PARENT.identifier}`,
+        QA_TEACHER_PHONE: `+2${roles.TEACHER.identifier}`,
+      },
+      },
+    )
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string }
+    throw new Error(
+      `link_demo_accounts failed: ${err.stdout ?? ''} ${err.stderr ?? ''}`,
+      { cause: e },
+    )
+  }
+  console.log(`link_demo_accounts: ${linkOut.trim().split('\n').join(' | ')}`)
+
+  // Fee on the linked QA student (code 9999) so STUDENT/PARENT finance
+  // visibility is assertable: 7,777 EGP, theirs and nobody else's.
+  const listRes = await fetch(`${API}/students${qs}&per_page=50`, {
+    headers: authHeaders(),
+  })
+  storeCookies(listRes)
+  const list = (await listRes.json()) as { items?: { id: string; code?: string }[] }
+  const qaStudent = (list.items ?? []).find((r) => r.code === '9999')
+  if (!qaStudent) throw new Error('linked QA student (code 9999) not found after link')
+  await post(`/fees${qs}`, {
+    student_id: qaStudent.id,
+    amount: 777700,
+    description: 'رسوم شهرية',
   })
 
   const seed: Seed = {
@@ -172,6 +268,7 @@ async function globalSetup(): Promise<void> {
     groupId,
     studentNames,
     feeId: fee.id,
+    roles,
   }
   writeFileSync(join(__dirname, '.seed.json'), JSON.stringify(seed, null, 2))
   console.log(`e2e seed: org ${orgId}, group ${groupId}, fee ${fee.id}`)

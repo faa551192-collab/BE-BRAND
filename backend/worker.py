@@ -10,8 +10,6 @@ in production (e.g. as a second process on the host, or a worker
 dyno/service next to the API).
 """
 
-import asyncio
-
 from arq import run_worker
 
 from app.config import settings
@@ -20,11 +18,14 @@ from app.sentry_config import init_sentry
 
 # Gap-audit fix: worker errors were invisible to Sentry (only the
 # API initialized it). Same DSN/env as the API; off without a DSN.
-init_sentry(settings.sentry_dsn, settings.sentry_environment)
+init_sentry(settings.sentry_dsn, settings.sentry_environment, settings.app_version)
 
 
 def main() -> None:
-    asyncio.run(run_worker(WorkerSettings))
+    # arq 0.28 run_worker is synchronous (it owns the event loop);
+    # wrapping it in asyncio.run raised ValueError at boot
+    # (found by Backend Fix Round 3 worker-boot proof).
+    run_worker(WorkerSettings)
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ if [ "$STATUS" -ne 0 ]; then
     exit "$STATUS"
 fi
 
-LATEST="$(ls -t "$OUT_DIR"/bebrand-*.dump 2>/dev/null | head -n 1)"
+LATEST="$(ls -t "$OUT_DIR"/bebrand-*.dump "$OUT_DIR"/bebrand-*.dump.age 2>/dev/null | head -n 1)"
 log "backup-scheduled: OK duration=$DURATION latest=${LATEST:-none} size=$( [ -n "$LATEST" ] && du -h "$LATEST" | cut -f1 || echo '?' )"
 
 if [ -n "${BACKUP_HEARTBEAT_URL:-}" ]; then

@@ -2,14 +2,21 @@
 window/RBAC, voice feedback, support, exam-mode deadline, isolation."""
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
 from tests.helpers import (
-    auth_headers, client, login, make_group_via_api, make_member,
-    make_student_via_api, make_user, org_with_roles, unique_email,
     _reset_rate_limiter,  # noqa: F401
+    auth_headers,
+    client,
+    login,
+    make_group_via_api,
+    make_member,
+    make_student_via_api,
+    make_user,
+    org_with_roles,
+    unique_email,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -86,7 +93,7 @@ async def test_substitute_window_and_rbac(client, session):
     sub = await make_user(session, email=unique_email("sub"))
     await make_member(session, org=org, user=sub, role="TEACHER")
     sub_tokens = await login(client, sub.email)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # expired delegation: no access
     r = await client.post(f"/api/v1/smart/delegations?organization_id={org.id}", json={
         "group_id": group["id"], "substitute_user_id": str(sub.id),
@@ -194,11 +201,12 @@ async def test_exam_mode_deadline(client, session):
     qid = r.json()["questions"][0]["id"]
     # expire the attempt server-side, then submit must 422
     from sqlalchemy import select, update
+
     from app.models import ExamAttempt
     from app.rls import set_platform_context
     await set_platform_context(session)
     await session.execute(update(ExamAttempt).values(
-        deadline_at=datetime.now(timezone.utc) - timedelta(minutes=5)))
+        deadline_at=datetime.now(UTC) - timedelta(minutes=5)))
     await session.commit()
     r = await client.post(f"/api/v1/exams/{exam_id}/submit?organization_id={org.id}", json={
         "answers": [{"question_id": qid, "selected_option": 1}]}, headers=_h(s, "STUDENT"))

@@ -2,7 +2,7 @@ import {
   BarChart3, Bell, BookOpen, Building2, CalendarDays, CircleUserRound,
   ClipboardCheck, CreditCard, Crown, Download, FilePenLine, GraduationCap,
   Home, MapPin, MessageCircle, NotebookPen, Palette, PlayCircle,
-  Printer, QrCode, ReceiptText, RefreshCcw, Sparkles, Trophy, Upload,
+  Printer, QrCode, ReceiptText, RefreshCcw, ScrollText, Sparkles, Trophy, Upload,
   Users, Wallet, type LucideIcon,
 } from 'lucide-react'
 import type { Key } from './i18n'
@@ -17,7 +17,9 @@ export const NAV: NavItem[] = [
   { to:'/exams', key:'exams', icon:FilePenLine, roles:STAFF, dock:true },
   { to:'/homework', key:'homework', icon:NotebookPen, roles:STAFF },
   { to:'/lessons', key:'lessons', icon:PlayCircle, roles:STAFF },
-  { to:'/finance', key:'finance', icon:Wallet, roles:['ORGANIZATION_OWNER','ADMIN','ASSISTANT'] },
+  { to:'/finance', key:'finance', icon:Wallet, roles:['ORGANIZATION_OWNER'] },
+  { to:'/collection', key:'collection', icon:ReceiptText, roles:['ORGANIZATION_OWNER'] },
+  { to:'/audit-logs', key:'auditLogs', icon:ScrollText, roles:['ORGANIZATION_OWNER'] },
   { to:'/reports', key:'reports', icon:BarChart3, roles:STAFF },
   { to:'/revision', key:'revision', icon:RefreshCcw, roles:STAFF },
   { to:'/smart', key:'smart', icon:Sparkles, roles:STAFF },

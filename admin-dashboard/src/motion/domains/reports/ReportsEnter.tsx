@@ -1,6 +1,6 @@
 // ReportsEnter — دخول التقارير: تقارير الأداء والتصدير. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { ChartColumn } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ReportsEnterPreset: MotionPreset = {
   id: 'reports-enter', domain: 'reports', moment: 'enter', kind: 'rise',
   labelAr: 'دخول التقارير', spring: { stiffness: 325, damping: 21, mass: .9 },
-  delay: 0.01, accent: '#1D6FF2', sound: 'rise',
+  delay: 0.01, accent: 'var(--motion-accent)', sound: 'rise',
 }
 
 export function ReportsEnter({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ReportsEnter({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 325, damping: 21, mass: .9, delay: 0.01 }}>
-      {showMark && <ChartColumn aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <ChartColumn aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

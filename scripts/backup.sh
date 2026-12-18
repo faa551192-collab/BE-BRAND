@@ -15,7 +15,15 @@
 # The dump is verified right after it is written: `pg_restore -l`
 # lists the archive contents, which proves the file is a valid
 # pg_dump archive and not an empty/corrupt file.
+#
+# Encryption (Phase A security M6): set BACKUP_AGE_RECIPIENT to an
+# age public key (age1...) and the verified dump is encrypted to
+# bebrand-*.dump.age and the plaintext is deleted. Without it the
+# dump stays PLAINTEXT (contains minors' data + password hashes):
+# the script warns loudly and chmods it 600, but plaintext must
+# never leave the host. See docs/BACKUP_AND_RESTORE.md.
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${1:-$ROOT/backups}"
@@ -112,7 +120,22 @@ fi
 echo "verifying archive (first entries):"
 LISTING="$(pg_restore -l "$OUT")"
 printf '%s\n' "$LISTING" | sed -n '1,5p'  # sed reads all input; head would SIGPIPE printf (141) on large listings
-echo "backup OK: $OUT"
+chmod 600 "$OUT"
+FINAL="$OUT"
+if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+    if ! command -v age >/dev/null 2>&1; then
+        echo "backup.sh: BACKUP_AGE_RECIPIENT is set but 'age' is not installed; plaintext dump left at $OUT (chmod 600)" >&2
+        exit 1
+    fi
+    age -r "$BACKUP_AGE_RECIPIENT" -o "$OUT.age" "$OUT"
+    chmod 600 "$OUT.age"
+    rm -f "$OUT"
+    FINAL="$OUT.age"
+    echo "backup encrypted: $FINAL"
+else
+    echo "WARNING: BACKUP_AGE_RECIPIENT not set — backup is PLAINTEXT (chmod 600). Do not copy it off this host unencrypted." >&2
+fi
+echo "backup OK: $FINAL"
 
 # Retention (opt-in): BACKUP_KEEP_DAYS=N prunes this script's own
 # dumps older than N days in the output dir, AFTER the new backup
@@ -128,7 +151,8 @@ if [ -n "${BACKUP_KEEP_DAYS:-}" ]; then
             exit 1
             ;;
     esac
-    PRUNED="$(find "$OUT_DIR" -maxdepth 1 -name 'bebrand-*.dump' \
+    PRUNED="$(find "$OUT_DIR" -maxdepth 1 \
+        \( -name 'bebrand-*.dump' -o -name 'bebrand-*.dump.age' \) \
         -mtime +"$BACKUP_KEEP_DAYS" -print -delete | wc -l)"
     echo "retention: pruned $PRUNED dump(s) older than $BACKUP_KEEP_DAYS day(s)"
 fi

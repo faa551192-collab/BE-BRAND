@@ -1,6 +1,6 @@
 // EmptyExit — خروج الفاضي: حالات الفراغ الأولى. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const EmptyExitPreset: MotionPreset = {
   id: 'empty-exit', domain: 'empty', moment: 'exit', kind: 'fall',
   labelAr: 'خروج الفاضي', spring: { stiffness: 319, damping: 27, mass: .9 },
-  delay: 0.11, accent: '#1D6FF2', sound: 'fall',
+  delay: 0.11, accent: 'var(--motion-accent)', sound: 'fall',
 }
 
 export function EmptyExit({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function EmptyExit({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 319, damping: 27, mass: .9, delay: 0.11 }}>
-      {showMark && <Inbox aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Inbox aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

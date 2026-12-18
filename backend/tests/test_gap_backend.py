@@ -23,6 +23,7 @@ from sqlalchemy import select
 from app.config import settings
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
@@ -32,7 +33,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64

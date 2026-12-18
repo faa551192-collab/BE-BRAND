@@ -22,7 +22,6 @@ from tests.helpers import (
     org_with_roles,
 )
 
-
 # --- D-01: CSV formula injection -------------------------------------------
 
 FORMULA_NAMES = [

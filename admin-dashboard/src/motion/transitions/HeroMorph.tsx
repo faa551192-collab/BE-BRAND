@@ -1,13 +1,13 @@
 // HeroMorph — بطل يتحول بين الشاشات. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const HeroMorphPreset: MotionPreset = {
   id: 'transitions-heromorph', domain: 'transitions', moment: 'sweep', kind: 'sweep',
   labelAr: 'بطل يتحول بين الشاشات', spring: { stiffness: 383, damping: 25, mass: .9 },
-  delay: 0.03, accent: '#1D6FF2', sound: 'sweep',
+  delay: 0.03, accent: 'var(--motion-accent)', sound: 'sweep',
 }
 
 export function HeroMorph({ children, className, active = true }:

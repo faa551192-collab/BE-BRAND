@@ -28,12 +28,12 @@
 import uuid
 
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,  # noqa: F401
     make_student_via_api,
     org_with_roles,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -232,7 +232,7 @@ async def test_fee_status_derived_and_filter(client, session):
         got = {item["id"] for item in response.json()["items"]}
         assert got == expected_ids, (status, got)
     response = await client.get(
-        _fees_url(org_id) + f"&status=wrong",
+        _fees_url(org_id) + "&status=wrong",
         headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
     )
     assert response.status_code == 422, response.text
@@ -294,6 +294,47 @@ async def test_payment_idempotency(client, session):
     )
     assert second.status_code == 200, second.text
     assert second.json()["id"] == first.json()["id"]
+    response = await client.get(
+        _payments_url(org_id, fee["id"]),
+        headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
+    )
+    assert response.json()["total"] == 1
+    response = await client.get(
+        _fee_url(org_id, fee["id"]),
+        headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
+    )
+    assert response.json()["paid"] == 4000
+
+
+async def test_payment_idempotency_concurrent_same_key(client, session):
+    """Two simultaneous posts with one Idempotency-Key (double-tap /
+    retry racing the original): exactly one payment row, paid counted
+    once, and BOTH callers get that same payment (one created, one
+    replay) — never a double charge and never a 409 for an identical
+    replay."""
+    import asyncio
+
+    from app import core
+    from app.db import AsyncSessionLocal
+
+    setup, s1, _s2 = await _setup(client, session)
+    org_id = setup["org"].id
+    tokens = setup["tokens"]
+    fee = await _fee(client, tokens, org_id, s1["id"], 10000)
+    owner = setup["users"]["ORGANIZATION_OWNER"]
+    key = f"concurrent-{uuid.uuid4()}"
+
+    async def pay():
+        async with AsyncSessionLocal() as s:
+            return await core.record_payment(
+                s, user=owner, organization_id=org_id,
+                fee_id=uuid.UUID(fee["id"]), amount=4000, method="cash",
+                idempotency_key=key,
+            )
+
+    results = await asyncio.gather(pay(), pay())
+    assert sorted(created for _body, created in results) == [False, True]
+    assert results[0][0]["id"] == results[1][0]["id"]
     response = await client.get(
         _payments_url(org_id, fee["id"]),
         headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
@@ -470,7 +511,8 @@ async def test_arrears(client, session):
     assert body["total_outstanding"] == 14000
     got = {item["fee_id"]: item for item in body["items"]}
     assert got[unpaid["id"]]["balance"] == 10000
-    assert got[unpaid["id"]]["status"] == "unpaid"
+    # Wave 2c: past-due balance reads "overdue", not "unpaid".
+    assert got[unpaid["id"]]["status"] == "overdue"
     assert got[unpaid["id"]]["days_overdue"] is not None
     assert got[unpaid["id"]]["days_overdue"] >= 0
     assert got[partial["id"]]["balance"] == 4000
@@ -573,11 +615,12 @@ async def test_no_update_or_delete_routes(client, session):
         headers=owner,
     )
     assert response.status_code in (404, 405), response.text
-    # No PATCH/DELETE on the fee itself either.
+    # Batch C: fee PATCH exists (amount/due/description, money locks);
+    # DELETE still does not.
     response = await client.patch(
         _fee_url(org_id, fee["id"]), json={"amount": 2000}, headers=owner
     )
-    assert response.status_code == 405, response.text
+    assert response.status_code == 200, response.text
     response = await client.delete(_fee_url(org_id, fee["id"]), headers=owner)
     assert response.status_code == 405, response.text
     response = await client.put(

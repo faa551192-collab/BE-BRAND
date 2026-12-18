@@ -1,4 +1,5 @@
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../lib/motion-lite'
+import { useLang } from '../lib/i18n'
 import { LeaderboardEnter } from '../motion/domains/leaderboard/LeaderboardEnter'
 import { LeaderboardHighlight } from '../motion/domains/leaderboard/LeaderboardHighlight'
 import { LeaderboardSuccess } from '../motion/domains/leaderboard/LeaderboardSuccess'
@@ -14,6 +15,7 @@ import { useInViewOnce } from '../motion/hooks/useInViewOnce'
 // Reduced motion: final state immediately, no travel.
 export function ChampionEntrance({ name, title, pointsLabel }:
   { name: string; title: string; pointsLabel: string }) {
+  const { tx } = useLang()
   const still = useReducedMotion()
   const { ref, seen } = useInViewOnce<HTMLElement>()
   return <HeroMorph><section ref={ref} data-testid="champion-entrance" aria-label={`${title}: ${name}`}
@@ -33,25 +35,25 @@ export function ChampionEntrance({ name, title, pointsLabel }:
       <LeaderboardSuccess><div className="text-white/70 font-bold">{pointsLabel}</div></LeaderboardSuccess>
     </div></LeaderboardEnter>
     <LeaderboardIdle><StarBurst><m.svg viewBox="0 0 120 130" className="relative mx-auto mt-2 h-32" role="img"
-      aria-label="كأس البطل"
+      aria-label={tx('كأس البطل')}
       initial={still ? false : { x: 90, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       transition={still ? { duration: 0 } : { type: 'spring', stiffness: 55, damping: 13, delay: .25 }}>
-      <circle cx="60" cy="26" r="13" fill="#eaf2fe" />
-      <path d="M60 40v34" stroke="#ffffff" strokeWidth="11" strokeLinecap="round" />
-      <m.path d="M58 50q-20-4-26-20" stroke="#eaf2fe" strokeWidth="8" fill="none" strokeLinecap="round"
+      <circle cx="60" cy="26" r="13" fill="var(--w-tint)" />
+      <path d="M60 40v34" stroke="var(--bb-white)" strokeWidth="11" strokeLinecap="round" />
+      <m.path d="M58 50q-20-4-26-20" stroke="var(--w-tint)" strokeWidth="8" fill="none" strokeLinecap="round"
         animate={still ? {} : { rotate: [0, -14, 0] }}
         transition={{ repeat: 2, duration: .45, delay: .9 }} style={{ originX: '58px', originY: '50px' }} />
-      <path d="M62 50q16-2 22-14" stroke="#eaf2fe" strokeWidth="8" fill="none" strokeLinecap="round" />
+      <path d="M62 50q16-2 22-14" stroke="var(--w-tint)" strokeWidth="8" fill="none" strokeLinecap="round" />
       <g>
-        <path d="M78 8h22v10a11 11 0 0 1-22 0z" fill="#ffffff" />
-        <path d="M78 12H70a8 8 0 0 0 9 8M100 12h8a8 8 0 0 1-9 8" stroke="#ffffff" strokeWidth="4" fill="none" />
-        <path d="M89 29v7M80 40h18" stroke="#ffffff" strokeWidth="5" strokeLinecap="round" />
+        <path d="M78 8h22v10a11 11 0 0 1-22 0z" fill="var(--bb-white)" />
+        <path d="M78 12H70a8 8 0 0 0 9 8M100 12h8a8 8 0 0 1-9 8" stroke="var(--bb-white)" strokeWidth="4" fill="none" />
+        <path d="M89 29v7M80 40h18" stroke="var(--bb-white)" strokeWidth="5" strokeLinecap="round" />
       </g>
-      <m.path d="M56 74l-9 36" stroke="#eaf2fe" strokeWidth="9" strokeLinecap="round"
+      <m.path d="M56 74l-9 36" stroke="var(--w-tint)" strokeWidth="9" strokeLinecap="round"
         animate={still ? {} : { rotate: [0, 10, 0] }} transition={{ repeat: 3, duration: .3 }}
         style={{ originX: '56px', originY: '74px' }} />
-      <m.path d="M64 74l10 36" stroke="#eaf2fe" strokeWidth="9" strokeLinecap="round"
+      <m.path d="M64 74l10 36" stroke="var(--w-tint)" strokeWidth="9" strokeLinecap="round"
         animate={still ? {} : { rotate: [0, -10, 0] }} transition={{ repeat: 3, duration: .3, delay: .15 }}
         style={{ originX: '64px', originY: '74px' }} />
     </m.svg></StarBurst></LeaderboardIdle>

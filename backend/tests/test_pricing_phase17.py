@@ -15,7 +15,7 @@ docs/PHASE17_STEP1_PRICING.md, DECISION_LOG D-011):
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import update
@@ -28,13 +28,13 @@ from app.subscriptions import (
 )
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     login,
     make_student_via_api,
     make_user,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 
@@ -181,7 +181,7 @@ async def test_trial_end_math_at_the_30_day_boundary(client, session):
     second ago is effectively past_due (stored status stays trial)."""
     org, owner_tokens, _ = await _org_with_owner(client, session)
     org_id = uuid.UUID(org["id"])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     await session.execute(
         update(Subscription)
         .where(Subscription.organization_id == org_id)

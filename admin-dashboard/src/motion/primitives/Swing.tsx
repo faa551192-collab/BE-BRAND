@@ -1,13 +1,13 @@
 // Swing — تأرجح لطيف. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SwingPreset: MotionPreset = {
   id: 'primitives-swing', domain: 'primitives', moment: 'float', kind: 'float',
   labelAr: 'تأرجح لطيف', spring: { stiffness: 216, damping: 23, mass: .9 },
-  delay: 0.06, accent: '#1D6FF2', sound: 'float',
+  delay: 0.06, accent: 'var(--motion-accent)', sound: 'float',
 }
 
 export function Swing({ children, className, active = true }:

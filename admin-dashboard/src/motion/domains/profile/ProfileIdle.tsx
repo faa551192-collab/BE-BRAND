@@ -1,6 +1,6 @@
 // ProfileIdle — خمول حي الحساب: بيانات المستخدم والأمان. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { CircleUserRound } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ProfileIdlePreset: MotionPreset = {
   id: 'profile-idle', domain: 'profile', moment: 'idle', kind: 'breathe',
   labelAr: 'خمول حي الحساب', spring: { stiffness: 293, damping: 25, mass: .9 },
-  delay: 0.09, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.09, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function ProfileIdle({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ProfileIdle({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 293, damping: 25, mass: .9, delay: 0.09, repeat: Infinity, repeatDelay: 2.5 }}>
-      {showMark && <CircleUserRound aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <CircleUserRound aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

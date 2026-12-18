@@ -1,13 +1,13 @@
 // ListReorder — إعادة ترتيب صفوف. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const ListReorderPreset: MotionPreset = {
   id: 'transitions-listreorder', domain: 'transitions', moment: 'fall', kind: 'fall',
   labelAr: 'إعادة ترتيب صفوف', spring: { stiffness: 410, damping: 22, mass: .9 },
-  delay: 0.00, accent: '#1D6FF2', sound: 'fall',
+  delay: 0.00, accent: 'var(--motion-accent)', sound: 'fall',
 }
 
 export function ListReorder({ children, className, active = true }:

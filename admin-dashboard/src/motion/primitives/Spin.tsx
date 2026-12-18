@@ -1,13 +1,13 @@
 // Spin — دوران بطيء. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const SpinPreset: MotionPreset = {
   id: 'primitives-spin', domain: 'primitives', moment: 'sweep', kind: 'sweep',
   labelAr: 'دوران بطيء', spring: { stiffness: 284, damping: 31, mass: .9 },
-  delay: 0.04, accent: '#1D6FF2', sound: 'sweep',
+  delay: 0.04, accent: 'var(--motion-accent)', sound: 'sweep',
 }
 
 export function Spin({ children, className, active = true }:

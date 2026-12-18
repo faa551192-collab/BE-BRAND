@@ -28,6 +28,7 @@ from app.core import (
     _watch_union_seconds,
 )
 from tests.helpers import (
+    _reset_rate_limiter,  # noqa: F401
     auth_headers,
     client,  # noqa: F401
     ffmpeg_available,
@@ -40,7 +41,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401
 )
 
 PNG_BYTES = (

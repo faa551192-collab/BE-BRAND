@@ -1,6 +1,6 @@
 // AdminIdle — خمول حي المشرف: الإشراف والصلاحيات. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const AdminIdlePreset: MotionPreset = {
   id: 'admin-idle', domain: 'admin', moment: 'idle', kind: 'breathe',
   labelAr: 'خمول حي المشرف', spring: { stiffness: 220, damping: 16, mass: .9 },
-  delay: 0.04, accent: '#1D6FF2', sound: 'breathe',
+  delay: 0.04, accent: 'var(--motion-accent)', sound: 'breathe',
 }
 
 export function AdminIdle({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function AdminIdle({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 220, damping: 16, mass: .9, delay: 0.04, repeat: Infinity, repeatDelay: 1.2 }}>
-      {showMark && <ShieldCheck aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <ShieldCheck aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

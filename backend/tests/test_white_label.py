@@ -22,6 +22,7 @@ import pytest
 
 from tests.helpers import (
     STRONG_PASSWORD,
+    _reset_rate_limiter,  # noqa: F401 — autouse rate-limit isolation
     auth_headers,
     client,  # noqa: F401 — registers the `client` fixture
     login,
@@ -31,7 +32,6 @@ from tests.helpers import (
     make_user,
     org_with_roles,
     unique_email,
-    _reset_rate_limiter,  # noqa: F401 — autouse rate-limit isolation
 )
 
 # Minimal valid PNG bytes (magic only — the service checks the

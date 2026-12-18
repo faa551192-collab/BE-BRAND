@@ -1,13 +1,13 @@
 // Pop — قفزة ظهور. بدائية حركة قابلة لإعادة الاستخدام في كل الشاشات.
 // transform/opacity فقط، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../lib/motion-lite'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../types'
 
 export const PopPreset: MotionPreset = {
   id: 'primitives-pop', domain: 'primitives', moment: 'shake', kind: 'shake',
   labelAr: 'قفزة ظهور', spring: { stiffness: 223, damping: 30, mass: .9 },
-  delay: 0.03, accent: '#1D6FF2', sound: 'shake',
+  delay: 0.03, accent: 'var(--motion-accent)', sound: 'shake',
 }
 
 export function Pop({ children, className, active = true }:

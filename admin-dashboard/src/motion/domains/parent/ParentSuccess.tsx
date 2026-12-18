@@ -1,6 +1,6 @@
 // ParentSuccess — نجاح ولي الأمر: متابعة الأبناء. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { HeartHandshake } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const ParentSuccessPreset: MotionPreset = {
   id: 'parent-success', domain: 'parent', moment: 'success', kind: 'pop',
   labelAr: 'نجاح ولي الأمر', spring: { stiffness: 323, damping: 31, mass: .9 },
-  delay: 0.11, accent: '#1D6FF2', sound: 'pop',
+  delay: 0.11, accent: 'var(--motion-accent)', sound: 'pop',
 }
 
 export function ParentSuccess({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function ParentSuccess({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 323, damping: 31, mass: .9, delay: 0.11 }}>
-      {showMark && <HeartHandshake aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <HeartHandshake aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )

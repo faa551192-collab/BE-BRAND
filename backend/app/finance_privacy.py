@@ -43,6 +43,11 @@ MONEY_KEYS = {
     "remaining",
     "old",
     "new",
+    # Wave 2c catch: fee-edit audit details carry old_amount /
+    # new_amount, which the exact-match set missed — an admin could
+    # read both amounts. Suffix rule below covers future variants.
+    "old_amount",
+    "new_amount",
     # Payment identifiers/destinations are money-adjacent secrets:
     # supervision (and non-owner audit readers) must not learn the
     # owner's collection number or a claim's transaction reference
@@ -63,7 +68,7 @@ def is_supervision(role: str) -> bool:
 
 
 def _is_money_key(key: str) -> bool:
-    return key in MONEY_KEYS or key.endswith("_piasters")
+    return key in MONEY_KEYS or key.endswith(("_piasters", "_amount"))
 
 
 def redact_money(value):

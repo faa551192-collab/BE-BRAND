@@ -1,6 +1,6 @@
 // NavigationSuccess — نجاح التنقل: الدوك والدرج والتبويبات. لحظة صغيرة بروح، من وظيفة الشاشة نفسها.
 // transform/opacity فقط، Spring مخمّد، وحالة نهائية ثابتة مع تقليل الحركة.
-import { m, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from '../../../lib/motion-lite'
 import { Compass } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MotionPreset } from '../../types'
@@ -8,7 +8,7 @@ import type { MotionPreset } from '../../types'
 export const NavigationSuccessPreset: MotionPreset = {
   id: 'navigation-success', domain: 'navigation', moment: 'success', kind: 'pop',
   labelAr: 'نجاح التنقل', spring: { stiffness: 331, damping: 23, mass: .9 },
-  delay: 0.03, accent: '#1D6FF2', sound: 'pop',
+  delay: 0.03, accent: 'var(--motion-accent)', sound: 'pop',
 }
 
 export function NavigationSuccess({ children, className, showMark = false }:
@@ -22,7 +22,7 @@ export function NavigationSuccess({ children, className, showMark = false }:
       
       transition={reduce ? { duration: 0 }
         : { type: 'spring', stiffness: 331, damping: 23, mass: .9, delay: 0.03 }}>
-      {showMark && <Compass aria-hidden size={18} color="#0B4FBE" />}
+      {showMark && <Compass aria-hidden size={18} color="var(--motion-deep)" />}
       {children}
     </m.div>
   )
