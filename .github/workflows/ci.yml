@@ -33,25 +33,41 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python 3.12
+      - name: Set up Python (pinned in backend/.python-version)
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: backend/.python-version
           cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - name: Install dependencies
-        run: pip install -r backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      # Phase B split: prod deps + dev/test/lint deps (pytest,
+      # fakeredis, ruff, mypy). Production installs requirements.txt
+      # ONLY (Dockerfile / render.yaml).
+      - name: Install dependencies (prod + dev)
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      # Phase B safety net: ruff + gradual mypy (config:
+      # backend/pyproject.toml). Both are green at adoption, so both
+      # BLOCK — a new violation fails CI instead of drifting.
+      - name: Lint (ruff)
+        working-directory: backend
+        run: ruff check app tests worker.py
+      - name: Typecheck (mypy, gradual — see pyproject overrides)
+        working-directory: backend
+        run: mypy app
       - name: Install ffmpeg (burned-in video watermark, Phase 17 Step 6)
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y ffmpeg
           fi
-      - name: Migration drift check
+      # QA Dec 13: model/migration drift gate (alembic check found
+      # 46 index ops of drift at launch000001) + dependency audit.
+      - name: Migration drift check (alembic check)
         working-directory: backend
         run: |
-          alembic upgrade head
-          alembic check
-      - name: Dependency audit
+          python -m alembic upgrade head
+          python -m alembic check
+      - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
           pip-audit -r backend/requirements.txt
@@ -65,18 +81,23 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Node.js 22
+      - name: Set up Node.js (pinned in .nvmrc)
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: admin-dashboard/package-lock.json
       - name: Install dependencies
         working-directory: admin-dashboard
         run: npm ci
-      - name: npm audit
+      - name: Dependency audit (npm audit, high+)
         working-directory: admin-dashboard
         run: npm audit --audit-level=high
+      # Phase B: ESLint + react-hooks. Errors block; exhaustive-deps
+      # and no-explicit-any are warnings (visible, not blocking yet).
+      - name: Lint (ESLint + react-hooks)
+        working-directory: admin-dashboard
+        run: npm run lint
       - name: Run frontend tests
         working-directory: admin-dashboard
         run: npm run test -- --run
@@ -86,3 +107,104 @@ jobs:
       - name: Run production build
         working-directory: admin-dashboard
         run: npm run build
+
+  api-contract:
+    name: OpenAPI contract (generated TS types freshness)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python (pinned in backend/.python-version)
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies (prod only — codegen imports the app)
+        run: pip install -r backend/requirements.txt
+      - name: Set up Node.js (pinned in .nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: admin-dashboard/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: admin-dashboard
+        run: npm ci
+      # Fails if the backend contract changed without regenerating
+      # src/lib/api-types.generated.ts (review item C2).
+      - name: Check generated API types are fresh
+        working-directory: admin-dashboard
+        run: npm run check:api-types
+
+  budget-gates:
+    name: Budget gates (bundle, motion, test count, axe login)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway CI-only credentials for the ephemeral service container.
+          POSTGRES_USER: bebrand
+          POSTGRES_PASSWORD: bebrand-ci-only
+          POSTGRES_DB: bebrand_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      E2E_DATABASE_URL: postgresql+asyncpg://bebrand:bebrand-ci-only@localhost:5432/bebrand_test
+      DATABASE_URL: postgresql+asyncpg://bebrand:bebrand-ci-only@localhost:5432/bebrand_test
+      JWT_SECRET_KEY: ci-only-budget-gate-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js (pinned in .nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: admin-dashboard/package-lock.json
+      - name: Install dependencies
+        working-directory: admin-dashboard
+        run: npm ci
+      - name: Run production build
+        working-directory: admin-dashboard
+        run: npm run build
+      # Phase 3 3A.6: initial JS <= 260KB raw / <= 85KB gzip and zero
+      # motion/animation chunk in the initial load or modulepreload.
+      - name: Bundle budget gate
+        working-directory: admin-dashboard
+        run: node scripts/bundle-budget.mjs dist
+      # Prove the gate actually fails when the budget is exceeded.
+      - name: Bundle budget gate fails on exceed (accelerated check)
+        working-directory: admin-dashboard
+        run: |
+          if node scripts/bundle-budget.mjs dist --max-raw=1000; then
+            echo "ERROR: budget gate did not fail on exceeded budget"
+            exit 1
+          fi
+          echo "OK: budget gate fails on exceed"
+      # Frontend test count must not drop below the Batch 1 floor (76).
+      - name: Frontend tests with count floor (>= 76)
+        working-directory: admin-dashboard
+        run: |
+          npx vitest run --reporter=json --outputFile=/tmp/vitest.json
+          node -e "const r=require('/tmp/vitest.json');const n=r.numPassedTests;console.log('passed tests:',n);if(n<76){console.error('test count below floor 76');process.exit(1)}"
+      # Axe critical/serious zero on the login page (AR + EN projects).
+      # Full role-home axe runs in the E2E workflow (needs seeded backend).
+      - name: Set up Python (pinned in backend/.python-version)
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies (axe gate backend)
+        run: pip install -r backend/requirements.txt
+      - name: Install Playwright Chromium
+        working-directory: admin-dashboard
+        run: npx playwright install --with-deps chromium
+      - name: Axe gate (login, zero serious/critical)
+        working-directory: admin-dashboard
+        run: npx playwright test e2e/axe.spec.ts -g "login page"

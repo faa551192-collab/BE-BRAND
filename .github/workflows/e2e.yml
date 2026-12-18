@@ -1,0 +1,93 @@
+# Playwright e2e (Phase B, review item C5) — real-browser journeys:
+# auth, attendance, payment, axe accessibility (RTL + LTR projects).
+#
+# Deliberately NOT on every push: GitHub Actions free minutes are
+# exhausted (CI resumes Jan 1 / higher spending limit), and this job
+# is the expensive one (Postgres + backend + frontend build + Chromium
+# download). It runs:
+#   - nightly (02:30 UTC), and
+#   - on demand via workflow_dispatch (Actions tab -> E2E -> Run).
+# When minutes are plentiful again, add a push trigger with paths:
+# for auth/routing changes (admin-dashboard/src/lib/auth.tsx,
+# backend/app/routers/auth.py, admin-dashboard/src/App.tsx).
+name: E2E (Playwright)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 2 * * *"
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright:
+    name: Playwright journeys (RTL + LTR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway CI-only credentials for the ephemeral service container.
+          POSTGRES_USER: bebrand
+          POSTGRES_PASSWORD: bebrand-ci-only
+          POSTGRES_DB: bebrand_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # playwright.config.ts reads E2E_DATABASE_URL; the backend
+      # webServer it spawns inherits DATABASE_URL from that value.
+      E2E_DATABASE_URL: postgresql+asyncpg://bebrand:bebrand-ci-only@localhost:5432/bebrand_test
+      DATABASE_URL: postgresql+asyncpg://bebrand:bebrand-ci-only@localhost:5432/bebrand_test
+      JWT_SECRET_KEY: ci-only-e2e-secret-not-for-production
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python (pinned in backend/.python-version)
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies (prod only)
+        run: pip install -r backend/requirements.txt
+      - name: Set up Node.js (pinned in .nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: admin-dashboard/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: admin-dashboard
+        run: npm ci
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('admin-dashboard/package-lock.json') }}
+      - name: Install Chromium (Playwright)
+        working-directory: admin-dashboard
+        run: npx playwright install --with-deps chromium
+      # playwright.config.ts starts both servers itself (backend on
+      # :8001 against the test DB + production frontend preview).
+      - name: Run Playwright journeys
+        working-directory: admin-dashboard
+        run: npm run test:e2e
+      - name: Upload Playwright report + traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            admin-dashboard/playwright-report/
+            admin-dashboard/test-results/
+          retention-days: 7
