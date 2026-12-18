@@ -51,7 +51,7 @@ jobs:
       JWT_SECRET_KEY: ci-only-e2e-secret-not-for-production
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python (pinned in backend/.python-version)
         uses: actions/setup-python@v5
         with:
