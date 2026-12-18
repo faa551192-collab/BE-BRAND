@@ -75,8 +75,11 @@ export function Platform() {
   const trials = useApi<Page<Row>>('/platform/trial-applications?per_page=50')
   const rows = trials.data?.items ?? []
   const [msg, setMsg] = useState<{ text: string; ok: boolean }|null>(null)
+  const [reasons, setReasons] = useState<Record<string, string>>({})
   async function act(id: unknown, verb: string) {
-    try { await api(`/platform/trial-applications/${String(id)}/${verb}`, { method:'POST' })
+    const reason = (reasons[String(id)] ?? '').trim()
+    if (verb === 'reject' && !reason) { setMsg({ text: 'اكتب سبب الرفض أولًا', ok: false }); return }
+    try { await api(`/platform/trial-applications/${String(id)}/${verb}`, { method:'POST', body: verb === 'reject' ? { reason } : {} })
       setMsg({ text: verb === 'approve' ? 'تم الاعتماد' : 'تم الرفض', ok: true }); await trials.reload() }
     catch (err) { setMsg({ text: err instanceof Error ? err.message : 'error', ok: false }) } }
   return <PlatformEnter><div><PageHead title="إدارة المنصة" sub="طلبات الشهر المجاني وحالة النظام"/>
@@ -89,6 +92,10 @@ export function Platform() {
       {rows.map(r => <div key={String(r.id)} className="rowline py-4">
         <div className="font-extrabold">{nameOr(r.full_name ?? r.name, tx('بدون اسم'))}</div>
         <div className="text-muted font-semibold flex items-center gap-2"><Bidi>{text(r.phone)}</Bidi> <StatusChip value={r.status}/></div>
+        <label className="block mt-2"><span className="sr-only">{tx('سبب الرفض')}</span>
+          <input className="input w-full min-h-12" dir="auto" value={reasons[String(r.id)] ?? ''}
+            placeholder={tx('سبب الرفض (عند الرفض فقط)')}
+            onChange={e => setReasons(prev => ({ ...prev, [String(r.id)]: e.target.value }))}/></label>
         <div className="flex gap-2 mt-2"><PlatformPress className="inline-block"><button className="btn btn-primary" onClick={() => void act(r.id,'approve')}>{tx('اعتماد')}</button></PlatformPress>
         <PlatformPress className="inline-block"><button className="btn btn-soft" onClick={() => void act(r.id,'reject')}>{tx('رفض')}</button></PlatformPress></div></div>)}
     </States></div></PlatformEnter>
