@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python (pinned in backend/.python-version)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version-file: backend/.python-version
           cache: pip
@@ -114,7 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python (pinned in backend/.python-version)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version-file: backend/.python-version
           cache: pip
@@ -195,7 +195,7 @@ jobs:
       # Axe critical/serious zero on the login page (AR + EN projects).
       # Full role-home axe runs in the E2E workflow (needs seeded backend).
       - name: Set up Python (pinned in backend/.python-version)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version-file: backend/.python-version
           cache: pip
