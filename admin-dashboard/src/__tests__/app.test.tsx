@@ -11,8 +11,11 @@ describe('visual DNA identity', () => {
   it('day strip selected day is filled capsule', () => {
     const days = [new Date('2026-12-15T12:00:00'), new Date('2026-12-16T12:00:00')]
     render(<DayStrip days={days} selected="2026-12-15" onSelect={() => {}}/>)
-    expect(screen.getAllByRole('tab')[0]).toHaveClass('day-on')
-    expect(screen.getAllByRole('tab')[1]).not.toHaveClass('day-on') })
+    const dayButtons = screen.getAllByRole('button')
+    expect(dayButtons[0]).toHaveClass('day-on')
+    expect(dayButtons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(dayButtons[1]).not.toHaveClass('day-on')
+    expect(dayButtons[1]).toHaveAttribute('aria-pressed', 'false') })
   it('error state has retry', () => { const f = vi.fn(); render(<States loading={false} error="خطأ" reload={f}><div/></States>); screen.getByRole('button').click(); expect(f).toHaveBeenCalled() })
   it('empty state', () => { render(<States loading={false} error={null} empty reload={() => {}}><div/></States>); expect(screen.getByText('لا شيء هنا بعد')).toBeInTheDocument(); expect(screen.getByText(/ستظهر العناصر هنا/)).toBeInTheDocument() })
   it('money piasters', () => { expect(money(25000)).toContain('ج.م') })

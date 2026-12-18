@@ -9,8 +9,6 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-logger = logging.getLogger(__name__)
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -59,6 +57,8 @@ from app.routers import whatsapp as whatsapp_router
 from app.routers import white_label as white_label_router
 from app.security_headers import SecurityHeadersMiddleware
 from app.sentry_config import init_sentry, is_sentry_active
+
+logger = logging.getLogger(__name__)
 
 # Phase B (reliability): structured JSON logs for every line the app
 # emits, and Sentry error tracking — off unless SENTRY_DSN is set.
@@ -226,7 +226,7 @@ async def _integrity_handler(request: Request, exc: IntegrityError) -> JSONRespo
         "users_phone_key": "An account with this phone number already exists.",
         "users_email_key": "An account with this email already exists.",
     }
-    message = messages.get(constraint)
+    message = messages.get(constraint or '')
     if message is None and details["pgcode"] == "23502":
         # NOT NULL has no constraint name. Phone-only member creation
         # must never be reported as a duplicate record.

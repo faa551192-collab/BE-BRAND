@@ -23,10 +23,15 @@ Release tagging: ``SENTRY_RELEASE`` env, else ``GIT_SHA`` /
 caller — so an event always names the build that produced it.
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sentry_sdk.types import Event, Hint
 
 import sentry_sdk
 
@@ -91,7 +96,7 @@ def scrub_value(value: Any, key: str | None = None) -> Any:
     return value
 
 
-def before_send(event: dict, hint: dict | None = None) -> dict:
+def before_send(event: Event, hint: Hint) -> Event | None:
     """Sentry hook: no event leaves with raw PII/secrets/money.
 
     Covers exception values, logentry/message, extra, tags,
@@ -102,7 +107,7 @@ def before_send(event: dict, hint: dict | None = None) -> dict:
     try:
         return scrub_value(event)
     except Exception:
-        return None  # type: ignore[return-value]
+        return None
 
 
 def resolve_release(app_version: str | None = None) -> str | None:

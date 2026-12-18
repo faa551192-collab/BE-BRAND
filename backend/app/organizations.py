@@ -553,7 +553,7 @@ async def add_member(
         email=email,
         phone=phone,
         password=password,
-        full_name=full_name,
+        full_name=(full_name or '').strip(),
         caller=user,
         organization_id=organization_id,
         role=role,

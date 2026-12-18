@@ -35,7 +35,7 @@ endpoints.
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
