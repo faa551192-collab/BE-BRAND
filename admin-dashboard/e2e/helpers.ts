@@ -143,3 +143,22 @@ export const HOME_TITLE: Record<Lang, Record<string, string>> = {
     PARENT: "Children's progress",
   },
 }
+
+/** Wait until entrance motion settles before measuring contrast/size:
+ *  mid-animation opacity/scale reads as false contrast failure and
+ *  47px instead of the 48px token (CI run #1). */
+export async function settleMotion(page: import('@playwright/test').Page) {
+  await page.waitForLoadState('networkidle').catch(() => {})
+  await page.evaluate(async () => {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const running = document.getAnimations().filter(
+        a => a.playState === 'running')
+      if (!running.length) break
+      await Promise.race([
+        Promise.allSettled(running.map(a => a.finished)),
+        new Promise(r => setTimeout(r, 250)),
+      ])
+    }
+  })
+}

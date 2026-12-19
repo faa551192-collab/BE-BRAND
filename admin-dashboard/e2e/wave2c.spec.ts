@@ -73,7 +73,7 @@ test('W2.11+W2.12 audit, collection, receipt PDF, arrears',
     expect(path).toBeTruthy()
     await page.keyboard.press('Escape')
 
-    await page.getByRole('tab',
+    await page.getByRole('button',
       { name: lang === 'en' ? 'Arrears' : 'المتأخرات' }).click()
     await expect(page.locator('.row-card .status').first()).toBeVisible()
   })
@@ -144,11 +144,11 @@ test('W2.8 final screenshots AR+EN clean names',
     // Arrears tab + receipt dialog
     await page.goto('/collection')
     await page.waitForTimeout(1200)
-    await page.getByRole('tab',
+    await page.getByRole('button',
       { name: lang === 'en' ? 'Arrears' : 'المتأخرات' }).click()
     await page.waitForTimeout(1200)
     await page.screenshot({ path: join(SHOTS, `10-arrears-${lang}.png`) })
-    await page.getByRole('tab',
+    await page.getByRole('button',
       { name: lang === 'en' ? 'Payments' : 'الدفعات' }).click()
     await page.waitForTimeout(1200)
     const receiptBtn = page.getByRole('button',

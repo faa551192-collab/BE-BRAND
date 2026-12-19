@@ -127,7 +127,7 @@ export function Organizations() {
   const { orgId, user } = useAuth(); const { lang, tx } = useLang()
   const org = useApi<Row>(orgId ? `/organizations/${orgId}` : null)
   const members = useApi<Page<Row>>(orgId ? `/organizations/${orgId}/members?per_page=50` : null)
-  const [form, setForm] = useState({ full_name:'', phone:'', password:'', role:'STUDENT' })
+  const [form, setForm] = useState({ full_name:'', phone:'', password:'', role:'STUDENT', assistant_job:'' })
   const [msg, setMsg] = useState<{ text: string; ok: boolean }|null>(null)
   const [orgForm, setOrgForm] = useState({ name:'', phone:'', address:'' })
   const [orgBusy, setOrgBusy] = useState(false)
@@ -159,7 +159,10 @@ export function Organizations() {
       setMsg({ text: err instanceof Error ? err.message : 'error', ok: false })
       await members.reload() } }
   async function add(e: React.FormEvent) { e.preventDefault()
-    try { await api(`/organizations/${orgId}/members`, { method:'POST', body: form }); setMsg({ text: 'تمت إضافة العضو', ok: true }); await members.reload() }
+    if (form.role === 'ASSISTANT' && !form.assistant_job) {
+      setMsg({ text: 'اختر وظيفة المساعد أولًا', ok: false }); return }
+    const body = form.role === 'ASSISTANT' ? form : { ...form, assistant_job: undefined }
+    try { await api(`/organizations/${orgId}/members`, { method:'POST', body }); setMsg({ text: 'تمت إضافة العضو', ok: true }); setForm({ full_name:'', phone:'', password:'', role:'STUDENT', assistant_job:'' }); await members.reload() }
     catch (err) { setMsg({ text: err instanceof Error ? err.message : 'error', ok: false }) } }
   return <AdminEnter><div><PageHead title="المنظمة والأعضاء" sub={text(org.data?.name) || undefined}/>
     <AdminHighlight><HeroCard label="إجمالي الأعضاء" value={countLabel(members.data?.total ?? members.data?.items.length ?? 0, membersAr, ['No members', '1 member', 'members'], lang)}>
@@ -184,6 +187,10 @@ export function Organizations() {
       <Field label="الدور"><select className="input" value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>
         {['STUDENT','PARENT','TEACHER','ADMIN','ASSISTANT','ORGANIZATION_OWNER'].map(r=>
           <option key={r} value={r}>{roleLabel(r, lang)}</option>)}</select></Field>
+      {form.role === 'ASSISTANT' && <Field label="وظيفة المساعد"><select className="input" required value={form.assistant_job} onChange={e=>setForm({...form,assistant_job:e.target.value})}>
+        <option value="" disabled>{tx('اختر وظيفة المساعد')}</option>
+        {[['attendance','الحضور'],['grades','الدرجات'],['fees','الرسوم'],['all','الكل']].map(([v,l])=>
+          <option key={v} value={v}>{tx(l)}</option>)}</select></Field>}
       {msg && <DismissibleNotice onClose={() => setMsg(null)}
         Moment={msg.ok ? AdminSuccess : AdminError} ExitMoment={AdminExit}>{tx(msg.text)}</DismissibleNotice>}
       <AdminPress><button className="btn btn-primary w-full">{tx('إضافة العضو')}</button></AdminPress></form>

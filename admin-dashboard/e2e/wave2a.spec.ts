@@ -8,7 +8,7 @@
  * Runs in both projects (AR RTL + EN LTR).
  */
 import { test, expect } from '@playwright/test'
-import { langOf, loadSeed, loginAs } from './helpers'
+import { langOf, loadSeed, loginAs, settleMotion } from './helpers'
 
 test('reduced motion: animations instant, home fully visible', async ({ page }, testInfo) => {
   const lang = langOf(testInfo.project.name)
@@ -71,6 +71,7 @@ test('empty state teaches on no-match search; motion accent is token, not blue h
   await expect(empty).toBeVisible()
   await expect(empty.locator('.empty-state-title')).toBeVisible()
   await expect(empty.locator('.empty-state-body')).toBeVisible()
+  await settleMotion(page)
   const iconSize = await empty.locator('.empty-state-icon').evaluate(el => el.getBoundingClientRect().width)
   expect(Math.round(iconSize)).toBe(48) // --icon-empty-size token
   // W2.1: no element on the page computes to the blue-era hex colours.

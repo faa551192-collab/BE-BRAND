@@ -6,7 +6,7 @@
  */
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { langOf, loadSeed, loginAs, loginAsOwner, L } from './helpers'
+import { langOf, loadSeed, loginAs, loginAsOwner, settleMotion, L } from './helpers'
 
 test('login page has no serious or critical axe violations', async ({ page }, testInfo) => {
   const lang = langOf(testInfo.project.name)
@@ -26,6 +26,7 @@ test('dashboard after login has no serious or critical axe violations', async ({
   const lang = langOf(testInfo.project.name)
   await loginAsOwner(page, lang)
   await expect(page.getByRole('link', { name: L[lang].reports, exact: true })).toBeVisible()
+  await settleMotion(page)
   const results = await new AxeBuilder({ page }).analyze()
   const bad = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
   expect(bad, JSON.stringify(bad, null, 2)).toEqual([])
