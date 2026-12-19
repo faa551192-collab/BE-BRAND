@@ -242,7 +242,12 @@ async def test_group_schedules_and_hub_today_sessions(client, session):
     )
     assert r.status_code == 200, r.text
     assert len(r.json()["schedules"]) == 2
-    assert r.json()["schedules"][0]["start_time"] == "16:00"
+    # Schedules come back ordered by weekday (0=Sunday), so on a
+    # Saturday tomorrow's Sunday slot sorts before today's; look the
+    # slots up by weekday instead of by position.
+    by_weekday = {s["weekday"]: s for s in r.json()["schedules"]}
+    assert by_weekday[_js_weekday(TODAY)]["start_time"] == "16:00"
+    assert by_weekday[(_js_weekday(TODAY) + 1) % 7]["start_time"] == "10:00"
     # Bad schedules are rejected.
     r = await client.patch(
         f"/api/v1/groups/{ctx['group']['id']}?organization_id={org.id}",
