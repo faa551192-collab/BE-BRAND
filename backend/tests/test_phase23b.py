@@ -532,10 +532,13 @@ async def test_pre_session_alert_idempotent(session, client):
         )
     await session.commit()
 
+    # Scope to this org: the worker job scans all orgs, so an
+    # unscoped count picks up other tests' schedules that happen
+    # to be due at wall-clock run time (CI #605: assert 10 == 0).
     now = starts.astimezone(UTC) - timedelta(minutes=20)
-    assert await send_pre_session_alerts(session, now=now) == 1
+    assert await send_pre_session_alerts(session, now=now, organization_id=org.id) == 1
     # Second run: no duplicate (idempotent).
-    assert await send_pre_session_alerts(session, now=now) == 0
+    assert await send_pre_session_alerts(session, now=now, organization_id=org.id) == 0
     notes = (
         await session.execute(
             select(Notification).where(
@@ -551,4 +554,4 @@ async def test_pre_session_alert_idempotent(session, client):
 
     # Far from any session: nothing.
     far = now - timedelta(hours=6)
-    assert await send_pre_session_alerts(session, now=far) == 0
+    assert await send_pre_session_alerts(session, now=far, organization_id=org.id) == 0

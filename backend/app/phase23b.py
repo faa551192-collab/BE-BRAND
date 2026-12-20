@@ -1101,6 +1101,7 @@ async def send_pre_session_alerts(
     session: AsyncSession,
     *,
     now: datetime | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> int:
     """Alert teachers 30 min before each session. Idempotent.
 
@@ -1118,13 +1119,14 @@ async def send_pre_session_alerts(
         session_date = cairo_now.date() + timedelta(days=day_offset)
         # JS weekday: 0=Sunday .. 6=Saturday; Python: Mon=0..Sun=6.
         js_weekday = (session_date.weekday() + 1) % 7
-        schedules = (
-            await session.execute(
-                select(GroupSchedule).where(
-                    GroupSchedule.weekday == js_weekday
-                )
+        stmt = select(GroupSchedule).where(
+            GroupSchedule.weekday == js_weekday
+        )
+        if organization_id is not None:
+            stmt = stmt.where(
+                GroupSchedule.organization_id == organization_id
             )
-        ).scalars().all()
+        schedules = (await session.execute(stmt)).scalars().all()
         for schedule in schedules:
             starts = datetime.combine(
                 session_date, schedule.start_time, tzinfo=CAIRO
