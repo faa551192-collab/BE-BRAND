@@ -34,11 +34,12 @@ function PageSkeleton() {
     <div className="skel h-[150px] mb-5 !rounded-[32px]"/><div className="skel h-[54px] mb-4 !rounded-full"/>
     <div className="grid gap-3">{[0,1,2,3].map(i=><div key={i} className="skel h-[72px] !rounded-3xl"/>)}</div></div>
 }
-function GuardError({ error, reload }: { error: string; reload: () => void }) {
-  const { tx } = useLang()
+function GuardError({ error, reload, permission }: { error: string; reload: () => void; permission?: boolean }) {
+  const { t, tx } = useLang()
   return <div role="alert" className="alert-mono p-6 text-center">
-    <p className="font-bold mb-3">{tx(error)}</p>
-    <button className="btn btn-primary" onClick={reload}>{tx('حاول مرة أخرى')}</button></div>
+    <p className="font-bold mb-2">{tx(error)}</p>
+    {permission && <p className="text-muted font-semibold mb-4">{tx('دورك الحالي لا يسمح بفتح هذه الصفحة. إن كنت تحتاجها لعملك، اطلب من مالك المركز منحك الصلاحية.')}</p>}
+    <button className="btn btn-primary min-h-12" onClick={reload}>{permission ? t('backHome') : tx('حاول مرة أخرى')}</button></div>
 }
 // Lazy route chunks: first paint ships shell + home + public only;
 // every other screen loads on demand (prefetched on dock intent).
@@ -87,7 +88,7 @@ function Guard({ children, roles }: { children: React.ReactNode; roles?: string[
   if (authError && !user) return <main className="p-6 max-w-md mx-auto"><GuardError error={authError} reload={retry}/></main>
   if (!user) return <Navigate to="/login" replace/>
   if (roles && !roles.includes(role ?? '') && !(isSuper && roles.includes('SUPER')))
-    return <Suspense fallback={<PageSkeleton/>}><Shell><GuardError error="لا تملك صلاحية هذه الصفحة" reload={() => location.href='/'}/></Shell></Suspense>
+    return <Suspense fallback={<PageSkeleton/>}><Shell><GuardError permission error="لا تملك صلاحية هذه الصفحة" reload={() => location.href='/'}/></Shell></Suspense>
   return <Suspense fallback={<PageSkeleton/>}><Shell><ErrorBoundary label="route"><Suspense fallback={<PageSkeleton/>}>{children}</Suspense></ErrorBoundary></Shell></Suspense>
 }
 const STAFF = ['ORGANIZATION_OWNER','ADMIN','TEACHER','ASSISTANT']

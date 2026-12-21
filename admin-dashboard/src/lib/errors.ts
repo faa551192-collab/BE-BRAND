@@ -32,8 +32,8 @@ const COPY: Record<ErrorKind, { ar: [string, string, string]; en: [string, strin
     en: ['Check the entered data', 'Some fields are invalid or missing, so the request was not saved. Fix the named field, then save again.', 'Review fields'],
   },
   permission: {
-    ar: ['ليست لديك صلاحية لهذا الإجراء', 'دورك الحالي لا يسمح بهذا الإجراء، ولم يتغير أي شيء. إن كنت تحتاجه لعملك، اطلب من مالك المركز منحك الصلاحية.', 'العودة'],
-    en: ['You do not have permission for this action', 'Your current role does not allow this action, and nothing was changed. If you need it for your work, ask the centre owner to grant it.', 'Go back'],
+    ar: ['ليست لديك صلاحية لهذا الإجراء', 'دورك الحالي لا يسمح بهذا الإجراء، ولم يتغير أي شيء. إن كنت تحتاجه لعملك، اطلب من مالك المركز منحك الصلاحية.', 'العودة للرئيسية'],
+    en: ['You do not have permission for this action', 'Your current role does not allow this action, and nothing was changed. If you need it for your work, ask the centre owner to grant it.', 'Back to home'],
   },
 }
 

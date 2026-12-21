@@ -53,7 +53,7 @@ describe('W2.5 F7b five error types', () => {
   it('ErrorState renders kind + specific fix button', () => {
     render(<LangProvider><ErrorState error={new ApiError(403, 'forbidden', 'x')} reload={vi.fn()}/></LangProvider>)
     expect(screen.getByRole('alert')).toHaveAttribute('data-error-kind', 'permission')
-    expect(screen.getByRole('button', { name: 'العودة' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'العودة للرئيسية' })).toBeTruthy()
   })
 })
 

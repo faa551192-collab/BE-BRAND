@@ -144,7 +144,8 @@ export function Home() {
   const isPureTeacher = role === 'TEACHER'
   const isPureSuper = isSuper && !role
   const title = isStudent ? t('homeStudent') : isParent ? t('homeParent')
-    : isOwner ? t('homeFinance') : isPureTeacher ? t('homeTeacher') : t('homeCenter')
+    : isOwner ? t('homeFinance') : isPureTeacher ? t('homeTeacher')
+    : role === 'ASSISTANT' ? t('homeAssistant') : t('homeCenter')
   const tiles = (isPureSuper ? SUPER_TILES
     : isStudent ? STUDENT_TILES : isParent ? PARENT_TILES
     : isPureTeacher ? TEACHER_TILES : role === 'ASSISTANT' ? ASSISTANT_TILES
@@ -244,8 +245,8 @@ export function Home() {
             : isParent ? (latestResult ? nameOr(latestResult.exam_title, t('latestExam')) : t('childLatest'))
             : role === 'ASSISTANT'
               ? <>{t('sessionsToday')}: {num(Number(todayCounts.sessions ?? 0))} · {t('examsToday')}: {num(Number(todayCounts.exams ?? 0))}</>
-              : <>{t('attendanceRate')}: <Percent value={attPct}/> · {t('absentCount')}: {num(absent)}</>}</span>
-          {!isStudent && !isParent && <RoleIdle className="inline-block"><span className="status" style={{
+              : <span className="flex flex-wrap gap-x-2"><span className="whitespace-nowrap">{t('attendanceRate')}: <Percent value={attPct}/></span><span className="whitespace-nowrap">· {t('absentCount')}: {num(absent)}</span></span>}</span>
+          {!isStudent && !isParent && role !== 'ASSISTANT' && <RoleIdle className="inline-block"><span className="status" style={{
             background: 'color-mix(in oklch, var(--bb-white) 18%, transparent)', color: 'var(--bb-white)',
           }}><Percent value={attPct}/></span></RoleIdle>}
           {isParent && latestResult && <span className="status" style={{
@@ -314,7 +315,7 @@ export function Home() {
       <ContentCard title={t('systemHealth')} empty={t('loading')} rows={healthRows}/>}
     <nav className="grid grid-cols-2 gap-3 mb-4" aria-label={t('sections')}>
       {tiles.map(([to, label, Icon]) =>
-        <HomePress key={to}><Link to={to} className="card-dna p-4 font-bold min-h-24 h-full flex flex-col justify-between gap-2">
+        <HomePress key={to}><Link to={to} className="card-dna p-4 font-bold min-h-20 h-full flex flex-col justify-between gap-2">
           <IconBadge icon={Icon}/>{t(label)}</Link></HomePress>)}
     </nav>
     {activity.length > 0 && <Fade><section aria-label={t('latestActivity')} className="card-dna p-4 scroll-mb-[calc(var(--dock-total)+24px)]">

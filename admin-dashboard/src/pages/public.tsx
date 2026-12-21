@@ -38,8 +38,11 @@ import { WhatsAppPress } from '../motion/domains/whatsapp/WhatsAppPress'
 import { GroupsPress } from '../motion/domains/groups/GroupsPress'
 import { FormsHighlight } from '../motion/domains/forms/FormsHighlight'
 function AuthShell({ title, children }: { title: string; children: React.ReactNode }) {
-  const { t } = useLang()
+  const { t, lang, toggle } = useLang()
   return <main className="min-h-dvh bg-white px-4 py-10"><AuthEnter className="max-w-md mx-auto"><div>
+    <div className="flex justify-end mb-3"><button type="button" onClick={toggle}
+      className="chip !min-h-12 font-bold" aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}>
+      {lang === 'ar' ? 'English' : 'العربية'}</button></div>
     <div className="hero-card hero-compact p-4 mb-5 flex items-center gap-4">
       <AuthIdle className="inline-block"><span aria-hidden className="h-14 w-14 rounded-full bg-white text-ink grid place-items-center text-2xl font-black">B</span></AuthIdle>
       <AuthHighlight><div><div className="font-extrabold text-xl">BE•BRAND</div>

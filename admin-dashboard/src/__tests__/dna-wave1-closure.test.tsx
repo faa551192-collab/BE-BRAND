@@ -99,8 +99,10 @@ describe('C1/C3/C5 role homes', () => {
     expect(document.body.textContent).not.toContain('حصصك')
     expect(screen.getAllByText('مهامك اليوم').length).toBeGreaterThan(0)
     expect(screen.getByText('مجموعة السبت')).toBeInTheDocument()
-    expect(document.body.textContent).toContain('100%')
-    expect(document.body.textContent).not.toContain('%100')
+    // Dec 21: assistant title is its own (not admin «إدارة المركز»)
+    // and the meaningless attendance pill is gone from its hero.
+    expect(document.body.textContent).not.toContain('إدارة المركز')
+    expect(document.body.textContent).not.toContain('100%')
   })
   it('admin: centre copy, no payment activity, content card', async () => {
     renderHome('ADMIN')

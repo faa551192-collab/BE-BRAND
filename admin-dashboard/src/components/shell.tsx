@@ -166,7 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Link to="/" className="flex items-center gap-2 min-w-0 min-h-12">
         <span aria-hidden className="h-10 w-10 rounded-[12px] grid place-items-center font-bold text-lg shrink-0"
           style={{ background: 'var(--w-primary-deep)', color: 'var(--bb-white)' }}>B</span>
-        <span className="leading-tight">
+        <span className="leading-tight hidden min-[400px]:block">
           <span className="block font-bold brand-word" dir="ltr">BE BRAND</span>
           <span className="meta-label block" dir="ltr">IN ENGLISH</span>
         </span></Link>
@@ -174,8 +174,8 @@ export function Shell({ children }: { children: ReactNode }) {
       {isSuper && !role && <span className="status status-faint role-badge">{roleLabel('SUPER_ADMIN', lang)}</span>}
       <div className="flex-1"/>
       {staff && <SearchPress className="flex-none"><button className="topbar-icon" aria-label={t('globalSearch')} onClick={() => setSearchOpen(true)}><Search size={20} strokeWidth={1.5} aria-hidden/></button></SearchPress>}
-      <button type="button" className="icon-badge icon-badge-solid !h-12 !w-12" aria-label={t('quickAdd')}
-        onClick={() => { pressPlus(); setQuick(true) }}><Plus size={24} strokeWidth={1.5} aria-hidden/></button>
+      <button type="button" className="icon-badge icon-badge-solid !h-12 !w-auto px-3 gap-1 font-bold text-sm !flex flex-row items-center" aria-label={t('quickAdd')}
+        onClick={() => { pressPlus(); setQuick(true) }}><Plus size={24} strokeWidth={1.5} aria-hidden/>{t('add')}</button>
       {orgs.length > 1 && <select aria-label="organization" className="input !w-auto !min-h-12 max-w-[8.5rem] truncate text-sm font-bold" value={orgId ?? ''} onChange={e => setOrg(e.target.value)}>
         {orgs.map(m => <option key={m.organization_id} value={m.organization_id}>{m.organization_name ?? roleLabel(m.role, lang)}</option>)}</select>}
       <button type="button" aria-haspopup="dialog" aria-expanded={accountOpen}

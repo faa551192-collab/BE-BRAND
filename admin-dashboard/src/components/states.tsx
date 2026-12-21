@@ -34,7 +34,7 @@ export function ErrorState({ error, reload }: { error: unknown; reload: () => vo
     ? { kind: 'server' as const, title: error, body: '', actionLabel: lang === 'en' ? 'Try again' : 'حاول مرة أخرى' }
     : classifyError(error, lang)
   const act = rec.kind === 'permission'
-    ? () => { if (history.length > 1) history.back(); else location.assign('/') }
+    ? () => location.assign('/')
     : reload
   return <div role="alert" data-state="error" data-error-kind={rec.kind} className="alert-mono p-6 text-center">
     <div aria-hidden className="mx-auto mb-3 h-12 w-12 rounded-full grid place-items-center"

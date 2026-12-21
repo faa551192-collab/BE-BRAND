@@ -417,6 +417,7 @@ const stringsEn: Record<string, string> = {
   'وصل تحديث جديد للتطبيق، حدّث الصفحة': 'A new app update arrived; refresh the page',
   'كأس البطل': 'Champion trophy',
   'لا تملك صلاحية هذه الصفحة': 'You do not have access to this page',
+  'دورك الحالي لا يسمح بفتح هذه الصفحة. إن كنت تحتاجها لعملك، اطلب من مالك المركز منحك الصلاحية.': 'Your current role cannot open this page. If you need it for your work, ask the centre owner to grant it.',
   'حاول مرة أخرى': 'Try again',
   // Grades (option labels rendered from GRADE_OPTIONS)
   'أولى إعدادي': 'Prep 1',

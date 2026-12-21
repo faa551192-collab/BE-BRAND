@@ -16,6 +16,7 @@ real DSN's validity — those need a live send with the real DSN.
 """
 
 import json
+import re
 
 import sentry_sdk
 from sentry_sdk.transport import Transport
@@ -38,9 +39,16 @@ class _CapturingTransport(Transport):
 
 def _boom():
     phone_local = FAKE_PHONE  # noqa: F841 — stack-frame local on purpose
+    # Distinctive sentinel amounts: short round numbers (15000/25000)
+    # can appear by chance as substrings of the envelope's volatile
+    # fields (event_id/trace_id hex, microsecond timestamps) and
+    # false-positive the leak assertion below (CI run 50643726006:
+    # "25000" matched outside the scrubbed exception text, which
+    # read amount=[REDACTED]). Sentinels keep the assertion at full
+    # strength while making a chance match practically impossible.
     raise ValueError(
-        f"student {FAKE_PHONE} mail {FAKE_EMAIL} paid 15000 piasters "
-        f"amount=25000 token {FAKE_JWT} total 300 EGP"
+        f"student {FAKE_PHONE} mail {FAKE_EMAIL} paid 987651 piasters "
+        f"amount=987652 token {FAKE_JWT} total 987653 EGP"
     )
 
 
@@ -82,7 +90,7 @@ def test_sentry_envelope_scrubbed_with_release_tag(monkeypatch):
         with sentry_sdk.new_scope() as scope:
             scope.set_tag("contact", FAKE_EMAIL)
             scope.set_extra("phone", FAKE_PHONE)
-            scope.set_extra("note", f"call {FAKE_PHONE} about 130 EGP")
+            scope.set_extra("note", f"call {FAKE_PHONE} about 987654 EGP")
             scope.add_breadcrumb(
                 message=f"otp sent to {FAKE_PHONE}", category="test"
             )
@@ -103,16 +111,25 @@ def test_sentry_envelope_scrubbed_with_release_tag(monkeypatch):
     assert item_header["type"] == "event"
     assert payload["release"] == "wave2a-test-release"
     assert payload["environment"] == "test"
+    # Exclude volatile envelope fields (ids + timestamps) from the
+    # substring scan: they carry no user content, and their hex /
+    # microsecond digits can contain a sentinel by chance. Every
+    # content-bearing field stays in the scan at full strength.
+    scan = re.sub(
+        r'"(?:event_id|trace_id|sent_at|timestamp)":"[^"]*"',
+        '""',
+        blob,
+    )
     for raw in (
         FAKE_PHONE,
         FAKE_EMAIL,
         FAKE_JWT,
-        "15000",
-        "25000",
-        "300 EGP",
-        "130 EGP",
+        "987651",
+        "987652",
+        "987653 EGP",
+        "987654 EGP",
     ):
-        assert raw not in blob, f"PII leaked into envelope: {raw}"
+        assert raw not in scan, f"PII leaked into envelope: {raw}"
     assert "[REDACTED]" in blob
     assert is_sentry_active() is False
 
