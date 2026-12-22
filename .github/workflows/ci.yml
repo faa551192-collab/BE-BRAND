@@ -70,7 +70,10 @@ jobs:
       - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
-          pip-audit -r backend/requirements.txt
+          # EX-001: ignore CVE-2026-137940
+          # Expiry 2027-01-05
+          # Upgrade to 13.1.0
+      pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
       - name: Run pytest
         working-directory: backend
         run: python -m pytest -v
