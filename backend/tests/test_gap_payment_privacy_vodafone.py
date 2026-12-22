@@ -11,6 +11,8 @@ confirms -> append-only Payment method='vodafone_cash' + paid;
 reject frees the reference. Duplicate reference guard.
 """
 
+from datetime import date, timedelta
+
 from tests.helpers import (
     _reset_rate_limiter,  # noqa: F401
     auth_headers,
@@ -22,6 +24,11 @@ from tests.helpers import (
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 OWNER_NUMBER = "01012345678"
+# Always in the future: arrears status is "overdue" once the due
+# date passes (CI #607, Dec 21 2026 — a hardcoded 2026-12-20 due
+# date turned the expected "partial" into "overdue"). The privacy
+# assertions here are about a not-yet-due partial fee.
+DUE_DATE = (date.today() + timedelta(days=30)).isoformat()
 
 
 async def _setup(client, session):
@@ -68,7 +75,7 @@ async def _fee(client, ctx, student_id=None, amount=15000):
         json={
             "student_id": student_id or ctx["student"]["id"],
             "amount": amount,
-            "due_date": "2026-12-20",
+            "due_date": DUE_DATE,
         },
         headers=auth_headers(tokens["ORGANIZATION_OWNER"]),
     )
@@ -103,7 +110,7 @@ async def test_fees_status_only_for_supervision(client, session):
         assert r.status_code == 200, (role, r.text)
         body = r.json()
         assert body["status"] == "partial", role
-        assert body["due_date"] == "2026-12-20", role
+        assert body["due_date"] == DUE_DATE, role
         assert body["amount"] is None, role
         assert body["paid"] is None, role
         assert body["balance"] is None, role

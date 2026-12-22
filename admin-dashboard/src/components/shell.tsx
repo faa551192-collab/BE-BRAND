@@ -163,7 +163,7 @@ export function Shell({ children }: { children: ReactNode }) {
         the account sheet, not as standalone topbar chips. */}
     <header className="app-header sticky top-0 z-40 backdrop-blur border-b border-line px-3 sm:px-4 py-2 flex items-center gap-2">
       <button className="topbar-icon lg:hidden" aria-label={t('menu')} onClick={() => setDrawer(true)}><Menu size={20} strokeWidth={1.5} aria-hidden/></button>
-      <Link to="/" className="flex items-center gap-2 min-w-0 min-h-12">
+      <Link to="/" className="flex items-center gap-2 min-w-12 min-h-12">
         <span aria-hidden className="h-10 w-10 rounded-[12px] grid place-items-center font-bold text-lg shrink-0"
           style={{ background: 'var(--w-primary-deep)', color: 'var(--bb-white)' }}>B</span>
         <span className="leading-tight hidden min-[400px]:block">
