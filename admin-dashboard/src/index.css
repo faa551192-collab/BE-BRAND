@@ -333,6 +333,14 @@ body{min-height:100dvh;background:var(--w-bg)}
  bottom:calc(-1 * (var(--dock-offset) + var(--dock-safe)));
  background:linear-gradient(to top,var(--w-bg) 62%,transparent)}
 @media(min-width:1024px){.dock-clearance{padding-bottom:48px}}
+/* Mobile audit Dec 23 (390px): readable dock labels, less hero dead
+   space, wider content column. Desktop untouched. */
+@media(max-width:640px){
+  .dock-item{font-size:12px;min-width:52px;padding-inline:6px}
+  .hero-card{min-height:112px}
+  .hero-compact{padding-block:14px}
+  #main{padding-inline:12px}
+}
 .sticky-above-dock{position:sticky;bottom:calc(var(--dock-total) + 8px);z-index:20;background:var(--bb-white);border-radius:999px;padding:6px;box-shadow:0 12px 24px color-mix(in oklch, var(--w-primary) 18%, transparent)}
 @media(min-width:1024px){.sticky-above-dock{bottom:16px}}
 
