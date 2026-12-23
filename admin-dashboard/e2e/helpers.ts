@@ -150,14 +150,23 @@ export const HOME_TITLE: Record<Lang, Record<string, string>> = {
 export async function settleMotion(page: import('@playwright/test').Page) {
   await page.waitForLoadState('networkidle').catch(() => {})
   await page.evaluate(async () => {
+    // Alexandria/Outfit swap changes text metrics; measure with the
+    // real fonts, not the fallback (E2E #9 flaky contrast).
+    await document.fonts.ready.catch(() => {})
     const deadline = Date.now() + 5000
     while (Date.now() < deadline) {
       const running = document.getAnimations().filter(
         a => a.playState === 'running')
-      if (!running.length) break
+      // The Motion library animates via rAF, not WAAPI, so
+      // getAnimations() misses the shell entrance fade
+      // (opacity 0 -> 1 on <main>); axe mid-fade reads diluted
+      // contrast. Wait for full opacity on the page landmarks.
+      const faded = [...document.querySelectorAll('main, nav, header')]
+        .some(el => parseFloat(getComputedStyle(el).opacity) < 0.99)
+      if (!running.length && !faded) break
       await Promise.race([
         Promise.allSettled(running.map(a => a.finished)),
-        new Promise(r => setTimeout(r, 250)),
+        new Promise(r => setTimeout(r, 100)),
       ])
     }
   })

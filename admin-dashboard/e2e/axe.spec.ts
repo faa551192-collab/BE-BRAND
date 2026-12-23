@@ -17,6 +17,7 @@ test('login page has no serious or critical axe violations', async ({ page }, te
   }
   await page.goto('/login')
   await page.getByLabel(L[lang].email, { exact: true }).waitFor()
+  await settleMotion(page)
   const results = await new AxeBuilder({ page }).analyze()
   const bad = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
   expect(bad, JSON.stringify(bad, null, 2)).toEqual([])
@@ -41,6 +42,7 @@ test('SUPER home: axe clean + tile icon contrast >= 3:1 (C4)', async ({ page }, 
   const cred = seed.roles.SUPER_ADMIN
   await loginAs(page, lang, cred.identifier, cred.password)
   await page.locator('.icon-badge').first().waitFor()
+  await settleMotion(page)
   const ratios = await page.evaluate(() => {
     const toRgb = (color: string): [number, number, number] => {
       // Computed styles may serialize as oklch(); rasterise via canvas.
